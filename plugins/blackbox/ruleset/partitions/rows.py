@@ -30,6 +30,7 @@ _IDENTIFIER = f"{_G}identifier"
 THREAT_TYPES = frozenset({
     "urn:defender:DependencySignal", "urn:defender:InjectionSignal", "urn:defender:SkillSignal",
     "urn:defender:IocSignal", "urn:defender:CorrectionSignal", "urn:blackbox:SourceObservation",
+    "urn:blackbox:Correction",
 })
 
 #: Row column -> the predicates that fill it, in the order the joined query
@@ -54,8 +55,9 @@ COLUMN_PREDICATES: dict[str, tuple[str, ...]] = {
     "skillVersion": (f"{_G}skillVersion",),
     "dangerShape": (f"{_G}dangerShape",),
     "iocValue": (f"{_DP}value",),
-    "targetSubject": (f"{_DP}targetSubject",),
-    "correctionAction": (f"{_DP}action",),
+    "targetSubject": (f"{_DP}targetSubject", f"{_BP}targetSubject", f"{_BP}targetObservation"),
+    "targetEntity": (f"{_BP}targetEntity",),
+    "correctionAction": (f"{_DP}action", f"{_BP}action"),
     "canonicalType": (f"{_BP}canonicalType",),
     "observationCategory": (f"{_BP}category",),
     "lifecycleStatus": (f"{_BP}lifecycleStatus",),

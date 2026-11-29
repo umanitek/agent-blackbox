@@ -40,6 +40,12 @@ that the two version fields agree.
 
 ### Added
 
+- Corrections in the bb record format. A curator correction can now suppress a whole threat for
+  every source in both record formats (its entity, with the type and value it is derived from),
+  one source's record, or a July record, and a later correction can restore it; the latest
+  decision per target counts. After the legacy pin a bb correction counts only with a quorum-signed
+  envelope naming its target and its action, so a signed suppress can not be replayed as a restore.
+  The July corrections keep working as before.
 - The verified graph's ip:port endpoint records now protect. Blackbox skipped every record of
   this type (224,825 published, from Maltrail). A tool call that reaches a listed address on its
   listed port is matched: a URL to the address (its own port, or 80 / 443 for http / https), an

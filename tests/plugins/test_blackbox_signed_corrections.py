@@ -161,3 +161,37 @@ def test_the_live_package_exports_signed_suppressions():
     assert live.signed_suppressions is corrections.signed_suppressions
     assert {"signed_suppressions", "CorrectionPin", "NO_PIN"} <= set(live.__all__)
     assert live.NO_PIN.legacy is None                                             # the default: no pin, as today
+
+
+# ------------------------------------------------------------------ bb corrections (graph record standard v2)
+
+FALSE_POSITIVE = "cdn-falsely-listed.example"
+FP_ENTITY = threat_ids.entity_iri("domain", FALSE_POSITIVE)
+
+
+def _bb_correction(action, envelope="", *, decided="2026-11-29T00:00:00Z", number=1, graph=NEW_ASSET):
+    row = {"threat": f"urn:blackbox:correction:{number}", "rdfType": constants.BB_CORRECTION_TYPE_IRI,
+           "correctionAction": action, "targetEntity": FP_ENTITY, "canonicalType": "domain",
+           "normalizedValue": FALSE_POSITIVE, "provenanceJson": f'{{"decidedAt": "{decided}"}}', "g": graph}
+    if envelope:
+        row["signedStatement"] = envelope
+    return row, "public"
+
+
+def _identifiers(*rows):
+    return corrections.signed_identifier_suppressions(rows, MANIFESTS, LEGACY)
+
+
+def test_a_quorum_signed_whole_threat_correction_suppresses_its_identifier():
+    signed = _envelope((CURATOR_A, CURATOR_B), targets=(FP_ENTITY,))
+    assert _identifiers(_bb_correction("suppress", signed)) == {f"ioc:domain:{FALSE_POSITIVE}"}
+    assert _identifiers(_bb_correction("suppress")) == frozenset()   # unsigned after the pin: ignored
+
+
+def test_a_signed_suppress_can_not_be_replayed_as_a_restore():
+    suppress = _envelope((CURATOR_A, CURATOR_B), targets=(FP_ENTITY,))
+    replayed = _bb_correction("restore", suppress, decided="2026-11-30T00:00:00Z", number=2)
+    assert _identifiers(_bb_correction("suppress", suppress), replayed) == {f"ioc:domain:{FALSE_POSITIVE}"}
+    restore = _envelope((CURATOR_A, CURATOR_B), targets=(FP_ENTITY,), action="restore")
+    signed_restore = _bb_correction("restore", restore, decided="2026-11-30T00:00:00Z", number=3)
+    assert _identifiers(_bb_correction("suppress", suppress), signed_restore) == frozenset()

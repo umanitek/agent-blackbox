@@ -14,11 +14,12 @@ Usage::
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 from typing import Optional
 
-__all__ = ['ADDRESS_TYPES', 'EVM_ADDRESS_RE', 'IOC_TYPES', 'MAX_IOC_VALUE_CHARS', 'OWN_NETWORKS', 'ioc_identifier', 'ioc_value_is_well_formed', 'is_rule_value', 'normalize_ioc_value', 'parse_ioc_identifier']
+__all__ = ['ADDRESS_TYPES', 'EVM_ADDRESS_RE', 'IOC_TYPES', 'MAX_IOC_VALUE_CHARS', 'OWN_NETWORKS', 'entity_iri', 'ioc_identifier', 'ioc_value_is_well_formed', 'is_rule_value', 'normalize_ioc_value', 'parse_ioc_identifier']
 
 
 #: The indicator types a published ``ioc:`` threat can carry. ``domain``/``url``/
@@ -187,6 +188,14 @@ def ioc_value_is_well_formed(ioc_type: str, value: str) -> bool:
     if kind == "domain" and len(value) > 253:
         return False
     return shape.fullmatch(value) is not None
+
+
+def entity_iri(canonical_type: str, normalized_value: str) -> str:
+    """The bb entity IRI of one threat: ``urn:blackbox:entity:<type>:<sha256(type NUL value)>`` —
+    exactly as the publisher mints ``bb:observes``, so every source that lists the threat (and a
+    correction naming it) points at the same entity. *normalized_value* is the canonical value."""
+    kind = (canonical_type or "").strip().lower()
+    return f"urn:blackbox:entity:{kind}:" + hashlib.sha256(f"{kind}\x00{normalized_value}".encode()).hexdigest()
 
 
 #: The indicator types that name a network address.

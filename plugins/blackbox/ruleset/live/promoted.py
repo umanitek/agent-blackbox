@@ -75,7 +75,7 @@ def apply_promoted_reports(rs: Any, client: DkgClient, config: BlackboxConfig, v
         logger.info("blackbox: promoted reports could not be read this refresh; the last ones stay")
         rules = list(_promoted_in(prior)) if prior is not None else list(_promoted_in(rs))
     suppressed = rs.suppressed_subjects | (rs.verified_scope.suppressed_subjects if rs.verified_scope else frozenset())
-    revoked = frozenset(view.revoked)
+    revoked = frozenset(view.revoked) | rs.suppressed_identifiers   # a whole-threat correction covers promoted reports too
     _drop_promoted(rs)
     served = 0
     for category, key, rule in rules:

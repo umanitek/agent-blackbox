@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
+
+from plugins.blackbox.kernel import threat_ids
 pytest.importorskip("rdflib", reason="rdflib backs this test's in-memory graph store; CI installs it (blackbox-ci.yml); locally: uv pip install rdflib==7.6.0")
 from rdflib import Dataset, URIRef, Literal, RDF
 
@@ -154,6 +156,77 @@ def test_the_latest_record_from_each_source_decides(records, listed):
     for rules in (read.rules, compiled):
         found = [f.identifier for f in detection.detect_all("browser", args, rules, discover=False)]
         assert ("ioc:domain:evil-withdrawn.example" in found) is listed
+
+
+FALSE_POSITIVE = "cdn-falsely-listed.example"
+
+
+def _correction(node, subject, action, decided, *, entity_of=None, target=None, value=None):
+    """A bb Correction: a whole threat (*entity_of* its value; *value* the value it carries,
+    default the same) or one *target* subject."""
+    properties = {queries.BP + "action": action, queries.BP + "reason": "test",
+                  queries.BP + "provenanceJson": json.dumps({"decidedAt": decided})}
+    if entity_of is not None:
+        properties.update({queries.BP + "targetEntity": threat_ids.entity_iri("domain", entity_of),
+                           queries.BP + "canonicalType": "domain", queries.BP + "normalizedValue": value or entity_of})
+    else:
+        properties[queries.BP + "targetSubject"] = target
+    node.add(subject, "urn:blackbox:Correction", properties)
+
+
+def _listed(node, value=FALSE_POSITIVE):
+    cfg = config.BlackboxConfig(detection_backend="dkg", context_graph_id=CG, report=False, auto_attach=False, osv_lookup=False)
+    args = {"url": f"https://{value}/x"}
+    read = graph_read.read_for_action(cfg, "browser", args, client=node)
+    triples = [(str(s), str(p), str(o)) for s, p, o in node.store.graph(URIRef(PART))]
+    compiled = compiler.build_from_rows(rows_module.rows_from_triples(PART, triples))
+    answers = {f"ioc:domain:{value}" in [f.identifier for f in detection.detect_all("browser", args, rules, discover=False)]
+               for rules in (read.rules, compiled)}
+    assert len(answers) == 1, "the per-call read and the compile disagree"
+    return answers.pop()
+
+
+def _listed_twice(node):
+    """The false positive listed by two bb sources and by a July d record."""
+    _observation(node, "urn:observation:fp-a", "feed_a", "active", "2026-11-01T00:00:00Z", value=FALSE_POSITIVE)
+    _observation(node, "urn:observation:fp-b", "feed_b", "active", "2026-11-01T00:00:00Z", value=FALSE_POSITIVE)
+    node.add("urn:defender:ioc:fp", "urn:defender:IocSignal", {DP + "iocType": "domain", DP + "value": FALSE_POSITIVE})
+
+
+def test_a_whole_threat_correction_removes_it_for_every_source_in_both_formats():
+    """FIX-0547: one correction covers the threat for every source, in both record formats."""
+    node = GraphNode()
+    _listed_twice(node)
+    assert _listed(node)
+    _correction(node, "urn:blackbox:correction:1", "suppress", "2026-11-29T00:00:00Z", entity_of=FALSE_POSITIVE)
+    assert not _listed(node)
+
+
+def test_a_later_restore_lists_the_threat_again():
+    node = GraphNode()
+    _listed_twice(node)
+    _correction(node, "urn:blackbox:correction:1", "suppress", "2026-11-29T00:00:00Z", entity_of=FALSE_POSITIVE)
+    assert not _listed(node)
+    _correction(node, "urn:blackbox:correction:2", "restore", "2026-11-30T00:00:00Z", entity_of=FALSE_POSITIVE)
+    assert _listed(node)
+
+
+def test_a_correction_of_one_sources_record_leaves_the_other_sources_listing():
+    node = GraphNode()
+    _listed_twice(node)
+    for number, subject in enumerate(("urn:observation:fp-a", "urn:defender:ioc:fp")):
+        _correction(node, f"urn:blackbox:correction:{number}", "suppress", "2026-11-29T00:00:00Z", target=subject)
+    assert _listed(node)   # feed_b still lists it
+    _correction(node, "urn:blackbox:correction:9", "suppress", "2026-11-29T00:00:00Z", target="urn:observation:fp-b")
+    assert not _listed(node)   # every record corrected one by one: gone
+
+
+def test_a_whole_threat_correction_whose_value_is_not_its_entitys_suppresses_nothing():
+    node = GraphNode()
+    _listed_twice(node)
+    _correction(node, "urn:blackbox:correction:1", "suppress", "2026-11-29T00:00:00Z",
+                entity_of="some-other.example", value=FALSE_POSITIVE)
+    assert _listed(node)
 
 
 def test_live_hook_without_json_keeps_local_protection_on_unavailable_node(tmp_path, monkeypatch):

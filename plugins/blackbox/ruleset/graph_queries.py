@@ -37,6 +37,16 @@ _WALLET_ADDRESS = re.compile(r"0x[0-9a-f]{40}")
 CORRECTION_PROPERTIES = f"""    OPTIONAL {{ ?threat dp:targetSubject ?targetSubject . }}
     OPTIONAL {{ ?threat dp:action ?correctionAction . }}
     OPTIONAL {{ ?threat <{constants.SIGNED_STATEMENT_PRED}> ?signedStatement . }}"""
+#: The bb correction lane: exactly one target (a whole threat's entity — with the type and value it
+#: hashes from —, one source's observation, or a d subject), the action, provenance, the envelope.
+BB_CORRECTION_PROPERTIES = f"""    OPTIONAL {{ ?threat bp:targetEntity ?targetEntity . }}
+    OPTIONAL {{ ?threat bp:targetObservation ?targetSubject . }}
+    OPTIONAL {{ ?threat bp:targetSubject ?targetSubject . }}
+    OPTIONAL {{ ?threat bp:canonicalType ?canonicalType . }}
+    OPTIONAL {{ ?threat bp:normalizedValue ?normalizedValue . }}
+    OPTIONAL {{ ?threat bp:action ?correctionAction . }}
+    OPTIONAL {{ ?threat bp:provenanceJson ?provenanceJson . }}
+    OPTIONAL {{ ?threat <{constants.SIGNED_STATEMENT_PRED}> ?signedStatement . }}"""
 
 
 def _threat_cursor_filter(after: str) -> str:
@@ -81,9 +91,10 @@ def _defender_page_sparql(
     graph_uri: str = "",
     *,
     graph_prefix: str = "",
+    vocabulary: str = "defender",
 ) -> str:
-    body, columns = _paged(f"?threat a defender:{signal_type} .", _threat_cursor_filter(after), limit,
-                           f"    BIND(defender:{signal_type} AS ?rdfType)\n{properties}", graph_uri, graph_prefix)
+    body, columns = _paged(f"?threat a {vocabulary}:{signal_type} .", _threat_cursor_filter(after), limit,
+                           f"    BIND({vocabulary}:{signal_type} AS ?rdfType)\n{properties}", graph_uri, graph_prefix)
     return f"""{_DEFENDER_PREFIXES}
 SELECT DISTINCT {columns}
 WHERE {{
@@ -190,6 +201,7 @@ def _defender_threats_sparql(
             after,
             graph_uri,
         ),
+        _defender_page_sparql("Correction", BB_CORRECTION_PROPERTIES, limit, after, graph_uri, vocabulary="blackbox"),
         _source_observations_sparql(limit, after, graph_uri),
     )
 
@@ -209,6 +221,10 @@ SMALL_TIER_SIGNALS = (
     OPTIONAL { ?threat schema:description ?description . }"""),
     ("CorrectionSignal", CORRECTION_PROPERTIES),
 )
+#: The bb records of the small tiers, read the same way (vocabulary ``blackbox``).
+SMALL_TIER_BB_RECORDS = (
+    ("Correction", BB_CORRECTION_PROPERTIES),
+)
 
 
 def _verified_small_tier_lanes(limit: int, after: str, vm_prefix: str) -> tuple:
@@ -220,6 +236,8 @@ def _verified_small_tier_lanes(limit: int, after: str, vm_prefix: str) -> tuple:
         _legacy_threats_sparql(limit, after, graph_prefix=vm_prefix),
         *(_defender_page_sparql(signal, properties, limit, after, graph_prefix=vm_prefix)
           for signal, properties in SMALL_TIER_SIGNALS),
+        *(_defender_page_sparql(record, properties, limit, after, graph_prefix=vm_prefix, vocabulary="blackbox")
+          for record, properties in SMALL_TIER_BB_RECORDS),
     )
 
 
