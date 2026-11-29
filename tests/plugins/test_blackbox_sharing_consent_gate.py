@@ -1,0 +1,42 @@
+"""Turning community sharing on is the person's consent, so it waits for the person; turning it
+off is recorded as a withdrawal (FIX-PENDING-de80ce).
+
+Any local caller holding the dashboard session token could POST ``{"report": true}`` to
+``/api/settings``: the write was accepted at once and recorded consent with no person involved,
+and turning sharing off left the record without ``withdrawn_at``. The session token is a browser
+boundary, not a process boundary; the approval gate is what holds a change for the person, so
+switching sharing on now goes through it, like starting to keep prompt text.
+"""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from plugins.blackbox import community
+from plugins.blackbox.dashboard import server
+from plugins.blackbox.dashboard.approval_routes import HELD_STATUS
+from plugins.blackbox.kernel import settings
+from plugins.blackbox.kernel.config import load_blackbox_config
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path, real_consent):
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bbhome"))
+    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as c:
+        c.headers["X-Blackbox-Token"] = c.get("/api/session").json()["token"]
+        yield c
+
+
+def test_turning_sharing_on_waits_for_the_person_and_records_no_consent(client):
+    answer = client.post("/api/settings", json={"report": True})
+    assert answer.status_code == HELD_STATUS
+    assert community.consent.current() is None and not community.consent.sharing_on(load_blackbox_config())
+
+
+def test_turning_sharing_off_records_the_withdrawal(client):
+    settings.write_settings({"report": True}, sharing_consent=community.consent.for_settings({"report": True}))
+    assert community.consent.sharing_on(load_blackbox_config())
+    assert client.post("/api/settings", json={"report": False}).status_code == 200
+    record = community.consent.current()
+    assert record is not None and record.withdrawn_at and not community.consent.in_force()

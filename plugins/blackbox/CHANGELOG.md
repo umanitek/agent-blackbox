@@ -60,6 +60,9 @@ that the two version fields agree.
 - A multi-edit (Claude Code's `MultiEdit`) of Blackbox's own settings is judged edit by edit,
   like a single edit. Its edits were read as one block of text, so a change inside Blackbox's
   section was not seen.
+- Turning community sharing on from the dashboard waits for the person's approval, like any
+  change that turns protection down: it records their consent and sends reports off the
+  computer. Turning sharing off now records the withdrawal in the consent record.
 
 ## [1.7.2] - 2026-11-28
 

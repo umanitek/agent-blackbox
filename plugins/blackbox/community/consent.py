@@ -43,6 +43,7 @@ from typing import Any, Mapping, Optional
 
 from ..kernel import constants
 from ..kernel.bounded_files import atomic_write, read_json_object
+from ..kernel.config import load_blackbox_config
 
 logger = logging.getLogger(__name__)
 
@@ -161,9 +162,33 @@ def for_settings(payload: Mapping[str, Any]) -> bool:
 
         settings.write_settings(payload, sharing_consent=consent.for_settings(payload))
     """
-    if payload.get("report") is True and not in_force():
+    if payload.get(SHARING_KEY) is True and not in_force():
         record()
+    elif payload.get(SHARING_KEY) is False and _sharing_now():
+        withdraw()   # turning sharing off is the opt-out, and the record says so
     return in_force()
+
+
+#: The settings key of the sharing switch.
+SHARING_KEY = "report"
+
+
+def _sharing_now() -> bool:
+    """:func:`sharing_on` for the saved config (False when it can not be read)."""
+    try:
+        return sharing_on(load_blackbox_config())
+    except Exception:   # health: allow BLE001 -- the config can not be read: say sharing is not on
+        return False
+
+
+def sharing_weakening(proposed: Any) -> list[str]:
+    """The approval gate's judge for the sharing switch (``approvals.SECTION_JUDGES[SHARING_KEY]``,
+    registered by the dashboard): turning sharing ON sends reports off this computer and records
+    the person's consent, so it waits for the person, like starting to keep prompt text. Turning
+    it off, or saving it unchanged, applies at once."""
+    if proposed is True and not _sharing_now():
+        return ["Start sharing privacy-safe threat reports with the community graph (they leave this computer)"]
+    return []
 
 
 def withdraw() -> bool:
