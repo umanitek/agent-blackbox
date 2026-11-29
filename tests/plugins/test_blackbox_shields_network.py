@@ -445,3 +445,21 @@ def test_system_status_works_out_rates_and_reports_no_battery_when_there_is_none
     en0, lo0 = later["interfaces"]
     assert (en0["name"], en0["rate_in"], en0["rate_out"], lo0["loopback"]) == ("en0", 1500, 500, True)
     assert later["disk_io"]["read"] == 250 and 0 <= later["memory"]["percent"] <= 100 and later["processes"] > 0
+
+
+def test_the_firewall_plan_refuses_a_listed_endpoint_on_its_exact_port_only(monkeypatch):
+    """Graph record standard v2: the verified graph's ip:port endpoints reach the helper's plan as
+    exact address-and-port pairs — never as the bare address (Maltrail lists ports on shared
+    hosting). An endpoint whose address is the person's own network, or on their allow list, is not."""
+    from plugins.blackbox.ruleset.live.network_lists import NetworkIndicators
+    from plugins.blackbox.shields.network.protect import enforcement
+    monkeypatch.setattr(enforcement, "_plan_cache", {"key": None, "plan": None})
+    monkeypatch.setattr(enforcement, "_graph_cache", {"key": None, "part": None})
+    monkeypatch.setattr(network_mode, "current", lambda: network_mode.build(
+        enabled=True, protections=(network_mode.FIREWALL,), allow=["45.130.148.102"]))
+    lists = NetworkIndicators(domains=frozenset(), ips=frozenset(), assets=1, read=1, complete=True, built_at=1.0,
+                              endpoints=frozenset({"217.160.162.198:443", "192.168.1.10:8080", "45.130.148.102:22"}))
+    context = ShieldContext(network_indicators=lambda: lists, network_indicators_now=lambda: lists, graph_reachable=lambda: True,
+                            graph_sync_state=lambda: "synced", ask_assistant=lambda message: AssistantAnswer(ok=True, answer="fine"))
+    firewall = api.enforcement_plan(context, {})["firewall"]
+    assert firewall["endpoints"] == ["217.160.162.198:443"] and "217.160.162.198" not in firewall["ips"]

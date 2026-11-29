@@ -57,8 +57,9 @@ def test_a_public_address_still_becomes_a_rule(make_row, ioc_type, value):
 
 def test_network_shield_never_enforces_an_own_network_address():
     graph = "did:dkg:context-graph:0xabc/agent-blackbox-vm/_verifiable_memory/asset-1"
-    assets = {graph: [("urn:t:1", "ip", "192.168.54.1"), ("urn:t:2", "ip", "169.254.169.254"),
-                      ("urn:t:3", "ip", "100.110.56.1"), ("urn:t:4", "ip", "45.130.148.102")]}
+    values = ("192.168.54.1", "169.254.169.254", "100.110.56.1", "45.130.148.102")
+    assets = {graph: network_lists.Rows(values, bytes([network_lists.IP_KIND] * 4),
+                                        b"".join(network_lists.subject_digest(f"urn:t:{n}") for n in range(4)))}
     scope = VerifiedScope(context_graph_id="0xabc/agent-blackbox-vm", store_url="http://127.0.0.1:7879",
                           assertion_graphs=frozenset({graph}))
     assert network_lists.indicators_from(assets, scope).ips == frozenset({"45.130.148.102"})

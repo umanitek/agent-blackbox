@@ -40,6 +40,16 @@ that the two version fields agree.
 
 ### Added
 
+- Network Shield refuses the verified graph's address-and-port threats (endpoints) on Linux: the
+  exact address and port is refused, never the whole address, so a shared host's other services
+  stay reachable. An address in your own network, or one on your allow list, is never refused.
+  The helper holds every pair in one nftables set (225,000 load in about half a second). On
+  macOS the card says these are not refused yet; listed addresses and domains still are.
+  Network Shield's list now honours a source's withdrawal: the newest record from each source
+  decides, as everywhere else in the engine.
+- The helper's integrity check asks the kernel directly whether each of its sets still holds an
+  entry, in about a millisecond whatever the sets hold (the `nft` program took 1.7 s per lookup
+  once a set held the graph's endpoints).
 - Skill and injection records in the bb format protect. A bb skill record names a malicious
   skill by its registry name and by the canonical hash of its content, and either one matches:
   a renamed or re-uploaded copy of the same skill is caught too. It is a malicious listing for

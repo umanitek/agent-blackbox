@@ -43,7 +43,7 @@ installer compares with the helper it carries to upgrade only one that differs.
 ```json
 {"version": "<sha>", "unchanged": false,
  "dns": {"enabled": true, "verified": ["evil.example"], "lists": [], "block": []},
- "firewall": {"enabled": true, "ips": ["203.0.113.9"]},
+ "firewall": {"enabled": true, "ips": ["203.0.113.9"], "endpoints": ["198.51.100.7:443", "[2001:db8::7]:8080"]},
  "cut": {"enabled": false, "ips": []},
  "ssh": {"lockdown": false, "allow": []},
  "remote": {"lock": false, "block": [], "end": [{"session_id": "...", "pid": 1, "started": 0, "how": "ssh"}]},
@@ -52,6 +52,11 @@ installer compares with the helper it carries to upgrade only one that differs.
 
 `{"version": "<sha>", "unchanged": true}` when `have` matches. The helper validates every
 address before pf sees it (`plan.rs`).
+
+`firewall.endpoints` — the verified graph's exact address-and-port pairs: refused outbound on that
+port only, never the whole address (absent from an older plugin: none). Linux holds them in one
+nftables pair set per family; macOS pf can not yet, and the report says so (`endpoints` below).
+Kept through an incomplete plan like the addresses.
 
 `keep_verified: true` — the verified graph's lists in this plan are not the whole truth (its store
 is down, not read yet, or only partly read). The helper keeps the verified domains and firewall
@@ -99,6 +104,8 @@ a protected item). FSEvents cannot say which program made a change, and the help
 was asked as; the plugin keeps it in memory only, never on disk).
 `protections` = `{"dns"|"firewall"|"cut"|"ssh_lockdown"|"remote_lock": {"applied": bool,
 "error": string|null}}` — the screen shows a protection "on" only when `applied` is true.
+`endpoints` = `{"applied": bool, "supported": bool, "error": string|null}` — its own key, so a
+plugin that predates it ignores it; `supported: false` on a firewall that can not hold the pairs.
 
 `POST /api/shields/network-shield/api/system-report` — `watching`, `at`, `exposure`,
 `persistence`, `tamper` (wave 2 adds `pf_enabled`), `posture`, `fixes`, `events`.

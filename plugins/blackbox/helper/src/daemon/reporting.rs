@@ -41,6 +41,7 @@ impl Helper {
             "dns_error": failures.dns,
             "filter_error": failures.filter,
             "protections": protections(&state, &failures, in_effect),
+            "endpoints": endpoints(&state, &failures, in_effect, self.enforcer.endpoints_supported()),
             "firewall_dropped": if pf_on { self.enforcer.dropped() } else { 0 },
             // What is really enforced, not what was asked: pf must be seen Enabled.
             "pf_enabled": if pf_on { self.enforcer.filter_enabled() } else { None },

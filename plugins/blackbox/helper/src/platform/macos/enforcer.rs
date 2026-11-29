@@ -53,6 +53,12 @@ impl Enforcer for MacEnforcer {
         pf::enabled()
     }
 
+    /// Not yet: pf holds an address-and-port pair only as one table per port, and the verified
+    /// graph's endpoints name ~24,000 ports. Reported as not supported until a design is chosen.
+    fn endpoints_supported(&self) -> bool {
+        false
+    }
+
     fn filter_intact(&self, filter: &Filter) -> Option<bool> {
         pf::intact(filter)
     }

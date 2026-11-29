@@ -61,6 +61,11 @@ impl Enforcer for LinuxEnforcer {
         nft::enabled()
     }
 
+    /// nftables holds every endpoint in one concatenated set (`endpoints4/6`).
+    fn endpoints_supported(&self) -> bool {
+        true
+    }
+
     fn filter_intact(&self, filter: &Filter) -> Option<bool> {
         nft::intact(filter)
     }
