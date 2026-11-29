@@ -49,6 +49,9 @@ that the two version fields agree.
   that can read the person's config. Before, while the dashboard did not answer, the hooks'
   own judgement could not read `config.yaml` and judged on the defaults, so Block mode let
   calls through.
+- The installer's disk check asks for 20 GB on a fresh install (was 8 GB). The first full
+  threat-graph sync stores about 16 GB, and the check runs before it, so a machine with 8-16 GB
+  free passed and then filled its disk while syncing. It now says why it needs the space.
 
 ## [1.7.2] - 2026-11-28
 

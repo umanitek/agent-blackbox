@@ -494,6 +494,18 @@ def test_too_little_disk_stops_before_any_change(tmp_path: Path) -> None:
     assert "continued" not in result.stdout
 
 
+def test_a_fresh_install_needs_room_for_the_first_full_sync_too(tmp_path: Path) -> None:
+    """The first full threat-graph sync stores about 16 GB (measured 2026-11-28); the check asked
+    for 8 GB, so a machine with 8-16 GB free passed and then filled its disk while syncing."""
+    gb = 1024 * 1024
+    short = _preflight(tmp_path, f"free_kb_at() {{ echo {16 * gb}; }}; preflight_disk; echo continued", docker_works=True)
+    assert short.returncode == 1 and "continued" not in short.stdout
+    assert "first full threat-graph sync" in short.stdout
+
+    room = _preflight(tmp_path, f"free_kb_at() {{ echo {21 * gb}; }}; preflight_disk; echo continued", docker_works=True)
+    assert room.returncode == 0 and "continued" in room.stdout
+
+
 def test_an_unreachable_npm_registry_stops_before_any_change(tmp_path: Path) -> None:
     result = _preflight(tmp_path, """BLACKBOX_SETUP_ONLY=true
 BLACKBOX_NPM_REGISTRY_PING=http://127.0.0.1:9/unreachable

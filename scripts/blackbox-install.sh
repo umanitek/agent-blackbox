@@ -3399,9 +3399,13 @@ MODELNOTE
 # has been downloaded or written: free disk, the network sources the install pulls from,
 # and the DKG store (Docker for Blazegraph, else the built-in Oxigraph — decided now, so a
 # person is asked at the start rather than after Hermes is already installed).
-# Measured 2026-10-17 on bb-trader-1: a complete install holds ~7 GB (checkout 2.1 GB,
-# Hermes 0.9 GB, DKG package 0.6 GB, the synced graph 2.3 GB, Node 0.2 GB).
-BLACKBOX_MIN_FREE_GB_FRESH=8
+# Fresh: everything the install AND its first full threat-graph sync write, with headroom.
+# Measured 2026-11-28 on a clean macOS VM: after the first full sync (2,616,240 verified rules)
+# Blackbox's data was 16 GB — the DKG node's store 14 GB, the rest 2 GB. (2026-10-17 it was
+# ~7 GB, when the synced graph was 2.3 GB: the figure follows the graph, so re-measure it when
+# the graph grows.) The check runs before the sync, so asking only for the install's own size
+# let a machine pass and then fill its disk during the first sync.
+BLACKBOX_MIN_FREE_GB_FRESH=20
 BLACKBOX_MIN_FREE_GB_UPGRADE=2
 BLACKBOX_PREFLIGHT_NETWORK_SECONDS=20
 BLACKBOX_NPM_REGISTRY_PING="https://registry.npmjs.org/-/ping"
@@ -3444,6 +3448,7 @@ preflight_disk() {
     free_kb="$(free_kb_at "$BLACKBOX_INSTALL_ROOT")"
     if [ -n "$free_kb" ] && [ "$free_kb" -lt $((need_gb * 1024 * 1024)) ]; then
         err "Not enough disk space: $((free_kb / 1024 / 1024)) GB free where Blackbox installs, $need_gb GB needed."
+        [ "$need_gb" = "$BLACKBOX_MIN_FREE_GB_FRESH" ] && step "That covers the install and the first full threat-graph sync, which stores about 16 GB."
         step "Free some space (or set BLACKBOX_INSTALL_DIR to a bigger disk), then run the installer again."
         exit 1
     fi
