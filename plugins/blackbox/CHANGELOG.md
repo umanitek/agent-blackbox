@@ -57,6 +57,9 @@ that the two version fields agree.
 - The dashboard reads a coding agent's hook event up to the same size limit the hook reads
   (`hook_payload_limit_mb`), and the hook sends it as UTF-8. A large event the hook had read
   whole was refused by the dashboard and then judged by the hook's own fallback.
+- A multi-edit (Claude Code's `MultiEdit`) of Blackbox's own settings is judged edit by edit,
+  like a single edit. Its edits were read as one block of text, so a change inside Blackbox's
+  section was not seen.
 
 ## [1.7.2] - 2026-11-28
 
