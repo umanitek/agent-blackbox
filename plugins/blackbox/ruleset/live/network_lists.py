@@ -170,7 +170,9 @@ def indicators_from(assets: dict[str, Rows], scope: VerifiedScope) -> NetworkInd
             if graph not in scope.assertion_graphs:
                 continue
             for subject, ioc_type, value in rows:
-                if ioc_type == kind and subject not in suppressed and threat_ids.ioc_identifier(ioc_type, value) not in revoked:
+                # A malformed or non-public address is never enforced (threat_ids.is_rule_value), as in the compile.
+                if (ioc_type == kind and subject not in suppressed and threat_ids.is_rule_value(ioc_type, value)
+                        and threat_ids.ioc_identifier(ioc_type, value) not in revoked):
                     yield value
 
     # Each frozenset is built straight from the rows: no second, mutable copy of 1 M names at once.

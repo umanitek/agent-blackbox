@@ -49,6 +49,12 @@ that the two version fields agree.
 
 ### Fixed
 
+- An address in someone's own network is never a threat rule. The verified graph holds a few such
+  records (a home-router address, the cloud metadata addresses, addresses in the carrier and VPN
+  range 100.64.0.0/10, IPv6 link-local endpoints), and each became a rule that could flag or block
+  a person's own router, VPN or cloud machine, including in Network Shield's list. Private,
+  shared, loopback, link-local, unspecified, broadcast and multicast addresses, and malformed
+  addresses, are now left out on every path that reads the graph, in both record formats.
 - A fresh install with npm 12 sets up the DKG node again. DKG 10.1.2 brought esbuild, whose
   install script checks its platform binary, and the installers did not allow it, so the node
   step stopped and the install rolled back. Both installers now allow exactly the install

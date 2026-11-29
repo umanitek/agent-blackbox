@@ -18,7 +18,7 @@ import ipaddress
 import re
 from typing import Optional
 
-__all__ = ['EVM_ADDRESS_RE', 'IOC_TYPES', 'MAX_IOC_VALUE_CHARS', 'ioc_identifier', 'ioc_value_is_well_formed', 'normalize_ioc_value', 'parse_ioc_identifier']
+__all__ = ['ADDRESS_TYPES', 'EVM_ADDRESS_RE', 'IOC_TYPES', 'MAX_IOC_VALUE_CHARS', 'OWN_NETWORKS', 'ioc_identifier', 'ioc_value_is_well_formed', 'is_rule_value', 'normalize_ioc_value', 'parse_ioc_identifier']
 
 
 #: The indicator types a published ``ioc:`` threat can carry. ``domain``/``url``/
@@ -187,6 +187,36 @@ def ioc_value_is_well_formed(ioc_type: str, value: str) -> bool:
     if kind == "domain" and len(value) > 253:
         return False
     return shape.fullmatch(value) is not None
+
+
+#: The indicator types that name a network address.
+ADDRESS_TYPES = ("ip", "endpoint")
+#: Address ranges that name a person's OWN network, never an attacker: a graph entry in one is
+#: never a rule. Private use (RFC 1918, RFC 4193), shared carrier and VPN space (100.64.0.0/10:
+#: CGNAT, Tailscale), loopback, link-local (169.254.0.0/16 holds the cloud metadata services),
+#: "this network" / unspecified, broadcast and multicast.
+OWN_NETWORKS = tuple(ipaddress.ip_network(net) for net in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+    "0.0.0.0/8", "255.255.255.255/32", "224.0.0.0/4",
+    "::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8",
+))
+
+
+def is_rule_value(ioc_type: str, value: str) -> bool:
+    """Whether a CANONICAL value may become a threat rule. Every type but an address passes; an
+    ``ip`` or ``endpoint`` must be well-formed and outside :data:`OWN_NETWORKS`.
+    WHY: such an address names someone's own router, VPN or cloud machine, never an attacker on
+    the internet; a graph entry for one (the July import holds 192.168.54.1, 169.254.169.254 and
+    three 100.64.0.0/10 addresses) must never block or flag it. An IPv4-mapped IPv6 address is
+    judged by its IPv4 address."""
+    kind = (ioc_type or "").strip().lower()
+    if kind not in ADDRESS_TYPES:
+        return True
+    if not ioc_value_is_well_formed(kind, value):
+        return False
+    address = ipaddress.ip_address(value if kind == "ip" else value.rpartition(":")[0].strip("[]"))
+    address = getattr(address, "ipv4_mapped", None) or address
+    return not any(address.version == net.version and address in net for net in OWN_NETWORKS)
 
 
 def parse_ioc_identifier(identifier: str) -> Optional[tuple[str, str]]:

@@ -41,6 +41,14 @@ def _row_severity(row: dict[str, Any]) -> str:
     return constants.normalize_severity(severity, "high")
 
 
+def _ioc_rule_identifier(ioc_type: str, value: str) -> str:
+    """The shared ``ioc:`` id of a d or bb indicator row, or "" when its value may not become a rule
+    (``threat_ids.is_rule_value``: a malformed or non-public address); a d row and a bb row with the
+    same value give the same answer."""
+    identifier = threat_ids.ioc_identifier(ioc_type, value)
+    return identifier if threat_ids.is_rule_value(ioc_type, identifier.split(":", 2)[2]) else ""
+
+
 def _row_identity(row: dict[str, Any]) -> tuple:
     subject = extract_binding(row.get("threat"))
     rdf_type = extract_binding(row.get("rdfType"))
@@ -61,13 +69,13 @@ def _row_identity(row: dict[str, Any]) -> tuple:
         ioc_value = extract_binding(row.get("iocValue"))
         if ioc_type and ioc_value:
             # KI-387: the shared id (EVM addresses lower-case), as detection derives it.
-            identifier = threat_ids.ioc_identifier(ioc_type, ioc_value)
+            identifier = _ioc_rule_identifier(ioc_type, ioc_value)
     elif not identifier and rdf_type == constants.SOURCE_OBSERVATION_TYPE_IRI:
         lifecycle = extract_binding(row.get("lifecycleStatus")).strip().lower()
         ioc_type = extract_binding(row.get("canonicalType")).strip().lower()
         ioc_value = extract_binding(row.get("normalizedValue"))
         if lifecycle == "active" and ioc_type in threat_ids.IOC_TYPES and ioc_value:
-            identifier = threat_ids.ioc_identifier(ioc_type, ioc_value)
+            identifier = _ioc_rule_identifier(ioc_type, ioc_value)
     return subject, rdf_type, identifier
 
 

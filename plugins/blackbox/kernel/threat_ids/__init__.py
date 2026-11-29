@@ -18,16 +18,19 @@ from typing import Optional
 # IOC identifiers (network + crypto indicators) live in :mod:`.ioc`; re-exported here so
 # ``threat_ids.ioc_identifier`` and the other names keep working for every caller.
 from .ioc import (  # re-exported: listed in __all__
+    ADDRESS_TYPES,
     IOC_TYPES,
     EVM_ADDRESS_RE,
     MAX_IOC_VALUE_CHARS,
     ioc_identifier,
     ioc_value_is_well_formed,
+    is_rule_value,
     normalize_ioc_value,
     parse_ioc_identifier,
 )
 
 __all__ = [
+    "ADDRESS_TYPES",
     "EVM_ADDRESS_RE",
     "HEX64_PATTERN",
     "IOC_TYPES",
@@ -45,6 +48,7 @@ __all__ = [
     "ioc_value_is_well_formed",
     "is_agent_address",
     "is_hex64",
+    "is_rule_value",
     "is_self_protection",
     "normalize_ioc_value",
     "parse_dependency_identifier",
