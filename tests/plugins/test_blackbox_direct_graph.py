@@ -125,6 +125,37 @@ def test_an_endpoint_rule_is_the_exact_address_and_port(command, found):
     assert ("ioc:endpoint:217.160.162.198:443" in hits) is found
 
 
+def _observation(node, subject, source, status, fetched, value="evil-withdrawn.example"):
+    node.add(subject, "urn:blackbox:SourceObservation", {
+        queries.BP + "canonicalType": "domain", queries.BP + "normalizedValue": value,
+        queries.BP + "observes": "urn:blackbox:entity:domain:" + value, queries.BP + "sourceId": source,
+        queries.BP + "lifecycleStatus": status, queries.BP + "provenanceJson": json.dumps({"fetchedAt": fetched})})
+
+
+@pytest.mark.parametrize("records,listed", [
+    ([("a", "active", "2026-11-01T00:00:00Z"), ("a", "withdrawn", "2026-12-01T00:00:00Z")], False),  # the source withdrew it
+    ([("a", "withdrawn", "2026-12-01T00:00:00Z"), ("a", "active", "2026-11-01T00:00:00Z")], False),  # in any order
+    ([("a", "withdrawn", "2026-11-01T00:00:00Z"), ("a", "active", "2026-12-01T00:00:00Z")], True),   # listed again
+    ([("a", "active", "2026-11-01T00:00:00Z"), ("a", "withdrawn", "2026-12-01T00:00:00Z"),
+      ("b", "active", "2026-10-01T00:00:00Z")], True),                                              # another source still lists it
+    ([("a", "active", "2026-12-01T00:00:00Z"), ("a", "withdrawn", "2026-12-01T00:00:00Z")], True),   # a tie keeps it (LES-159)
+])
+def test_the_latest_record_from_each_source_decides(records, listed):
+    """A source's withdrawal is a NEWER record with lifecycleStatus withdrawn; an older active one
+    from the same source no longer makes a rule, on the per-call read and in the compile alike (FIX-0545)."""
+    node = GraphNode()
+    for number, (source, status, fetched) in enumerate(records):
+        _observation(node, f"urn:observation:w{number}", source, status, fetched)
+    cfg = config.BlackboxConfig(detection_backend="dkg", context_graph_id=CG, report=False, auto_attach=False, osv_lookup=False)
+    args = {"url": "https://evil-withdrawn.example/x"}
+    read = graph_read.read_for_action(cfg, "browser", args, client=node)
+    triples = [(str(s), str(p), str(o)) for s, p, o in node.store.graph(URIRef(PART))]
+    compiled = compiler.build_from_rows(rows_module.rows_from_triples(PART, triples))
+    for rules in (read.rules, compiled):
+        found = [f.identifier for f in detection.detect_all("browser", args, rules, discover=False)]
+        assert ("ioc:domain:evil-withdrawn.example" in found) is listed
+
+
 def test_live_hook_without_json_keeps_local_protection_on_unavailable_node(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "home" / "blackbox"))

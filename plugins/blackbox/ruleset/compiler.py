@@ -19,6 +19,7 @@ from ..kernel import threat_ids
 from ..kernel.dkg_client import extract_binding
 from . import row_adapters
 from . import live
+from . import partitions
 
 logger = logging.getLogger(__name__)
 
@@ -278,9 +279,11 @@ def build_from_rows(rows: list[dict[str, Any]], source: str = "public", pin: liv
     graph_seen: set = set()
     tagged_rows = [item if isinstance(item, tuple) else (item, source) for item in rows]
     rs.suppressed_subjects = suppressed_subjects(tagged_rows, pin)
+    replaced = partitions.superseded(row for row, _source in tagged_rows)   # a source's newer record wins
 
     for row, row_source in tagged_rows:
-        if extract_binding(row.get("threat")) in rs.suppressed_subjects:
+        subject = extract_binding(row.get("threat"))
+        if subject in rs.suppressed_subjects or subject in replaced:
             continue
         graph_entry = row_adapters._row_to_graph_entry(row, row_source)
         if graph_entry:

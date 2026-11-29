@@ -152,6 +152,27 @@ def test_ioc_hits_cover_signals_and_active_observations(store):
     assert answer.rules["ioc:ip:203.0.113.9"]["severity"] == "medium"   # from the observation's provenance
 
 
+def _sourced(subject, value, source, lifecycle, fetched):
+    """A bb observation from *source* fetched at *fetched* (one source's record about one threat)."""
+    return [
+        (subject, TYPE, "urn:blackbox:SourceObservation"), (subject, f"{BP}normalizedValue", f'"{value}"'),
+        (subject, f"{BP}canonicalType", '"domain"'), (subject, f"{BP}lifecycleStatus", f'"{lifecycle}"'),
+        (subject, f"{BP}sourceId", f'"{source}"'),
+        (subject, f"{BP}provenanceJson", json.dumps(json.dumps({"fetchedAt": fetched}))),
+    ]
+
+
+def test_a_sources_newer_withdrawal_in_another_asset_ends_its_older_listing():
+    """The older active record sits in one asset, the source's newer withdrawal in another: the
+    per-call lookup reads both in one answer and the latest one decides, as the compile does (FIX-0545)."""
+    withdrawn = FakeStore({PART_A: _sourced("urn:o:1", "dropped.example", "feed", "active", "2026-11-01T00:00:00Z"),
+                           PART_B: _sourced("urn:o:2", "dropped.example", "feed", "withdrawn", "2026-12-01T00:00:00Z")})
+    assert live.VerifiedLookup(SCOPE, withdrawn).iocs(["ioc:domain:dropped.example"]).rules == {}
+    relisted = FakeStore({PART_A: _sourced("urn:o:1", "dropped.example", "feed", "withdrawn", "2026-11-01T00:00:00Z"),
+                          PART_B: _sourced("urn:o:2", "dropped.example", "feed", "active", "2026-12-01T00:00:00Z")})
+    assert set(live.VerifiedLookup(SCOPE, relisted).iocs(["ioc:domain:dropped.example"]).rules) == {"ioc:domain:dropped.example"}
+
+
 # KI-387: an EVM address stored checksummed must still match the lower-case id detection uses.
 # The vector is EIP-55's own (eips.ethereum.org/EIPS/eip-55).
 CHECKSUMMED = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"

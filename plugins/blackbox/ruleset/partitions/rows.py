@@ -60,6 +60,7 @@ COLUMN_PREDICATES: dict[str, tuple[str, ...]] = {
     "observationCategory": (f"{_BP}category",),
     "lifecycleStatus": (f"{_BP}lifecycleStatus",),
     "normalizedValue": (f"{_BP}normalizedValue",),
+    "observes": (f"{_BP}observes",),
     "provenanceJson": (f"{_BP}provenanceJson",),
     "sourceId": (f"{_BP}sourceId",),
 }

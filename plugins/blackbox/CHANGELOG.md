@@ -49,6 +49,10 @@ that the two version fields agree.
 
 ### Fixed
 
+- A verified-graph source's withdrawal is honoured. A source that drops a threat adds a newer
+  record marked withdrawn; before, an older active record from the same source still made a rule.
+  For each source and threat only the newest record now counts, on the per-call lookup and in the
+  compiled ruleset alike, and a threat another source still lists stays listed.
 - An address in someone's own network is never a threat rule. The verified graph holds a few such
   records (a home-router address, the cloud metadata addresses, addresses in the carrier and VPN
   range 100.64.0.0/10, IPv6 link-local endpoints), and each became a rule that could flag or block

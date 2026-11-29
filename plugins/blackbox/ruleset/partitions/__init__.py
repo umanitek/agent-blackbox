@@ -4,6 +4,8 @@
   the rows the old joined query produced (same columns, same SPARQL semantics, see
   :data:`COLUMN_PREDICATES`). The live lookups (:mod:`..live`) run every store
   answer through it, so a looked-up rule equals the compiled one.
+* **Which bb records count** — :mod:`.observations`, :func:`superseded`: for each source and
+  threat only the latest record (newest ``fetchedAt``) counts, so a source's withdrawal is honoured.
 * **Growth** — :mod:`.growth_watch`, :class:`GrowthWatch` notices within ~30 s that the
   node holds confirmed assets the last refresh did not read (one aggregate count).
 * **Progress** — :mod:`.reader`: how many confirmed assets the last refresh covered,
@@ -20,6 +22,7 @@ Usage::
 """
 
 from .growth_watch import GrowthWatch
+from .observations import superseded
 from .reader import DownloadTotals, PartitionRead, catching_up, forget_cached_assets, progress, record_progress, verified_download_totals
 from .rows import COLUMN_PREDICATES, THREAT_TYPES, rows_from_triples
 
@@ -34,5 +37,6 @@ __all__ = [
     "progress",
     "record_progress",
     "rows_from_triples",
+    "superseded",
     "verified_download_totals",
 ]
