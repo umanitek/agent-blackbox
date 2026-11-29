@@ -45,6 +45,10 @@ that the two version fields agree.
   step stopped and the install rolled back. Both installers now allow exactly the install
   scripts the pinned DKG package's tree has, and a test holds that list to a recording of the
   tree, so a DKG pin change can not drop one silently.
+- On an engine whose own Python is a bare interpreter, the coding-agent hooks now run a Python
+  that can read the person's config. Before, while the dashboard did not answer, the hooks'
+  own judgement could not read `config.yaml` and judged on the defaults, so Block mode let
+  calls through.
 
 ## [1.7.2] - 2026-11-28
 
