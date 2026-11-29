@@ -29,9 +29,8 @@ the same way: the reader never reads the provenance. No report carries an
 injection's pattern (only its hash), so an injection is never promoted from a
 report; its builder writes only an entry that holds the pattern. Evidence is
 capped at :data:`EVIDENCE_MAX_BYTES` (F-017) and every literal stays under
-``kernel/rdf_terms``' cap. A correction (P5) is not a category:
-:func:`correction_payload` / :func:`correction_quads` write its
-``CorrectionSignal`` rows (its shared-memory twin: ``publish.advisory_twin``).
+``kernel/rdf_terms``' cap. A correction (P5) is not a category: its rows are written by
+:mod:`.correction_rows` (re-exported here; its shared-memory twin: ``publish.advisory_twin``).
 
 Usage::
 
@@ -51,6 +50,8 @@ from ...kernel import constants, rdf_terms, signing, threat_ids
 from ...kernel.signing import promotion_statement as statement
 from ...kernel.signing import CuratorStatement
 from ..context import CORRECTION_STATEMENT
+from .correction_rows import MAX_CORRECTION_TARGETS, correction_payload, correction_quads   # re-exported
+from .errors import RowBuildError
 
 #: The statement type every promoted row's envelope must carry.
 PROMOTION_STATEMENT = CuratorStatement.PROMOTION.value
@@ -63,10 +64,6 @@ SIGNED_RULE_FIELDS = ("identifier", "severity", "kind", "ecosystem", "packageNam
 PAYLOAD_KEYS = frozenset({*SIGNED_RULE_FIELDS, "advisoryId", "name", "report", "reportDigest", "reporterKey"})
 _DEFENDER_PREDICATE = constants.DEFENDER_PREDICATES
 _IOC_SIGNAL_TYPE = "urn:defender:IocSignal"
-
-
-class RowBuildError(ValueError):
-    """A promotion that must not be written: the message says why."""
 
 
 @dataclass(frozen=True)
@@ -342,52 +339,3 @@ PROMOTABLE_CATEGORIES: tuple[str, ...] = tuple(ROW_BUILDERS)
 # ---------------------------------------------------------------- corrections and the advisory twin (P5)
 
 #: How many subjects one correction may name, and its reason/source length (the envelope stays under 4 KB).
-MAX_CORRECTION_TARGETS, _CORRECTION_TEXT_MAX = 20, 200
-_IRI_UNSAFE = frozenset('<>"{}|^`\\ \r\n\t')
-
-
-def correction_payload(identifier: str, subjects: Sequence[str], *, reason: str, source: str) -> dict[str, str]:
-    """The flat payload the curators sign to suppress *subjects* — the subjects
-    the verified graph holds for *identifier*, read first (F-031: a legacy row
-    does not live at ``threat_uri(identifier)``). The reader honours only the
-    targets inside this payload (``ruleset/live/corrections.py``)."""
-    targets = sorted(set(subjects))
-    if not 0 < len(targets) <= MAX_CORRECTION_TARGETS:
-        raise RowBuildError(f"a correction names 1 to {MAX_CORRECTION_TARGETS} subjects, not {len(targets)}")
-    if any(not target or len(target) > 512 or _IRI_UNSAFE & set(target) for target in targets):
-        raise RowBuildError("a correction target must be a plain subject IRI")
-    for label, text in (("reason", reason), ("source", source)):
-        if not text.strip() or len(text) > _CORRECTION_TEXT_MAX or not text.isprintable():
-            raise RowBuildError(f"a correction needs a one-line {label} of at most {_CORRECTION_TEXT_MAX} characters")
-    return {"action": constants.DEFENDER_CORRECTION_SUPPRESS, "targetSubjects": " ".join(targets),
-            "identifier": identifier, "reason": reason.strip(), "source": source.strip()}
-
-
-def correction_quads(envelope: signing.SignedEnvelope) -> list[rdf_terms.Quad]:
-    """One ``CorrectionSignal`` suppress row per signed target, each carrying the
-    envelope — the shape the R3 reader honours. No ``g:identifier`` on purpose:
-    the legacy identifier lane would compile such a row into a rule."""
-    if envelope.statement_type != CORRECTION_STATEMENT or not envelope.signatures:
-        raise RowBuildError(f"a correction row needs a signed {CORRECTION_STATEMENT} envelope")
-    payload = envelope.payload
-    if payload.get("action") != constants.DEFENDER_CORRECTION_SUPPRESS:
-        raise RowBuildError("only a suppress correction is written")
-    signed = rdf_terms.literal(envelope.to_text())
-    prefix = f"urn:blackbox:correction:{threat_ids.stable_hash(payload.get('identifier', ''), 16)}:{envelope.sequence}"
-    quads = []
-    for target in str(payload.get("targetSubjects", "")).split():
-        subject = f"{prefix}:{threat_ids.stable_hash(target, 12)}"
-        quads += [
-            rdf_terms.make_quad(subject, constants.RDF_TYPE, rdf_terms.iri(constants.DEFENDER_CORRECTION_TYPE_IRI)),
-            rdf_terms.make_quad(subject, constants.DEFENDER_CORRECTION_TARGET_PRED, rdf_terms.iri(target)),
-            rdf_terms.make_quad(subject, constants.DEFENDER_CORRECTION_ACTION_PRED,
-                                rdf_terms.literal(constants.DEFENDER_CORRECTION_SUPPRESS)),
-            rdf_terms.make_quad(subject, f"{_DEFENDER_PREDICATE}reason", rdf_terms.literal(payload.get("reason", ""))),
-            rdf_terms.make_quad(subject, f"{_DEFENDER_PREDICATE}source", rdf_terms.literal(payload.get("source", ""))),
-            rdf_terms.make_quad(subject, constants.SIGNED_STATEMENT_PRED, signed),
-        ]
-    if not quads:
-        raise RowBuildError("the signed correction names no target subject")
-    rdf_terms.assert_quads_literal_size(quads, label="correction row")
-    return quads
-
