@@ -38,6 +38,15 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+### Added
+
+- The verified graph's ip:port endpoint records now protect. Blackbox skipped every record of
+  this type (224,825 published, from Maltrail). A tool call that reaches a listed address on its
+  listed port is matched: a URL to the address (its own port, or 80 / 443 for http / https), an
+  address written with its port, or `nc`, `ncat`, `netcat` or `telnet` given the address and
+  port. The match is the exact address and port only, never the bare address, which may be
+  shared hosting.
+
 ### Fixed
 
 - A fresh install with npm 12 sets up the DKG node again. DKG 10.1.2 brought esbuild, whose

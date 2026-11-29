@@ -9,6 +9,8 @@ checked against the ruleset by identifier.
 from __future__ import annotations
 
 import re
+from typing import Iterator
+
 from . import shell_shapes
 from .secrets_handled.placeholders import is_placeholder
 from ..kernel import crypto_secrets, redaction, threat_ids
@@ -262,7 +264,13 @@ _SOL_RE = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b")
 _MAX_IOC_TEXT = 50_000
 #: Each kind of indicator has its own share of the candidates looked up, so a flood of one kind
 #: (thousands of decoy domains) never pushes another (a wallet, an IP, a hash) out of the lookup.
-_IOC_BUDGETS = {"url": 800, "domain": 1200, "ip": 500, "hash": 500, "wallet": 1000}
+_IOC_BUDGETS = {"url": 800, "domain": 1200, "ip": 500, "endpoint": 500, "hash": 500, "wallet": 1000}
+#: An address with its port: ``1.2.3.4:443``, ``[2001:db8::1]:8443``; and a program that connects to an
+#: address and port given as two words (``nc 1.2.3.4 443``). Endpoints are IP addresses only.
+_ENDPOINT_RE = re.compile(rf"(?<![\w.])((?:{_IPV4_RE.pattern[2:-2]})|\[[0-9A-Fa-f:.]{{2,45}}\]):(\d{{1,5}})\b")
+_CONNECT_RE = re.compile(rf"\b(?:nc|ncat|netcat|telnet)\s{{1,4}}(?:-[A-Za-z]{{1,8}}\s{{1,4}}){{0,6}}((?:{_IPV4_RE.pattern[2:-2]}))\s{{1,4}}(\d{{1,5}})\b")
+#: The port a URL connects to when it names none.
+_DEFAULT_PORTS = {"http": "80", "https": "443"}
 _MAX_IOC_CANDIDATES = sum(_IOC_BUDGETS.values())
 
 
@@ -286,12 +294,43 @@ def _host_suffixes(host: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _url_endpoint(scheme: str, authority: str) -> str:
+    """The exact address and port a URL to an IP address connects to: its own port, or the
+    scheme's default (:data:`_DEFAULT_PORTS`); "" for a URL to a host name or with no known port."""
+    address, _sep, port = authority.rpartition(":") if authority.rsplit(":", 1)[-1].isdigit() else (authority, "", "")
+    port = port or _DEFAULT_PORTS.get(scheme, "")
+    is_address = _IPV4_RE.fullmatch(address) or (address.startswith("[") and address.endswith("]"))
+    return f"{address}:{port}" if port and is_address else ""
+
+
+def _network_candidates(text: str) -> Iterator[tuple[str, str]]:
+    """``(type, value)`` for every network indicator in *text*, in the order the budgets count them:
+    each URL with its host's domains and the exact endpoint it connects to, bare domains, IPv4s,
+    then addresses written with a port and programs given an address and a port."""
+    for url in _URL_RE.findall(text):
+        clean = url.rstrip(".,);'\"")
+        yield "url", clean
+        authority = clean.split("://", 1)[-1].split("/", 1)[0].split("@")[-1]
+        for suffix in _host_suffixes(authority.split(":", 1)[0]):
+            yield "domain", suffix
+        endpoint = _url_endpoint(clean.split("://", 1)[0].lower(), authority)
+        if endpoint:
+            yield "endpoint", endpoint
+    for host in _DOMAIN_RE.findall(text):
+        for suffix in _host_suffixes(host):
+            yield "domain", suffix
+    for ip in _IPV4_RE.findall(text):
+        yield "ip", ip
+    for found in (*_ENDPOINT_RE.finditer(text), *_CONNECT_RE.finditer(text)):
+        yield "endpoint", f"{found.group(1)}:{found.group(2)}"
+
+
 def iter_ioc_candidates(text: str) -> list[str]:
     """Candidate ``ioc:`` identifiers to look up for *text* (deduped, capped per kind: :data:`_IOC_BUDGETS`;
     a long text read by its head and tail, :func:`head_and_tail`).
 
-    Extracts URLs (+ their hosts), bare domains, IPv4s, sha256/md5 hashes, and
-    EVM/BTC/Solana crypto addresses. An EVM/base58 address is emitted as BOTH a
+    Extracts URLs (+ their hosts and the ip:port they connect to), bare domains, IPv4s, endpoints
+    (:func:`_network_candidates`), sha256/md5 hashes, and EVM/BTC/Solana crypto addresses. An EVM/base58 address is emitted as BOTH a
     ``wallet:`` and a ``contract:`` candidate (the address alone doesn't say
     which), so either representation matches.
     """
@@ -312,17 +351,8 @@ def iter_ioc_candidates(text: str) -> list[str]:
             used[kind] += 1
             out.append(ident)
 
-    for url in _URL_RE.findall(text):
-        clean = url.rstrip(".,);'\"")
-        add("url", clean)
-        host = clean.split("://", 1)[-1].split("/", 1)[0].split("@")[-1].split(":", 1)[0]
-        for suffix in _host_suffixes(host):
-            add("domain", suffix)
-    for host in _DOMAIN_RE.findall(text):
-        for suffix in _host_suffixes(host):
-            add("domain", suffix)
-    for ip in _IPV4_RE.findall(text):
-        add("ip", ip)
+    for ioc_type, value in _network_candidates(text):
+        add(ioc_type, value)
     for h in _SHA256_RE.findall(text):
         add("hash", f"sha256:{h}")
     for h in _SHA1_RE.findall(text):

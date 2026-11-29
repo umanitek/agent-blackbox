@@ -22,9 +22,12 @@ __all__ = ['EVM_ADDRESS_RE', 'IOC_TYPES', 'MAX_IOC_VALUE_CHARS', 'ioc_identifier
 
 
 #: The indicator types a published ``ioc:`` threat can carry. ``domain``/``url``/
-#: ``ip`` are network indicators; ``hash`` is a file digest; ``wallet``/
-#: ``contract`` are crypto addresses. All match against agent tool-call text.
-IOC_TYPES = ("domain", "url", "ip", "hash", "wallet", "contract")
+#: ``ip`` are network indicators and ``endpoint`` an exact address AND port (``ip:port``,
+#: ``[ipv6]:port``: a listed endpoint never blocks the bare IP, which may be shared hosting);
+#: ``hash`` is a file digest; ``wallet``/``contract`` are crypto addresses.
+IOC_TYPES = ("domain", "url", "ip", "endpoint", "hash", "wallet", "contract")
+#: The ports an endpoint may name.
+PORT_RANGE = range(1, 65536)
 
 EVM_ADDRESS_RE = re.compile(r"0x[a-fA-F0-9]{40}")
 
@@ -72,6 +75,8 @@ def normalize_ioc_value(ioc_type: str, value: str) -> str:
         return raw.rstrip("/")
     if t == "ip":
         return _canonical_ip(raw)
+    if t == "endpoint":
+        return _canonical_endpoint(raw)
     if t == "hash":
         return raw.lower()
     if t in ("wallet", "contract"):
@@ -97,6 +102,29 @@ def _canonical_ip(raw: str) -> str:
         return _ipv6_text(ipaddress.IPv6Address(candidate))
     except ValueError:
         return raw
+
+
+def _endpoint_text(raw: str) -> Optional[str]:
+    """``ip:port`` in its one spelling — the address as :func:`_canonical_ip` writes it (IPv6
+    inside ``[ ]``), the port a plain number in :data:`PORT_RANGE` — or None when *raw* is not
+    an IP address with such a port (a host name, a bare IP, an IPv6 address without brackets)."""
+    host, sep, port = raw.rpartition(":")
+    if not sep or not port.isdigit() or int(port) not in PORT_RANGE:
+        return None
+    bracketed = host.startswith("[") and host.endswith("]")
+    try:
+        address = ipaddress.ip_address(host[1:-1] if bracketed else host)
+    except ValueError:
+        return None
+    if (address.version == 6) != bracketed:
+        return None
+    return f"[{_ipv6_text(address)}]:{int(port)}" if bracketed else f"{address}:{int(port)}"
+
+
+def _canonical_endpoint(raw: str) -> str:
+    """:func:`_endpoint_text`, or *raw* verbatim when it is not an endpoint, so the grammar
+    refuses it rather than this function guessing (KI-193)."""
+    return _endpoint_text(raw) or raw
 
 
 def _ipv6_text(address: ipaddress.IPv6Address) -> str:
@@ -134,6 +162,7 @@ _IOC_VALUE_SHAPES = {
     "domain": re.compile(_HOST_SHAPE),
     "url": re.compile(rf"https?://(?:{_HOST_SHAPE}|{_IPV4_SHAPE})(?::\d{{1,5}})?(?:[/?#][^\s<>\"'`\\^{{}}|\[\]]*)?"),
     "ip": re.compile(_IPV4_SHAPE),   # IPv6 is checked by ipaddress, not a regex (see ioc_value_is_well_formed)
+    "endpoint": re.compile(rf"(?:{_IPV4_SHAPE}|\[[0-9a-f:.]+\]):[1-9]\d{{0,4}}"),   # address checked below
     # A digest is bare hex, or algorithm-prefixed with the length that algorithm has —
     # the form detection emits and the verified graph lists (KI-354).
     "hash": re.compile(r"(?:md5:[a-f0-9]{32}|sha1:[a-f0-9]{40}|sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128}|[a-f0-9]{32,128})"),
@@ -153,6 +182,8 @@ def ioc_value_is_well_formed(ioc_type: str, value: str) -> bool:
         return False
     if kind == "ip" and ":" in value:
         return _is_canonical_ipv6(value)   # KI-193: IPv6 in its one canonical spelling
+    if kind == "endpoint":   # an IP address and a port in range, in the one spelling
+        return shape.fullmatch(value) is not None and _endpoint_text(value) == value
     if kind == "domain" and len(value) > 253:
         return False
     return shape.fullmatch(value) is not None
