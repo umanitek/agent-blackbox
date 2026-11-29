@@ -264,6 +264,20 @@ def test_the_live_package_query_finds_bb_and_july_package_records():
     assert found == {"urn:observation:pkg", "urn:defender:dep:pkg"}
 
 
+def test_the_compiles_correction_lane_carries_a_whole_threat_target():
+    """The refresh compiles the small tiers through paged SPARQL lanes, not raw triples: the bb
+    correction lane's rows must carry the entity a whole-threat correction names, or the compile
+    honours nothing (the select list once lacked ?targetEntity)."""
+    from plugins.blackbox.ruleset import graph_queries
+    node = GraphNode()
+    _correction(node, "urn:blackbox:correction:1", "suppress", "2026-11-29T00:00:00Z", entity_of=FALSE_POSITIVE)
+    lanes = graph_queries._verified_small_tier_lanes(100, "", BASE + "/_verifiable_memory/")
+    rows = [{key: str(value) for key, value in row.asdict().items()}
+            for lane in lanes if "blackbox:Correction" in lane for row in node.store.query(lane)]
+    assert rows, "the bb correction lane must read the correction"
+    assert compiler.build_from_rows(rows).suppressed_identifiers == {f"ioc:domain:{FALSE_POSITIVE}"}
+
+
 def test_live_hook_without_json_keeps_local_protection_on_unavailable_node(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "home" / "blackbox"))

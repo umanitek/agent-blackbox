@@ -20,7 +20,7 @@ _SELECT_COLUMNS = """?threat ?rdfType ?identifier ?severity ?name ?description
        ?skillVersion ?dangerShape ?kind ?iocValue ?targetSubject
        ?correctionAction ?canonicalType ?observationCategory
        ?lifecycleStatus ?normalizedValue ?provenanceJson ?sourceId
-       ?signedStatement"""
+       ?signedStatement ?targetEntity ?observes ?affectedJson"""
 
 _DEFENDER_PREFIXES = """PREFIX defender: <urn:defender:>
 PREFIX dp: <urn:defender:p:>
@@ -125,7 +125,8 @@ def _source_observations_sparql(
     OPTIONAL {{ ?threat bp:lifecycleStatus ?lifecycleStatus . }}
     OPTIONAL {{ ?threat bp:normalizedValue ?normalizedValue . }}
     OPTIONAL {{ ?threat bp:provenanceJson ?provenanceJson . }}
-    OPTIONAL {{ ?threat bp:sourceId ?sourceId . }}"""
+    OPTIONAL {{ ?threat bp:sourceId ?sourceId . }}
+    OPTIONAL {{ ?threat bp:observes ?observes . }}"""
     if graph_uri:
         body = f"  GRAPH <{graph_uri}> {{\n{body}\n  }}"
     return f"""{_DEFENDER_PREFIXES}
