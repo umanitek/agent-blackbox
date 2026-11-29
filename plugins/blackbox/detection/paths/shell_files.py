@@ -343,7 +343,7 @@ def code_file_args(code: str, language: str = "python") -> list[ShellFileArg]:
 
 def cd_target(words: list[str], index: int, folder: str) -> tuple[str, int]:
     """The folder a ``cd``/``pushd`` at *index* moves to: an absolute or home path as
-    written, a relative one joined onto the folder already known; ``cd`` alone is home.
+    written, a relative one joined onto the folder already known (``./..`` from the start ``""``); ``cd`` alone is home.
     Unknown (``""``) when it moves somewhere this cannot name (``cd -``, ``cd $DIR``)."""
     end = _segment_end(words, index + 1)
     targets = [word for word in words[index + 1:end] if not word.startswith("-") or word == "-"]
@@ -352,7 +352,7 @@ def cd_target(words: list[str], index: int, folder: str) -> tuple[str, int]:
         return "", end
     if _is_anchored(target):
         return target.rstrip("/") or "/", end
-    return (folder.rstrip("/") + "/" + target) if folder else "", end
+    return (folder.rstrip("/") if folder else ".") + "/" + target.removeprefix("./"), end
 
 
 def _from_folder(arg: ShellFileArg, folder: str) -> ShellFileArg:

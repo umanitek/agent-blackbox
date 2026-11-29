@@ -52,6 +52,8 @@ that the two version fields agree.
 - The installer's disk check asks for 20 GB on a fresh install (was 8 GB). The first full
   threat-graph sync stores about 16 GB, and the check runs before it, so a machine with 8-16 GB
   free passed and then filled its disk while syncing. It now says why it needs the space.
+- A protected path written relative to the folder an agent works in (`../`, or after a `cd`)
+  is judged where it really is, the same as its `~` or absolute form.
 
 ## [1.7.2] - 2026-11-28
 
