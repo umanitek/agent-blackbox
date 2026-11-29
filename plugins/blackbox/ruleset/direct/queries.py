@@ -67,7 +67,7 @@ def candidate_query(cg_id: str, identifiers: list[str], packages: list[str], *, 
           BIND(STRBEFORE(SUBSTR(STR(?legacyId), 10), "@") AS ?legacyPackage)
           FILTER(REPLACE(LCASE(?legacyPackage), "[-_.]+", "-") IN ({values})) }}''')
         # Python distribution names treat [-_.] runs as the same character.
-        branches.append(f'''{{ VALUES ?packagePredicate {{ <{DP}package> <{G}packageName> }}
+        branches.append(f'''{{ VALUES ?packagePredicate {{ <{DP}package> <{G}packageName> <{BP}packageName> }}
           ?threat ?packagePredicate ?package .
           FILTER(LCASE(STR(?package)) IN ({values}) || REPLACE(LCASE(STR(?package)), "[-_.]+", "-") IN ({values})) }}''')
     selection = " UNION ".join(branches)

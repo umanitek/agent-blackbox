@@ -71,12 +71,26 @@ def _row_identity(row: dict[str, Any]) -> tuple:
             # KI-387: the shared id (EVM addresses lower-case), as detection derives it.
             identifier = _ioc_rule_identifier(ioc_type, ioc_value)
     elif not identifier and rdf_type == constants.SOURCE_OBSERVATION_TYPE_IRI:
-        lifecycle = extract_binding(row.get("lifecycleStatus")).strip().lower()
-        ioc_type = extract_binding(row.get("canonicalType")).strip().lower()
-        ioc_value = extract_binding(row.get("normalizedValue"))
-        if lifecycle == "active" and ioc_type in threat_ids.IOC_TYPES and ioc_value:
-            identifier = _ioc_rule_identifier(ioc_type, ioc_value)
+        identifier = _observation_identifier(row)
     return subject, rdf_type, identifier
+
+
+def _observation_identifier(row: dict[str, Any]) -> str:
+    """The shared identifier of an ACTIVE bb observation row — the same one the July record of
+    the same threat gives, so the two merge into one rule; "" for a type this engine does not read."""
+    if extract_binding(row.get("lifecycleStatus")).strip().lower() != "active":
+        return ""
+    kind = extract_binding(row.get("canonicalType")).strip().lower()
+    value = extract_binding(row.get("normalizedValue"))
+    if kind in threat_ids.IOC_TYPES and value:
+        return _ioc_rule_identifier(kind, value)
+    if kind == "package":
+        prefix, _sep, name_part = value.partition(":")
+        ecosystem = (extract_binding(row.get("packageEcosystem")) or prefix).strip().lower()
+        name = extract_binding(row.get("packageName")) or name_part
+        if ecosystem and name.strip():
+            return threat_ids.dependency_identifier(ecosystem, name, "*")   # the affected versions ride on the rule
+    return ""
 
 
 def _row_to_graph_entry(row: dict[str, Any], source: str) -> Optional[dict[str, Any]]:
@@ -235,9 +249,41 @@ def _dependency_rule(row: dict[str, Any], identifier: str, common: dict[str, Any
         "advisoryId": extract_binding(row.get("advisoryId")),
         "kind": extract_binding(row.get("kind")) or None,
     }
+    affected = affected_versions(extract_binding(row.get("affectedJson")))
+    if affected is not None:
+        rule["affectedVersions"] = sorted(affected)
     if rule["kind"] is None and rule["source"] == "public":
         rule = capped_at_flag(rule)
     return ("dependency", threat_ids.dependency_key(eco, pkg, ver), rule)
+
+
+def affected_versions(raw: str) -> Optional[frozenset[str]]:
+    """The versions a bb package record lists as affected, or None for EVERY version.
+
+    *raw* is ``bb:affectedJson``: ``"*"``, or OSV ``affected`` — one entry or a list, each with
+    ``versions`` and / or ``ranges``. A range from ``introduced: "0"`` with no ``fixed`` or
+    ``last_affected`` bound covers every version; a range this reader can not evaluate counts
+    as every version too (the protective reading: a malware listing never shrinks to nothing
+    because its range syntax is new). Only a record whose affected versions are all named
+    exactly is limited to them."""
+    if not raw or raw.strip() == "*":
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    entries = parsed if isinstance(parsed, list) else [parsed]
+    versions: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return None
+        if entry.get("ranges"):
+            return None   # every version: unbounded, or a range not evaluated here
+        listed = entry.get("versions")
+        if not isinstance(listed, list) or not listed:
+            return None
+        versions.update(str(version).strip() for version in listed if str(version).strip())
+    return frozenset(versions) or None
 
 
 _QUOTED_SKILL_NAME_RE = re.compile(r"^[\"'`]([^\"'`]+)[\"'`]")

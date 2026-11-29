@@ -38,17 +38,18 @@ THREAT_TYPES = frozenset({
 #: matches values equal to the first, so a column takes the FIRST predicate's
 #: values when it has any, otherwise the next one's.
 COLUMN_PREDICATES: dict[str, tuple[str, ...]] = {
-    "kind": (f"{_DP}kind", f"{_G}kind"),
+    "kind": (f"{_DP}kind", f"{_G}kind", f"{_BP}kind"),
     "severity": (f"{_DP}severity", f"{_G}severity"),
     "name": (f"{_SCHEMA}name",),
     "description": (f"{_SCHEMA}description",),
     "pattern": (f"{_DP}pattern", f"{_G}pattern"),
     "toolName": (f"{_G}toolName",),
     "argShape": (f"{_G}argShape",),
-    "packageName": (f"{_DP}package", f"{_G}packageName"),
+    "packageName": (f"{_DP}package", f"{_G}packageName", f"{_BP}packageName"),
     "packageVersion": (f"{_DP}version", f"{_G}packageVersion"),
-    "packageEcosystem": (f"{_DP}ecosystem", f"{_G}packageEcosystem"),
-    "advisoryId": (f"{_DP}advisoryId", f"{_SCHEMA}identifier"),
+    "packageEcosystem": (f"{_DP}ecosystem", f"{_G}packageEcosystem", f"{_BP}ecosystem"),
+    "affectedJson": (f"{_BP}affectedJson",),
+    "advisoryId": (f"{_DP}advisoryId", f"{_SCHEMA}identifier", f"{_BP}advisoryId"),
     "curated": (f"{_G}curated",),
     "category": (f"{_DP}iocType", f"{_G}category"),
     "skillName": (f"{_G}skillName",),

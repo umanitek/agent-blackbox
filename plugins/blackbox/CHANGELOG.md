@@ -40,6 +40,12 @@ that the two version fields agree.
 
 ### Added
 
+- Package records in the bb format protect. A bb package record (ecosystem, name, the affected
+  versions, advisory ID and kind) gives the same rule a July package record gives, so the two
+  merge. A record that lists its affected versions covers only those, in every spelling of the
+  release; one that covers every version, or a range this reader can not evaluate, covers the
+  whole package, and an install with no version is checked against it too. As before, a
+  vulnerability listing flags and never blocks; malware may block.
 - Corrections in the bb record format. A curator correction can now suppress a whole threat for
   every source in both record formats (its entity, with the type and value it is derived from),
   one source's record, or a July record, and a later correction can restore it; the latest

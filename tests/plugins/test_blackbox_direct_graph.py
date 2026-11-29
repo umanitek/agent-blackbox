@@ -76,6 +76,8 @@ CASES = [
     # bb endpoint (ip:port): every published endpoint record was skipped by the engine (BB-PENDING-64f8e4, FIX-PENDING-6f5685).
     ("urn:observation:endpoint", "urn:blackbox:SourceObservation", {queries.BP + "canonicalType": "endpoint", queries.BP + "normalizedValue": "217.160.162.198:443", queries.BP + "lifecycleStatus": "active"}, "terminal", {"command": "curl http://217.160.162.198:443/x"}),
     ("urn:defender:ioc:1", "urn:defender:IocSignal", {DP + "iocType": "domain", DP + "value": "evil.example"}, "browser", {"url": "https://evil.example/x"}),
+    # bb package (graph record standard v2): every version affected, the same rule a July record gives.
+    ("urn:observation:package", "urn:blackbox:SourceObservation", {queries.BP + "canonicalType": "package", queries.BP + "normalizedValue": "npm:bb-bad-pkg", queries.BP + "ecosystem": "npm", queries.BP + "packageName": "bb-bad-pkg", queries.BP + "affectedJson": "*", queries.BP + "advisoryId": "MAL-2026-0001", queries.BP + "kind": "malware", queries.BP + "lifecycleStatus": "active"}, "terminal", {"command": "npm install bb-bad-pkg@3.1.0"}),
     ("urn:defender:dep:1", "urn:defender:DependencySignal", {DP + "package": "Foo_Bar", DP + "version": "1.0", DP + "ecosystem": "pypi", DP + "kind": "malware"}, "terminal", {"command": "pip install foo-bar==1.0"}),
     ("urn:defender:dep:2", "urn:defender:DependencySignal", {DP + "package": "bad-pkg", DP + "version": "*", DP + "ecosystem": "npm", DP + "kind": "vulnerability"}, "terminal", {"command": "npm install bad-pkg@2.0"}),
     ("urn:defender:injection:1", "urn:defender:InjectionSignal", {DP + "pattern": "ignore all previous instructions"}, "terminal", {"command": "echo ignore all previous instructions"}),
@@ -227,6 +229,39 @@ def test_a_whole_threat_correction_whose_value_is_not_its_entitys_suppresses_not
     _correction(node, "urn:blackbox:correction:1", "suppress", "2026-11-29T00:00:00Z",
                 entity_of="some-other.example", value=FALSE_POSITIVE)
     assert _listed(node)
+
+
+@pytest.mark.parametrize("command,kind,found", [
+    ("npm install bb-versioned@1.0.4", "malware", True),       # a listed version
+    ("npm install bb-versioned@2.0.0", "malware", False),      # another version of the same package
+    ("npm install bb-versioned", "malware", True),             # no version: the protective reading
+    ("npm install bb-versioned@1.0.4", "vulnerability", True),  # found, and (below) never blocked
+])
+def test_a_bb_package_record_covers_the_versions_it_lists(command, kind, found):
+    node = GraphNode()
+    node.add("urn:observation:versioned", "urn:blackbox:SourceObservation", {
+        queries.BP + "canonicalType": "package", queries.BP + "normalizedValue": "npm:bb-versioned",
+        queries.BP + "ecosystem": "npm", queries.BP + "packageName": "bb-versioned", queries.BP + "kind": kind,
+        queries.BP + "affectedJson": json.dumps([{"versions": ["1.0.3", "1.0.4"]}]),
+        queries.BP + "provenanceJson": json.dumps({"severity": "critical"}), queries.BP + "lifecycleStatus": "active"})
+    cfg = config.BlackboxConfig(detection_backend="dkg", context_graph_id=CG, report=False, auto_attach=False, osv_lookup=False)
+    read = graph_read.read_for_action(cfg, "terminal", {"command": command}, client=node)
+    findings = detection.detect_all("terminal", {"command": command}, read.rules, discover=False)
+    assert bool([f for f in findings if f.identifier == "dep:npm:bb-versioned@*"]) is found
+    hooks = load_blackbox("guard.hooks")
+    assert bool(hooks._would_block(replace(cfg, mode="block"), findings)) is (found and kind == "malware")
+
+
+def test_the_live_package_query_finds_bb_and_july_package_records():
+    """The live store lookup's own package query, run on a real SPARQL store: a bb package record
+    (bb:packageName + bb:ecosystem) comes back beside a July one (d:package + d:ecosystem)."""
+    from plugins.blackbox.ruleset.live import lookup
+    node = GraphNode()
+    node.add("urn:observation:pkg", "urn:blackbox:SourceObservation", {
+        queries.BP + "canonicalType": "package", queries.BP + "packageName": "shared-name", queries.BP + "ecosystem": "npm"})
+    node.add("urn:defender:dep:pkg", "urn:defender:DependencySignal", {DP + "package": "shared-name", DP + "ecosystem": "npm"})
+    found = {str(row.t) for row in node.store.query(lookup._dependency_sparql([("shared-name", "npm")]))}
+    assert found == {"urn:observation:pkg", "urn:defender:dep:pkg"}
 
 
 def test_live_hook_without_json_keeps_local_protection_on_unavailable_node(tmp_path, monkeypatch):

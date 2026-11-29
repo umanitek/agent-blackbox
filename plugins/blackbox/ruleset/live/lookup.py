@@ -272,7 +272,7 @@ def _dependency_sparql(packages: Sequence[tuple[str, str]]) -> str:
     return f"""SELECT ?g ?t ?p ?o WHERE {{
   VALUES (?pkg ?eco) {{ {values} }}
   GRAPH ?g {{
-    ?t <{_DP}package> ?pkg ; <{_DP}ecosystem> ?eco .
+    {{ ?t <{_DP}package> ?pkg ; <{_DP}ecosystem> ?eco . }} UNION {{ ?t <{_BP}packageName> ?pkg ; <{_BP}ecosystem> ?eco . }}
     ?t ?p ?o .
   }}
 }} LIMIT {ROW_LIMIT}"""

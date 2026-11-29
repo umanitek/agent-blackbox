@@ -48,6 +48,16 @@ def _dependency_candidates(dep: dict[str, Any]) -> list[Any]:
     return exact + [(ecosystem, dep["name"], "*")]
 
 
+def _affects(rule: dict[str, Any], ecosystem: str, version: str) -> bool:
+    """Whether *rule* covers this install's *version*: a rule that lists the versions it affects
+    (``affectedVersions``, a bb package record's) covers only those, in every spelling of the
+    release; any other rule, and an install with no version (the protective reading), is covered."""
+    listed = rule.get("affectedVersions")
+    if not listed or not version:
+        return True
+    return any(spelling in listed for spelling in threat_ids.version_spellings(ecosystem, version))
+
+
 def dependency_rules(ruleset: Any, candidates: list[Any]) -> dict[str, dict[str, Any]]:
     """The dependency rules for ``(ecosystem, name, version)`` *candidates*, keyed
     by ``dependency_key``. A :class:`~..ruleset.Ruleset` answers through
@@ -124,7 +134,7 @@ def detect_dependency(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
         eco = dep["ecosystem"].lower()
         name = threat_ids.canonical_package_name(eco, dep["name"])
         keys = [threat_ids.dependency_key(*candidate) for candidate in _dependency_candidates(dep)]
-        key = next((k for k in keys if k in rules), None)
+        key = next((k for k in keys if k in rules and _affects(rules[k], eco, version)), None)
         if key is None or key in seen:
             continue
         seen.add(key)
