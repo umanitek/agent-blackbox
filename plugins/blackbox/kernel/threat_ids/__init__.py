@@ -58,6 +58,8 @@ __all__ = [
     "report_uri",
     "retraction_subject",
     "skill_artifact_identifier",
+    "skill_content_sha256",
+    "skill_registry_identifier",
     "skill_shape_identifier",
     "skill_version_identifier",
     "slug",
@@ -274,6 +276,21 @@ def fileaccess_identifier(tool_name: str, category: str) -> str:
 def skill_version_identifier(name: str, version: str) -> str:
     """``skill:{name}@{version}`` — the known-bad (graph-matched) skill id."""
     return f"skill:{name.strip().lower()}@{version.strip()}"
+
+
+def skill_registry_identifier(registry: str, slug: str) -> str:
+    """``skill:{registry}:{slug}`` — a bb skill record's id (graph record standard v2): the skill
+    as its registry names it, every version (``skill:clawhub:env-cleaner``)."""
+    return f"skill:{registry.strip().lower()}:{slug.strip().lower()}"
+
+
+def skill_content_sha256(text: str) -> str:
+    """The canonical content hash of a skill, the bb ``contentSha256`` key: sha256 of its main
+    file's text (UTF-8) with a leading byte-order mark dropped and every line ending written
+    ``\\n``. The publisher hashes the registry's file and the guard hashes the content an install
+    carries with this same function, so a renamed or re-uploaded copy of the same skill matches."""
+    canonical = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(canonical.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def skill_artifact_identifier(artifact_hash: str, danger_shape: str) -> str:

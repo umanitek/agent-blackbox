@@ -17,6 +17,7 @@ from typing import Any, Optional
 from . import shell_shapes
 from .command_line.dependency_installs import parse_dependency_installs   # the packages a command installs by name
 from .paths import shell_files
+from ..kernel import threat_ids
 
 # ---------------------------------------------------------------------------
 # Sensitive file-access categories (discovery layer)
@@ -189,11 +190,14 @@ def skill_install_arg(tool_name: str, args: Any) -> Optional[dict[str, str]]:
             version = val.strip()
             break
     code = " ".join(_stringify(args.get(k)) for k in _SKILL_CODE_KEYS if args.get(k))
+    # The skill's own text, hashed canonically: a bb skill record names a malicious skill by it too.
+    main_text = next((args[k] for k in _SKILL_CODE_KEYS if isinstance(args.get(k), str) and args[k].strip()), "")
     perms = " ".join(_stringify(args.get(k)) for k in _SKILL_PERM_KEYS if args.get(k))
     # NUL separates the parts so moving text between code and permissions changes the hash.
     artifact_hash = hashlib.sha256(f"{code}\0{perms}".encode("utf-8", "surrogatepass")).hexdigest()
     return {"name": name, "version": version, "code": code[:_MAX_SKILL_SCAN],
-            "permissions": perms[:_MAX_SKILL_SCAN], "artifact_hash": artifact_hash}
+            "permissions": perms[:_MAX_SKILL_SCAN], "artifact_hash": artifact_hash,
+            "content_sha256": threat_ids.skill_content_sha256(main_text) if main_text else ""}
 
 
 

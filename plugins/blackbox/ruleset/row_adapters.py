@@ -84,6 +84,14 @@ def _observation_identifier(row: dict[str, Any]) -> str:
     value = extract_binding(row.get("normalizedValue"))
     if kind in threat_ids.IOC_TYPES and value:
         return _ioc_rule_identifier(kind, value)
+    if kind == "skill":
+        registry_part, _sep, slug_part = value.partition(":")
+        registry = extract_binding(row.get("skillRegistry")) or registry_part
+        slug = extract_binding(row.get("skillName")) or slug_part
+        return threat_ids.skill_registry_identifier(registry, slug) if registry.strip() and slug.strip() else ""
+    if kind == "injection":
+        pattern = extract_binding(row.get("pattern")) or value
+        return threat_ids.injection_identifier(pattern) if pattern.strip() else ""
     if kind == "package":
         prefix, _sep, name_part = value.partition(":")
         ecosystem = (extract_binding(row.get("packageEcosystem")) or prefix).strip().lower()
@@ -175,16 +183,7 @@ def _row_to_rule(row: dict[str, Any], source: str = "public") -> Optional[tuple]
             "category": category.strip().lower(),
         })
     if identifier.startswith("skill:"):
-        skill_name = extract_binding(row.get("skillName"))
-        if not _SKILL_PACKAGE_NAME_RE.fullmatch(skill_name):
-            skill_name = _skill_name_from_title(name)
-        rule = {
-            **common,
-            "skillName": skill_name,
-            "skillVersion": extract_binding(row.get("skillVersion")),
-            "dangerShape": extract_binding(row.get("dangerShape")),
-        }
-        return ("skill", identifier, rule)
+        return _skill_rule(row, identifier, common, observed=rdf_type == constants.SOURCE_OBSERVATION_TYPE_IRI)
     if identifier.startswith("ioc:"):
         # ioc:{type}:{value} — type also carried in ?category; value is the rest.
         is_observation = rdf_type == constants.SOURCE_OBSERVATION_TYPE_IRI
@@ -255,6 +254,25 @@ def _dependency_rule(row: dict[str, Any], identifier: str, common: dict[str, Any
     if rule["kind"] is None and rule["source"] == "public":
         rule = capped_at_flag(rule)
     return ("dependency", threat_ids.dependency_key(eco, pkg, ver), rule)
+
+
+def _skill_rule(row: dict[str, Any], identifier: str, common: dict[str, Any], *, observed: bool) -> tuple:
+    """``("skill", identifier, rule)``. A bb skill record (*observed*) lists a malicious skill for
+    every version (``"*"``, never a historical report) and carries its registry and content hash,
+    the second key it is matched by."""
+    skill_name = extract_binding(row.get("skillName"))
+    if not _SKILL_PACKAGE_NAME_RE.fullmatch(skill_name):
+        skill_name = _skill_name_from_title(common["name"])
+    rule = {
+        **common,
+        "skillName": skill_name,
+        "skillVersion": "*" if observed else extract_binding(row.get("skillVersion")),
+        "dangerShape": extract_binding(row.get("dangerShape")),
+    }
+    if observed:
+        rule["skillRegistry"] = extract_binding(row.get("skillRegistry")).strip().lower()
+        rule["contentSha256"] = extract_binding(row.get("contentSha256")).strip().lower()
+    return ("skill", identifier, rule)
 
 
 def affected_versions(raw: str) -> Optional[frozenset[str]]:

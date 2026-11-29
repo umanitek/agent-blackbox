@@ -49,7 +49,7 @@ def candidate_query(cg_id: str, identifiers: list[str], packages: list[str], *, 
     # Legacy behavioural identifiers remain bounded alongside their newer types.
     branches = ['''{ ?threat a ?kind . VALUES ?kind {
       <urn:defender:InjectionSignal> <urn:defender:SkillSignal> <urn:defender:CorrectionSignal> <urn:blackbox:Correction>
-    } }''', f'''{{ ?threat <{G}identifier> ?id .
+    } }''', f'''{{ ?threat <{BP}canonicalType> ?smallTier . VALUES ?smallTier {{ "skill" "injection" }} }}''', f'''{{ ?threat <{G}identifier> ?id .
       FILTER(STRSTARTS(?id, "injection:") || STRSTARTS(?id, "skill:") ||
              STRSTARTS(?id, "escalation:") || STRSTARTS(?id, "fileaccess:")) }}''']
     if identifiers:

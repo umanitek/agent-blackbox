@@ -20,7 +20,8 @@ _SELECT_COLUMNS = """?threat ?rdfType ?identifier ?severity ?name ?description
        ?skillVersion ?dangerShape ?kind ?iocValue ?targetSubject
        ?correctionAction ?canonicalType ?observationCategory
        ?lifecycleStatus ?normalizedValue ?provenanceJson ?sourceId
-       ?signedStatement ?targetEntity ?observes ?affectedJson"""
+       ?signedStatement ?targetEntity ?observes ?affectedJson ?skillRegistry
+       ?contentSha256"""
 
 _DEFENDER_PREFIXES = """PREFIX defender: <urn:defender:>
 PREFIX dp: <urn:defender:p:>
@@ -92,8 +93,11 @@ def _defender_page_sparql(
     *,
     graph_prefix: str = "",
     vocabulary: str = "defender",
+    narrowed_by: str = "",
 ) -> str:
-    body, columns = _paged(f"?threat a {vocabulary}:{signal_type} .", _threat_cursor_filter(after), limit,
+    """One page of *signal_type* subjects; *narrowed_by* is a pattern the PAGE itself must match
+    (a type filter inside the sub-select, so a page never walks the subjects it would drop)."""
+    body, columns = _paged(f"?threat a {vocabulary}:{signal_type} . {narrowed_by}", _threat_cursor_filter(after), limit,
                            f"    BIND({vocabulary}:{signal_type} AS ?rdfType)\n{properties}", graph_uri, graph_prefix)
     return f"""{_DEFENDER_PREFIXES}
 SELECT DISTINCT {columns}
@@ -222,6 +226,21 @@ SMALL_TIER_SIGNALS = (
     OPTIONAL { ?threat schema:description ?description . }"""),
     ("CorrectionSignal", CORRECTION_PROPERTIES),
 )
+#: The bb observations the compile keeps in memory: skills and injections, scanned against text
+#: like their July twins (the IOC and package observations are looked up live instead).
+BB_SMALL_TIER_NARROWING = '?threat bp:canonicalType ?canonicalType . VALUES ?canonicalType { "skill" "injection" }'
+BB_SMALL_TIER_OBSERVATION_PROPERTIES = """    OPTIONAL { ?threat bp:normalizedValue ?normalizedValue . }
+    OPTIONAL { ?threat bp:lifecycleStatus ?lifecycleStatus . }
+    OPTIONAL { ?threat bp:category ?observationCategory . }
+    OPTIONAL { ?threat bp:provenanceJson ?provenanceJson . }
+    OPTIONAL { ?threat bp:sourceId ?sourceId . }
+    OPTIONAL { ?threat bp:observes ?observes . }
+    OPTIONAL { ?threat bp:pattern ?pattern . }
+    OPTIONAL { ?threat bp:skillSlug ?skillName . }
+    OPTIONAL { ?threat bp:registry ?skillRegistry . }
+    OPTIONAL { ?threat bp:contentSha256 ?contentSha256 . }"""
+
+
 #: The bb records of the small tiers, read the same way (vocabulary ``blackbox``).
 SMALL_TIER_BB_RECORDS = (
     ("Correction", BB_CORRECTION_PROPERTIES),
@@ -239,6 +258,8 @@ def _verified_small_tier_lanes(limit: int, after: str, vm_prefix: str) -> tuple:
           for signal, properties in SMALL_TIER_SIGNALS),
         *(_defender_page_sparql(record, properties, limit, after, graph_prefix=vm_prefix, vocabulary="blackbox")
           for record, properties in SMALL_TIER_BB_RECORDS),
+        _defender_page_sparql("SourceObservation", BB_SMALL_TIER_OBSERVATION_PROPERTIES, limit, after, graph_prefix=vm_prefix,
+                              vocabulary="blackbox", narrowed_by=BB_SMALL_TIER_NARROWING),
     )
 
 

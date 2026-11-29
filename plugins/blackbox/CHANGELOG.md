@@ -40,6 +40,11 @@ that the two version fields agree.
 
 ### Added
 
+- Skill and injection records in the bb format protect. A bb skill record names a malicious
+  skill by its registry name and by the canonical hash of its content, and either one matches:
+  a renamed or re-uploaded copy of the same skill is caught too. It is a malicious listing for
+  every version, never shown as a historical report. A bb injection record's pattern is
+  checked like a July one, through the same bounded matcher, so no pattern can hang the scan.
 - Package records in the bb format protect. A bb package record (ecosystem, name, the affected
   versions, advisory ID and kind) gives the same rule a July package record gives, so the two
   merge. A record that lists its affected versions covers only those, in every spelling of the
