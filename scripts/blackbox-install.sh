@@ -113,10 +113,13 @@ if [ -z "$BLACKBOX_DKG_INTEGRITY" ] && [ "$BLACKBOX_DKG_PACKAGE" = "$BLACKBOX_DK
     BLACKBOX_DKG_INTEGRITY="$BLACKBOX_DKG_DEFAULT_INTEGRITY"
 fi
 # Packages whose install scripts the DKG node needs (its sqlite runtime check, the better-sqlite3
-# native build, a postinstall). Older npm ran every install script; npm 12 runs only those the
-# project's package.json lists under "allowScripts" (its --allow-scripts flag is refused for a
-# project install), and without the better-sqlite3 build the node crashes on every start.
-BLACKBOX_DKG_ALLOW_SCRIPTS=(@origintrail-official/dkg better-sqlite3 @openuidev/lang-core)
+# native build, a postinstall, and since DKG 10.1.2 esbuild's platform-binary check). Older npm
+# ran every install script; npm 12 runs only those the project's package.json lists under
+# "allowScripts" (its --allow-scripts flag is refused for a project install), and without the
+# better-sqlite3 build the node crashes on every start.
+# Exactly the tree's install scripts: tests/fixtures/blackbox_dkg_install_scripts.json, re-recorded on
+# every DKG pin change.
+BLACKBOX_DKG_ALLOW_SCRIPTS=(@origintrail-official/dkg better-sqlite3 @openuidev/lang-core esbuild)
 BLACKBOX_DKG_DAEMON_URL="http://127.0.0.1:$BLACKBOX_DKG_PORT"
 BLACKBOX_DKG_STORE_QUEUE_LIMIT="${BLACKBOX_DKG_STORE_QUEUE_LIMIT:-512}"
 BLACKBOX_DKG_LIST_CONTEXT_GRAPHS_PROJECTION="${BLACKBOX_DKG_LIST_CONTEXT_GRAPHS_PROJECTION:-1}"

@@ -38,6 +38,14 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+### Fixed
+
+- A fresh install with npm 12 sets up the DKG node again. DKG 10.1.2 brought esbuild, whose
+  install script checks its platform binary, and the installers did not allow it, so the node
+  step stopped and the install rolled back. Both installers now allow exactly the install
+  scripts the pinned DKG package's tree has, and a test holds that list to a recording of the
+  tree, so a DKG pin change can not drop one silently.
+
 ## [1.7.2] - 2026-11-28
 
 ### Security
