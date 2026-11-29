@@ -267,15 +267,17 @@ def _stored_spellings(identifiers: Sequence[str]) -> list[str]:
 
 def _dependency_sparql(packages: Sequence[tuple[str, str]]) -> str:
     """Every rule of these ``(package, ecosystem)`` pairs, whatever version it names (the caller
-    keeps the versions it asked for)."""
+    keeps the versions it asked for): July records (d:package) and bb ones (bb:packageName).
+
+    WHY each branch is a whole pattern with its own VALUES (FIX-0555, measured on blackbox-dev's
+    Oxigraph, ~2.6 M records): with one VALUES outside a UNION of the two record shapes, the store
+    did not carry the names into the branches and scanned — over 60 s, so every package lookup
+    timed out and found nothing; this shape answers the same 12 rows in 0.01 s."""
     values = " ".join(f"({literal(pkg)} {literal(eco)})" for pkg, eco in packages)
-    return f"""SELECT ?g ?t ?p ?o WHERE {{
-  VALUES (?pkg ?eco) {{ {values} }}
-  GRAPH ?g {{
-    {{ ?t <{_DP}package> ?pkg ; <{_DP}ecosystem> ?eco . }} UNION {{ ?t <{_BP}packageName> ?pkg ; <{_BP}ecosystem> ?eco . }}
-    ?t ?p ?o .
-  }}
-}} LIMIT {ROW_LIMIT}"""
+    branches = " UNION ".join(
+        f"{{ VALUES (?pkg ?eco) {{ {values} }} GRAPH ?g {{ ?t <{name}> ?pkg ; <{ecosystem}> ?eco . ?t ?p ?o . }} }}"
+        for name, ecosystem in ((f"{_DP}package", f"{_DP}ecosystem"), (f"{_BP}packageName", f"{_BP}ecosystem")))
+    return f"SELECT ?g ?t ?p ?o WHERE {{ {branches} }} LIMIT {ROW_LIMIT}"
 
 
 def _ioc_sparql(values: Sequence[str]) -> str:

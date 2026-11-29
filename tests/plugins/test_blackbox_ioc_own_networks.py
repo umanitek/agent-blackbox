@@ -20,8 +20,12 @@ from plugins.blackbox.ruleset.live.scope import VerifiedScope
 
 OWN = [("ip", "192.168.54.1"), ("ip", "0.0.0.0"), ("ip", "169.254.169.254"), ("ip", "100.110.56.1"),
        ("ip", "::ffff:10.0.0.1"), ("endpoint", "[fe80::2c33:349f:8bec:ffa9]:49172"),
-       ("endpoint", "127.0.0.1:8080"), ("endpoint", "182.86.133:8880")]
-PUBLIC = [("ip", "45.130.148.102"), ("endpoint", "217.160.162.198:443"), ("ip", "2a00:1450:4001:80b::200e")]
+       ("endpoint", "127.0.0.1:8080"), ("endpoint", "182.86.133:8880"),
+       # The July import also files 169.254.169.254 as a DOMAIN (seen on the dev node, 2026-11-29: the
+       # upgraded engine still flagged it, as ioc:domain:...): an address filed as a domain is judged as one.
+       ("domain", "169.254.169.254"), ("domain", "192.168.54.1")]
+PUBLIC = [("ip", "45.130.148.102"), ("endpoint", "217.160.162.198:443"), ("ip", "2a00:1450:4001:80b::200e"),
+          ("domain", "45.130.148.102"), ("domain", "evil.example")]
 
 
 def _lit(value):

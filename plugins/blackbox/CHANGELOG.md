@@ -84,6 +84,13 @@ that the two version fields agree.
 
 ### Fixed
 
+- A package the verified graph lists is caught again by the live lookup. The lookup that reads
+  July and bb package records together timed out on a real graph store (over 60 seconds), so it
+  found nothing; it now answers in about a hundredth of a second. Found on the dev node before
+  release.
+- An address the July records file as a domain (169.254.169.254) is judged as the address it is:
+  one in your own network is never flagged.
+
 - A verified-graph source's withdrawal is honoured. A source that drops a threat adds a newer
   record marked withdrawn; before, an older active record from the same source still made a rule.
   For each source and threat only the newest record now counts, on the per-call lookup and in the

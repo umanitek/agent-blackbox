@@ -96,6 +96,7 @@ def test_each_package_is_asked_once_and_only_the_asked_versions_are_kept(tmp_pat
     candidates = [("npm", f"r5-filler-{i:05d}", version) for i in range(10) for version in ("1.0.0", "*")]
     answer = lookup.dependencies(candidates)
     [query] = store.queries
-    assert query.count('"npm")') == 10 and '"1.0.0"' not in query   # one value per package, no version bound
+    # One value per package in each record shape's branch (July, bb: FIX-0555), no version bound.
+    assert query.count('"npm")') == 2 * 10 and '"1.0.0"' not in query
     assert answer.outcome == live_lookup.HIT
     assert set(answer.rules) == {"npm:r5-filler-00007@1.0.0", "npm:r5-filler-00008@*"}   # 9.9.9 was not asked for

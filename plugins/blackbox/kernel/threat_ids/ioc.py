@@ -217,8 +217,11 @@ def is_rule_value(ioc_type: str, value: str) -> bool:
     WHY: such an address names someone's own router, VPN or cloud machine, never an attacker on
     the internet; a graph entry for one (the July import holds 192.168.54.1, 169.254.169.254 and
     three 100.64.0.0/10 addresses) must never block or flag it. An IPv4-mapped IPv6 address is
-    judged by its IPv4 address."""
+    judged by its IPv4 address. A ``domain`` whose value is an IP address (the July import files
+    169.254.169.254 as one) is judged as that ``ip`` (FIX-0555)."""
     kind = (ioc_type or "").strip().lower()
+    if kind == "domain" and _is_address(value):
+        kind = "ip"
     if kind not in ADDRESS_TYPES:
         return True
     if not ioc_value_is_well_formed(kind, value):
@@ -226,6 +229,14 @@ def is_rule_value(ioc_type: str, value: str) -> bool:
     address = ipaddress.ip_address(value if kind == "ip" else value.rpartition(":")[0].strip("[]"))
     address = getattr(address, "ipv4_mapped", None) or address
     return not any(address.version == net.version and address in net for net in OWN_NETWORKS)
+
+
+def _is_address(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
 
 
 def parse_ioc_identifier(identifier: str) -> Optional[tuple[str, str]]:

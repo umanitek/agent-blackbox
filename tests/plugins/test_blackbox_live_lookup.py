@@ -129,7 +129,7 @@ def test_the_untrusted_name_enters_the_query_only_as_an_escaped_literal(store):
     live.VerifiedLookup(SCOPE, store).dependencies([("npm", hostile, "1.0")])
     query = store.queries[0]
     assert '"x\\" } } union { ?t ?p ?o } #"' in query.lower()
-    assert query.count("GRAPH") == 1
+    assert query.count("GRAPH") == 2   # one per record shape (July, bb: FIX-0555) — none injected
 
 
 def test_rows_from_a_graph_outside_the_scope_never_become_public_rules(store):

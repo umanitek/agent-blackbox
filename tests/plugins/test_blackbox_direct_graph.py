@@ -264,6 +264,21 @@ def test_the_live_package_query_finds_bb_and_july_package_records():
     assert found == {"urn:observation:pkg", "urn:defender:dep:pkg"}
 
 
+def test_each_branch_of_the_live_package_query_carries_its_own_names():
+    """FIX-0555 (the dev node, 2026-11-29): with the package names bound once OUTSIDE the union of
+    the July and bb record shapes, the real store (Oxigraph, ~2.6 M records) scanned for over 60 s,
+    so every live package lookup timed out and a listed malware package was let through; with the
+    names inside each whole branch it answered in 0.01 s. rdflib answers both shapes alike, so the
+    shape the store needs is asserted on the query the engine sends."""
+    from plugins.blackbox.ruleset.live import lookup
+    sparql = lookup._dependency_sparql([("a", "npm"), ("b", "pypi")])
+    body = sparql.split("WHERE", 1)[1]
+    branches = body.split(" UNION ")
+    assert len(branches) == 2
+    assert all("VALUES (?pkg ?eco)" in branch and "GRAPH ?g" in branch and "?t ?p ?o" in branch for branch in branches)
+    assert body.count("VALUES") == 2
+
+
 def test_the_compiles_correction_lane_carries_a_whole_threat_target():
     """The refresh compiles the small tiers through paged SPARQL lanes, not raw triples: the bb
     correction lane's rows must carry the entity a whole-threat correction names, or the compile
