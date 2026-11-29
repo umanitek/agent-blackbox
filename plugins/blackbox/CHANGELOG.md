@@ -54,6 +54,9 @@ that the two version fields agree.
   free passed and then filled its disk while syncing. It now says why it needs the space.
 - A protected path written relative to the folder an agent works in (`../`, or after a `cd`)
   is judged where it really is, the same as its `~` or absolute form.
+- The dashboard reads a coding agent's hook event up to the same size limit the hook reads
+  (`hook_payload_limit_mb`), and the hook sends it as UTF-8. A large event the hook had read
+  whole was refused by the dashboard and then judged by the hook's own fallback.
 
 ## [1.7.2] - 2026-11-28
 

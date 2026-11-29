@@ -28,11 +28,23 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Any, Callable
 
+from ...kernel.config import hook_payload_limit_mb
+
 logger = logging.getLogger(__name__)
 
 NO_CACHE = {"Cache-Control": "no-store"}
-#: The largest event read (a write tool's whole file can be in its arguments).
+#: The largest request read by the routes other than the hook event.
 MAX_BODY_BYTES = 1024 * 1024
+#: Room for an event's own fields (agent, session, model, sandbox profile…) beside the payload's content.
+EVENT_ENVELOPE_BYTES = 64 * 1024
+
+
+def event_limit_bytes() -> int:
+    """The largest hook event read: the pre-tool payload limit the person chose
+    (``hook_payload_limit_mb``, the same one the runner reads) plus :data:`EVENT_ENVELOPE_BYTES`.
+    WHY one limit: an event the runner read whole but this route refused was taken for "the
+    dashboard did not answer" and judged by the runner's fallback instead."""
+    return hook_payload_limit_mb() * 1024 * 1024 + EVENT_ENVELOPE_BYTES
 #: A full sweep (hooks repaired, every agent re-checked) at least this often.
 SWEEP_SECONDS = 300.0
 #: How often the cheap look runs: the process observer (``agent_hooks.tracking.observe_now`` — a
@@ -129,9 +141,9 @@ def register(app: Any, swr: Cache) -> None:
         return JSONResponse({"agents": [asdict(row) for row in agent_hooks.rows()], "kinds": list(agent_hooks.KINDS)},
                             headers=NO_CACHE)
 
-    async def _body(request: Request) -> Any:
+    async def _body(request: Request, limit: int = MAX_BODY_BYTES) -> Any:
         raw = await request.body()
-        if len(raw) > MAX_BODY_BYTES:
+        if len(raw) > limit:
             raise ValueError("request too large")
         return json.loads(raw.decode("utf-8-sig") or "{}")
 
@@ -139,7 +151,7 @@ def register(app: Any, swr: Cache) -> None:
     async def agent_hooks_event(request: Request) -> Any:
         body: Any = None
         try:
-            body = await _body(request)
+            body = await _body(request, event_limit_bytes())
             # The verdict on the hook threads (off the event loop and the shared pool); the
             # bookkeeping follows on the recorder thread after the agent has its answer.
             answer = await asyncio.get_running_loop().run_in_executor(_verdicts, agent_hooks.answer_event, body)
