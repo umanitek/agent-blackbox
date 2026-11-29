@@ -36,9 +36,10 @@ MANIFESTS = {NEW_ASSET: MANIFEST, LEGACY_ASSET: MANIFEST}
 LEGACY = frozenset({LEGACY_ASSET})
 
 
-def _envelope(signers, *, targets=(EVIL,), action="suppress", statement_type=corrections.CORRECTION_STATEMENT):
+def _envelope(signers, *, targets=(EVIL,), action="suppress", statement_type=corrections.CORRECTION_STATEMENT, decided=""):
+    payload = {"action": action, "targetSubjects": " ".join(targets), **({"decidedAt": decided} if decided else {})}
     statement = signing.sign(signers[0], statement_type=statement_type, environment=NETWORK, graph=CG,
-                             payload={"action": action, "targetSubjects": " ".join(targets)}, root_epoch=1, sequence=1)
+                             payload=payload, root_epoch=1, sequence=1)
     for key in signers[1:]:
         statement = signing.cosign(statement, key)
     return statement.to_text()
@@ -195,3 +196,11 @@ def test_a_signed_suppress_can_not_be_replayed_as_a_restore():
     restore = _envelope((CURATOR_A, CURATOR_B), targets=(FP_ENTITY,), action="restore")
     signed_restore = _bb_correction("restore", restore, decided="2026-11-30T00:00:00Z", number=3)
     assert _identifiers(_bb_correction("suppress", suppress), signed_restore) == frozenset()
+
+
+def test_a_replayed_suppress_dated_later_in_its_row_does_not_outrank_a_newer_signed_restore():
+    """The order of signed bb corrections is the SIGNED decidedAt: the row's own date is unsigned."""
+    suppress = _envelope((CURATOR_A, CURATOR_B), targets=(FP_ENTITY,), decided="2026-11-29T00:00:00Z")
+    restore = _envelope((CURATOR_A, CURATOR_B), targets=(FP_ENTITY,), action="restore", decided="2026-11-30T00:00:00Z")
+    replayed = _bb_correction("suppress", suppress, decided="2026-12-31T00:00:00Z", number=4)
+    assert _identifiers(_bb_correction("restore", restore, decided="2026-11-30T00:00:00Z", number=3), replayed) == frozenset()

@@ -46,6 +46,8 @@ CORRECTION_STATEMENT = signing.statement_order.CORRECTION_STATEMENT
 TARGETS_FIELD = "targetSubjects"
 #: Signed payload field naming what the correction does (suppress; bb also restore).
 ACTION_FIELD = "action"
+#: Signed payload field naming when a bb correction was decided (orders suppress and restore).
+DECIDED_FIELD = "decidedAt"
 #: The source tag of verified-graph rows; community rows never correct anything.
 PUBLIC_SOURCE = "public"
 
@@ -158,7 +160,11 @@ def decision(row: Mapping[str, Any], manifests: Mapping[str, key_manifest.KeyMan
     if manifest is None:
         return None
     signed = _signed(extract_binding(row.get("signedStatement")), manifest)
-    return found if signed is not None and found.target in signed[1] and signed[0] == action else None
+    if signed is None or found.target not in signed.targets or signed.action != action:
+        return None
+    # WHY the SIGNED time: the row's own decidedAt is unsigned, so a replayed old suppress dated
+    # later could otherwise outrank a newer signed restore.
+    return found._replace(decided=signed.decided) if rdf_type == constants.BB_CORRECTION_TYPE_IRI else found
 
 
 def _entity_identifier(row: Mapping[str, Any], entity: str) -> str:
@@ -181,11 +187,20 @@ def _decided_at(row: Mapping[str, Any]) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _signed(text: str, manifest: key_manifest.KeyManifest) -> Optional[tuple[str, frozenset[str]]]:
-    """``(action, targets)`` of a quorum-signed correction envelope; None for one that is missing,
+class _Signed(NamedTuple):
+    """What a quorum-signed correction envelope says: its action, targets and decision time."""
+
+    action: str
+    targets: frozenset[str]
+    decided: str
+
+
+def _signed(text: str, manifest: key_manifest.KeyManifest) -> Optional[_Signed]:
+    """The signed fields of a quorum-signed correction envelope; None for one that is missing,
     malformed, of another type or short of quorum."""
     envelope = signing.from_text(text) if text else None
     if envelope is None or not manifest.has_quorum(envelope, statement_type=CORRECTION_STATEMENT):
         return None
-    return (str(envelope.payload.get(ACTION_FIELD, "")).strip().lower(),
-            frozenset(str(envelope.payload.get(TARGETS_FIELD, "")).split()))
+    payload = envelope.payload
+    return _Signed(str(payload.get(ACTION_FIELD, "")).strip().lower(),
+                   frozenset(str(payload.get(TARGETS_FIELD, "")).split()), str(payload.get(DECIDED_FIELD, "")).strip())
