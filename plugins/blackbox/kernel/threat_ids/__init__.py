@@ -12,9 +12,53 @@ Usage: ``threat_ids.dependency_identifier("npm", "left-pad", "1.3.0")`` ·
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import re
 from typing import Optional
+
+# IOC identifiers (network + crypto indicators) live in :mod:`.ioc`; re-exported here so
+# ``threat_ids.ioc_identifier`` and the other names keep working for every caller.
+from .ioc import (  # re-exported: listed in __all__
+    IOC_TYPES,
+    EVM_ADDRESS_RE,
+    MAX_IOC_VALUE_CHARS,
+    ioc_identifier,
+    ioc_value_is_well_formed,
+    normalize_ioc_value,
+    parse_ioc_identifier,
+)
+
+__all__ = [
+    "EVM_ADDRESS_RE",
+    "HEX64_PATTERN",
+    "IOC_TYPES",
+    "MAX_IOC_VALUE_CHARS",
+    "SELF_PROTECTION",
+    "canonical_package_name",
+    "category_for",
+    "dependency_identifier",
+    "dependency_key",
+    "dispute_subject",
+    "escalation_identifier",
+    "fileaccess_identifier",
+    "injection_identifier",
+    "ioc_identifier",
+    "ioc_value_is_well_formed",
+    "is_agent_address",
+    "is_hex64",
+    "is_self_protection",
+    "normalize_ioc_value",
+    "parse_dependency_identifier",
+    "parse_ioc_identifier",
+    "report_uri",
+    "retraction_subject",
+    "skill_artifact_identifier",
+    "skill_shape_identifier",
+    "skill_version_identifier",
+    "slug",
+    "stable_hash",
+    "threat_uri",
+    "version_spellings",
+]
 
 # ---------------------------------------------------------------------------
 # Hashing / slugs / URIs
@@ -235,164 +279,3 @@ def skill_artifact_identifier(artifact_hash: str, danger_shape: str) -> str:
 def skill_shape_identifier(name: str, danger_shape: str) -> str:
     """``skill:{name}:{dangerShape}`` — a heuristic dangerous-code/permission id."""
     return f"skill:{name.strip().lower()}:{danger_shape.strip()}"
-
-
-# ---------------------------------------------------------------------------
-# IOC identifiers (network + crypto indicators)
-# ---------------------------------------------------------------------------
-
-#: The indicator types a published ``ioc:`` threat can carry. ``domain``/``url``/
-#: ``ip`` are network indicators; ``hash`` is a file digest; ``wallet``/
-#: ``contract`` are crypto addresses. All match against agent tool-call text.
-IOC_TYPES = ("domain", "url", "ip", "hash", "wallet", "contract")
-
-EVM_ADDRESS_RE = re.compile(r"0x[a-fA-F0-9]{40}")
-
-
-def _idna_host(host: str) -> str:
-    """Punycode-normalize an internationalized hostname (KI-026).
-
-    The unicode and punycode spellings of one domain are the SAME network
-    name; without this, ``münchen.example`` and ``xn--mnchen-3ya.example``
-    would derive different identifiers and split corroboration counting.
-    ASCII hosts pass through untouched; malformed labels fail open verbatim
-    (a broken name that cannot match is safer than a dropped finding).
-    """
-    if all(ord(ch) < 128 for ch in host):
-        return host
-    try:
-        return host.encode("idna").decode("ascii")
-    except Exception:
-        return host
-
-
-def normalize_ioc_value(ioc_type: str, value: str) -> str:
-    """Canonicalize an IOC value so a graph id and a live match are identical.
-
-    Domains/URLs/IPs/EVM-addresses/hashes lower-case (the network + EVM name
-    spaces are case-insensitive); base58 crypto addresses (BTC/Solana) are
-    case-*sensitive* and kept verbatim. URLs drop a trailing slash and lower
-    only scheme+host so the path stays exact; IPs drop any ``:port``.
-    Internationalized domain/URL hosts are punycode-normalized so unicode and
-    punycode spellings of one domain converge on one identifier.
-    """
-    t = (ioc_type or "").strip().lower()
-    raw = str(value or "").strip()
-    if not raw:
-        return ""
-    if t == "domain":
-        return _idna_host(raw.rstrip(".").lower())
-    if t == "url":
-        parts = raw.split("://", 1)
-        if len(parts) == 2:
-            host_path = parts[1].split("/", 1)
-            host = _idna_host(host_path[0].lower())
-            rest = ("/" + host_path[1]) if len(host_path) == 2 else ""
-            raw = f"{parts[0].lower()}://{host}{rest}"
-        return raw.rstrip("/")
-    if t == "ip":
-        return _canonical_ip(raw)
-    if t == "hash":
-        return raw.lower()
-    if t in ("wallet", "contract"):
-        return raw.lower() if EVM_ADDRESS_RE.fullmatch(raw) else raw
-    return raw
-
-
-def _canonical_ip(raw: str) -> str:
-    """IPv4 ``a.b.c.d[:port]`` → ``a.b.c.d`` (unchanged since day one, so no
-    existing identifier moves). IPv6 (two or more colons) → RFC 5952 compressed
-    lower-case form via :mod:`ipaddress`, accepting ``[addr]:port`` and a zone
-    suffix; an unparseable value is returned verbatim so the grammar refuses
-    it rather than this function guessing (KI-193)."""
-    if raw.count(":") < 2:
-        return raw.split(":", 1)[0]
-    candidate = raw
-    if candidate.startswith("["):
-        if "]" not in candidate:
-            return raw   # an unclosed bracket is malformed, not something to repair
-        candidate = candidate[1:].split("]", 1)[0]
-    candidate = candidate.split("%", 1)[0]
-    try:
-        return _ipv6_text(ipaddress.IPv6Address(candidate))
-    except ValueError:
-        return raw
-
-
-def _ipv6_text(address: ipaddress.IPv6Address) -> str:
-    """The one spelling of an IPv6 address on every Python (KI-339).
-
-    RFC 5952 compressed lower-case, except an IPv4-mapped address, which is spelt
-    ``::ffff:a.b.c.d`` here (RFC 5952 §5) instead of trusting ``compressed``: CPython
-    3.11.7 prints ``::ffff:c000:280`` and 3.11.15 / 3.13+ ``::ffff:192.0.2.128``, so
-    two nodes on different patch levels minted different identifiers for one address
-    (LES-043). The TS mirror (integrations/openclaw/src/quads.ts canonicalIp) matches.
-    """
-    mapped = address.ipv4_mapped
-    return f"::ffff:{mapped}" if mapped is not None else address.compressed
-
-
-def _is_canonical_ipv6(value: str) -> bool:
-    """True only for the exact spelling :func:`_ipv6_text` gives."""
-    try:
-        return _ipv6_text(ipaddress.IPv6Address(value)) == value
-    except ValueError:
-        return False
-
-
-#: The shape a canonical IOC value must have, per type (§07: an allowlist
-#: grammar per field — ingest refuses anything else, never repairs it).
-#: Hosts: ASCII labels (Punycode after :func:`_idna_host`), ≤16 labels, a
-#: letter-led top label; URLs: http(s), a host or IPv4, optional port, a path
-#: free of whitespace and the characters that end a URL in HTML/shell;
-#: IPs: IPv4, or IPv6 in RFC 5952 compressed form (KI-193); hashes: 32–128 hex, optionally
-#: ``md5:``/``sha1:``/``sha256:``/``sha512:``-prefixed at that algorithm's length;
-#: wallets/contracts: one alphanumeric token (EVM hex, base58, bech32).
-_HOST_SHAPE = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,16}[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
-_IPV4_SHAPE = r"(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)"
-_IOC_VALUE_SHAPES = {
-    "domain": re.compile(_HOST_SHAPE),
-    "url": re.compile(rf"https?://(?:{_HOST_SHAPE}|{_IPV4_SHAPE})(?::\d{{1,5}})?(?:[/?#][^\s<>\"'`\\^{{}}|\[\]]*)?"),
-    "ip": re.compile(_IPV4_SHAPE),   # IPv6 is checked by ipaddress, not a regex (see ioc_value_is_well_formed)
-    # A digest is bare hex, or algorithm-prefixed with the length that algorithm has —
-    # the form detection emits and the verified graph lists (KI-354).
-    "hash": re.compile(r"(?:md5:[a-f0-9]{32}|sha1:[a-f0-9]{40}|sha256:[a-f0-9]{64}|sha512:[a-f0-9]{128}|[a-f0-9]{32,128})"),
-    "wallet": re.compile(r"[A-Za-z0-9]{20,128}"),
-    "contract": re.compile(r"[A-Za-z0-9]{20,128}"),
-}
-MAX_IOC_VALUE_CHARS = 2048
-
-
-def ioc_value_is_well_formed(ioc_type: str, value: str) -> bool:
-    """Whether a CANONICAL IOC value (see :func:`normalize_ioc_value`) has the
-    shape its type allows. False for an unknown type or an over-long value.
-    Hosts are bounded to 253 characters as DNS is."""
-    kind = (ioc_type or "").strip().lower()
-    shape = _IOC_VALUE_SHAPES.get(kind)
-    if shape is None or not value or len(value) > MAX_IOC_VALUE_CHARS:
-        return False
-    if kind == "ip" and ":" in value:
-        return _is_canonical_ipv6(value)   # KI-193: IPv6 in its one canonical spelling
-    if kind == "domain" and len(value) > 253:
-        return False
-    return shape.fullmatch(value) is not None
-
-
-def parse_ioc_identifier(identifier: str) -> Optional[tuple[str, str]]:
-    """``(type, value)`` of a well-formed ``ioc:<type>:<value>`` identifier, else None.
-
-    The reading half of :func:`ioc_identifier`: a known type and a value of the shape that type
-    allows (:func:`ioc_value_is_well_formed`). Four curator sources each split and checked this
-    by hand. Usage::
-
-        parsed = parse_ioc_identifier("ioc:domain:evil.example")    # ("domain", "evil.example")
-    """
-    parts = identifier.split(":", 2) if isinstance(identifier, str) else []
-    if len(parts) != 3 or parts[0] != "ioc" or not ioc_value_is_well_formed(parts[1], parts[2]):
-        return None
-    return parts[1], parts[2]
-
-
-def ioc_identifier(ioc_type: str, value: str) -> str:
-    """``ioc:{type}:{normalized-value}`` — the shared IOC id (see :func:`normalize_ioc_value`)."""
-    return f"ioc:{(ioc_type or '').strip().lower()}:{normalize_ioc_value(ioc_type, value)}"
