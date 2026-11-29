@@ -64,6 +64,14 @@ that the two version fields agree.
   port. The match is the exact address and port only, never the bare address, which may be
   shared hosting.
 
+### Changed
+
+- Blackbox's curator tooling writes the bb record format only. A promoted package or address is
+  written as a bb record (with its entity, source and lifecycle), and a correction as a bb
+  correction whose signed payload carries its decision time and, for an address, the whole
+  threat as a target, so one correction covers every source in both formats. A correction can
+  now restore as well as suppress. The July format is read, never written again.
+
 ### Fixed
 
 - A verified-graph source's withdrawal is honoured. A source that drops a threat adds a newer

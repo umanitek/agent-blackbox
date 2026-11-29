@@ -272,16 +272,34 @@ def test_the_verified_reader_compiles_each_row_into_the_signed_rule(keys, catego
         assert all((rule["toolName"], rule["category"]) == ("read_file", "ssh-private-key") for _c, _k, rule in rules)
 
 
-def test_the_dependency_row_carries_the_locators_the_live_lookup_queries(keys):
-    """ruleset/live/lookup._dependency_sparql finds a DependencySignal by dp:package/dp:ecosystem/dp:version."""
-    found = {q["predicate"]: _plain(q["object"]) for q in _built(keys, ENTRIES["dep"]) if q["predicate"].startswith("urn:defender:p:")}
-    assert found == {"urn:defender:p:package": "evil-pkg", "urn:defender:p:ecosystem": "npm", "urn:defender:p:version": "1.0.0"}
+def _bb_fields(quads):
+    bp = constants.BLACKBOX_PREDICATES
+    return {q["predicate"].removeprefix(bp): q["object"] if q["object"].startswith("urn:") else _plain(q["object"])
+            for q in quads if q["predicate"].startswith(bp)}
 
 
-def test_the_ioc_row_carries_the_value_the_live_lookup_queries(keys):
-    """ruleset/live/lookup._ioc_sparql finds an IocSignal by dp:value."""
-    found = {q["predicate"]: _plain(q["object"]) for q in _built(keys, ENTRIES["ioc"]) if q["predicate"].startswith("urn:defender:p:")}
-    assert found == {"urn:defender:p:iocType": "domain", "urn:defender:p:value": "evil.example"}
+def test_the_dependency_row_is_a_bb_package_record_the_live_lookup_finds(keys):
+    """ruleset/live/lookup._dependency_sparql finds a bb package by bb:packageName / bb:ecosystem."""
+    found = _bb_fields(_built(keys, ENTRIES["dep"]))
+    assert {key: found[key] for key in ("canonicalType", "normalizedValue", "ecosystem", "packageName", "affectedJson",
+                                        "lifecycleStatus", "sourceId", "observes")} == {
+        "canonicalType": "package", "normalizedValue": "npm:evil-pkg", "ecosystem": "npm", "packageName": "evil-pkg",
+        "affectedJson": json.dumps([{"versions": ["1.0.0"]}]), "lifecycleStatus": "active", "sourceId": "umanitek_curation",
+        "observes": threat_ids.entity_iri("package", "npm:evil-pkg")}
+
+
+def test_the_ioc_row_is_a_bb_observation_the_live_lookup_finds(keys):
+    """ruleset/live/lookup._ioc_sparql finds a bb observation by bb:normalizedValue."""
+    found = _bb_fields(_built(keys, ENTRIES["ioc"]))
+    assert {key: found[key] for key in ("canonicalType", "normalizedValue", "lifecycleStatus", "sourceId", "observes")} == {
+        "canonicalType": "domain", "normalizedValue": "evil.example", "lifecycleStatus": "active",
+        "sourceId": "umanitek_curation", "observes": threat_ids.entity_iri("domain", "evil.example")}
+
+
+@pytest.mark.parametrize("category", sorted(ENTRIES))
+def test_no_builder_writes_the_july_format(keys, category):
+    """bb is the record standard: the July urn:defender: vocabulary is read, never written again."""
+    assert "urn:defender:" not in json.dumps(_built(keys, ENTRIES[category]))
 
 
 # ------------------------------------------------------------------ corrections (P5)
@@ -301,9 +319,11 @@ def _correction_envelope(signers, payload):
 
 
 def _reader_rows(quads):
-    """The correction lane's binding rows (graph_queries.CORRECTION_PROPERTIES) for *quads*."""
-    variable = {constants.RDF_TYPE: "rdfType", constants.DEFENDER_CORRECTION_TARGET_PRED: "targetSubject",
-                constants.DEFENDER_CORRECTION_ACTION_PRED: "correctionAction", constants.SIGNED_STATEMENT_PRED: "signedStatement"}
+    """The bb correction lane's binding rows (graph_queries.BB_CORRECTION_PROPERTIES) for *quads*."""
+    bp = constants.BLACKBOX_PREDICATES
+    variable = {constants.RDF_TYPE: "rdfType", f"{bp}targetSubject": "targetSubject", f"{bp}targetEntity": "targetEntity",
+                f"{bp}action": "correctionAction", constants.SIGNED_STATEMENT_PRED: "signedStatement",
+                f"{bp}canonicalType": "canonicalType", f"{bp}normalizedValue": "normalizedValue", f"{bp}provenanceJson": "provenanceJson"}
     rows = {}
     for quad in quads:
         if quad["predicate"] in variable:
@@ -312,11 +332,19 @@ def _reader_rows(quads):
     return [(row, "public") for row in rows.values()]
 
 
-def test_the_correction_payload_holds_the_looked_up_target_subjects():
+ENTITY_8888 = threat_ids.entity_iri("ip", "8.8.8.8")
+DECIDED = "2026-11-29T00:00:00+00:00"
+
+
+def test_the_correction_payload_holds_the_looked_up_target_subjects_and_the_whole_threat():
+    """The founder's default (2026-11-29): an IOC correction covers the whole threat (its bb entity,
+    every source, both formats) beside the subjects looked up; its decision time is signed."""
     payload = rb.correction_payload("ioc:ip:8.8.8.8", [OWN_8888, LEGACY_8888, LEGACY_8888],
-                                    reason="public DNS resolver", source="misp-warninglists:public-dns-v4")
-    assert payload == {"action": "suppress", "targetSubjects": f"{LEGACY_8888} {OWN_8888}", "identifier": "ioc:ip:8.8.8.8",
-                       "reason": "public DNS resolver", "source": "misp-warninglists:public-dns-v4"}
+                                    reason="public DNS resolver", source="misp-warninglists:public-dns-v4", decided_at=DECIDED)
+    assert payload == {"action": "suppress", "targetSubjects": f"{LEGACY_8888} {OWN_8888} {ENTITY_8888}",
+                       "identifier": "ioc:ip:8.8.8.8", "reason": "public DNS resolver",
+                       "source": "misp-warninglists:public-dns-v4", "decidedAt": DECIDED, "targetEntity": ENTITY_8888,
+                       "canonicalType": "ip", "normalizedValue": "8.8.8.8"}
     assert all(isinstance(value, str) for value in payload.values())            # a flat str->str envelope payload
 
 
@@ -325,10 +353,11 @@ def test_the_rows_target_exactly_the_looked_up_subjects_never_the_identifiers_ow
     envelope = _correction_envelope(keys, rb.correction_payload("ioc:ip:8.8.8.8", [LEGACY_8888], reason="resolver",
                                                                 source="misp"))
     quads = rb.correction_quads(envelope)
-    targets = [q["object"] for q in quads if q["predicate"] == constants.DEFENDER_CORRECTION_TARGET_PRED]
+    targets = [q["object"] for q in quads if q["predicate"] == f"{constants.BLACKBOX_PREDICATES}targetSubject"]
     assert targets == [LEGACY_8888] and OWN_8888 not in json.dumps(quads)
-    assert {q["object"] for q in quads if q["predicate"] == constants.RDF_TYPE} == {constants.DEFENDER_CORRECTION_TYPE_IRI}
-    assert [_signed_literal(quads)] == [envelope.to_text()]                      # every row carries the envelope
+    assert {q["object"] for q in quads if q["predicate"] == constants.RDF_TYPE} == {constants.BB_CORRECTION_TYPE_IRI}
+    signed = [_plain(q["object"]) for q in quads if q["predicate"] == constants.SIGNED_STATEMENT_PRED]
+    assert len(signed) == 2 and set(signed) == {envelope.to_text()}             # every row (subject, whole threat) carries it
     assert not any(q["predicate"] == constants.IDENTIFIER_PRED for q in quads)  # never a g:identifier rule
 
 
@@ -339,10 +368,12 @@ def test_each_target_gets_its_own_signed_row(keys):
     by_subject = {}
     for quad in quads:
         by_subject.setdefault(quad["subject"], {})[quad["predicate"]] = quad["object"]
-    assert len(by_subject) == 2
-    assert {row[constants.DEFENDER_CORRECTION_TARGET_PRED] for row in by_subject.values()} == {LEGACY_8888, OWN_8888}
+    bp = constants.BLACKBOX_PREDICATES
+    assert len(by_subject) == 3   # the two looked-up subjects and the whole threat
+    assert {row.get(f"{bp}targetSubject") or row.get(f"{bp}targetEntity") for row in by_subject.values()} == {
+        LEGACY_8888, OWN_8888, ENTITY_8888}
     assert all(_plain(row[constants.SIGNED_STATEMENT_PRED]) == envelope.to_text() for row in by_subject.values())
-    assert all(_plain(row["urn:defender:p:reason"]) == "resolver" for row in by_subject.values())
+    assert all(_plain(row[f"{bp}reason"]) == "resolver" for row in by_subject.values())
 
 
 def test_the_r3_reader_honours_the_built_rows_with_a_curator_and_the_break_glass_key():
@@ -359,8 +390,10 @@ def test_the_r3_reader_honours_the_built_rows_with_a_curator_and_the_break_glass
     payload = rb.correction_payload("ioc:ip:8.8.8.8", [LEGACY_8888, OWN_8888], reason="resolver", source="misp")
     rows = _reader_rows(rb.correction_quads(_correction_envelope((curator_a, break_glass), payload)))
     assert corrections.signed_suppressions(rows, {CORRECTION_ASSET: manifest}, frozenset()) == {LEGACY_8888, OWN_8888}
+    assert corrections.signed_identifier_suppressions(rows, {CORRECTION_ASSET: manifest}, frozenset()) == {"ioc:ip:8.8.8.8"}
     alone = _reader_rows(rb.correction_quads(_correction_envelope((curator_a,), payload)))
     assert corrections.signed_suppressions(alone, {CORRECTION_ASSET: manifest}, frozenset()) == frozenset()
+    assert corrections.signed_identifier_suppressions(alone, {CORRECTION_ASSET: manifest}, frozenset()) == frozenset()
 
 
 @pytest.mark.parametrize("subjects, reason, source, refused", [
@@ -377,9 +410,11 @@ def test_a_correction_payload_outside_its_shape_is_refused(subjects, reason, sou
         rb.correction_payload("ioc:ip:8.8.8.8", subjects, reason=reason, source=source)
 
 
-def test_correction_rows_need_a_signed_suppress_correction(keys):
+def test_correction_rows_need_a_signed_suppress_or_restore_correction(keys):
     payload = rb.correction_payload("ioc:ip:8.8.8.8", [LEGACY_8888], reason="r", source="s")
     with pytest.raises(rb.RowBuildError, match="signed blackbox.correction"):
         rb.correction_quads(_envelope(keys, payload))                             # a promotion envelope
-    with pytest.raises(rb.RowBuildError, match="only a suppress"):
-        rb.correction_quads(_correction_envelope(keys, {**payload, "action": "restore"}))
+    with pytest.raises(rb.RowBuildError, match="only a suppress or restore"):
+        rb.correction_quads(_correction_envelope(keys, {**payload, "action": "delete"}))
+    restore = rb.correction_quads(_correction_envelope(keys, {**payload, "action": "restore"}))
+    assert {_plain(q["object"]) for q in restore if q["predicate"] == f"{constants.BLACKBOX_PREDICATES}action"} == {"restore"}

@@ -97,7 +97,11 @@ def _observation_identifier(row: dict[str, Any]) -> str:
         ecosystem = (extract_binding(row.get("packageEcosystem")) or prefix).strip().lower()
         name = extract_binding(row.get("packageName")) or name_part
         if ecosystem and name.strip():
-            return threat_ids.dependency_identifier(ecosystem, name, "*")   # the affected versions ride on the rule
+            # One affected version is keyed exactly, as each July record is (and as a promotion is
+            # signed); several, or every version, is the package-level rule carrying its list.
+            affected = affected_versions(extract_binding(row.get("affectedJson")))
+            version = next(iter(affected)) if affected is not None and len(affected) == 1 else "*"
+            return threat_ids.dependency_identifier(ecosystem, name, version)
     return ""
 
 
