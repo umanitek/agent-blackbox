@@ -53,6 +53,10 @@ that the two version fields agree.
   its port over from the copy setup started. Before, it could not tell what held the port and
   failed "address already in use" every 10 seconds for good. Blackbox still stops only its own
   dashboard on that port, never another program.
+- When a coding agent's hook finds no Python to run with, the agent still goes on, as before, but
+  it no longer happens silently: the next look at the hooks records a HIGH finding ("An AI
+  agent's actions went unchecked") with the time, and Blackbox rewrites the hook launcher with
+  the Pythons there are now.
 
 ### Added
 

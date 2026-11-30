@@ -6,7 +6,7 @@ the rest of the file to the person and their agent.
 
 A hooks file has no ``blackbox`` key: Blackbox's part is each line that runs its hook launcher from
 its ``agent-hooks`` folder. An edit is judged on the file it LEAVES (as a startup file's PATH block
-is): every such line must still be there, as often as now, byte for byte (EF: a multi-edit turning
+is): every such line must still be there, as often as now, byte for byte (FIX-0558: a multi-edit turning
 ``runner`` into ``x`` inside the command named no ``blackbox`` and was let through).
 
 Usage::

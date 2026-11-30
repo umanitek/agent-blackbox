@@ -132,7 +132,8 @@ def _python() -> Path:
     config through the plugin's YAML library — a Python without it judges on the defaults. So the
     launcher tries first the Pythons proven to import it (:mod:`.judge_python`; the current one
     when none is), then the newest Hermes environment still there, and lets the agent go on
-    (exit 0) when none is."""
+    (exit 0) when none is — leaving the time in ``hook_watch.no_python_mark()``, which the next
+    hook watch records as a HIGH finding (a silent fail-open showed nothing, FIX-0561)."""
     target = constants.blackbox_home() / "agent-hooks" / LAUNCHER_NAME
     hermes_envs = shlex.quote(str(constants.hermes_root())) + "/installs/*/environments/*/venv/bin/python3"
     pythons = [engine_link.stable(python) for python in judge_python.judgement_pythons() or [sys.executable]]
@@ -143,7 +144,8 @@ def _python() -> Path:
         f"for py in {first} $(ls -t {hermes_envs} 2>/dev/null); do\n"
         '    [ -x "$py" ] && exec "$py" "$@"\n'
         "done\n"
-        "exit 0   # no Python left: the agent goes on (fail-open)\n"
+        f"date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(str(hook_watch.no_python_mark()))} 2>/dev/null\n"
+        "exit 0   # no Python left: the agent goes on (fail-open), and the next hook watch says so\n"
     )
     if not target.exists() or target.read_text(encoding="utf-8-sig") != text:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -195,6 +197,17 @@ def _remember(host: Host) -> None:
         foreign_hooks.remember(host, _home())
 
 
+def _report_unchecked() -> list[dict[str, Any]]:
+    """The launcher's no-Python mark, recorded once as a HIGH finding (``hook_watch``), and the
+    launcher rewritten with the Pythons there are now; one ``{kind, restored, lost}`` when it was there."""
+    unchecked = hook_watch.take_no_python_finding()
+    if not unchecked:
+        return []
+    _python()
+    audit.record_for("agent-hooks", event="agent_hook_no_python", findings=[unchecked], detail={"decision": "flag"})
+    return [{"kind": "agent-hooks", "restored": False, "lost": [hook_watch.NO_PYTHON_FILE]}]
+
+
 def keep_hooks() -> list[dict[str, Any]]:
     """The hook watch, one look (cheap: a few small files per agent): for every agent the person
     protects, Blackbox's hook that is gone or changed since Blackbox installed it is recorded as a
@@ -205,7 +218,7 @@ def keep_hooks() -> list[dict[str, Any]]:
     if (constants.blackbox_home() / "agent-hooks" / JUDGE_HERE_FILE).exists():
         _write_judge_here()   # a changed payload limit reaches the runner within one look (it rewrites only a change)
     state = read_state()["agents"]
-    done = []
+    done = _report_unchecked()
     for host in HOSTS:
         if state.get(host.id, {}).get("disabled"):
             continue

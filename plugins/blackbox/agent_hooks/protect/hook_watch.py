@@ -44,6 +44,11 @@ from .config_edit import MARK
 #: The finding every restoration (or failed one) is recorded as; never shared (source ``custom``).
 HOOK_CHANGED_ID = "self-protection:agent-hook-changed"
 TITLE = "Blackbox's hook in an AI agent was removed or changed outside Blackbox"
+#: What the hook launcher leaves when it finds no Python to run the hook with: the agent went on
+#: unchecked (fail-open), so the next look records :data:`NO_PYTHON_ID` once and clears the mark.
+NO_PYTHON_FILE = "no-python"
+NO_PYTHON_ID = "self-protection:agent-hook-no-python"
+NO_PYTHON_TITLE = "An AI agent's actions went unchecked: Blackbox's hook found no Python to run"
 #: The fingerprint key of an agent config Blackbox only adds entries to.
 COMMANDS_KEY = "commands"
 #: The most bytes of one hook file hashed (Blackbox's own are a few KB).
@@ -181,5 +186,29 @@ def finding(agent: str, lost: list[str], restored: bool, moved: list[str], still
                                            "foreign_loaded": list(still)[:20]}}
 
 
-__all__ = ["COMMANDS_KEY", "HOOK_CHANGED_ID", "TITLE", "changed", "finding", "fingerprint", "known", "own_paths",
-           "quarantine", "remember", "safe"]
+def no_python_mark() -> Path:
+    """The file the hook launcher writes the time into when it finds no Python (see the launcher)."""
+    return _folder() / NO_PYTHON_FILE
+
+
+def take_no_python_finding() -> dict[str, Any] | None:
+    """The HIGH finding for the launcher's no-Python mark, and the mark cleared; None without one.
+
+    WHY: a hook that can not run lets the agent go on (fail-open), and nothing showed it — after an
+    update removed the Python the launcher named, every call passed in Block without a trace."""
+    mark = no_python_mark()
+    try:
+        when = mark.read_text(encoding="utf-8-sig").strip()[:40]
+        mark.unlink()
+    except OSError:
+        return None
+    advice = "Run `blackbox setup` (or reinstall Blackbox) so the hooks have a Python again."
+    return {"identifier": NO_PYTHON_ID, "category": "self-protection", "severity": "high", "title": NO_PYTHON_TITLE,
+            "tool_name": "", "evidence": f"last at {when or 'an unknown time'}: the hook launcher found no Python and let "
+                                         f"the agent go on. {advice}"[:400],
+            "confirmed": False, "source": "custom", "fields": {"last": when}}
+
+
+__all__ = ["COMMANDS_KEY", "HOOK_CHANGED_ID", "NO_PYTHON_FILE", "NO_PYTHON_ID", "TITLE", "changed", "finding",
+           "fingerprint", "known", "no_python_mark", "own_paths", "quarantine", "remember", "safe",
+           "take_no_python_finding"]
