@@ -116,6 +116,9 @@ that the two version fields agree.
   services' launcher now names `hermes` through the link, not the copy an update replaces.
 - The install check no longer says the DKG node "answers but runs outside its service" right after
   reporting that the node does not answer; which service runs it is said only of a node that answers.
+- The Docs page on what Blackbox protects in each coding agent now names the running engine's
+  version. The registry's own version is shown as what it is: the Blackbox version its last
+  recorded test ran with. Before, a newer engine read as "Blackbox 1.5.0".
 
 ### Added
 

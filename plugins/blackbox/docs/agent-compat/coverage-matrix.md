@@ -1,6 +1,6 @@
 # What Blackbox protects, per coding agent
 
-Generated from `dashboard/docs_routes/agent_registry.json` — edit that file, never this one (a test holds them equal). Last updated 2026-11-22 for Blackbox 1.5.0.
+Generated from `dashboard/docs_routes/agent_registry.json` — edit that file, never this one (a test holds them equal). Last test recorded 2026-11-22 with Blackbox 1.5.0.
 
 Three layers:
 

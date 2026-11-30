@@ -108,10 +108,15 @@ def version_notice(agent: Mapping[str, Any], installed_version: str) -> str:
 
 
 def docs_section() -> dict[str, Any]:
-    """The registry with, per agent, what is installed here and the version notice."""
+    """The registry with, per agent, what is installed here and the version notice, and
+    ``engine_version``, the Blackbox running here. WHY both versions (FIX-0579): the registry's own
+    ``blackbox`` is the version its last test was recorded with (:func:`record_test`), not this
+    engine's; shown as the engine's, a 1.7 engine read "How Blackbox 1.5.0 protects…"."""
     from ...agent_hooks import prompt_text, versions
+    from ...kernel import constants
 
     registry = load()
+    registry["engine_version"] = constants.__version__
     registry["prompt_text"] = prompt_text.status().statement   # "Prompt text: not recorded." unless the person turned it on
     found = versions.installed()
     for agent in registry["agents"]:
@@ -157,7 +162,7 @@ def render_markdown() -> str:
     registry = load()
     lines = ["# What Blackbox protects, per coding agent", "",
              "Generated from `dashboard/docs_routes/agent_registry.json` — edit that file, never this one "
-             f"(a test holds them equal). Last updated {registry['updated']} for Blackbox {registry['blackbox']}.", "",
+             f"(a test holds them equal). Last test recorded {registry['updated']} with Blackbox {registry['blackbox']}.", "",
              "Three layers:", ""]
     lines += [f"- **{layer}** — {registry['layers'][layer]}" for layer in LAYERS]
     lines += ["", "Statuses:", ""] + [f"- **{STATUS_WORDS[key]}** — {text}" for key, text in registry["statuses"].items()]

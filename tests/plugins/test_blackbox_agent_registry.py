@@ -71,6 +71,17 @@ def test_a_newer_installed_version_than_tested_is_said_so():
     assert versions.parse("codex-cli 0.171.0") == "0.171.0" and versions.parse("2.1.330 (Claude Code)") == "2.1.330"
 
 
+def test_the_page_names_this_engine_and_the_version_the_last_test_ran_with(monkeypatch):
+    """FIX-0579: the registry's version is its last recorded test's; shown as the engine's, a 1.7
+    engine read "How Blackbox 1.5.0 protects each coding agent"."""
+    from plugins.blackbox.kernel import constants
+    monkeypatch.setattr(versions, "installed", lambda home=None: {})
+    served = TestClient(server.create_app(), base_url="http://127.0.0.1").get("/api/docs/agents").json()
+    assert served["engine_version"] == constants.__version__
+    assert served["blackbox"] == agent_registry.load()["blackbox"]          # the recorded test's, kept
+    assert f"Last test recorded {served['updated']} with Blackbox {served['blackbox']}." in agent_registry.render_markdown()
+
+
 def test_the_docs_page_serves_what_blackbox_protects(monkeypatch):
     monkeypatch.setattr(versions, "installed", lambda home=None: {"claude-code": versions.Installed("/usr/local/bin/claude", "9.9.9")})
     client = TestClient(server.create_app(), base_url="http://127.0.0.1")
