@@ -155,6 +155,8 @@ that the two version fields agree.
 - Blackbox's own Python processes (setup, the dashboard and curator services) keep their bytecode in
   Blackbox's home, which uninstall deletes. They no longer write Hermes's shared
   `~/.cache/hermes-pycache`, which uninstall could not take back.
+- Right after a fresh install, health no longer raises "my node is stale: the local ruleset is old".
+  A ruleset that was never built is not old: the "Setting up" item says what is happening.
 
 ### Added
 

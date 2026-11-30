@@ -152,7 +152,7 @@ def _node_and_ruleset(inputs: HealthInputs) -> list[HealthItem]:
         return [HealthItem(_OPERATOR, HealthClass.ACTION, "Blackbox setup has not run: no DKG node, so the verified "
                            "threat graph is not loaded", NODE_INSTALL_HINT)]
     items = []
-    stale = inputs.ruleset_age_s is None or inputs.ruleset_age_s > STALE_INTERVALS * max(1.0, inputs.sync_interval_s)
+    stale = inputs.rule_count > 0 if inputs.ruleset_age_s is None else inputs.ruleset_age_s > STALE_INTERVALS * max(1.0, inputs.sync_interval_s)  # never built is not old: the empty-ruleset item says it (FIX-0593)
     if inputs.store_damage and not inputs.node_reachable:   # it never starts by itself: not "starting", not Stop/Start
         items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"the threat graph's local store is damaged and will not open "
                                 f"({inputs.store_damage}): package checks against the graph are off", STORE_DAMAGED_HINT, key="store-damaged"))

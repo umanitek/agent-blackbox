@@ -42,3 +42,15 @@ def test_a_sync_that_never_shows_up_is_still_the_alarm():
     now[0] += STALL_SECONDS
     watch.observe(_meter("counting"))
     assert _empty_ruleset_line(watch.first_sync()).message == "UNPROTECTED: the threat ruleset is empty"
+
+
+def test_a_ruleset_never_built_is_setting_up_not_stale():
+    """FIX-0593: the first seconds also raised "my node is stale: the local ruleset is old" — a
+    ruleset that was never built is not old; the empty-ruleset item says what is happening."""
+    def stale_with(**facts) -> bool:
+        inputs = health.HealthInputs(node_reachable=True, sync_interval_s=3600.0, node_installed=True,
+                                     first_sync="starting", **facts)
+        return any(item.message.startswith("my node is stale") for item in health.operator_health(inputs))
+    assert not stale_with(ruleset_age_s=None, rule_count=0)
+    assert stale_with(ruleset_age_s=None, rule_count=5)              # rules with no build time: still said
+    assert stale_with(ruleset_age_s=10 * 24 * 3600.0, rule_count=5)   # really old: still said
