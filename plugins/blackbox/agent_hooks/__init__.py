@@ -25,7 +25,9 @@ Usage::
 
 from __future__ import annotations
 
+import glob
 import json
+import os
 import shlex
 import shutil
 import sys
@@ -136,8 +138,7 @@ def _python() -> Path:
     hook watch records as a HIGH finding (a silent fail-open showed nothing, FIX-0561)."""
     target = constants.blackbox_home() / "agent-hooks" / LAUNCHER_NAME
     hermes_envs = shlex.quote(str(constants.hermes_root())) + "/installs/*/environments/*/venv/bin/python3"
-    pythons = [engine_link.stable(python) for python in judge_python.judgement_pythons() or [sys.executable]]
-    first = " ".join(shlex.quote(python) for python in pythons)
+    first = " ".join(shlex.quote(python) for python in _launcher_pythons())
     text = (
         "#!/bin/sh\n"
         "# Blackbox: the Python that runs coding agents' hooks. Rewritten by Blackbox; safe to delete.\n"
@@ -152,6 +153,17 @@ def _python() -> Path:
         target.write_text(text, encoding="utf-8")
         target.chmod(0o755)
     return target
+
+
+def _launcher_pythons() -> list[str]:
+    """The Pythons the hook launcher tries first, in order (:func:`_python`)."""
+    return [engine_link.stable(python) for python in judge_python.judgement_pythons() or [sys.executable]]
+
+
+def _python_now() -> str:
+    """The first Python the hook launcher would run now ("" = none): checking has resumed."""
+    envs = sorted(glob.glob(str(constants.hermes_root() / "installs/*/environments/*/venv/bin/python3")))
+    return next((python for python in [*_launcher_pythons(), *envs] if os.access(python, os.X_OK)), "")
 
 
 def _invocations(host: Host) -> dict[str, tuple[list[str], str]]:
@@ -200,10 +212,12 @@ def _remember(host: Host) -> None:
 def _report_unchecked() -> list[dict[str, Any]]:
     """The launcher's no-Python mark, recorded once as a HIGH finding (``hook_watch``), and the
     launcher rewritten with the Pythons there are now; one ``{kind, restored, lost}`` when it was there."""
-    unchecked = hook_watch.take_no_python_finding()
+    if not hook_watch.no_python_mark().exists():
+        return []
+    _python()   # rewritten with the Pythons there are now
+    unchecked = hook_watch.take_no_python_finding(_python_now())
     if not unchecked:
         return []
-    _python()
     audit.record_for("agent-hooks", event="agent_hook_no_python", findings=[unchecked], detail={"decision": "flag"})
     return [{"kind": "agent-hooks", "restored": False, "lost": [hook_watch.NO_PYTHON_FILE]}]
 

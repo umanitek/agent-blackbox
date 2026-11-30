@@ -149,6 +149,9 @@ that the two version fields agree.
   self-protection".
 - The verified threat graph's sync label is now in plain words ("Downloading", "Up to date",
   "Offline: the node is not answering"), not "VM syncing", the DKG's internal tier name.
+- The finding that an agent's hook found no Python now says whether checking has resumed. While it
+  has not, the fix it names is one every install has (reinstall Blackbox, or the app that installed
+  it), not `blackbox setup`.
 
 ### Added
 

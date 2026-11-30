@@ -191,18 +191,22 @@ def no_python_mark() -> Path:
     return _folder() / NO_PYTHON_FILE
 
 
-def take_no_python_finding() -> dict[str, Any] | None:
+def take_no_python_finding(python_now: str = "") -> dict[str, Any] | None:
     """The HIGH finding for the launcher's no-Python mark, and the mark cleared; None without one.
+    *python_now*: the Python the rewritten launcher finds now ("" = none).
 
     WHY: a hook that can not run lets the agent go on (fail-open), and nothing showed it — after an
-    update removed the Python the launcher named, every call passed in Block without a trace."""
+    update removed the Python the launcher named, every call passed in Block without a trace. It
+    says whether checking resumed and gives a fix every install has (FIX-0591: it named
+    `blackbox setup`, which an install a companion app drives does not have)."""
     mark = no_python_mark()
     try:
         when = mark.read_text(encoding="utf-8-sig").strip()[:40]
         mark.unlink()
     except OSError:
         return None
-    advice = "Run `blackbox setup` (or reinstall Blackbox) so the hooks have a Python again."
+    advice = ("Checking resumed: the hooks have a Python again." if python_now else
+              "The hooks still have no Python: reinstall Blackbox, or the app that installed it.")
     return {"identifier": NO_PYTHON_ID, "category": "self-protection", "severity": "high", "title": NO_PYTHON_TITLE,
             "tool_name": "", "evidence": f"last at {when or 'an unknown time'}: the hook launcher found no Python and let "
                                          f"the agent go on. {advice}"[:400],

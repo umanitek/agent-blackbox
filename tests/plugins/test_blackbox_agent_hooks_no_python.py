@@ -49,3 +49,25 @@ def test_the_next_hook_watch_records_it_once_as_a_high_finding(no_python_left):
     assert not hook_watch.no_python_mark().exists()
     agent_hooks.keep_hooks()
     assert len(no_python_left) == 1                               # said once, not at every look
+
+
+def _evidence(recorded) -> str:
+    [finding] = [finding for _framework, kw in recorded for finding in kw["findings"]]
+    return finding["evidence"]
+
+
+def test_the_finding_says_checking_resumed_once_a_python_is_back(no_python_left, monkeypatch):
+    """FIX-0591: the advice named `blackbox setup`, which an install driven by a companion app does
+    not have, and read like a fault still present when the hooks had a Python again."""
+    _run_launcher()
+    monkeypatch.setattr(judge_python, "judgement_pythons", lambda: ["/bin/sh"])   # a program that exists again
+    agent_hooks.keep_hooks()
+    evidence = _evidence(no_python_left)
+    assert "Checking resumed" in evidence and "blackbox setup" not in evidence
+
+
+def test_the_finding_says_how_to_put_a_python_back_while_none_is_there(no_python_left):
+    _run_launcher()
+    agent_hooks.keep_hooks()
+    evidence = _evidence(no_python_left)
+    assert "still" in evidence and "reinstall" in evidence and "blackbox setup" not in evidence
