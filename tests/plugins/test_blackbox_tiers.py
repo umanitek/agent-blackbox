@@ -193,7 +193,7 @@ def test_root_only_graph_schemas_are_queried_separately_and_merged():
     # data-bearing lanes page until an EMPTY page (daemon row caps —
     # KI-062), so the legacy + dependency lanes each add one cursor page
     root_queries = [query for query in queries[1:] if not is_lane_query(query)]
-    assert len(root_queries) == 9
+    assert len(root_queries) == 10   # the d lanes, the bb corrections and the bb observations
     assert all("UNION" not in query for query in queries[1:])
     assert all("GRAPH <did:dkg:context-graph:cg>" in query for query in root_queries)
 

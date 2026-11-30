@@ -38,6 +38,95 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-11-30
+
+### Added
+
+- Network Shield refuses the verified graph's address-and-port threats (endpoints) on Linux: the
+  exact address and port is refused, never the whole address, so a shared host's other services
+  stay reachable. An address in your own network, or one on your allow list, is never refused.
+  The helper holds every pair in one nftables set (225,000 load in about half a second). On
+  macOS the card says these are not refused yet; listed addresses and domains still are.
+  Network Shield's list now honours a source's withdrawal: the newest record from each source
+  decides, as everywhere else in the engine.
+- The helper's integrity check asks the kernel directly whether each of its sets still holds an
+  entry, in about a millisecond whatever the sets hold (the `nft` program took 1.7 s per lookup
+  once a set held the graph's endpoints).
+- Skill and injection records in the bb format protect. A bb skill record names a malicious
+  skill by its registry name and by the canonical hash of its content, and either one matches:
+  a renamed or re-uploaded copy of the same skill is caught too. It is a malicious listing for
+  every version, never shown as a historical report. A bb injection record's pattern is
+  checked like a July one, through the same bounded matcher, so no pattern can hang the scan.
+- Package records in the bb format protect. A bb package record (ecosystem, name, the affected
+  versions, advisory ID and kind) gives the same rule a July package record gives, so the two
+  merge. A record that lists its affected versions covers only those, in every spelling of the
+  release; one that covers every version, or a range this reader can not evaluate, covers the
+  whole package, and an install with no version is checked against it too. As before, a
+  vulnerability listing flags and never blocks; malware may block.
+- Corrections in the bb record format. A curator correction can now suppress a whole threat for
+  every source in both record formats (its entity, with the type and value it is derived from),
+  one source's record, or a July record, and a later correction can restore it; the latest
+  decision per target counts. After the legacy pin a bb correction counts only with a quorum-signed
+  envelope naming its target and its action, so a signed suppress can not be replayed as a restore.
+  The July corrections keep working as before.
+- The verified graph's ip:port endpoint records now protect. Blackbox skipped every record of
+  this type (224,825 published, from Maltrail). A tool call that reaches a listed address on its
+  listed port is matched: a URL to the address (its own port, or 80 / 443 for http / https), an
+  address written with its port, or `nc`, `ncat`, `netcat` or `telnet` given the address and
+  port. The match is the exact address and port only, never the bare address, which may be
+  shared hosting.
+
+### Changed
+
+- Blackbox's curator tooling writes the bb record format only. A promoted package or address is
+  written as a bb record (with its entity, source and lifecycle), and a correction as a bb
+  correction whose signed payload carries its decision time and, for an address, the whole
+  threat as a target, so one correction covers every source in both formats. A correction can
+  now restore as well as suppress. The July format is read, never written again.
+
+### Fixed
+
+- A package the verified graph lists is caught again by the live lookup. The lookup that reads
+  July and bb package records together timed out on a real graph store (over 60 seconds), so it
+  found nothing; it now answers in about a hundredth of a second. Found on the dev node before
+  release.
+- An address the July records file as a domain (169.254.169.254) is judged as the address it is:
+  one in your own network is never flagged.
+
+- A verified-graph source's withdrawal is honoured. A source that drops a threat adds a newer
+  record marked withdrawn; before, an older active record from the same source still made a rule.
+  For each source and threat only the newest record now counts, on the per-call lookup and in the
+  compiled ruleset alike, and a threat another source still lists stays listed.
+- An address in someone's own network is never a threat rule. The verified graph holds a few such
+  records (a home-router address, the cloud metadata addresses, addresses in the carrier and VPN
+  range 100.64.0.0/10, IPv6 link-local endpoints), and each became a rule that could flag or block
+  a person's own router, VPN or cloud machine, including in Network Shield's list. Private,
+  shared, loopback, link-local, unspecified, broadcast and multicast addresses, and malformed
+  addresses, are now left out on every path that reads the graph, in both record formats.
+- A fresh install with npm 12 sets up the DKG node again. DKG 10.1.2 brought esbuild, whose
+  install script checks its platform binary, and the installers did not allow it, so the node
+  step stopped and the install rolled back. Both installers now allow exactly the install
+  scripts the pinned DKG package's tree has, and a test holds that list to a recording of the
+  tree, so a DKG pin change can not drop one silently.
+- On an engine whose own Python is a bare interpreter, the coding-agent hooks now run a Python
+  that can read the person's config. Before, while the dashboard did not answer, the hooks'
+  own judgement could not read `config.yaml` and judged on the defaults, so Block mode let
+  calls through.
+- The installer's disk check asks for 20 GB on a fresh install (was 8 GB). The first full
+  threat-graph sync stores about 16 GB, and the check runs before it, so a machine with 8-16 GB
+  free passed and then filled its disk while syncing. It now says why it needs the space.
+- A protected path written relative to the folder an agent works in (`../`, or after a `cd`)
+  is judged where it really is, the same as its `~` or absolute form.
+- The dashboard reads a coding agent's hook event up to the same size limit the hook reads
+  (`hook_payload_limit_mb`), and the hook sends it as UTF-8. A large event the hook had read
+  whole was refused by the dashboard and then judged by the hook's own fallback.
+- A multi-edit (Claude Code's `MultiEdit`) of Blackbox's own settings is judged edit by edit,
+  like a single edit. Its edits were read as one block of text, so a change inside Blackbox's
+  section was not seen.
+- Turning community sharing on from the dashboard waits for the person's approval, like any
+  change that turns protection down: it records their consent and sends reports off the
+  computer. Turning sharing off now records the withdrawal in the consent record.
+
 ## [1.7.2] - 2026-11-28
 
 ### Security
@@ -927,7 +1016,8 @@ The first version in the Hermes plugin catalog (commit `7d697683`, added by Herm
 in NousResearch/hermes-agent#140529). Its `plugin.yaml` said 1.0.0 while Blackbox's own code and
 dashboard reported 1.1.0; 1.1.0 is therefore skipped, so no two different builds share a number.
 
-[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.2...main
+[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.3...main
+[1.7.3]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.2...blackbox-v1.7.3
 [1.7.2]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.1...blackbox-v1.7.2
 [1.7.1]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.0...blackbox-v1.7.1
 [1.7.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.6.2...blackbox-v1.7.0

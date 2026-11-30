@@ -515,7 +515,8 @@ def test_a_transplanted_envelope_on_a_legitimate_package_flags_the_asset_and_rai
 
 
 def test_an_ioc_envelope_re_aimed_at_another_value_is_never_served():
-    moved = _edited(_promoted(EVIL_IOC), {f"{DP}value": "github.com"})
+    """The promotion is a bb record (graph record standard v2): re-aimed through its bb:normalizedValue."""
+    moved = _edited(_promoted(EVIL_IOC), {f"{constants.BLACKBOX_PREDICATES}normalizedValue": "github.com"})
     decided, _store = _decide({PART_A: moved}, {PART_A: "2026-09-10"})
     assert decided[PART_A].tier is AssetTier.FLAG and decided[PART_A].ignored
     assert _served(decided, PART_A, moved, "ioc") == {}

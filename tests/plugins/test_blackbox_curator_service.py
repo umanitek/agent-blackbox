@@ -657,7 +657,7 @@ def test_a_reporter_too_new_or_one_credit_short_is_not_proposed(svc):
 
 
 def test_a_listing_about_to_expire_is_renewed_and_one_far_from_expiry_is_not(tmp_path, monkeypatch):
-    svc = Service(tmp_path, monkeypatch)                                 # alice's listing runs to 2026-12-31: not due
+    svc = Service(tmp_path, monkeypatch)                                 # alice's listing runs a year from today: not due
     assert svc.beat("A").proposed == ()
     carol = Reporter("0xc")
     soon = (utc_today() + timedelta(days=10)).isoformat()

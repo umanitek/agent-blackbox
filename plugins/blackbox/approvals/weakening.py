@@ -1,8 +1,9 @@
 """Which changes turn protection DOWN — those wait for the person's approval.
 
 A change is judged by what it ASKS (its route and body) against what is on now. Anything that
-makes Blackbox see or stop less is weakening — and so is one privacy choice, starting to keep
-the text of prompts (``agent_activity.record_prompt_text``): it too waits for the person; anything else (turning a protection on, a stricter
+makes Blackbox see or stop less is weakening — and so are two privacy choices, starting to keep
+the text of prompts (``agent_activity.record_prompt_text``) and turning community sharing on (judged by
+``community.consent.sharing_weakening``, a section judge): they too wait for the person; anything else (turning a protection on, a stricter
 mode, a new protected path, a change of an unrelated option) applies at once. When the current
 value cannot be read, a change that COULD weaken is treated as weakening (fails toward asking).
 

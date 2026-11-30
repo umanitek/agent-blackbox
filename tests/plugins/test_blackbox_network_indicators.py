@@ -40,7 +40,7 @@ class _Store:
         self.queries.append(sparql)
         if self.fail_after is not None and len(self.queries) > self.fail_after:
             return SimpleNamespace(known=False, rows=None, reason="down")
-        assert "IocSignal" in sparql and "SourceObservation" in sparql and '"active"' in sparql
+        assert "IocSignal" in sparql and "SourceObservation" in sparql and "lifecycleStatus" in sparql
         found = [r for r, _kind in self.rows if f"GRAPH <{r['g']['value']}>" in sparql]
         return SimpleNamespace(known=True, rows=found, reason="")
 
@@ -162,3 +162,59 @@ def test_a_correction_still_finds_its_subject_through_the_compact_cache():
     corrected = nl.indicators_from(assets, _scope(suppressed_subjects=frozenset({"urn:t:1", "urn:t:5"})))
     assert "evil.example" not in corrected.domains and "203.0.113.9" not in corrected.ips
     assert "phish.example.net" in corrected.domains and "45.130.148.102" in corrected.ips
+
+
+# ------------------------------------------------------------------ bb endpoints and withdrawals (graph record standard v2)
+
+def _bb(graph, subject, ioc_type, value, source, status, fetched):
+    """A bb row as the store answers the per-asset query (fetched already cut out of the provenance)."""
+    return {"g": {"value": graph}, "t": {"value": subject}, "type": {"value": ioc_type}, "value": {"value": value},
+            "src": {"value": source}, "status": {"value": status}, "fetched": {"value": fetched}}
+
+
+class _RowStore:
+    """Answers each per-asset query with that asset's bb rows."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def select(self, sparql, timeout=None):
+        return SimpleNamespace(known=True, rows=[r for r in self.rows if f"GRAPH <{r['g']['value']}>" in sparql], reason="")
+
+
+def test_a_sources_newer_withdrawal_ends_its_listing_and_endpoints_get_their_own_list():
+    rows = [
+        _bb(A1, "urn:o:1", "domain", "dropped.example", "feed_a", "active", "2026-11-01T00:00:00Z"),
+        _bb(A2, "urn:o:2", "domain", "dropped.example", "feed_a", "withdrawn", "2026-12-01T00:00:00Z"),
+        _bb(A1, "urn:o:3", "domain", "kept.example", "feed_a", "active", "2026-11-01T00:00:00Z"),
+        _bb(A2, "urn:o:4", "domain", "kept.example", "feed_a", "withdrawn", "2026-12-01T00:00:00Z"),
+        _bb(A1, "urn:o:5", "domain", "kept.example", "feed_b", "active", "2026-10-01T00:00:00Z"),    # another source lists it
+        _bb(A1, "urn:o:6", "domain", "tied.example", "feed_a", "active", "2026-11-01T00:00:00Z"),
+        _bb(A2, "urn:o:7", "domain", "tied.example", "feed_a", "withdrawn", "2026-11-01T00:00:00Z"),  # a tie keeps it
+        _bb(A1, "urn:o:8", "domain", "relisted.example", "feed_a", "withdrawn", "2026-11-01T00:00:00Z"),
+        _bb(A2, "urn:o:9", "domain", "relisted.example", "feed_a", "active", "2026-12-01T00:00:00Z"),
+        _bb(A1, "urn:o:10", "endpoint", "217.160.162.198:443", "maltrail_static", "active", "2026-11-01T00:00:00Z"),
+        _bb(A1, "urn:o:11", "endpoint", "[fe80::1]:443", "maltrail_static", "active", "2026-11-01T00:00:00Z"),  # own network
+    ]
+    found = nl.indicators_from(nl.read_assets(_RowStore(rows), [A1, A2], {}), _scope())
+    assert found.domains == frozenset({"kept.example", "tied.example", "relisted.example"})
+    assert found.endpoints == frozenset({"217.160.162.198:443"}) and found.ips == frozenset()
+
+
+def test_the_store_cuts_the_fetch_time_out_of_either_provenance_spelling():
+    """The per-asset query, run on a real SPARQL store: the fetch time comes back from the
+    publisher's compact JSON and from a spaced one, without the provenance itself."""
+    pytest = __import__("pytest")
+    rdflib = pytest.importorskip("rdflib")
+    store = rdflib.Dataset()
+    graph = store.graph(rdflib.URIRef(A1))
+    bp = "urn:blackbox:p:"
+    for subject, provenance in (("urn:o:compact", '{"fetchedAt":"2026-11-02T03:04:05Z","severity":"high"}'),
+                                ("urn:o:spaced", '{"severity": "high", "fetchedAt": "2026-11-06T07:08:09Z"}')):
+        node = rdflib.URIRef(subject)
+        graph.add((node, rdflib.RDF.type, rdflib.URIRef("urn:blackbox:SourceObservation")))
+        for name, value in (("lifecycleStatus", "active"), ("canonicalType", "domain"), ("normalizedValue", subject[6:] + ".example"),
+                            ("sourceId", "feed"), ("provenanceJson", provenance)):
+            graph.add((node, rdflib.URIRef(bp + name), rdflib.Literal(value)))
+    answers = {str(row.t): str(row.fetched) for row in store.query(nl._query(A1))}
+    assert answers == {"urn:o:compact": "2026-11-02T03:04:05Z", "urn:o:spaced": "2026-11-06T07:08:09Z"}

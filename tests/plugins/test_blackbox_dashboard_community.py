@@ -91,11 +91,12 @@ def test_mutation_with_token_passes_boundary(client, monkeypatch):
     saved = {}
     monkeypatch.setattr(settings_mod, "_persist", lambda updates: saved.update(updates) or True)
     token = client.get("/api/session").json()["token"]
+    # Turning sharing OFF: turning it on waits for the person (test_blackbox_sharing_consent_gate).
     res = client.post(
-        "/api/settings", json={"report": True}, headers={"X-Blackbox-Token": token}
+        "/api/settings", json={"report": False}, headers={"X-Blackbox-Token": token}
     )
     assert res.status_code == 200
-    assert saved.get("report") is True  # KI-005: the key round-trips
+    assert saved.get("report") is False  # KI-005: the key round-trips
 
 
 def test_reads_allowed_from_local_origin(client):

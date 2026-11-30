@@ -20,7 +20,7 @@ from .host_command.hermes_root import hermes_root  # re-exported: one Blackbox f
 
 # The release number. plugin.yaml `version` and CHANGELOG.md match it (test_blackbox_versioning.py);
 # keep it a plain literal on one line: attach/plugin_copy.py reads it from installed copies as text.
-__version__ = "1.7.2"
+__version__ = "1.7.3"
 
 # The Blackbox assistant's own Hermes profile. ``blackbox chat`` and the dashboard's assistant run
 # under it; the agent list hides it (Blackbox's control profile, not an agent it protects). One name
@@ -125,20 +125,19 @@ SKILL_NAME_PRED = f"{BLACKBOX_ONTOLOGY}skillName"
 SKILL_VERSION_PRED = f"{BLACKBOX_ONTOLOGY}skillVersion"
 DANGER_SHAPE_PRED = f"{BLACKBOX_ONTOLOGY}dangerShape"
 
-# Append-only public corrections. Published threat assets remain immutable;
-# a VM-verified CorrectionSignal can monotonically suppress one exact RDF
-# subject without deleting or rewriting the original knowledge asset.
+# Append-only public corrections (assets stay immutable): a VM-verified d CorrectionSignal or bb Correction
+# suppresses one exact RDF subject or, bb only, one whole threat (its entity); a later bb restore undoes it.
 #: The verified graph's rdf:type for a dependency threat (the row adapter keys on it).
 DEFENDER_DEPENDENCY_TYPE_IRI = "urn:defender:DependencySignal"
 DEFENDER_CORRECTION_TYPE_IRI = "urn:defender:CorrectionSignal"
 DEFENDER_CORRECTION_TARGET_PRED = "urn:defender:p:targetSubject"
 DEFENDER_CORRECTION_ACTION_PRED = "urn:defender:p:action"
 DEFENDER_CORRECTION_SUPPRESS = "suppress"
+BB_CORRECTION_TYPE_IRI = "urn:blackbox:Correction"
+BB_CORRECTION_RESTORE = "restore"
 
-# VM-native source observations. Newer publisher batches use this compact
-# ontology for feed IOCs instead of Defender ``IocSignal`` entities. These
-# records are still VM-confirmed; Agent Blackbox must recognize them or a
-# healthy node appears permanently stuck at the older Defender-only count.
+# VM-native source observations (bb, the record standard): the publisher's compact ontology for every new
+# record. VM-confirmed like the d records; Blackbox reads both, or a healthy node looks stuck at the d count.
 SOURCE_OBSERVATION_TYPE_IRI = "urn:blackbox:SourceObservation"
 SOURCE_OBSERVATION_CANONICAL_TYPE_PRED = "urn:blackbox:p:canonicalType"
 SOURCE_OBSERVATION_CATEGORY_PRED = "urn:blackbox:p:category"

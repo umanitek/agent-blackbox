@@ -30,11 +30,8 @@ def detect_skill(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
     version = skill["version"]
     # (a) known-bad from graph: match name@version or name against skill: rules.
     for rule in getattr(ruleset, "skill", []) or []:
-        rule_name = str(rule.get("skillName", "")).strip().lower()
         rule_ver = str(rule.get("skillVersion", "")).strip()
-        if _rule_source(rule) == "community" and rule_ver != version:
-            continue   # a community rule matches its exact version only, never "any version"
-        if rule_name and rule_name == name.lower() and (not rule_ver or rule_ver == version):
+        if _matches(rule, skill):
             ident = rule.get("identifier") or threat_ids.skill_version_identifier(name, version)
             if ident in seen:
                 continue
@@ -65,6 +62,19 @@ def detect_skill(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
             )
     out.extend(_artifact_findings(skill, tool_name, ruleset, seen))
     return out
+
+
+def _matches(rule: dict[str, Any], skill: dict[str, str]) -> bool:
+    """Whether a graph skill *rule* names this install: by name (any version when the rule names
+    none or ``"*"``; a community rule only its exact version), or by the canonical hash of the
+    skill's content — a bb record's second key, which catches a renamed copy."""
+    rule_ver = str(rule.get("skillVersion", "")).strip()
+    if _rule_source(rule) == "community" and rule_ver != skill["version"]:
+        return False   # a community rule matches its exact version only, never "any version"
+    if skill.get("content_sha256") and rule.get("contentSha256") == skill["content_sha256"]:
+        return True
+    rule_name = str(rule.get("skillName", "")).strip().lower()
+    return bool(rule_name) and rule_name == skill["name"].lower() and rule_ver in ("", "*", skill["version"])
 
 
 def _artifact_findings(skill: Any, tool_name: str, ruleset: Any, seen: set) -> list[Finding]:

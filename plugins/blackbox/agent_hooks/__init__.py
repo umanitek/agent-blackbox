@@ -38,7 +38,7 @@ from ..kernel import constants
 from ..kernel.bounded_files import atomic_write
 from .. import audit
 from ..kernel.config import hook_payload_limit_mb, load_blackbox_config
-from . import owners, process_facts, profiles, prompt_text, tracking, versions
+from . import judge_python, owners, process_facts, profiles, prompt_text, tracking, versions
 from .observe import hook_trust
 from .protect import config_edit, foreign_hooks, hook_watch, own_files
 from .protect import recorder
@@ -128,14 +128,18 @@ def _python() -> Path:
     (``~/.hermes/installs/<id>/environments/<id>/venv/bin/python3``). An update that prunes that
     environment would leave every agent's hook pointing at a missing Python (fail-open: the agents
     run unprotected) until the next sweep (E2E 2026-11-21). The runner needs only the standard
-    library, so ANY Python of this Hermes will do: the launcher tries the current one, then the
-    newest Hermes environment still there, and lets the agent go on (exit 0) when none is."""
+    library, but its local judgement (while the dashboard does not answer) reads the person's
+    config through the plugin's YAML library — a Python without it judges on the defaults. So the
+    launcher tries first the Pythons proven to import it (:mod:`.judge_python`; the current one
+    when none is), then the newest Hermes environment still there, and lets the agent go on
+    (exit 0) when none is."""
     target = constants.blackbox_home() / "agent-hooks" / LAUNCHER_NAME
     hermes_envs = shlex.quote(str(constants.hermes_root())) + "/installs/*/environments/*/venv/bin/python3"
+    first = " ".join(shlex.quote(python) for python in (judge_python.judgement_pythons() or [sys.executable]))
     text = (
         "#!/bin/sh\n"
         "# Blackbox: the Python that runs coding agents' hooks. Rewritten by Blackbox; safe to delete.\n"
-        f"for py in {shlex.quote(sys.executable)} $(ls -t {hermes_envs} 2>/dev/null); do\n"
+        f"for py in {first} $(ls -t {hermes_envs} 2>/dev/null); do\n"
         '    [ -x "$py" ] && exec "$py" "$@"\n'
         "done\n"
         "exit 0   # no Python left: the agent goes on (fail-open)\n"

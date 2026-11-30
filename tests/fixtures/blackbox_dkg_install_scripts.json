@@ -1,0 +1,12 @@
+{
+  "about": "Every package in the pinned DKG package's dependency tree that has an install script (npm's lockfile flag hasInstallScript). npm 12 runs only the scripts a project's package.json allows, so the installers' allow lists must name exactly these. Re-record on every DKG pin change: in an empty folder, `npm install --ignore-scripts <package>`, then list each package-lock.json entry with hasInstallScript true.",
+  "package": "@origintrail-official/dkg@10.1.2",
+  "integrity": "sha512-CC+d2hs7B7f3/arQryX1MMnCo5JGL2+22dxSkE2cWKW3EAMaxkVKZLG/DW/+VsBT8QMz6GGBX75OF8DvugFC5A==",
+  "recorded": "2026-11-29",
+  "install_scripts": [
+    {"name": "@openuidev/lang-core", "version": "0.2.18", "scripts": {"postinstall": "node ./postinstall.cjs"}},
+    {"name": "@origintrail-official/dkg", "version": "10.1.2", "scripts": {"preinstall": "node ./scripts/verify-node-sqlite-runtime.mjs", "postinstall": "node ./scripts/bundle-markitdown-binaries.mjs --quiet --current-platform --best-effort"}},
+    {"name": "better-sqlite3", "version": "12.11.1", "scripts": {"install": "prebuild-install || node-gyp rebuild --release"}},
+    {"name": "esbuild", "version": "0.28.2", "scripts": {"postinstall": "node install.js"}}
+  ]
+}

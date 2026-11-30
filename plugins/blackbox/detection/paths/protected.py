@@ -43,7 +43,7 @@ from typing import Any, Iterable, NamedTuple
 
 from .. import action_parsing, shell_shapes
 from ..finding import Finding
-from ...kernel import threat_ids
+from ...kernel import action_context, threat_ids
 from . import shell_files, shell_words
 
 #: Tools that run code directly, with the code in ``args["code"]`` (Hermes's ``execute_code`` runs Python).
@@ -252,18 +252,19 @@ def _find_names(command: str) -> tuple[str, ...]:
 def _candidates(path: str) -> list[str]:
     """*path* and the real files it stands for: what a wildcard expands to on disk (``cat server.k*``,
     KI-471) and where an existing link points (KI-472). The two lookups touch the disk only for a
-    path that is anchored (absolute or under the home folder), at most :data:`_MAX_GLOB_FILES` files."""
+    path that is anchored — a relative one onto the action's folder (``../.ssh/x`` run in ``~/proj``), at most :data:`_MAX_GLOB_FILES`."""
     found = [path]
     expanded = os.path.expanduser(str(path or ""))
     if not os.path.isabs(expanded):
-        return found
+        if not (start := action_context.working_folder()):   # unknown folder: the text itself is still checked
+            return found
+        found.append(expanded := os.path.normpath(os.path.join(start, expanded)))
     try:
         if any(ch in expanded for ch in _GLOB_CHARS):
             found += [match for _, match in zip(range(_MAX_GLOB_FILES), glob.iglob(expanded, include_hidden=True))]
-        # Where each one really is: ``..`` folded away and a link ANYWHERE along it followed
-        # (``~/projects/innocent/key`` when ``innocent`` links to a protected folder).
-        found += [real for each in list(found)
-                  if (real := os.path.realpath(os.path.expanduser(each))) != os.path.normpath(os.path.expanduser(each))]
+        # Where each ANCHORED one really is (``..`` folded, a link anywhere along it followed, KI-472).
+        found += [real for each in list(found) if os.path.isabs(os.path.expanduser(each))
+                  and (real := os.path.realpath(os.path.expanduser(each))) != os.path.normpath(os.path.expanduser(each))]
     except (OSError, ValueError):   # an unreadable folder or odd pattern: the text itself is still checked
         pass
     return found

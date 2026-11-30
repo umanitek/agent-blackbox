@@ -157,7 +157,7 @@
             "icon": "↓",
             "state": "needs-helper",
             "text": "Threat Firewall needs the system protection helper",
-            "sub": "Drops traffic to and from the verified threat graph's malicious IP addresses. Install it with Blackbox's installer (system protection), or from a companion app that offers it.",
+            "sub": "Drops traffic to and from the verified threat graph's malicious IP addresses, and refuses the address-and-port pairs it lists on that port. Install it with Blackbox's installer (system protection), or from a companion app that offers it.",
             "logo": ""
           },
           {

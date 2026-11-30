@@ -119,6 +119,19 @@ fn protections(state: &State, failures: &Failures, in_effect: InEffect) -> Value
     })
 }
 
+/// The endpoint refusal (exact address and port) rides on the threat firewall; on an OS whose
+/// firewall can not hold endpoints it reads `supported: false` with why, never applied (LES-160).
+/// Its own report key, not in `protections`: a plugin that predates it ignores it instead of
+/// refusing the whole report.
+fn endpoints(state: &State, failures: &Failures, in_effect: InEffect, supported: bool) -> Value {
+    let firewall = state.firewall_active && in_effect.filter;
+    let error = if supported { failures.filter.clone() } else { firewall.then(|| ENDPOINTS_NOT_SUPPORTED.to_string()) };
+    json!({"applied": firewall && supported, "supported": supported, "error": error})
+}
+
+/// Why the endpoint list is not refused on this OS.
+const ENDPOINTS_NOT_SUPPORTED: &str = "address-and-port refusal is not supported on this system yet";
+
 /// Why the helper is stopping.
 
 /// How long the resolver has to answer its self-test.
@@ -263,6 +276,7 @@ mod tests {
         let state = State { dns_active: true, firewall_active: true, cut_active: true, ssh_lockdown_active: true,
                             remote_lock_active: true, ..Default::default() };
         let flushed = protections(&state, &Failures::default(), InEffect { dns: true, filter: false });
+        assert_eq!(endpoints(&state, &Failures::default(), InEffect { dns: true, filter: false }, true)["applied"], false);
         for part in ["firewall", "cut", "ssh_lockdown", "remote_lock"] {
             assert_eq!(flushed[part]["applied"], false, "{part}");
         }
@@ -272,6 +286,22 @@ mod tests {
         assert_eq!(dns_reset["remote_lock"]["applied"], true);
     }
 
+
+    /// Graph record standard v2 (LES-160): where the firewall can not hold endpoints the report
+    /// says so with why, never "applied"; where it can, they ride on the threat firewall.
+    #[test]
+    fn endpoints_read_not_supported_where_the_firewall_can_not_hold_them() {
+        let state = State { firewall_active: true, ..Default::default() };
+        let on = InEffect { dns: true, filter: true };
+        let unsupported = endpoints(&state, &Failures::default(), on, false);
+        assert_eq!(unsupported["applied"], false);
+        assert_eq!(unsupported["supported"], false);
+        assert_eq!(unsupported["error"], ENDPOINTS_NOT_SUPPORTED);
+        assert_eq!(protections(&state, &Failures::default(), on)["firewall"]["applied"], true);
+        let supported = endpoints(&state, &Failures::default(), on, true);
+        assert_eq!(supported["applied"], true);
+        assert!(supported["error"].is_null());
+    }
 
     #[test]
     fn a_plan_read_again_clears_the_read_failure_but_not_what_did_not_apply() {

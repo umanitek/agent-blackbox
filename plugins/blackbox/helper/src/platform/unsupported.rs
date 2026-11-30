@@ -43,6 +43,7 @@ impl Enforcer for SystemEnforcer {
     fn kill_states(&self, _ip: &IpAddr) -> Result<u64, String> { Err(NOT_SUPPORTED.into()) }
     fn dropped(&self) -> u64 { 0 }
     fn filter_enabled(&self) -> Option<bool> { None }
+    fn endpoints_supported(&self) -> bool { false }
     fn end_session(&self, _pid: u32) -> Result<(), String> { Err(NOT_SUPPORTED.into()) }
     fn undo_hardening(&self) {}
 }

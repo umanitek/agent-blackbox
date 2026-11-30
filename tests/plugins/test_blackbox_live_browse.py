@@ -274,4 +274,4 @@ def test_without_a_reported_store_the_lanes_use_the_node_api():
             return []
 
     node = Node()
-    assert fetching.fetch_tier(node, "0xC/agent-blackbox-vm", "verifiable-memory") == [] and node.lanes == 4
+    assert fetching.fetch_tier(node, "0xC/agent-blackbox-vm", "verifiable-memory") == [] and node.lanes == 6   # legacy, the three d small tiers, the bb corrections, the bb skills + injections

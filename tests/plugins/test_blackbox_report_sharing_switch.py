@@ -145,14 +145,26 @@ def test_the_dashboard_toggle_records_the_opt_in_and_other_saves_do_not(real_con
     import pytest
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
-    from plugins.blackbox.dashboard import server
+    from plugins.blackbox import approvals
+    from plugins.blackbox.approvals.store import Held, answer_message, sign
+    from plugins.blackbox.dashboard import approval_routes as gate, server
 
+    KEY = bytes(range(32))
     monkeypatch.setenv("HOME", str(tmp_path))                # agent discovery must not see the real ~/.hermes
+    monkeypatch.setattr(approvals, "STORE", approvals.Approvals())   # a fresh store, paired below
     with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         token = {"X-Blackbox-Token": client.get("/api/session").json()["token"]}
         assert client.get("/api/settings").json()["report"] is False                   # a fresh install reads off
         assert client.post("/api/settings", json={"mode": "block"}, headers=token).status_code == 200
         assert real_consent.current() is None                                           # an unrelated save records nothing
+        # Turning sharing on is the person's consent: it waits for them (FIX-PENDING-de80ce).
+        held = client.post("/api/settings", json={"report": True}, headers=token)
+        assert held.status_code == gate.HELD_STATUS and real_consent.current() is None
+        approvals.STORE.pair(KEY.hex())
+        ticket = held.json()["approval"]
+        proof = sign(KEY, answer_message("approve", Held(ticket["id"], ticket["route"], ticket["body_sha256"], (), 0)))
+        assert client.post("/api/companion/approvals/answer", headers=token,
+                           json={"id": ticket["id"], "approve": True, "proof": proof}).status_code == 200
         assert client.post("/api/settings", json={"report": True}, headers=token).status_code == 200
         assert client.get("/api/settings").json()["report"] is True
 

@@ -4,11 +4,11 @@ Pattern: Strategy registry. One :class:`RowBuilder` per promotable threat
 category (D3: every listable type is promotable), keyed by the identifier's
 prefix as ``kernel/threat_ids`` names it — ``dep``, ``ioc``, ``skill``,
 ``injection``, ``fileaccess``. Each writes the corpus's EXISTING shape for its
-type, so the verified reader needs no second vocabulary:
+type in the bb record standard (v2; the July ``urn:defender:`` format is read, never written):
 
-* ``dep`` — ``urn:defender:DependencySignal``, located by the live lookup
-  through ``dp:package`` / ``dp:ecosystem`` / ``dp:version``;
-* ``ioc`` — ``urn:defender:IocSignal`` with ``dp:iocType`` / ``dp:value``;
+* ``dep`` — a bb package record (``bb:packageName`` / ``bb:ecosystem`` / ``bb:affectedJson``,
+  the exact signed version under the guardian package fields), located by the live lookup;
+* ``ioc`` — a bb ``SourceObservation`` (``bb:canonicalType`` / ``bb:normalizedValue``);
 * ``skill`` / ``injection`` / ``fileaccess`` — a legacy ``g:identifier`` rule
   (skill name/version/shape; the pattern; tool name and category), the shape
   the reader's legacy lane compiles. Deliberately NOT typed ``SkillSignal`` /
@@ -29,9 +29,8 @@ the same way: the reader never reads the provenance. No report carries an
 injection's pattern (only its hash), so an injection is never promoted from a
 report; its builder writes only an entry that holds the pattern. Evidence is
 capped at :data:`EVIDENCE_MAX_BYTES` (F-017) and every literal stays under
-``kernel/rdf_terms``' cap. A correction (P5) is not a category:
-:func:`correction_payload` / :func:`correction_quads` write its
-``CorrectionSignal`` rows (its shared-memory twin: ``publish.advisory_twin``).
+``kernel/rdf_terms``' cap. A correction (P5) is not a category: its rows are written by
+:mod:`.correction_rows` (re-exported here; its shared-memory twin: ``publish.advisory_twin``).
 
 Usage::
 
@@ -51,6 +50,8 @@ from ...kernel import constants, rdf_terms, signing, threat_ids
 from ...kernel.signing import promotion_statement as statement
 from ...kernel.signing import CuratorStatement
 from ..context import CORRECTION_STATEMENT
+from .correction_rows import MAX_CORRECTION_TARGETS, correction_payload, correction_quads   # re-exported
+from .errors import RowBuildError
 
 #: The statement type every promoted row's envelope must carry.
 PROMOTION_STATEMENT = CuratorStatement.PROMOTION.value
@@ -61,12 +62,9 @@ _EVIDENCE_TRUNCATION_MARKER = " ...[truncated]"
 SIGNED_RULE_FIELDS = ("identifier", "severity", "kind", "ecosystem", "packageName", "packageVersion")
 #: The keys of a curator-asset promotion's payload (:func:`promotion_payload`).
 PAYLOAD_KEYS = frozenset({*SIGNED_RULE_FIELDS, "advisoryId", "name", "report", "reportDigest", "reporterKey"})
-_DEFENDER_PREDICATE = constants.DEFENDER_PREDICATES
-_IOC_SIGNAL_TYPE = "urn:defender:IocSignal"
-
-
-class RowBuildError(ValueError):
-    """A promotion that must not be written: the message says why."""
+_BP = constants.BLACKBOX_PREDICATES
+#: The source a curator-written bb record names (graph record standard v2).
+CURATION_SOURCE = "umanitek_curation"
 
 
 @dataclass(frozen=True)
@@ -216,36 +214,57 @@ def _provenance_json(payload: Mapping[str, str]) -> str:
 # ---------------------------------------------------------------- dependency
 
 
+def _observation_literals(canonical_type: str, value: str, category: str) -> tuple[tuple[str, str], ...]:
+    """The bb ``SourceObservation`` core (graph record standard v2): type, value, category, the
+    curation source and lifecycle — the fields the live lookup and the compile read a bb record by."""
+    return (
+        (constants.SOURCE_OBSERVATION_CANONICAL_TYPE_PRED, canonical_type),
+        (constants.SOURCE_OBSERVATION_NORMALIZED_VALUE_PRED, value),
+        (constants.SOURCE_OBSERVATION_CATEGORY_PRED, category),
+        (constants.SOURCE_OBSERVATION_SOURCE_ID_PRED, CURATION_SOURCE),
+        (constants.SOURCE_OBSERVATION_LIFECYCLE_STATUS_PRED, "active"),
+    )
+
+
+def _observes(subject: str, canonical_type: str, value: str) -> rdf_terms.Quad:
+    """The record's ``bb:observes`` entity: one per threat, shared with every source that lists it."""
+    return rdf_terms.make_quad(subject, f"{_BP}observes", rdf_terms.iri(threat_ids.entity_iri(canonical_type, value)))
+
+
 def _dependency_literals(payload: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
-    """The package fields, in the guardian vocabulary and as the ``dp:``
-    triples the live lookup locates a ``DependencySignal`` by
-    (``ruleset/live/lookup._dependency_sparql``)."""
+    """The package fields: in the guardian vocabulary (the exact signed version) and as the bb
+    package record the live lookup locates by ``bb:packageName`` / ``bb:ecosystem``."""
+    version = payload["packageVersion"]
     return (
         (constants.PACKAGE_ECOSYSTEM_PRED, payload["ecosystem"]),
         (constants.PACKAGE_NAME_PRED, payload["packageName"]),
-        (constants.PACKAGE_VERSION_PRED, payload["packageVersion"]),
-        (f"{_DEFENDER_PREDICATE}ecosystem", payload["ecosystem"]),
-        (f"{_DEFENDER_PREDICATE}package", payload["packageName"]),
-        (f"{_DEFENDER_PREDICATE}version", payload["packageVersion"]),
+        (constants.PACKAGE_VERSION_PRED, version),
+        *_observation_literals("package", f"{payload['ecosystem']}:{payload['packageName']}",
+                               "vulnerable_package" if payload.get("kind") == "vulnerability" else "malicious_package"),
+        (f"{_BP}ecosystem", payload["ecosystem"]),
+        (f"{_BP}packageName", payload["packageName"]),
+        (f"{_BP}affectedJson", "*" if version == "*" else json.dumps([{"versions": [version]}])),
     )
 
 
 class DependencyRowBuilder:
-    """``dep:<ecosystem>:<name>@<version>`` → a ``DependencySignal`` with its evidence."""
+    """``dep:<ecosystem>:<name>@<version>`` → a bb package record with its evidence."""
 
     category = "dep"
 
     def quads(self, entry: ConfirmedEntry, envelope: signing.SignedEnvelope) -> list[rdf_terms.Quad]:
         payload = _checked_payload(entry, envelope, self.category)
-        return _signed_row(threat_ids.threat_uri(entry.identifier), constants.DEFENDER_DEPENDENCY_TYPE_IRI,
-                           payload, envelope, _dependency_literals(payload), entry.evidence)
+        subject = threat_ids.threat_uri(entry.identifier)
+        package = f"{payload['ecosystem']}:{payload['packageName']}"
+        return [_observes(subject, "package", package),
+                *_signed_row(subject, constants.SOURCE_OBSERVATION_TYPE_IRI, payload, envelope, _dependency_literals(payload), entry.evidence)]
 
 
 # ---------------------------------------------------------------- the other categories
 
 
 class IocRowBuilder:
-    """``ioc:<type>:<value>`` → an ``IocSignal`` the live lookup finds by ``dp:value``."""
+    """``ioc:<type>:<value>`` → a bb ``SourceObservation`` the live lookup finds by ``bb:normalizedValue``."""
 
     category = "ioc"
 
@@ -255,8 +274,10 @@ class IocRowBuilder:
         ioc_type, value = (parts[1], parts[2]) if len(parts) == 3 else ("", "")
         if threat_ids.ioc_identifier(ioc_type, value) != entry.identifier or not threat_ids.ioc_value_is_well_formed(ioc_type, value):
             raise RowBuildError(f"{entry.identifier!r} is not a canonical, well-formed IOC identifier")
-        literals = ((f"{_DEFENDER_PREDICATE}iocType", ioc_type), (f"{_DEFENDER_PREDICATE}value", value))
-        return _signed_row(threat_ids.threat_uri(entry.identifier), _IOC_SIGNAL_TYPE, payload, envelope, literals, entry.evidence)
+        subject = threat_ids.threat_uri(entry.identifier)
+        return [_observes(subject, ioc_type, value),
+                *_signed_row(subject, constants.SOURCE_OBSERVATION_TYPE_IRI, payload, envelope,
+                             _observation_literals(ioc_type, value, "malicious_" + ioc_type), entry.evidence)]
 
 
 @dataclass(frozen=True)
@@ -342,52 +363,3 @@ PROMOTABLE_CATEGORIES: tuple[str, ...] = tuple(ROW_BUILDERS)
 # ---------------------------------------------------------------- corrections and the advisory twin (P5)
 
 #: How many subjects one correction may name, and its reason/source length (the envelope stays under 4 KB).
-MAX_CORRECTION_TARGETS, _CORRECTION_TEXT_MAX = 20, 200
-_IRI_UNSAFE = frozenset('<>"{}|^`\\ \r\n\t')
-
-
-def correction_payload(identifier: str, subjects: Sequence[str], *, reason: str, source: str) -> dict[str, str]:
-    """The flat payload the curators sign to suppress *subjects* — the subjects
-    the verified graph holds for *identifier*, read first (F-031: a legacy row
-    does not live at ``threat_uri(identifier)``). The reader honours only the
-    targets inside this payload (``ruleset/live/corrections.py``)."""
-    targets = sorted(set(subjects))
-    if not 0 < len(targets) <= MAX_CORRECTION_TARGETS:
-        raise RowBuildError(f"a correction names 1 to {MAX_CORRECTION_TARGETS} subjects, not {len(targets)}")
-    if any(not target or len(target) > 512 or _IRI_UNSAFE & set(target) for target in targets):
-        raise RowBuildError("a correction target must be a plain subject IRI")
-    for label, text in (("reason", reason), ("source", source)):
-        if not text.strip() or len(text) > _CORRECTION_TEXT_MAX or not text.isprintable():
-            raise RowBuildError(f"a correction needs a one-line {label} of at most {_CORRECTION_TEXT_MAX} characters")
-    return {"action": constants.DEFENDER_CORRECTION_SUPPRESS, "targetSubjects": " ".join(targets),
-            "identifier": identifier, "reason": reason.strip(), "source": source.strip()}
-
-
-def correction_quads(envelope: signing.SignedEnvelope) -> list[rdf_terms.Quad]:
-    """One ``CorrectionSignal`` suppress row per signed target, each carrying the
-    envelope — the shape the R3 reader honours. No ``g:identifier`` on purpose:
-    the legacy identifier lane would compile such a row into a rule."""
-    if envelope.statement_type != CORRECTION_STATEMENT or not envelope.signatures:
-        raise RowBuildError(f"a correction row needs a signed {CORRECTION_STATEMENT} envelope")
-    payload = envelope.payload
-    if payload.get("action") != constants.DEFENDER_CORRECTION_SUPPRESS:
-        raise RowBuildError("only a suppress correction is written")
-    signed = rdf_terms.literal(envelope.to_text())
-    prefix = f"urn:blackbox:correction:{threat_ids.stable_hash(payload.get('identifier', ''), 16)}:{envelope.sequence}"
-    quads = []
-    for target in str(payload.get("targetSubjects", "")).split():
-        subject = f"{prefix}:{threat_ids.stable_hash(target, 12)}"
-        quads += [
-            rdf_terms.make_quad(subject, constants.RDF_TYPE, rdf_terms.iri(constants.DEFENDER_CORRECTION_TYPE_IRI)),
-            rdf_terms.make_quad(subject, constants.DEFENDER_CORRECTION_TARGET_PRED, rdf_terms.iri(target)),
-            rdf_terms.make_quad(subject, constants.DEFENDER_CORRECTION_ACTION_PRED,
-                                rdf_terms.literal(constants.DEFENDER_CORRECTION_SUPPRESS)),
-            rdf_terms.make_quad(subject, f"{_DEFENDER_PREDICATE}reason", rdf_terms.literal(payload.get("reason", ""))),
-            rdf_terms.make_quad(subject, f"{_DEFENDER_PREDICATE}source", rdf_terms.literal(payload.get("source", ""))),
-            rdf_terms.make_quad(subject, constants.SIGNED_STATEMENT_PRED, signed),
-        ]
-    if not quads:
-        raise RowBuildError("the signed correction names no target subject")
-    rdf_terms.assert_quads_literal_size(quads, label="correction row")
-    return quads
-

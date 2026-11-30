@@ -129,7 +129,7 @@ def test_the_untrusted_name_enters_the_query_only_as_an_escaped_literal(store):
     live.VerifiedLookup(SCOPE, store).dependencies([("npm", hostile, "1.0")])
     query = store.queries[0]
     assert '"x\\" } } union { ?t ?p ?o } #"' in query.lower()
-    assert query.count("GRAPH") == 1
+    assert query.count("GRAPH") == 2   # one per record shape (July, bb: FIX-0555) — none injected
 
 
 def test_rows_from_a_graph_outside_the_scope_never_become_public_rules(store):
@@ -150,6 +150,27 @@ def test_ioc_hits_cover_signals_and_active_observations(store):
         ["ioc:domain:loader.example", "ioc:ip:203.0.113.9", "ioc:domain:clean.example"])
     assert set(answer.rules) == {"ioc:domain:loader.example", "ioc:ip:203.0.113.9"}
     assert answer.rules["ioc:ip:203.0.113.9"]["severity"] == "medium"   # from the observation's provenance
+
+
+def _sourced(subject, value, source, lifecycle, fetched):
+    """A bb observation from *source* fetched at *fetched* (one source's record about one threat)."""
+    return [
+        (subject, TYPE, "urn:blackbox:SourceObservation"), (subject, f"{BP}normalizedValue", f'"{value}"'),
+        (subject, f"{BP}canonicalType", '"domain"'), (subject, f"{BP}lifecycleStatus", f'"{lifecycle}"'),
+        (subject, f"{BP}sourceId", f'"{source}"'),
+        (subject, f"{BP}provenanceJson", json.dumps(json.dumps({"fetchedAt": fetched}))),
+    ]
+
+
+def test_a_sources_newer_withdrawal_in_another_asset_ends_its_older_listing():
+    """The older active record sits in one asset, the source's newer withdrawal in another: the
+    per-call lookup reads both in one answer and the latest one decides, as the compile does (FIX-0545)."""
+    withdrawn = FakeStore({PART_A: _sourced("urn:o:1", "dropped.example", "feed", "active", "2026-11-01T00:00:00Z"),
+                           PART_B: _sourced("urn:o:2", "dropped.example", "feed", "withdrawn", "2026-12-01T00:00:00Z")})
+    assert live.VerifiedLookup(SCOPE, withdrawn).iocs(["ioc:domain:dropped.example"]).rules == {}
+    relisted = FakeStore({PART_A: _sourced("urn:o:1", "dropped.example", "feed", "withdrawn", "2026-11-01T00:00:00Z"),
+                          PART_B: _sourced("urn:o:2", "dropped.example", "feed", "active", "2026-12-01T00:00:00Z")})
+    assert set(live.VerifiedLookup(SCOPE, relisted).iocs(["ioc:domain:dropped.example"]).rules) == {"ioc:domain:dropped.example"}
 
 
 # KI-387: an EVM address stored checksummed must still match the lower-case id detection uses.

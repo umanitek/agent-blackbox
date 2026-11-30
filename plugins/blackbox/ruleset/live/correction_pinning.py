@@ -68,14 +68,19 @@ def correction_pin(client: DkgClient, context_graph_id: str, rows: Iterable[Tagg
     return CorrectionPin(_manifests(client, context_graph_id, outside, facts) if outside else {}, frozenset(in_list))
 
 
+#: The correction record types: the July d ``CorrectionSignal`` and the bb ``Correction``.
+CORRECTION_TYPES = frozenset({constants.DEFENDER_CORRECTION_TYPE_IRI, constants.BB_CORRECTION_TYPE_IRI})
+
+
 def _targets_by_graph(rows: Iterable[TaggedRow]) -> dict[str, frozenset[str]]:
-    """assertion graph -> the subjects its public correction rows target."""
+    """assertion graph -> the subjects (or, bb, the whole-threat entities) its public correction rows target."""
     targets: dict[str, set] = {}
     for row, source in rows:
-        if source != PUBLIC_SOURCE or extract_binding(row.get("rdfType")) != constants.DEFENDER_CORRECTION_TYPE_IRI:
+        if source != PUBLIC_SOURCE or extract_binding(row.get("rdfType")) not in CORRECTION_TYPES:
             continue
         graph = extract_binding(row.get("g")).strip()
-        targets.setdefault(graph, set()).add(extract_binding(row.get("targetSubject")).strip())
+        target = extract_binding(row.get("targetSubject")).strip() or extract_binding(row.get("targetEntity")).strip()
+        targets.setdefault(graph, set()).add(target)
     return {graph: frozenset(subjects) for graph, subjects in targets.items()}
 
 

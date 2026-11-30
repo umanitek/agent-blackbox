@@ -239,6 +239,7 @@ impl Helper {
             ssh_allow: plan.ssh.lockdown.then(|| plan.ssh_sources()),
             remote_lock: plan.remote.lock,
             remote_block: plan.remote_block(),
+            endpoints: plan.firewall.enabled.then(|| plan.firewall_endpoints()),
         };
         state.save();
         drop(state);

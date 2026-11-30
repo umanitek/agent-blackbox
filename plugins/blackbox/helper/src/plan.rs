@@ -3,7 +3,7 @@
 //! [`crate::platform::source`] here, so nothing unchecked reaches the firewall.
 
 use std::collections::HashSet;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -42,6 +42,7 @@ pub struct Kept {
     /// The resolver's own verified set (shared, not a copy: KI-675).
     pub verified: Arc<dns::Names>,
     pub firewall: Vec<String>,
+    pub endpoints: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -58,6 +59,9 @@ pub struct DnsPlan {
 pub struct FirewallPlan {
     pub enabled: bool,
     pub ips: Vec<String>,
+    /// Exact address-and-port pairs (`ip:port`, `[ipv6]:port`): refused on that port only, never
+    /// the whole address (an address may be shared hosting).
+    pub endpoints: Vec<String>,
 }
 
 /// The malicious addresses this Mac is connected to right now: cut them.
@@ -107,6 +111,7 @@ impl Plan {
         }
         if self.firewall.enabled {
             union(&mut self.firewall.ips, kept.firewall.iter().map(String::as_str));
+            union(&mut self.firewall.endpoints, kept.endpoints.iter().map(String::as_str));
         }
     }
 
@@ -116,6 +121,7 @@ impl Plan {
         Kept {
             verified: if self.dns.enabled { Arc::clone(&lists.verified) } else { Arc::default() },
             firewall: if self.firewall.enabled { self.firewall.ips.clone() } else { vec![] },
+            endpoints: if self.firewall.enabled { self.firewall.endpoints.clone() } else { vec![] },
         }
     }
 
@@ -147,6 +153,13 @@ impl Plan {
     /// The firewall's table: the plan's IPs, minus any address the user allowed.
     pub fn firewall_ips(&self) -> Vec<IpAddr> {
         self.addresses(&self.firewall.ips)
+    }
+
+    /// The firewall's endpoints: the plan's valid `ip:port` pairs, minus any whose address the user allowed.
+    pub fn firewall_endpoints(&self) -> Vec<SocketAddr> {
+        let allowed = self.allowed();
+        self.firewall.endpoints.iter().filter_map(|item| item.parse::<SocketAddr>().ok())
+            .filter(|endpoint| endpoint.port() != 0 && !allowed.contains(&endpoint.ip())).collect()
     }
 
     /// The addresses to cut now, minus any the user allowed.
@@ -235,7 +248,7 @@ mod tests {
 
     #[test]
     fn a_partial_read_adds_to_the_kept_lists_and_never_shrinks_them() {
-        let kept = Kept { verified: Arc::new(["a.example", "b.example"].into_iter().map(Into::into).collect()), firewall: vec!["1.0.164.165".into()] };
+        let kept = Kept { verified: Arc::new(["a.example", "b.example"].into_iter().map(Into::into).collect()), firewall: vec!["1.0.164.165".into()], ..Default::default() };
         let mut partial = parse(r#"{"version":"v3","keep_verified":true,"dns":{"enabled":true,"verified":["b.example","c.example"]},"firewall":{"enabled":true,"ips":["203.0.113.9"]}}"#);
         partial.keep_from(&kept);
         assert_eq!(partial.dns.verified.len(), 3, "no duplicates");
@@ -246,7 +259,7 @@ mod tests {
 
     #[test]
     fn switching_a_protection_off_or_a_complete_list_is_what_clears() {
-        let kept = Kept { verified: Arc::new(["evil.example"].into_iter().map(Into::into).collect()), firewall: vec!["1.0.164.165".into()] };
+        let kept = Kept { verified: Arc::new(["evil.example"].into_iter().map(Into::into).collect()), firewall: vec!["1.0.164.165".into()], ..Default::default() };
         let mut off = parse(r#"{"version":"v4","keep_verified":true,"dns":{"enabled":false},"firewall":{"enabled":false}}"#);
         off.keep_from(&kept);
         let lists = off.take_blocklists();
@@ -255,5 +268,23 @@ mod tests {
         complete.keep_from(&kept);
         assert!(!complete.take_blocklists().verified.contains("evil.example"), "a complete list replaces the kept one");
         assert!(complete.firewall_ips().is_empty());
+    }
+
+    /// Graph record standard v2: endpoints are exact address-and-port pairs — a malformed one,
+    /// port 0, or one whose address the person allowed never reaches the firewall — and they are
+    /// kept through an incomplete plan like the addresses (KI-683).
+    #[test]
+    fn endpoints_are_exact_pairs_and_survive_an_incomplete_plan() {
+        let plan: Plan = serde_json::from_str(r#"{"version":"v","allow":["45.130.148.102"],"firewall":{"enabled":true,
+            "endpoints":["217.160.162.198:443","[2001:db8::7]:8080","45.130.148.102:22","1.2.3.4","1.2.3.4:0","nonsense:80"]}}"#).unwrap();
+        let wanted: Vec<SocketAddr> = vec!["217.160.162.198:443".parse().unwrap(), "[2001:db8::7]:8080".parse().unwrap()];
+        assert_eq!(plan.firewall_endpoints(), wanted);
+        assert!(plan.firewall_ips().is_empty(), "an endpoint never refuses its whole address");
+        let older: Plan = serde_json::from_str(r#"{"version":"v","firewall":{"enabled":true,"ips":["9.9.9.9"]}}"#).unwrap();
+        assert!(older.firewall_endpoints().is_empty(), "a plan from an older plugin has none");
+        let kept = plan.kept(&Default::default());
+        let mut partial: Plan = serde_json::from_str(r#"{"version":"w","keep_verified":true,"allow":["45.130.148.102"],"firewall":{"enabled":true,"endpoints":[]}}"#).unwrap();
+        partial.keep_from(&kept);
+        assert_eq!(partial.firewall_endpoints(), wanted);
     }
 }

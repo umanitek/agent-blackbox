@@ -218,6 +218,23 @@ def test_a_protection_the_helper_could_not_apply_says_why_on_the_card(tmp_path, 
     assert rows[1].state == "active"
 
 
+def test_a_firewall_that_can_not_refuse_endpoints_says_so_on_the_card(tmp_path, monkeypatch):
+    """Graph record standard v2 (LES-160): where the helper's firewall can not hold the verified
+    graph's address-and-port pairs (macOS pf, for now) the card says so; the firewall row still
+    reads active, because the addresses and domains are still refused."""
+    installed = tmp_path / "ai.umanitek.blackbox.netd.plist"
+    installed.write_text("<plist/>", encoding="utf-8")
+    monkeypatch.setattr(helper, "SERVICE", installed)
+    unsupported = "address-and-port refusal is not supported on this system yet"
+    enforcement.record_report({**_REPORT, "protections": {"firewall": {"applied": True, "error": None}},
+                               "endpoints": {"applied": False, "supported": False, "error": unsupported}})
+    card = status.build(_on(protections=(network_mode.FIREWALL,)))
+    assert card.sections[0].rows[1].state == "active"
+    helper_rows = card.sections[1].rows
+    assert any(row.state == "warn" and row.text == "Listed address-and-port pairs are not refused here" and unsupported in row.sub
+               for row in helper_rows), helper_rows
+
+
 def test_an_older_report_without_results_is_accepted_and_a_bad_one_refused():
     assert enforcement.record_report(_REPORT)["errors"] == {}
     for bad in ({"teleport": {"applied": True}}, {"dns": {"applied": "yes"}}, {"dns": {"applied": False, "error": 3}}, ["dns"]):

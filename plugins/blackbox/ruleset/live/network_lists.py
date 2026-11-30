@@ -38,6 +38,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Callable, Iterable, Optional
 
 from ...kernel import threat_ids
@@ -47,8 +48,9 @@ from .scope import VerifiedScope
 
 logger = logging.getLogger(__name__)
 
-#: The indicator types Network Shield enforces at the network layer.
-NETWORK_TYPES = ("domain", "ip")
+#: The indicator types Network Shield enforces at the network layer (an endpoint: an exact address
+#: AND port, never the bare address).
+NETWORK_TYPES = ("domain", "ip", "endpoint")
 #: The most time one build spends reading; the rest waits for the next build.
 BUDGET_SECONDS = 240.0
 QUERY_TIMEOUT_SECONDS = 30.0
@@ -71,6 +73,7 @@ class NetworkIndicators:
     read: int
     complete: bool
     built_at: float
+    endpoints: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,11 @@ class Rows:
     values: tuple[str, ...] = ()
     kinds: bytes = b""
     subjects: bytes = b""
+    #: Per row: its source (one byte, an index into :data:`SOURCES`; 0 = a July row, never
+    #: superseded), its fetch time (unix seconds, 0 unknown) and whether it is a withdrawal.
+    sources: bytes = b""
+    fetched: tuple[int, ...] = ()
+    withdrawn: bytes = b""
 
     def __len__(self) -> int:
         return len(self.values)
@@ -98,10 +106,18 @@ class Rows:
         for index, value in enumerate(self.values):
             yield self.subjects[8 * index:8 * index + 8], KIND_NAMES[self.kinds[index]], value
 
+    def records(self):
+        """``(subject digest, type, value, source, fetched, withdrawn)`` for every row."""
+        for index, (digest, kind, value) in enumerate(self):
+            yield (digest, kind, value, self.sources[index] if self.sources else 0,
+                   self.fetched[index] if self.fetched else 0, bool(self.withdrawn[index]) if self.withdrawn else False)
+
 
 #: The one-byte kinds of :class:`Rows` and the type name each stands for.
-DOMAIN_KIND, IP_KIND = 0, 1
-KIND_NAMES = ("domain", "ip")
+DOMAIN_KIND, IP_KIND, ENDPOINT_KIND = 0, 1, 2
+KIND_NAMES = ("domain", "ip", "endpoint")
+#: The bb sources seen, interned: a row keeps the one-byte index (index 0 is "" — a July row).
+SOURCES: list[str] = [""]
 EMPTY_ROWS = Rows()
 
 
@@ -115,11 +131,31 @@ _state: dict[str, Any] = {"assets": {}, "key": None, "value": None, "building": 
 
 
 def _query(graph: str) -> str:
-    """Both kinds of verified indicator in one asset (types are filtered after reading)."""
-    return (f"SELECT ?t ?type ?value WHERE {{ {{ GRAPH <{graph}> {{ ?t a <urn:defender:IocSignal> ; "
+    """Both kinds of verified indicator in one asset (types are filtered after reading). A bb row
+    comes with its source, lifecycle and fetch time — cut out of its provenance BY THE STORE, so the
+    provenance text itself never travels (a source's withdrawal is a newer record, read alike)."""
+    fetched = 'REPLACE(SUBSTR(STRAFTER(?prov, "\\"fetchedAt\\":"), 1, 40), "^ ?\\"([^\\"]*)\\".*$", "$1")'
+    return (f"SELECT ?t ?type ?value ?src ?status ?fetched WHERE {{ {{ GRAPH <{graph}> {{ ?t a <urn:defender:IocSignal> ; "
             f"<urn:defender:p:iocType> ?type ; <urn:defender:p:value> ?value }} }} UNION {{ GRAPH <{graph}> {{ "
-            f'?t a <urn:blackbox:SourceObservation> ; <urn:blackbox:p:lifecycleStatus> "active" ; '
-            f"<urn:blackbox:p:canonicalType> ?type ; <urn:blackbox:p:normalizedValue> ?value }} }} }}")
+            f"?t a <urn:blackbox:SourceObservation> ; <urn:blackbox:p:lifecycleStatus> ?status ; "
+            f"<urn:blackbox:p:canonicalType> ?type ; <urn:blackbox:p:normalizedValue> ?value . "
+            f"OPTIONAL {{ ?t <urn:blackbox:p:sourceId> ?src }} OPTIONAL {{ ?t <urn:blackbox:p:provenanceJson> ?prov }} "
+            f"BIND({fetched} AS ?fetched) }} }} }}")
+
+
+def _source_index(source: str) -> int:
+    if source not in SOURCES:
+        if len(SOURCES) >= 256:
+            return 0   # more sources than one byte names: read as July rows (never superseded)
+        SOURCES.append(source)
+    return SOURCES.index(source)
+
+
+def _epoch(text: str) -> int:
+    try:
+        return int(datetime.fromisoformat(text.strip()).timestamp()) if text.strip() else 0
+    except ValueError:
+        return 0
 
 
 def _read_asset(store: Any, graph: str) -> Optional[Rows]:
@@ -129,18 +165,22 @@ def _read_asset(store: Any, graph: str) -> Optional[Rows]:
         logger.info("blackbox: verified network indicators not read (%s); the rest wait", answer.reason)
         return None
     values: list[str] = []
-    kinds = bytearray()
-    subjects = bytearray()
+    kinds, subjects, sources, withdrawn = bytearray(), bytearray(), bytearray(), bytearray()
+    fetched: list[int] = []
     for row in answer.rows or []:
         ioc_type = extract_binding(row.get("type")).strip().lower()
         if ioc_type not in NETWORK_TYPES:
             continue
         value = threat_ids.normalize_ioc_value(ioc_type, extract_binding(row.get("value")))
-        if value:
+        status = extract_binding(row.get("status")).strip().lower()
+        if value and status in ("", "active", "withdrawn"):   # "": a July row
             values.append(value)
-            kinds.append(DOMAIN_KIND if ioc_type == "domain" else IP_KIND)
+            kinds.append(KIND_NAMES.index(ioc_type))
             subjects += subject_digest(extract_binding(row.get("t")))
-    return Rows(tuple(values), bytes(kinds), bytes(subjects))
+            sources.append(_source_index(extract_binding(row.get("src"))) if status else 0)
+            fetched.append(_epoch(extract_binding(row.get("fetched"))))
+            withdrawn.append(status == "withdrawn")
+    return Rows(tuple(values), bytes(kinds), bytes(subjects), bytes(sources), tuple(fetched), bytes(withdrawn))
 
 
 def read_assets(store: Any, wanted: Iterable[str], known: dict[str, Rows],
@@ -164,22 +204,35 @@ def indicators_from(assets: dict[str, Rows], scope: VerifiedScope) -> NetworkInd
     """The lists from per-asset *assets*, with the scope's corrections and revocations applied."""
     suppressed = {subject_digest(subject) for subject in scope.suppressed_subjects}
     revoked = scope.revoked_identifiers
+    in_scope = [rows for graph, rows in assets.items() if graph in scope.assertion_graphs]
+    # A source's withdrawals (rare): (source, type, value) -> its newest withdrawal. An active row is
+    # dropped only when its own source withdrew the threat LATER (a tie keeps it, LES-159), so a
+    # value stays listed while any source's latest record lists it (ruleset.partitions.superseded).
+    withdrawals: dict[tuple[int, str, str], int] = {}
+    for rows in in_scope:
+        for _digest, kind, value, source, fetched, gone in rows.records():
+            if gone:
+                key = (source, kind, value)
+                withdrawals[key] = max(fetched, withdrawals.get(key, 0))
 
     def kept(kind: str):
-        for graph, rows in assets.items():
-            if graph not in scope.assertion_graphs:
-                continue
-            for subject, ioc_type, value in rows:
-                if ioc_type == kind and subject not in suppressed and threat_ids.ioc_identifier(ioc_type, value) not in revoked:
+        for rows in in_scope:
+            for subject, ioc_type, value, source, fetched, gone in rows.records():
+                if gone or ioc_type != kind or subject in suppressed:
+                    continue
+                if source and withdrawals.get((source, kind, value), -1) > fetched:
+                    continue
+                # A malformed or non-public address is never enforced (threat_ids.is_rule_value), as in the compile.
+                if threat_ids.is_rule_value(ioc_type, value) and threat_ids.ioc_identifier(ioc_type, value) not in revoked:
                     yield value
 
     # Each frozenset is built straight from the rows: no second, mutable copy of 1 M names at once.
-    domains, ips = frozenset(kept("domain")), frozenset(kept("ip"))
+    domains, ips, endpoints = frozenset(kept("domain")), frozenset(kept("ip")), frozenset(kept("endpoint"))
     read = sum(1 for graph in assets if graph in scope.assertion_graphs)
     # An EMPTY scope is never the whole graph (KI-686, Linux round L4: on a fresh install, before the
     # first sync started, 0 of 0 assets read said complete — the overview and the helper's plan both
     # said "complete", so the helper would have been told to drop the lists it keeps).
-    return NetworkIndicators(domains=domains, ips=ips, assets=len(scope.assertion_graphs),
+    return NetworkIndicators(domains=domains, ips=ips, endpoints=endpoints, assets=len(scope.assertion_graphs),
                              read=read, complete=bool(scope.assertion_graphs) and read == len(scope.assertion_graphs),
                              built_at=time.time())
 

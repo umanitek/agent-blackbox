@@ -26,7 +26,6 @@
     "dashboard/server.py::create_app.graph_status": 131,
     "dashboard/server.py::create_app.threat": 82,
     "detection/detectors.py::detect_dependency": 51,
-    "detection/skill_detection.py::detect_skill": 51,
     "detection/detectors.py::discover_dependency_candidates": 51,
     "detection/reviewer_setup/__init__.py::cmd_setup_llm": 76,
     "guard/hooks.py::on_pre_tool_call": 38,
@@ -34,7 +33,7 @@
     "ruleset/compiler.py::Ruleset.graph_entries": 47,
     "ruleset/fetching.py::fetch_tier": 49,
     "ruleset/refresh_cycle.py::_refresh_unlocked": 49,
-    "ruleset/row_adapters.py::_row_to_rule": 100,
+    "ruleset/row_adapters.py::_row_to_rule": 91,
     "sync/managed_node.py::_managed_dkg_node_executable": 38,
     "sync/managed_node.py::_restart_managed_dkg": 43,
     "sync/progress.py::read_durable_progress": 49

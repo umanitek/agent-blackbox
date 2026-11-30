@@ -300,8 +300,8 @@ def _file_tool_tampers(access: dict[str, str], args: Any) -> bool:
         kept = guard_startup.edit_keeps_path_block(path, args)
         if kept is not None:
             return not kept                # the edit applied: is the block still whole and unguarded?
-    edits = [args.get(key) for key in (*guard_startup.OLD_KEYS, *guard_startup.NEW_KEYS, "patch", "diff")]
-    edits += [str(item) for item in (args.get("edits") if isinstance(args.get("edits"), list) else [])]
+    items = [args, *[item for item in args.get("edits") or () if isinstance(item, dict)]]   # each of a multi-edit's edits
+    edits = [item.get(key) for item in items for key in (*guard_startup.OLD_KEYS, *guard_startup.NEW_KEYS, "patch", "diff")]
     if not any(isinstance(edit, str) and edit for edit in edits):
         return not guard_startup.keeps_path_block(path, args)   # a whole-file write or a delete can drop Blackbox
     return _edit_reaches_blackbox(path, [edit for edit in edits if isinstance(edit, str) and edit])

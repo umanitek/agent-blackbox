@@ -357,7 +357,7 @@ def test_windows_keeps_sharing_on_and_pins_the_dkg_checksum():
     assert "$(if ($env:BLACKBOX_PLUGIN_DIR) { $env:BLACKBOX_PLUGIN_DIR } else { $RepoDir })" in text
     assert "if ($actual -ne $DkgIntegrity)" in _ps1_function("Install-BlackboxDkgPackage")
     assert '$DkgDefaultIntegrity = "sha512-' in text and "UNSET" not in text
-    assert '$DkgAllowScripts = @("@origintrail-official/dkg", "better-sqlite3", "@openuidev/lang-core")' in text
+    # The allow list itself is held to the pinned tree by test_blackbox_install_dkg_allow_scripts.py.
     assert '-SimpleMatch "had install scripts blocked"' in _ps1_function("Install-BlackboxDkgPackage")
     assert "& npm rebuild --prefix $DkgCliDir better-sqlite3" in _ps1_function("Install-BlackboxDkgPackage")
 

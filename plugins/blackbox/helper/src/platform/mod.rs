@@ -87,11 +87,15 @@ pub struct Filter {
     pub remote_lock: bool,
     /// Addresses refused inbound entirely (blocked by the user or for repeated failed logins).
     pub remote_block: Option<Vec<IpAddr>>,
+    /// Exact address-and-port pairs refused outbound (the verified graph's endpoints); an OS whose
+    /// firewall can not hold them says so in its status, never silently drops them (LES-160).
+    pub endpoints: Option<Vec<SocketAddr>>,
 }
 
 impl Filter {
     pub fn is_off(&self) -> bool {
         self.threats.is_none() && self.cut.is_none() && self.ssh_allow.is_none() && !self.remote_lock && self.remote_block.is_none()
+            && self.endpoints.is_none()
     }
 }
 
@@ -149,6 +153,10 @@ pub trait Enforcer: Send + Sync {
     fn dropped(&self) -> u64;
     /// Whether the firewall is really enforcing (None when it cannot be read).
     fn filter_enabled(&self) -> Option<bool>;
+    /// Whether this OS's firewall refuses [`Filter::endpoints`] (exact address-and-port pairs).
+    /// No default: each OS states it, and one that can not is reported as not supported, never
+    /// as applied (LES-160).
+    fn endpoints_supported(&self) -> bool;
     /// Whether the firewall still holds the rules *filter* loaded (None when it cannot be read):
     /// asked every plan cycle, so it must be cheap. By default not known (nothing is re-applied):
     /// Linux answers it (KI-688, KI-690) and macOS too (KI-695).

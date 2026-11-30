@@ -10,7 +10,7 @@ companion app) shows the same shield.
 
     {"version": "<sha256 of the content>", "unchanged": false, "graph_ready": true,
      "dns": {"enabled": true, "verified": [...], "lists": [...], "block": [...]},
-     "firewall": {"enabled": false, "ips": [...], "spared": [...], "never_block": [...]},
+     "firewall": {"enabled": false, "ips": [...], "endpoints": ["ip:port", ...], "spared": [...], "never_block": [...]},
      "cut": {"enabled": true, "ips": [...]},          # malicious IPs connected right now: cut them
      "ssh": {"lockdown": false, "allow": ["192.168.1.0/24"]},
      "watch": true,                                    # watch SSH and the login files (shield on)
@@ -149,12 +149,14 @@ def firewall_ips(mode: ShieldMode, listed_ips: Iterable[str]) -> frozenset[str]:
 
 class _GraphPart(NamedTuple):
     """The verified graph's share of a plan under one allow list: the domains refused and spared,
-    the addresses dropped (before the person's own block list) and spared."""
+    the addresses dropped (before the person's own block list) and spared, and the endpoints
+    (``ip:port``) refused — on the exact port only, their address judged like an address."""
 
     verified: list[str]
     spared_verified: list[str]
     dropped: frozenset[str]
     spared_ips: list[str]
+    endpoints: frozenset[str]
 
 
 _graph_cache: dict[str, Any] = {"key": None, "part": None}
@@ -174,7 +176,10 @@ def _graph_part(indicators: Optional[Any], allowed: set[str], dns_on: bool, fire
     verified, spared_verified = never_block.split(indicators.domains if dns_on and indicators else (), allowed)
     ips = public_only(indicators.ips if indicators else ()) if firewall_on else []
     drop, spared_ips = never_block.split_ips(ips, allowed)
-    part = _GraphPart(verified, spared_verified, frozenset(drop), list(spared_ips))
+    endpoints = getattr(indicators, "endpoints", frozenset()) if firewall_on and indicators else frozenset()
+    by_address = {endpoint: endpoint.rpartition(":")[0].strip("[]") for endpoint in endpoints}
+    refused = set(never_block.split_ips(public_only(by_address.values()), allowed)[0])
+    part = _GraphPart(verified, spared_verified, frozenset(drop), list(spared_ips), frozenset(pair for pair, address in by_address.items() if address in refused))
     with _lock:
         _graph_cache["key"], _graph_cache["part"] = key, part
     return part
@@ -215,7 +220,7 @@ def _build_plan(mode: ShieldMode, indicators: Optional[Any], cut_ips: tuple[str,
                 "spared": spared_verified[:MAX_SPARED],
                 # Lock remote access: remote-control apps' relay domains refused too (remote_lock).
                 "block": sorted(set(_names(block)) | set(remote_lock.relay_domains(mode.enabled))) if dns_on else []},
-        "firewall": {"enabled": firewall_on, "ips": sorted(dropped),
+        "firewall": {"enabled": firewall_on, "ips": sorted(dropped), "endpoints": sorted(graph.endpoints),
                      # Verified addresses spared (a public resolver, the allow list): reported, never silently dropped.
                      "spared": graph.spared_ips[:MAX_SPARED] if firewall_on else [],
                      # The person's own block list is theirs: an address on it is dropped, so not "never".
@@ -257,13 +262,20 @@ def _protection_results(raw: Any) -> dict[str, dict[str, Any]]:
         return {}
     if not isinstance(raw, dict) or not set(raw) <= set(PROTECTION_RESULTS):
         raise ShieldApiError(400, f"protections must map {', '.join(PROTECTION_RESULTS)} to their result")
-    results = {}
-    for name, result in raw.items():
-        error = result.get("error") if isinstance(result, dict) else None
-        if not isinstance(result, dict) or not isinstance(result.get("applied"), bool) or not (error is None or isinstance(error, str)):
-            raise ShieldApiError(400, f"protections.{name} must be {{applied: true/false, error: text or null}}")
-        results[name] = {"applied": result["applied"], "error": " ".join(error.split())[:MAX_ERROR] if error else None}
-    return results
+    return {name: _result(f"protections.{name}", result) for name, result in raw.items()}
+
+
+def _result(where: str, result: Any) -> dict[str, Any]:
+    error = result.get("error") if isinstance(result, dict) else None
+    if not isinstance(result, dict) or not isinstance(result.get("applied"), bool) or not (error is None or isinstance(error, str)):
+        raise ShieldApiError(400, f"{where} must be {{applied: true/false, error: text or null}}")
+    return {"applied": result["applied"], "error": " ".join(error.split())[:MAX_ERROR] if error else None}
+
+
+def _endpoint_result(raw: Any) -> dict[str, dict[str, Any]]:
+    """The helper's own ``endpoints`` key: are the graph's ip:port pairs refused, and why not
+    (LES-160; helper/PLAN.md). Absent → {} (older helpers)."""
+    return {} if raw is None else {"endpoints": _result("endpoints", raw)}
 
 
 #: How the helper authenticated (helper/PLAN.md): signed plans, no key file, or a bad key.
@@ -298,7 +310,7 @@ def record_report(body: Mapping[str, Any], now: Optional[float] = None) -> dict[
     for flag in ("cut_active", "ssh_lockdown_active"):   # optional: helpers before these protections
         if not isinstance(body.get(flag, False), bool):
             raise ShieldApiError(400, f"{flag} must be true or false")
-    results = _protection_results(body.get("protections"))
+    results = {**_protection_results(body.get("protections")), **_endpoint_result(body.get("endpoints"))}
     health = _health(body)
     snapshot, watched = watch.validate(body, now)
     remote = remote_access.validate(body.get("remote"), now)   # before anything is stored: one bad part refuses all

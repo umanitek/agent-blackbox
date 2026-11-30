@@ -874,6 +874,12 @@ def test_a_file_that_is_not_an_exact_value_list_is_refused_whole(document, refus
         never_flag.review(document)
 
 
+def _correction_targets(quads):
+    """What the bb correction rows aim at: each subject (bb:targetSubject) and the whole threat (bb:targetEntity)."""
+    bp = constants.BLACKBOX_PREDICATES
+    return {q["object"] for q in quads if q["predicate"] in (f"{bp}targetSubject", f"{bp}targetEntity")}
+
+
 def test_the_never_flag_verb_signs_only_reviewed_addresses_the_verified_graph_holds(monkeypatch, tmp_path, capsys, curators):
     _machine(monkeypatch, tmp_path, "A", curators.a)
     listing = tmp_path / "list.json"
@@ -889,7 +895,9 @@ def test_the_never_flag_verb_signs_only_reviewed_addresses_the_verified_graph_ho
     assert correction_verbs.cmd_never_flag(args, context=ctx, lookup=lookup, store=store) == 0
     [proposal] = store.all()                                                   # 1.1.1.1 is not held: nothing to correct
     payload = proposal.parsed().payload
-    assert (proposal.kind, proposal.identifier, payload["targetSubjects"]) == ("blackbox.correction", "ioc:ip:8.8.8.8", LEGACY_8888)
+    # The looked-up subject and the whole threat (its bb entity: every source, both formats).
+    assert (proposal.kind, proposal.identifier, payload["targetSubjects"]) == (
+        "blackbox.correction", "ioc:ip:8.8.8.8", f"{LEGACY_8888} {threat_ids.entity_iri('ip', '8.8.8.8')}")
     assert payload["source"] == "misp-warninglists:List of known IPv4 public DNS resolvers"
 
 
@@ -955,7 +963,7 @@ def test_a_correction_is_published_at_once_and_followed_by_its_advisory_twin(mon
     _published, outcome = _approve_on(monkeypatch, tmp_path, second, getattr(curators, second), node, curators.manifest, proposal)
     assert outcome.startswith(f"published to {VM_GRAPH} as correction-") and "advisory twin posted to " + COMMUNITY in outcome
     (_g, _p, quads), = node.vm_published
-    assert {q["object"] for q in quads if q["predicate"] == constants.DEFENDER_CORRECTION_TARGET_PRED} == {LEGACY_8888}
+    assert _correction_targets(quads) == {LEGACY_8888, threat_ids.entity_iri("ip", "8.8.8.8")}
     [(graph, _name, twin)] = _twins(node)
     assert graph == COMMUNITY and json.loads(twin[1]["object"]) == _published_envelope(node)
 
@@ -1015,11 +1023,11 @@ def test_the_verb_signs_every_subject_the_verified_graph_holds(monkeypatch, tmp_
     code = _shown_code(capsys.readouterr().out)
     assert correction_verbs.cmd_correct(_args(code=code), context=ctx, lookup=lookup, store=store) == 0
     [proposal] = store.all()
-    assert set(proposal.parsed().payload["targetSubjects"].split()) == {own_uri, LEGACY_8888}
+    assert set(proposal.parsed().payload["targetSubjects"].split()) == {own_uri, LEGACY_8888, threat_ids.entity_iri("ip", "8.8.8.8")}
     _published, outcome = _approve_on(monkeypatch, tmp_path, "B", curators.b, node, curators.manifest, proposal)
     assert outcome.startswith("published")
     (_g, _p, quads), = node.vm_published
-    assert {q["object"] for q in quads if q["predicate"] == constants.DEFENDER_CORRECTION_TARGET_PRED} == {own_uri, LEGACY_8888}
+    assert _correction_targets(quads) == {own_uri, LEGACY_8888, threat_ids.entity_iri("ip", "8.8.8.8")}
 
 
 def test_a_twin_the_community_graph_refuses_never_undoes_the_publication(monkeypatch, tmp_path, capsys, curators):

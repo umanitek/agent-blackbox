@@ -30,6 +30,7 @@ _IDENTIFIER = f"{_G}identifier"
 THREAT_TYPES = frozenset({
     "urn:defender:DependencySignal", "urn:defender:InjectionSignal", "urn:defender:SkillSignal",
     "urn:defender:IocSignal", "urn:defender:CorrectionSignal", "urn:blackbox:SourceObservation",
+    "urn:blackbox:Correction",
 })
 
 #: Row column -> the predicates that fill it, in the order the joined query
@@ -37,29 +38,34 @@ THREAT_TYPES = frozenset({
 #: matches values equal to the first, so a column takes the FIRST predicate's
 #: values when it has any, otherwise the next one's.
 COLUMN_PREDICATES: dict[str, tuple[str, ...]] = {
-    "kind": (f"{_DP}kind", f"{_G}kind"),
+    "kind": (f"{_DP}kind", f"{_G}kind", f"{_BP}kind"),
     "severity": (f"{_DP}severity", f"{_G}severity"),
     "name": (f"{_SCHEMA}name",),
     "description": (f"{_SCHEMA}description",),
-    "pattern": (f"{_DP}pattern", f"{_G}pattern"),
+    "pattern": (f"{_DP}pattern", f"{_G}pattern", f"{_BP}pattern"),
     "toolName": (f"{_G}toolName",),
     "argShape": (f"{_G}argShape",),
-    "packageName": (f"{_DP}package", f"{_G}packageName"),
+    "packageName": (f"{_DP}package", f"{_G}packageName", f"{_BP}packageName"),
     "packageVersion": (f"{_DP}version", f"{_G}packageVersion"),
-    "packageEcosystem": (f"{_DP}ecosystem", f"{_G}packageEcosystem"),
-    "advisoryId": (f"{_DP}advisoryId", f"{_SCHEMA}identifier"),
+    "packageEcosystem": (f"{_DP}ecosystem", f"{_G}packageEcosystem", f"{_BP}ecosystem"),
+    "affectedJson": (f"{_BP}affectedJson",),
+    "advisoryId": (f"{_DP}advisoryId", f"{_SCHEMA}identifier", f"{_BP}advisoryId"),
     "curated": (f"{_G}curated",),
     "category": (f"{_DP}iocType", f"{_G}category"),
-    "skillName": (f"{_G}skillName",),
+    "skillName": (f"{_G}skillName", f"{_BP}skillSlug"),
+    "skillRegistry": (f"{_BP}registry",),
+    "contentSha256": (f"{_BP}contentSha256",),
     "skillVersion": (f"{_G}skillVersion",),
     "dangerShape": (f"{_G}dangerShape",),
     "iocValue": (f"{_DP}value",),
-    "targetSubject": (f"{_DP}targetSubject",),
-    "correctionAction": (f"{_DP}action",),
+    "targetSubject": (f"{_DP}targetSubject", f"{_BP}targetSubject", f"{_BP}targetObservation"),
+    "targetEntity": (f"{_BP}targetEntity",),
+    "correctionAction": (f"{_DP}action", f"{_BP}action"),
     "canonicalType": (f"{_BP}canonicalType",),
     "observationCategory": (f"{_BP}category",),
     "lifecycleStatus": (f"{_BP}lifecycleStatus",),
     "normalizedValue": (f"{_BP}normalizedValue",),
+    "observes": (f"{_BP}observes",),
     "provenanceJson": (f"{_BP}provenanceJson",),
     "sourceId": (f"{_BP}sourceId",),
 }

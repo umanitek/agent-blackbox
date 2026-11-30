@@ -19,6 +19,7 @@ from ..kernel import threat_ids
 from ..kernel.dkg_client import extract_binding
 from . import row_adapters
 from . import live
+from . import partitions
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,9 @@ class Ruleset(live.LiveAnswering):
     #: Subjects a public CorrectionSignal suppressed in THIS compile (not persisted:
     #: the scope keeps its own copy) — what the live scope withdraws too.
     suppressed_subjects: frozenset[str] = frozenset()
+    #: Identifiers a whole-threat bb correction suppressed in THIS compile (every source, both
+    #: formats); the scope gets them beside the curator's revocations, which every reader honours.
+    suppressed_identifiers: frozenset[str] = frozenset()
     _graph_entries_cache: dict[str, list[dict[str, Any]]] = field(
         default_factory=dict,
         init=False,
@@ -278,11 +282,16 @@ def build_from_rows(rows: list[dict[str, Any]], source: str = "public", pin: liv
     graph_seen: set = set()
     tagged_rows = [item if isinstance(item, tuple) else (item, source) for item in rows]
     rs.suppressed_subjects = suppressed_subjects(tagged_rows, pin)
+    rs.suppressed_identifiers = live.signed_identifier_suppressions(tagged_rows, *pin)
+    replaced = partitions.superseded(row for row, _source in tagged_rows)   # a source's newer record wins
 
     for row, row_source in tagged_rows:
-        if extract_binding(row.get("threat")) in rs.suppressed_subjects:
+        subject = extract_binding(row.get("threat"))
+        if subject in rs.suppressed_subjects or subject in replaced:
             continue
         graph_entry = row_adapters._row_to_graph_entry(row, row_source)
+        if graph_entry and graph_entry["identifier"] in rs.suppressed_identifiers:
+            continue
         if graph_entry:
             graph_key = (row_source, graph_entry["identifier"])
             if graph_key not in graph_seen:

@@ -13,6 +13,10 @@ class VerbError(ValueError):
     """A verb refused; the message says why (printed, never a traceback)."""
 
 
+class RowBuildError(ValueError):
+    """A promotion or correction that must not be written: the message says why."""
+
+
 class PublishLedgerError(ValueError):
     """The publish ledger refused: an illegal state transition, a record
     missing a field its state requires, or an unreadable ledger file. Never

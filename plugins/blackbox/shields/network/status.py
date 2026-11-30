@@ -27,7 +27,8 @@ HELPER_HOW = system_helper.INSTALL_HOW
 #: What each protection does, for its row.
 WHAT = {
     mode_module.DNS: "Refuses the verified threat graph's malicious domains (and the lists you chose) for every app.",
-    mode_module.FIREWALL: "Drops traffic to and from the verified threat graph's malicious IP addresses.",
+    mode_module.FIREWALL: ("Drops traffic to and from the verified threat graph's malicious IP addresses, and refuses "
+                           "the address-and-port pairs it lists on that port."),
     mode_module.CUT: "Ends connections already open to listed addresses.",
     mode_module.SSH_LOCKDOWN: "Only the addresses or networks you allow may SSH in.",
 }
@@ -72,6 +73,10 @@ def _helper_rows(applied: Mapping[str, Any]) -> tuple[StatusRow, ...]:
     if applied.get("resolver_ok") is False:
         rows.append(StatusRow(icon="!", state="warn", text="DNS Shield's resolver is not answering",
                               sub="The helper keeps your previous DNS servers until it answers again."))
+    if (applied.get("errors") or {}).get("endpoints"):
+        # An OS whose firewall can not hold address-and-port pairs says so (LES-160), never "active".
+        rows.append(StatusRow(icon="!", state="warn", text="Listed address-and-port pairs are not refused here",
+                              sub=f"The helper says: {applied['errors']['endpoints']}. Listed addresses and domains still are."))
     if applied.get("last_error"):
         rows.append(StatusRow(icon="!", state="warn", text="The helper reported a problem", sub=str(applied["last_error"])))
     return tuple(rows)

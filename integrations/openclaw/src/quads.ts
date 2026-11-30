@@ -211,7 +211,7 @@ export function skillShapeIdentifierFor(name: string, dangerShape: string): stri
 }
 
 /** Canonicalize an IOC value exactly like Python `normalize_ioc_value`. */
-/** Mirror of Python `threat_ids._canonical_ip` (KI-193): IPv4 `a.b.c.d[:port]` → `a.b.c.d`;
+/** Mirror of Python `threat_ids.ioc._canonical_ip` (plugins/blackbox/kernel/threat_ids/ioc.py) (KI-193): IPv4 `a.b.c.d[:port]` → `a.b.c.d`;
  *  IPv6 (two or more colons) → RFC 5952 compressed lower-case form, accepting `[addr]:port`
  *  and a `%zone` suffix; an unparseable value is returned verbatim so the grammar refuses it. */
 export function canonicalIp(raw: string): string {

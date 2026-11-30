@@ -35,7 +35,7 @@ from ...kernel.dkg_client import extract_binding
 from ...kernel.sparql_text import sparql_string_literal as literal
 from ...kernel.store import StoreClient
 from .. import row_adapters
-from ..partitions import rows_from_triples
+from ..partitions import rows_from_triples, superseded
 from .health import HEALTH, LookupHealth
 from .scope import VerifiedScope
 
@@ -221,18 +221,23 @@ class VerifiedLookup:
             if graph not in self.scope.assertion_graphs or subject in self.scope.suppressed_subjects:
                 continue
             by_graph.setdefault(graph, []).append((subject, extract_binding(row.get("p")), row.get("o") or ""))
+        built = [(graph, built_row) for graph, triples in by_graph.items() for built_row in rows_from_triples(graph, triples)]
+        # Every record about one value comes back in one answer, so a source's newer record wins here
+        # exactly as in the compile (partitions.superseded), across assets.
+        replaced = superseded(built_row for _graph, built_row in built)
         rules: dict[str, dict[str, Any]] = {}
-        for graph, triples in by_graph.items():
-            for built_row in rows_from_triples(graph, triples):
-                mapped = row_adapters._row_to_rule(built_row, "public")
-                if mapped is None or mapped[0] != category:
-                    continue
-                _category, key, rule = mapped
-                if rule.get("identifier") in self.scope.revoked_identifiers:
-                    continue
-                allowed = self.scope.as_tier_allows(graph, category, key, rule)
-                if allowed is not None:
-                    rules.setdefault(key, allowed)
+        for graph, built_row in built:
+            if extract_binding(built_row.get("threat")) in replaced:
+                continue
+            mapped = row_adapters._row_to_rule(built_row, "public")
+            if mapped is None or mapped[0] != category:
+                continue
+            _category, key, rule = mapped
+            if rule.get("identifier") in self.scope.revoked_identifiers:
+                continue
+            allowed = self.scope.as_tier_allows(graph, category, key, rule)
+            if allowed is not None:
+                rules.setdefault(key, allowed)
         return rules
 
 
@@ -262,15 +267,17 @@ def _stored_spellings(identifiers: Sequence[str]) -> list[str]:
 
 def _dependency_sparql(packages: Sequence[tuple[str, str]]) -> str:
     """Every rule of these ``(package, ecosystem)`` pairs, whatever version it names (the caller
-    keeps the versions it asked for)."""
+    keeps the versions it asked for): July records (d:package) and bb ones (bb:packageName).
+
+    WHY each branch is a whole pattern with its own VALUES (FIX-0555, measured on blackbox-dev's
+    Oxigraph, ~2.6 M records): with one VALUES outside a UNION of the two record shapes, the store
+    did not carry the names into the branches and scanned — over 60 s, so every package lookup
+    timed out and found nothing; this shape answers the same 12 rows in 0.01 s."""
     values = " ".join(f"({literal(pkg)} {literal(eco)})" for pkg, eco in packages)
-    return f"""SELECT ?g ?t ?p ?o WHERE {{
-  VALUES (?pkg ?eco) {{ {values} }}
-  GRAPH ?g {{
-    ?t <{_DP}package> ?pkg ; <{_DP}ecosystem> ?eco .
-    ?t ?p ?o .
-  }}
-}} LIMIT {ROW_LIMIT}"""
+    branches = " UNION ".join(
+        f"{{ VALUES (?pkg ?eco) {{ {values} }} GRAPH ?g {{ ?t <{name}> ?pkg ; <{ecosystem}> ?eco . ?t ?p ?o . }} }}"
+        for name, ecosystem in ((f"{_DP}package", f"{_DP}ecosystem"), (f"{_BP}packageName", f"{_BP}ecosystem")))
+    return f"SELECT ?g ?t ?p ?o WHERE {{ {branches} }} LIMIT {ROW_LIMIT}"
 
 
 def _ioc_sparql(values: Sequence[str]) -> str:

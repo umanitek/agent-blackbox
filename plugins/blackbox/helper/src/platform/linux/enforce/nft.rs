@@ -40,7 +40,7 @@
 //! is edited, and no other table is touched.
 
 use std::collections::BTreeSet;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -56,6 +56,8 @@ pub const SS_COMMANDS: &[&str] = &["/usr/bin/ss", "/usr/sbin/ss", "/bin/ss", "/s
 pub const CONNTRACK_COMMANDS: &[&str] = &["/usr/sbin/conntrack", "/sbin/conntrack", "/usr/bin/conntrack"];
 /// The table's family and name.
 pub const TABLE: &str = "inet blackbox_netd";
+/// The table's name within its family (what netlink and `nft get element` take).
+const TABLE_NAME: &str = "blackbox_netd";
 /// What `apply_filter` answers while the table is loaded (the plan / report loop saves it).
 pub const TOKEN: &str = "nft:blackbox_netd";
 /// The ports Lock remote access closes: SSH, RDP, VNC (5900–5903), RustDesk, TeamViewer, Splashtop.
@@ -71,14 +73,16 @@ pub const REFUSE_OTHER: &str = "reject with icmpx admin-prohibited";
 /// What the inbound threat / cut drops match first: not loopback (see the module doc).
 pub const FROM_OUTSIDE: &str = "iif != \"lo\"";
 /// The table's named counters, one per kind of rule.
-pub const COUNTERS: [&str; 7] = ["threats_out", "threats_in", "cut_out", "cut_in", "remote_block", "remote_lock", "ssh_lockdown"];
+pub const COUNTERS: [&str; 8] = ["threats_out", "threats_in", "cut_out", "cut_in", "remote_block", "remote_lock", "ssh_lockdown", "endpoints_out"];
 /// What the counters held before the table was last replaced (reset by a replacement).
 static CARRIED: AtomicU64 = AtomicU64::new(0);
 
-/// The eight sets: (name, element type).
-const SETS: [(&str, &str); 8] = [
+/// The ten sets: (name, element type). The endpoint sets hold address-and-port pairs (a
+/// concatenation), so one set holds every endpoint however many ports they name.
+const SETS: [(&str, &str); 10] = [
     ("threats4", "ipv4_addr"), ("threats6", "ipv6_addr"), ("cut4", "ipv4_addr"), ("cut6", "ipv6_addr"),
     ("ssh_allow4", "ipv4_addr"), ("ssh_allow6", "ipv6_addr"), ("remote_block4", "ipv4_addr"), ("remote_block6", "ipv6_addr"),
+    ("endpoints4", "ipv4_addr . inet_service"), ("endpoints6", "ipv6_addr . inet_service"),
 ];
 
 /// Creating then deleting the table first makes "replace" one transaction that cannot fail on a
@@ -101,9 +105,27 @@ fn addresses(list: &Option<Vec<IpAddr>>) -> Vec<String> {
     list.iter().flatten().map(IpAddr::to_string).collect()
 }
 
+/// The endpoint set elements (`203.0.113.7 . 443`), IPv4 and IPv6 apart.
+fn endpoint_elements(list: &Option<Vec<SocketAddr>>) -> (Vec<String>, Vec<String>) {
+    let unique: BTreeSet<String> = list.iter().flatten().map(|endpoint| format!("{} . {}", endpoint.ip(), endpoint.port())).collect();
+    unique.into_iter().partition(|element| !element.split(' ').next().unwrap_or("").contains(':'))
+}
+
+/// The ten sets' elements, in [`SETS`] order.
+fn set_elements(filter: &Filter) -> [Vec<String>; 10] {
+    let (threats4, threats6) = split(&addresses(&filter.threats));
+    let (cut4, cut6) = split(&addresses(&filter.cut));
+    let (ssh4, ssh6) = split(filter.ssh_allow.as_deref().unwrap_or(&[]));
+    let (block4, block6) = split(&addresses(&filter.remote_block));
+    let (endpoints4, endpoints6) = endpoint_elements(&filter.endpoints);
+    [threats4, threats6, cut4, cut6, ssh4, ssh6, block4, block6, endpoints4, endpoints6]
+}
+
 fn set_line(name: &str, kind: &str, elements: &[String]) -> String {
     let elements = if elements.is_empty() { String::new() } else { format!(" elements = {{ {} }}", elements.join(", ")) };
-    format!("\tset {name} {{ type {kind}; flags interval; auto-merge;{elements} }}\n")
+    // An address set merges ranges; a pair set (a concatenation) holds exact pairs only.
+    let flags = if kind.contains(" . ") { "" } else { " flags interval; auto-merge;" };
+    format!("\tset {name} {{ type {kind};{flags}{elements} }}\n")
 }
 
 /// The rules of the two chains for *filter*: `(output, input)`.
@@ -127,6 +149,12 @@ fn rules(filter: &Filter) -> (Vec<String>, Vec<String>) {
             input.push(format!("{FROM_OUTSIDE} ip6 saddr @{set}6 counter name {set}_in drop"));
         }
     }
+    if filter.endpoints.is_some() {
+        for (family, version) in [("ip", 4), ("ip6", 6)] {
+            output.push(format!("{family} daddr . tcp dport @endpoints{version} counter name endpoints_out {REFUSE_TCP_WITH}"));
+            output.push(format!("{family} daddr . udp dport @endpoints{version} counter name endpoints_out {REFUSE_OTHER}"));
+        }
+    }
     if filter.ssh_allow.is_some() {
         input.push("iif != \"lo\" tcp dport 22 ip saddr != @ssh_allow4 counter name ssh_lockdown reject with tcp reset".to_string());
         input.push("iif != \"lo\" tcp dport 22 ip6 saddr != @ssh_allow6 counter name ssh_lockdown reject with tcp reset".to_string());
@@ -136,14 +164,10 @@ fn rules(filter: &Filter) -> (Vec<String>, Vec<String>) {
 
 /// The whole table for *filter*, as one `nft -f` script (see the module doc).
 pub fn ruleset(filter: &Filter) -> String {
-    let (threats4, threats6) = split(&addresses(&filter.threats));
-    let (cut4, cut6) = split(&addresses(&filter.cut));
-    let (ssh4, ssh6) = split(filter.ssh_allow.as_deref().unwrap_or(&[]));
-    let (block4, block6) = split(&addresses(&filter.remote_block));
-    let lists = [&threats4, &threats6, &cut4, &cut6, &ssh4, &ssh6, &block4, &block6];
+    let lists = set_elements(filter);
     let mut text = reset_lines();
     text.push_str(&format!("table {TABLE} {{\n"));
-    for ((name, kind), elements) in SETS.iter().zip(lists) {
+    for ((name, kind), elements) in SETS.iter().zip(&lists) {
         text.push_str(&set_line(name, kind, elements));
     }
     for name in COUNTERS {
@@ -266,8 +290,9 @@ pub fn chains_intact(filter: &Filter, output: Option<&str>, input: Option<&str>)
 /// plan next CHANGED — 90–150 s once the threat graph was complete — because nothing looked).
 /// A flushed, deleted or edited chain (a rule removed, or one slipped in) reads as not intact.
 /// A set emptied with its rules left in place (`nft flush set inet blackbox_netd threats4`) reads as
-/// not intact too: one element of each set that should hold some is looked up (`nft get element`,
-/// one lookup, never a listing of the set — KI-690).
+/// not intact too: one element of each set that should hold some is looked up (one lookup, never a
+/// listing of the set — KI-690) — asked of the kernel ([`super::set_lookup`]: `nft get element`
+/// costs ~1.8 s per lookup once a set holds the graph's endpoints), `nft` only when it can not answer.
 pub fn intact(filter: &Filter) -> Option<bool> {
     first(NFT_COMMANDS)?;
     let list = |chain: &str| nft(&["-j", "list", "chain", "inet", "blackbox_netd", chain], None).ok();
@@ -275,19 +300,16 @@ pub fn intact(filter: &Filter) -> Option<bool> {
         return Some(false);
     }
     Some(canaries(filter).iter().all(|(set, element)| {
-        nft(&["get", "element", "inet", "blackbox_netd", set, &format!("{{ {element} }}")], None).is_ok()
+        super::set_lookup::contains(TABLE_NAME, set, element).unwrap_or_else(|| {
+            nft(&["get", "element", "inet", TABLE_NAME, set, &format!("{{ {element} }}")], None).is_ok()
+        })
     }))
 }
 
 /// One element each set of *filter* should hold, `(set, element)`: the first (the set's own
 /// order), for every set that is not empty.
 pub fn canaries(filter: &Filter) -> Vec<(&'static str, String)> {
-    let (threats4, threats6) = split(&addresses(&filter.threats));
-    let (cut4, cut6) = split(&addresses(&filter.cut));
-    let (ssh4, ssh6) = split(filter.ssh_allow.as_deref().unwrap_or(&[]));
-    let (block4, block6) = split(&addresses(&filter.remote_block));
-    let lists = [threats4, threats6, cut4, cut6, ssh4, ssh6, block4, block6];
-    SETS.iter().zip(lists).filter_map(|((name, _kind), elements)| elements.into_iter().next().map(|first| (*name, first))).collect()
+    SETS.iter().zip(set_elements(filter)).filter_map(|((name, _kind), elements)| elements.into_iter().next().map(|first| (*name, first))).collect()
 }
 
 /// Packets the table's rules dropped or refused since the helper started (across replacements).
@@ -320,8 +342,28 @@ mod tests {
     fn one_element_of_each_set_that_holds_some_is_looked_up() {
         assert_eq!(canaries(&every_protection()), vec![
             ("threats4", "203.0.113.7".to_string()), ("threats6", "2001:db8::7".to_string()), ("cut4", "198.51.100.9".to_string()),
-            ("ssh_allow4", "192.168.1.0/24".to_string()), ("ssh_allow6", "fd00::/8".to_string())]);
+            ("ssh_allow4", "192.168.1.0/24".to_string()), ("ssh_allow6", "fd00::/8".to_string()),
+            ("endpoints4", "203.0.113.8 . 443".to_string())]);
         assert!(canaries(&Filter::default()).is_empty(), "nothing on: nothing to look up");
+    }
+
+    /// Graph record standard v2: the verified graph's endpoints are refused outbound from one
+    /// pair set per family, on the exact port only (TCP with a reset), and the integrity check
+    /// looks one pair up like any other set's element.
+    #[test]
+    fn endpoints_are_refused_from_one_pair_set_on_their_exact_port() {
+        let filter = Filter { endpoints: Some(vec!["217.160.162.198:443".parse().unwrap(), "[2001:db8::7]:8080".parse().unwrap(),
+                                                   "217.160.162.198:443".parse().unwrap()]), ..Default::default() };
+        let text = ruleset(&filter);
+        assert!(text.contains("set endpoints4 { type ipv4_addr . inet_service; elements = { 217.160.162.198 . 443 } }"), "{text}");
+        assert!(text.contains("set endpoints6 { type ipv6_addr . inet_service; elements = { 2001:db8::7 . 8080 } }"), "{text}");
+        assert!(text.contains("ip daddr . tcp dport @endpoints4 counter name endpoints_out reject with tcp reset"));
+        assert!(text.contains("ip6 daddr . udp dport @endpoints6 counter name endpoints_out reject with icmpx admin-prohibited"));
+        assert!(!text.contains("@threats4"), "an endpoint never refuses its whole address");
+        assert_eq!(canaries(&filter), vec![("endpoints4", "217.160.162.198 . 443".to_string()), ("endpoints6", "2001:db8::7 . 8080".to_string())]);
+        assert!(!filter.is_off());
+        let (output, input) = rules(&filter);
+        assert_eq!((output.len(), input.len()), (4, 0));
     }
 
     fn every_protection() -> Filter {
@@ -331,6 +373,7 @@ mod tests {
             ssh_allow: Some(vec!["192.168.1.0/24".into(), "192.168.1.5".into(), "fd00::/8".into()]),
             remote_lock: true,
             remote_block: Some(vec![]),
+            endpoints: Some(vec!["203.0.113.8:443".parse().unwrap()]),
         }
     }
 
@@ -343,7 +386,7 @@ mod tests {
         assert!(!threats.contains("@cut4 counter") && !threats.contains("dport 22"));
         assert_eq!(threats.matches("\tcounter ").count(), COUNTERS.len(), "every counter always exists");
         assert!(threats.starts_with("table inet blackbox_netd\ndelete table inet blackbox_netd\ntable inet blackbox_netd {\n"));
-        assert_eq!(threats.matches("\tset ").count(), 8, "every set always exists");
+        assert_eq!(threats.matches("\tset ").count(), 10, "every set always exists");
         let rules = threats.lines().filter(|line| line.starts_with("\t\t") && !line.contains("type filter hook"));
         assert!(rules.clone().count() == 6 && rules.into_iter().all(|rule| !rule.contains("accept")), "our rules never accept");
     }
@@ -443,6 +486,67 @@ mod tests {
         let ms: u64 = err.split("MS=").nth(1).and_then(|rest| rest.trim().split_whitespace().next()?.parse().ok()).unwrap_or(u64::MAX);
         assert!(err.contains("RC=1") && ms < 1000, "the connect failed at once, not by timeout (124): {err}");
         assert!(parse_dropped(&out) >= 1, "the refused SYN was counted: {out}");
+    }
+
+    /// LES-165: proven with an input that succeeds WITHOUT the block — one listener answers on two
+    /// ports of one address; the listed endpoint's port is refused at once and counted, the other
+    /// port of the SAME address still connects, and the pair is found by the integrity lookup.
+    #[test]
+    fn a_listed_endpoint_is_refused_on_its_port_while_the_address_stays_reachable_in_a_private_network_namespace() {
+        let nft = first(NFT_COMMANDS).unwrap_or("nft");
+        if Command::new("python3").arg("-c").arg("1").output().map(|o| !o.status.success()).unwrap_or(true) {
+            assert!(std::env::var("BLACKBOX_REQUIRE_NETNS").as_deref() != Ok("1"), "python3 is needed for the listener");
+            return;
+        }
+        let filter = Filter { endpoints: Some(vec!["127.0.0.2:8443".parse().unwrap()]), ..Default::default() };
+        let listen = "import socket,time\nfor port in (8443, 8444):\n s=socket.socket(); s.bind(('127.0.0.2', port)); s.listen(); globals()[str(port)]=s\ntime.sleep(20)";
+        let connect = |port: u16| format!("timeout 5 bash -c 'echo > /dev/tcp/127.0.0.2/{port}'; echo \"P{port}=$?\" >&2; ");
+        let script = format!("ip link set lo up; printf \"{listen}\" | python3 - & sleep 1; {} {nft} -f - && ({}{} \
+                              {nft} get element inet blackbox_netd endpoints4 '{{ 127.0.0.2 . 8443 }}' >/dev/null && echo FOUND >&2; \
+                              {nft} -j list counters table inet blackbox_netd); kill $! 2>/dev/null",
+                             connect(8443), connect(8443), connect(8444));
+        let Some(done) = in_private_netns(&script, &ruleset(&filter)) else { return };
+        let (out, err) = (String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+        assert!(err.contains("P8443=0"), "without the block the listed port answers: {err}");
+        assert!(err.contains("P8443=1"), "with it, the listed port is refused at once (not 124): {err}");
+        assert!(err.contains("P8444=0"), "the same address's other port is never refused: {err}");
+        assert!(err.contains("FOUND") && parse_dropped(&out) >= 1, "the pair is in the set and the refusal counted: {err} {out}");
+    }
+
+    /// The kernel lookup behind [`intact`], against real nftables: every canary spelling is found
+    /// (an address, one at the end of a merged range, a network, IPv6, an address-and-port pair);
+    /// an absent element, a flushed set and a missing table read as absent, never unknown.
+    #[test]
+    fn the_kernel_answers_each_canary_spelling_in_a_private_network_namespace() {
+        let filter = Filter {
+            threats: Some(["10.0.0.9", "10.0.0.10", "2001:db8::7"].iter().map(|ip| ip.parse().unwrap()).collect()),
+            ssh_allow: Some(vec!["192.168.1.0/24".into()]),
+            endpoints: Some(vec!["203.0.113.8:443".parse().unwrap(), "[2001:db8::9]:8080".parse().unwrap()]),
+            ..Default::default()
+        };
+        let Some(path) = std::env::current_exe().ok() else { return };
+        let asks = [("threats4", "10.0.0.9"), ("threats4", "10.0.0.10"), ("threats6", "2001:db8::7"), ("ssh_allow4", "192.168.1.0/24"),
+                    ("endpoints4", "203.0.113.8 . 443"), ("endpoints6", "2001:db8::9 . 8080"), ("endpoints4", "203.0.113.8 . 444"),
+                    ("threats4", "10.0.0.11")];
+        let lookups: String = asks.iter().map(|(set, element)| format!("{} --ask {set} '{element}'; ", path.display())).collect();
+        let nft = first(NFT_COMMANDS).unwrap_or("nft");
+        let script = format!("{nft} -f - && {lookups} {nft} flush set inet blackbox_netd endpoints4; {} --ask endpoints4 '203.0.113.8 . 443'; \
+                              {nft} delete table inet blackbox_netd; {} --ask threats4 10.0.0.9", path.display(), path.display());
+        let Some(done) = in_private_netns(&script.replace("--ask", "--exact --nocapture --ignored platform::linux::enforce::nft::tests::set_lookup_probe -- "), &ruleset(&filter)) else { return };
+        let err = String::from_utf8_lossy(&done.stdout).to_string() + &String::from_utf8_lossy(&done.stderr);
+        let answers: Vec<&str> = err.lines().filter_map(|line| line.strip_prefix("ANSWER=")).collect();
+        assert_eq!(answers, ["Some(true)"; 6].iter().chain(&["Some(false)"; 4]).copied().collect::<Vec<_>>(), "{err}");
+    }
+
+    /// Run by the test above inside its namespace (ignored on its own): prints one lookup's answer.
+    #[test]
+    #[ignore]
+    fn set_lookup_probe() {
+        let args: Vec<String> = std::env::args().collect();
+        let at = args.iter().position(|arg| arg == "--").map_or(args.len(), |at| at + 1);
+        if let [set, element, ..] = &args[at..] {
+            println!("ANSWER={:?}", super::super::set_lookup::contains(TABLE_NAME, set, element));
+        }
     }
 
     #[test]

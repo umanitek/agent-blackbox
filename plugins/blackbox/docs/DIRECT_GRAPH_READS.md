@@ -47,6 +47,58 @@ The existing host fail-open policy remains, while independent local secret and
 protected-path checks still run. Successful results cover only the locally
 confirmed subset; they do not establish full network coverage or global safety.
 
+## Record formats: v2 (bb) is the standard, v1 (d) is read
+
+The verified graph holds two record formats in one graph and one Verifiable Memory layer.
+Every reader (the per-call lookup, the compiled small tiers, Network Shield's list) reads both,
+and a threat listed in both becomes one rule, because both give the same shared identifier.
+
+- **v2, `urn:blackbox:` ("bb") — the standard for every new record.** A
+  `bb:SourceObservation` is one source saying one thing about one threat at one source
+  revision; records are never edited. Its core: `bb:observes` (the threat's entity,
+  `urn:blackbox:entity:<type>:<sha256(type NUL value)>` — `kernel/threat_ids.entity_iri`),
+  `bb:canonicalType`, `bb:normalizedValue`, `bb:sourceId`, `bb:category`,
+  `bb:lifecycleStatus` (`active` or `withdrawn`), `schema:citation` and `bb:provenanceJson`
+  (licence, source revision, severity, confidence, fetch time, and the optional `name`,
+  `description`, `malware`, `family`, `tags`, `firstSeen`).
+- **v1, `urn:defender:` ("d") — the July 2026 import, read-only.** `IocSignal`,
+  `DependencySignal`, `InjectionSignal`, `SkillSignal`, `CorrectionSignal`. Nothing in
+  Blackbox writes this format; a test fails if a curator builder does.
+
+What each bb type is read as:
+
+| `canonicalType` | `normalizedValue` | Rule identifier | Notes |
+|---|---|---|---|
+| `domain`, `url`, `ip`, `hash`, `wallet`, `contract` | the canonical value | `ioc:<type>:<value>` | an address in a person's own network, or a malformed one, is never a rule (`threat_ids.is_rule_value`) |
+| `endpoint` | `<ip>:<port>`, IPv6 `[addr]:port` | `ioc:endpoint:<ip>:<port>` | the exact address AND port; never the bare address |
+| `package` | `<ecosystem>:<name>` | `dep:<eco>:<name>@<version>` (one listed version) or `@*` | `bb:affectedJson` (`"*"`, OSV versions / ranges), `bb:kind` (`vulnerability` never blocks), `bb:advisoryId` |
+| `skill` | `<registry>:<slug>` | `skill:<registry>:<slug>` | every version; also matched by `bb:contentSha256` (`threat_ids.skill_content_sha256`: the main file's text, BOM dropped, line endings `\n`) |
+| `injection` | the pattern | `injection:<hash of the pattern>` | `bb:pattern`, compiled by the bounded matcher |
+
+Rules over the records:
+
+- **The latest record from each source counts.** For each (`bb:sourceId`, threat) only the
+  record with the newest `fetchedAt` counts; a source's withdrawal is a newer record marked
+  `withdrawn`. A threat stays listed while at least one source's latest record is active. A
+  tie keeps the active one (`ruleset/partitions/observations.py`).
+- **Corrections** (`bb:Correction`, `bb:action` `suppress` or `restore`) name exactly one target:
+  a whole threat (`bb:targetEntity`, with the `bb:canonicalType` and `bb:normalizedValue` it
+  hashes from — every source, both formats), one source's record (`bb:targetObservation`) or a
+  July record (`bb:targetSubject`). The latest decision per target counts; after the legacy pin
+  a correction counts only with a quorum-signed envelope naming its target, its action and its
+  decision time. d `CorrectionSignal`s keep working (`ruleset/live/corrections.py`).
+- **Two reading paths, two column lists.** A new field is added to the row columns
+  (`ruleset/partitions/rows.py`) AND the compile lanes' select list (`ruleset/graph_queries.py`),
+  and tested through the real lane query (LES-182).
+
+The d → bb field map: `d:value` / `d:iocType` → `bb:normalizedValue` / `bb:canonicalType`;
+`d:threat` → `bb:category`; `d:source` → `bb:sourceId`; `d:contributor` → provenance
+`attribution`; `d:severity`, `d:confidence` → provenance; `d:package` / `d:ecosystem` /
+`d:version` / `d:advisoryId` / `d:kind` → `bb:packageName` / `bb:ecosystem` / `bb:affectedJson` /
+`bb:advisoryId` / `bb:kind`; `d:pattern` / `d:owasp` → `bb:pattern` / `bb:owaspId`;
+`schema:name`, `schema:description`, `d:tag`, `d:family`, `d:firstSeen`, `d:malware` → the
+optional provenance keys; `d:action` / `d:targetSubject` / `d:reason` → the bb correction.
+
 ## Migration and compatibility
 
 Existing installations keep `legacy-cache` until explicitly switched. No files
