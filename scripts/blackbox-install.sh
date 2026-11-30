@@ -2061,8 +2061,17 @@ SH
 # Hermes runs `hermes blackbox setup` with its own internal bin folder first on PATH, so
 # `command -v hermes` there finds that inner binary, in a folder the user's shell never
 # searches. Hermes publishes the user's launcher to ~/.local/bin, so that folder wins.
+# Whether the Hermes setup runs in is only the engine's own runtime, not an agent the person uses:
+# a caller that ships the engine named its stable link (BLACKBOX_ENGINE_LINK), or Hermes runs from
+# inside an app bundle. Then nothing here calls it "your Hermes" or asks to connect it to a model
+# (FIX-0574: a person whose only agent was a coding agent was told "one step left: connect your
+# agent to an AI model").
+hermes_is_engine_runtime() {
+    [ -n "${BLACKBOX_ENGINE_LINK:-}" ] || inside_app_bundle "$(dirname "${HERMES_BIN:-/}")"
+}
+
 use_running_hermes() {
-    heading "Using your Hermes"
+    if hermes_is_engine_runtime; then heading "Using Blackbox's own runtime"; else heading "Using your Hermes"; fi
     if [ ! -x "${HERMES_BIN:-}" ] || [ ! -x "${VENV_DIR:-}/bin/python" ]; then
         err "Setup-only mode needs the Hermes it runs in (HERMES_BIN, VENV_DIR); run it as: hermes blackbox setup"
         exit 1
@@ -3389,11 +3398,13 @@ open_in_browser() {   # a desktop's browser only; a server or SSH session has no
 offer_model_connect() {
     local url="http://127.0.0.1:${BLACKBOX_DASHBOARD_PORT:-9700}/" answer=""
     [ "$BLACKBOX_INSTALL_INCOMPLETE" = true ] && return 0
+    hermes_is_engine_runtime && return 0   # Blackbox's own runtime: not an agent anyone chats with
     [ "$(agent_model_state_from_dashboard)" = missing ] || return 0
-    heading "One step left: connect your agent to an AI model"
+    heading "Hermes has no AI model connected yet"
     cat <<MODELNOTE
-  Blackbox checks every prompt your agent sends to its AI model. Your agent has no
-  model connected yet, so it cannot chat and nothing reaches Blackbox to check.
+  If you use Hermes as your agent, connect it to an AI model: until then it cannot chat,
+  and nothing it sends reaches Blackbox to check. Coding agents Blackbox protects (Claude
+  Code, Codex, Cursor…) use their own models and need nothing here.
   Threat-graph sync, local rules and the dashboard already work.
 
   Connect one in the dashboard (a free Nous account, or your own API key):

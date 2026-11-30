@@ -102,6 +102,10 @@ that the two version fields agree.
   set yourself is unchanged.
 - On a machine without git (a fresh Ubuntu install has none), the installer now says "git not found"
   and how to install it, instead of telling you to check your internet connection.
+- The end of a successful install no longer tells everyone "one step left: connect your agent to
+  an AI model". When Hermes is only Blackbox's own runtime it says nothing about a model and
+  calls it Blackbox's runtime, not "your Hermes". When Hermes is your agent, it says Hermes has
+  no model yet and that coding agents Blackbox protects use their own.
 
 ### Added
 
