@@ -74,6 +74,9 @@ that the two version fields agree.
   accepted as `/private/etc` and cut every sandboxed agent off from secure web connections. The
   folders `/Applications` and `/opt` are refused as a whole; one item inside them can still be
   protected. An item like this already on the list is dropped when the list is read.
+- Network Shield's overview no longer says DNS Shield, the firewall or the system protection
+  helper are on after you switched them off or removed the helper. A protection shows as on only
+  while your settings want it and a fresh report from an installed helper says it is in effect.
 
 ### Added
 

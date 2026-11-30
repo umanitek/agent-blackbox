@@ -19,6 +19,13 @@ from plugins.blackbox.shields.network import mode as network_mode
 from plugins.blackbox.shields.network.protect import enforcement, enforcer_status
 from plugins.blackbox.shields.shield_api import RawAnswer, ShieldApiError, ShieldContext
 
+
+@pytest.fixture(autouse=True)
+def _helper_installed(monkeypatch):
+    """These tests stand in for the helper's reports, so its service definition is in place too
+    (the card counts a report only from an installed helper, FIX-0566)."""
+    monkeypatch.setattr(enforcer_status.system_helper, "installed", lambda: True)
+
 KEY = bytes([7] * 32)
 #: The vector the helper crate checks too (helper/src/link.rs, a_shared_vector_…): one key,
 #: nonce and body → the same hex on both sides of the contract.

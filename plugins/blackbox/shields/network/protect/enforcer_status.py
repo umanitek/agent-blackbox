@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
-from ....kernel import constants
+from ....kernel import constants, system_helper
 from ....kernel.bounded_files import read_json_object
+from .. import mode as mode_module
 from ..monitor import remote_access, watch
 
 #: A report older than this means the enforcer is not running any more.
@@ -33,19 +34,31 @@ def read_state() -> dict[str, Any]:
     return read_json_object(_state_path()) or {}
 
 
-def summary(state: Optional[Mapping[str, Any]] = None, now: Optional[float] = None) -> dict[str, Any]:
-    """The enforcer's status for the card and the app: is it running, and what it blocked."""
+def summary(state: Optional[Mapping[str, Any]] = None, now: Optional[float] = None,
+            wanted: Optional[Iterable[str]] = None, installed: Optional[bool] = None) -> dict[str, Any]:
+    """The enforcer's status for the card and the app: is it running, and what it blocked.
+
+    A protection is active only while the person's settings want it (*wanted*: the protections
+    switched on now) AND a fresh report says it is in effect; the helper is installed only while its
+    service definition is in place (*installed*). WHY (LES-166): a report up to 3 minutes old said
+    DNS Shield and the firewall were active after they were switched off, and "installed, running"
+    after the helper was removed: "on" read back, not measured (FIX-0566)."""
     state = read_state() if state is None else state
     now = time.time() if now is None else now
+    wanted = frozenset(mode_module.protections(mode_module.current()) if wanted is None else wanted)
+    installed = system_helper.installed() if installed is None else installed
     enforcer = state.get("enforcer") or {}
-    fresh = bool(enforcer) and now - float(enforcer.get("reported_at", 0)) < STALE_AFTER_SECONDS
+    fresh = installed and bool(enforcer) and now - float(enforcer.get("reported_at", 0)) < STALE_AFTER_SECONDS
+
+    def active(protection: str, flag: str) -> bool:
+        return fresh and protection in wanted and bool(enforcer.get(flag))
     return {
-        "installed": bool(enforcer),
+        "installed": installed,
         "running": fresh and bool(enforcer.get("running")),
-        "dns_active": fresh and bool(enforcer.get("dns_active")),
-        "firewall_active": fresh and bool(enforcer.get("firewall_active")),
-        "cut_active": fresh and bool(enforcer.get("cut_active")),
-        "ssh_lockdown_active": fresh and bool(enforcer.get("ssh_lockdown_active")),
+        "dns_active": active(mode_module.DNS, "dns_active"),
+        "firewall_active": active(mode_module.FIREWALL, "firewall_active"),
+        "cut_active": active(mode_module.CUT, "cut_active"),
+        "ssh_lockdown_active": active(mode_module.SSH_LOCKDOWN, "ssh_lockdown_active"),
         # Lock remote access is reported in the helper's remote-watch part (its own freshness).
         "remote_lock_active": remote_access.lock_active(now),
         # Why a protection is not applied, as the helper said (fresh reports only; helper/PLAN.md).

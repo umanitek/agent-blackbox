@@ -105,7 +105,7 @@ def _helper_section(applied: Mapping[str, Any]) -> StatusSection:
 
 def build(mode: ShieldMode) -> ShieldStatus:
     """The card for *mode*."""
-    applied = enforcer_status.summary()
+    applied = enforcer_status.summary(wanted=mode_module.protections(mode))
     rows = tuple(_row(protection, mode, applied) for protection in mode_module.PROTECTIONS)
     return ShieldStatus(shield_id=mode_module.SHIELD_ID, mode=mode, blocking=load_blackbox_config().mode == "block",
                         sections=(StatusSection("Protections", "What Network Shield runs on this machine.", rows),

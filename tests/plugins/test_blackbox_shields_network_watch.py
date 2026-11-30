@@ -26,6 +26,13 @@ from plugins.blackbox.shields.network.monitor import watch
 from plugins.blackbox.shields.network.monitor import nettop
 from plugins.blackbox.shields.shield_api import AssistantAnswer, ShieldApiError, ShieldContext
 
+
+@pytest.fixture(autouse=True)
+def _helper_installed(monkeypatch):
+    """These tests stand in for the helper's reports, so its service definition is in place too
+    (the card counts a report only from an installed helper, FIX-0566)."""
+    monkeypatch.setattr(enforcer_status.system_helper, "installed", lambda: True)
+
 NOW = 1_795_219_000.0
 KEYS = "/Users/me/.ssh/authorized_keys"
 
@@ -76,7 +83,8 @@ def test_events_become_alerts_newest_first_and_bounded():
     assert [a["kind"] for a in alerts] == ["connection-cut", "file-changed", "ssh-session-new"]
     assert alerts[2]["text"] == "Someone connected to this machine over SSH from 192.168.64.1." and alerts[2]["severity"] == "high"
     assert alerts[1]["text"] == "The me · authorized_keys file changed (+1 line)."
-    assert enforcer_status.summary(now=NOW)["cut_total"] == 1 and enforcer_status.summary(now=NOW)["cut_active"] is True
+    cutting = (network_mode.CUT,)   # the person has cutting switched on
+    assert enforcer_status.summary(now=NOW, wanted=cutting)["cut_total"] == 1 and enforcer_status.summary(now=NOW, wanted=cutting)["cut_active"] is True
     for _ in range(4):
         enforcement.record_report(_report(events=[{"kind": "ssh-session-ended", "ts": int(NOW), "remote_ip": "10.0.0.2"}] * 100), now=NOW)
     assert len(watch.events(1000)) == watch.MAX_EVENTS
