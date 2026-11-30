@@ -167,11 +167,11 @@ def signals_own(command: str, processes: Iterable[own_processes.OwnProcess]) -> 
         exact, folds, whole = "-x" in options or "--exact" in options, "-i" in options or "--ignore-case" in options, "-f" in options or "--full" in options
         for pattern in operands:
             for process in ours:
-                program = os.path.basename(process.command.split(" ", 1)[0]) if process.command else ""
                 if name == "killall" and "-r" not in options and "--regexp" not in options:
-                    if pattern in (process.name, program):
+                    if pattern in process.names():
                         return True
-                elif _matches(pattern, process.command if whole else process.name, exact, folds):
+                elif any(_matches(pattern, text, exact, folds)
+                         for text in ((process.command,) if whole else process.names())):
                     return True
     return False
 
@@ -210,10 +210,10 @@ def _selected_by_lookup(command: str, ours: tuple[own_processes.OwnProcess, ...]
     for pattern in (pattern for lookup in lookups for pattern in _lookup_patterns(lookup)):
         for process in ours:
             try:
-                if any(re.search(pattern, text, re.IGNORECASE) for text in (process.command, process.name)):
+                if any(re.search(pattern, text, re.IGNORECASE) for text in (process.command, *process.names())):
                     return True
             except re.error:
-                if any(pattern.lower() in text.lower() for text in (process.command, process.name)):
+                if any(pattern.lower() in text.lower() for text in (process.command, *process.names())):
                     return True
     return False
 

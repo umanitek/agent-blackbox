@@ -109,6 +109,9 @@ that the two version fields agree.
 - While the dashboard is down, the hooks' own judgement now loads add-ons the way the dashboard
   does. An add-on that imports the plugin through its package entry failed to load there, so the
   places and checks it adds were not enforced while Blackbox was stopped.
+- A kill by process name that reaches Blackbox's own programs (`killall python3`, `killall node`,
+  `pkill -x python3`) is now refused by the hooks, not only by the agent sandbox. Blackbox's
+  processes are known by every name the system matches, and the node's helpers count as its own.
 
 ### Added
 
