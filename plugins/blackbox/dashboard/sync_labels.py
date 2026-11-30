@@ -2,7 +2,7 @@
 
 Three pure helpers, so the route body stays a wiring list:
 
-* ``_sync_label("VM", state)`` → ``"VM syncing"`` — the verified tier's label.
+* ``verified_sync_label(state)`` → ``"Downloading"`` — the verified graph's label, in plain words.
 * ``_community_progress(cfg, rs, count)`` → ``{"count", "state", "label"}`` — the community
   tier's whole ``sync_progress`` entry. Its state is independent of the VM catch-up: the
   community tier is live on its own (a pulse can change it with no VM sync at all).
@@ -16,19 +16,22 @@ from typing import Any
 
 from .sync_timing import sync_time
 
-_SYNC_LABEL_SUFFIX = {
-    "ready": "synced",
-    "syncing": "syncing",
-    "unreachable": "offline",
-    "empty": "empty",
-    "incomplete": "incomplete",
-    "pending-approval": "curator approval pending",
-    "pending-encryption-profile": "waiting for workspace encryption profile",
-    "joining": "joining private graph",
-    "not-configured": "not configured",
-    "not-subscribed": "not subscribed — run blackbox sync --wait",
-    "paused": "paused by curators",
-    "sync-envelope-error": "peer sync handshake malformed",
+#: The verified graph's sync state in a person's words. WHY (FIX-0590): it read "VM
+#: syncing" — the DKG's internal tier name (Verifiable Memory), which on a Mac reads as "virtual
+#: machine" and means nothing to the person.
+_VERIFIED_SYNC_LABEL = {
+    "ready": "Up to date",
+    "syncing": "Downloading",
+    "unreachable": "Offline: the node is not answering",
+    "empty": "Nothing downloaded yet",
+    "incomplete": "Partly downloaded",
+    "pending-approval": "Waiting for the curators' approval",
+    "pending-encryption-profile": "Waiting for the graph's encryption settings",
+    "joining": "Joining the graph",
+    "not-configured": "Not set up",
+    "not-subscribed": "Not subscribed — run blackbox sync --wait",
+    "paused": "Paused by the curators",
+    "sync-envelope-error": "A peer sent a malformed sync reply",
 }
 
 _COMMUNITY_PROGRESS_LABEL = {
@@ -38,9 +41,9 @@ _COMMUNITY_PROGRESS_LABEL = {
 }
 
 
-def _sync_label(tier: str, state: str) -> str:
-    """Human label for a tier's sync state, e.g. ``"VM syncing"``."""
-    return f"{tier} {_SYNC_LABEL_SUFFIX.get(state, state)}"
+def verified_sync_label(state: str) -> str:
+    """The verified graph's sync state for a person, e.g. ``"Downloading"`` (the state itself when unknown)."""
+    return _VERIFIED_SYNC_LABEL.get(state, state)
 
 
 def _community_progress(cfg: Any, rs: Any, community: int) -> dict[str, Any]:

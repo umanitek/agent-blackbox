@@ -147,6 +147,8 @@ that the two version fields agree.
 - A refusal by a shield is now introduced by that shield's protection, for example "refused by
   Network Shield's agent network lockdown". Before, it said "refused by Blackbox's
   self-protection".
+- The verified threat graph's sync label is now in plain words ("Downloading", "Up to date",
+  "Offline: the node is not answering"), not "VM syncing", the DKG's internal tier name.
 
 ### Added
 

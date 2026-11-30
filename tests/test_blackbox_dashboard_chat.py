@@ -77,7 +77,7 @@ def test_dashboard_public_graph_uses_vm_verified_ruleset_rows(monkeypatch):
     assert status["sync_progress"]["public"] == {
         "count": 2,
         "state": "ready",
-        "label": "VM synced",
+        "label": "Up to date",
     }
 
     public = client.get("/api/graph?tier=public&limit=1&offset=1").json()
@@ -147,7 +147,7 @@ def test_dashboard_keeps_partial_vm_count_loading_during_curator_transfer(monkey
     assert status["sync_progress"]["public"] == {
         "count": 460,
         "state": "syncing",
-        "label": "VM syncing",
+        "label": "Downloading",
     }
     assert status["sync_progress"]["catchup"] == {
         "status": "running",

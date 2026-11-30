@@ -38,7 +38,7 @@ from .graph_pages import _balanced_graph_entries, _graph_entries
 from .network_sync import network_sync_argv as _network_sync_argv
 from .node_probe import NodeLiveness, NodeReadCache, RepeatGate, node_sync_probe
 from .sync_labels import (_community_progress, _is_hidden_swm_catchup_error, _is_retryable_durable_catchup_error,
-                          _sync_label, current_transfer_error, not_subscribed_activity)
+                          current_transfer_error, not_subscribed_activity, verified_sync_label)
 from .threat_detail_fields import DETAIL_FIELDS
 from .safe_payloads import graph_tier_item, safe_text
 
@@ -1147,7 +1147,7 @@ def create_app(*, manage_blackbox: bool = False):
                 "public": {
                     "count": int(public or 0),
                     "state": public_state,
-                    "label": _sync_label("VM", public_state),
+                    "label": verified_sync_label(public_state),
                 },
                 "community": _community_progress(cfg, rs, community),
                 "catchup": {

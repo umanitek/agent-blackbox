@@ -390,7 +390,7 @@ def test_no_evidence_is_not_still_arriving(tmp_path, monkeypatch):
     assert sync_meter.verified_graph_still_arriving(_cfg(tmp_path)) is False
 
 
-@pytest.mark.parametrize("arriving, label", [(True, "VM syncing"), (False, "VM synced")])
+@pytest.mark.parametrize("arriving, label", [(True, "Downloading"), (False, "Up to date")])   # FIX-0590: plain words, not "VM syncing"
 def test_the_dashboard_status_says_syncing_until_the_graph_has_arrived(monkeypatch, tmp_path, arriving, label):
     """End to end through GET /api/graph-status on a reachable node holding rules."""
     import time
