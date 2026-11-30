@@ -100,6 +100,8 @@ that the two version fields agree.
   them. An engine whose home is not `~/.hermes` showed `~/.hermes/blackbox/*` (a folder that did
   not exist), and an agent's read of its real settings and records was not refused. A list you
   set yourself is unchanged.
+- On a machine without git (Ubuntu Desktop ships none), the installer now says "git not found"
+  and how to install it, instead of telling you to check your internet connection.
 
 ### Added
 

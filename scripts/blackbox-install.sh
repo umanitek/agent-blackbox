@@ -3482,6 +3482,9 @@ install_uses_local_checkout() {
 
 preflight_network() {
     if [ "$BLACKBOX_SETUP_ONLY" != true ] && ! install_uses_local_checkout; then
+        # No git at all (Ubuntu Desktop ships none): say so, with how to install it. `git ls-remote`
+        # failing for want of git read as "check the internet connection" (FIX-0573).
+        command -v git >/dev/null 2>&1 || check_git
         if ! GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code --heads "$REPO_URL" "$REPO_BRANCH" >/dev/null 2>&1; then
             err "Cannot reach branch $REPO_BRANCH of $REPO_URL."
             step "Check the internet connection (and BLACKBOX_REPO_URL / BLACKBOX_REPO_BRANCH), then run the installer again."
