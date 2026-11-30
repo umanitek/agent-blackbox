@@ -1,6 +1,6 @@
 """Without git the network pre-flight says "install git", not "check the internet" (FIX-0573).
 
-On a machine with no git (Ubuntu Desktop ships none), `git ls-remote` failed for want of git and
+On a machine with no git (a fresh Ubuntu install has none), `git ls-remote` failed for want of git and
 the pre-flight reported "Cannot reach branch … Check the internet connection", sending the person
 the wrong way. The installer's real functions run in bash with a PATH that holds no git.
 """
