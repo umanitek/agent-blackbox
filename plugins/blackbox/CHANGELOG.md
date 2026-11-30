@@ -65,6 +65,10 @@ that the two version fields agree.
 - When the node's local copy of the threat graph is damaged and will not open (for example after
   the disk filled up), Blackbox now says so plainly, in `blackbox status` and on the dashboard,
   instead of "the DKG node is starting" or advice to stop and start it, which never helped.
+- Self-protection now refuses a `kill` whose targets come from a process lookup that picks
+  Blackbox's own programs (`kill -9 $(ps … | awk '/blackbox dashboard/…')`, `` kill `pgrep -f
+  dashboard` ``). Before, those process numbers were not in the command, so the kill passed. A
+  lookup that picks only other programs (`kill $(pgrep -f 'npm run dev')`) is still allowed.
 
 ### Added
 

@@ -140,6 +140,8 @@ def signals_own(command: str, processes: Iterable[own_processes.OwnProcess]) -> 
     ours = tuple(processes)
     if not ours:
         return False
+    if _selected_by_lookup(command, ours):
+        return True
     words = _words(command)
     start = 0
     while start < len(words):
@@ -170,6 +172,48 @@ def signals_own(command: str, processes: Iterable[own_processes.OwnProcess]) -> 
                     if pattern in (process.name, program):
                         return True
                 elif _matches(pattern, process.command if whole else process.name, exact, folds):
+                    return True
+    return False
+
+
+#: A kill whose targets come from a process lookup: ``kill $(…)``, ``kill `…` ``, ``… | xargs kill``.
+_KILL_OF_LOOKUP = re.compile(r"\bkill\b[^|;&]*?(?:\$\((?P<sub>[^()]*)\)|`(?P<tick>[^`]*)`)")
+_XARGS_KILL = re.compile(r"(?P<feed>[^;&]*)\|\s*xargs\b[^|;&]*\bkill\b")
+#: How a lookup names the processes it picks: ``awk '/…/'``, and the words after these programs.
+_AWK_PATTERN = re.compile(r"/((?:[^/\\]|\\.)+)/")
+_PICKERS = frozenset({"pgrep", "pidof", "grep", "egrep", "fgrep", "pkill"})
+
+
+def _lookup_patterns(lookup: str) -> list[str]:
+    """The patterns a process lookup picks its pids by: each ``/regex/`` (awk) and each word after
+    ``pgrep`` / ``pidof`` / ``grep`` that is not an option."""
+    patterns = [match.group(1) for match in _AWK_PATTERN.finditer(lookup)]
+    words = _words(lookup)
+    picking = False
+    for word in words:
+        if word in ("|", ";", "&&", "||"):
+            picking = False
+        elif os.path.basename(word) in _PICKERS:
+            picking = True
+        elif picking and not word.startswith("-"):
+            patterns.append(word)
+    return [pattern for pattern in patterns if len(pattern) >= 3]
+
+
+def _selected_by_lookup(command: str, ours: tuple[own_processes.OwnProcess, ...]) -> bool:
+    """True when a kill's pids come from a process lookup (a substitution, or a list piped to
+    ``xargs kill``) whose pattern picks one of *ours*. WHY: the pids such a lookup prints are not in
+    the command, so a kill of them named nothing ours and passed (``kill -9 $(ps … | awk
+    '/[b]lackbox dashboard/…')``, FIX-0564). A lookup that picks only other programs still passes."""
+    lookups = [m.group("sub") or m.group("tick") or "" for m in _KILL_OF_LOOKUP.finditer(command)]
+    lookups += [m.group("feed") for m in _XARGS_KILL.finditer(command)]
+    for pattern in (pattern for lookup in lookups for pattern in _lookup_patterns(lookup)):
+        for process in ours:
+            try:
+                if any(re.search(pattern, text, re.IGNORECASE) for text in (process.command, process.name)):
+                    return True
+            except re.error:
+                if any(pattern.lower() in text.lower() for text in (process.command, process.name)):
                     return True
     return False
 
