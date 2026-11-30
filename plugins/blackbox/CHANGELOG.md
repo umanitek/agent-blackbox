@@ -54,6 +54,15 @@ that the two version fields agree.
   failed "address already in use" every 10 seconds for good. Blackbox still stops only its own
   dashboard on that port, never another program.
 
+### Added
+
+- A program that ships this engine and runs it through a link that stays put while the engine
+  behind it is replaced can name that link in `BLACKBOX_ENGINE_LINK` when it runs
+  `blackbox setup`. Setup records it, and everything Blackbox writes for later names the link,
+  never the copy an update replaces: the login services, the coding-agent hook launcher and the
+  agent sandbox's tools. Before, replacing that copy left the hooks with no Python, so every
+  agent call passed even in Block mode.
+
 ## [1.7.3] - 2026-11-30
 
 ### Added

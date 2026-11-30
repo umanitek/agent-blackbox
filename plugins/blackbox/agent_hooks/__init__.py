@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from ..kernel import constants
+from ..kernel import constants, engine_link
 from ..kernel.bounded_files import atomic_write
 from .. import audit
 from ..kernel.config import hook_payload_limit_mb, load_blackbox_config
@@ -110,7 +110,7 @@ def _write_judge_here() -> None:
     the dashboard does not answer (``protect.runner.judge_here``), and the payload limit the person
     chose (``hook_payload_limit_mb``: the runner reads no config of its own)."""
     target = constants.blackbox_home() / "agent-hooks" / JUDGE_HERE_FILE
-    text = json.dumps({"plugin": str(Path(__file__).resolve().parent.parent), "hermes_home": str(constants.hermes_root()),
+    text = json.dumps({"plugin": engine_link.stable(str(Path(__file__).resolve().parent.parent)), "hermes_home": str(constants.hermes_root()),
                        "blackbox_home": str(constants.blackbox_home()), SPOOL_KEY: str(spool.folder()),
                        LIMIT_KEY: hook_payload_limit_mb()}, indent=1) + "\n"
     if not target.exists() or target.read_text(encoding="utf-8-sig") != text:
@@ -135,7 +135,8 @@ def _python() -> Path:
     (exit 0) when none is."""
     target = constants.blackbox_home() / "agent-hooks" / LAUNCHER_NAME
     hermes_envs = shlex.quote(str(constants.hermes_root())) + "/installs/*/environments/*/venv/bin/python3"
-    first = " ".join(shlex.quote(python) for python in (judge_python.judgement_pythons() or [sys.executable]))
+    pythons = [engine_link.stable(python) for python in judge_python.judgement_pythons() or [sys.executable]]
+    first = " ".join(shlex.quote(python) for python in pythons)
     text = (
         "#!/bin/sh\n"
         "# Blackbox: the Python that runs coding agents' hooks. Rewritten by Blackbox; safe to delete.\n"

@@ -29,7 +29,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ..kernel import constants
+from ..kernel import constants, engine_link
 
 #: The DKG node release a plugin-catalog setup installs, and the npm integrity hash it must have.
 DKG_PACKAGE = "@origintrail-official/dkg@10.1.2"
@@ -45,7 +45,7 @@ __all__ = ["DKG_INTEGRITY", "DKG_PACKAGE", "add_setup_parser", "cmd_setup", "set
 def _hermes_bin() -> str:
     """The `hermes` of the environment this command runs in, else the one on PATH."""
     beside = Path(sys.executable).with_name("hermes.exe" if os.name == "nt" else "hermes")
-    return str(beside) if beside.is_file() else (shutil.which("hermes") or "")
+    return engine_link.stable(str(beside)) if beside.is_file() else (shutil.which("hermes") or "")
 
 
 def _revision() -> str:
@@ -71,11 +71,11 @@ def setup_environment(base: dict[str, str] | None = None, *,
     env.update({
         "BLACKBOX_SETUP_ONLY": "true",
         "HERMES_BIN": _hermes_bin(),
-        "VENV_DIR": sys.prefix,
+        "VENV_DIR": engine_link.stable(sys.prefix),   # paths the installer writes go through the stable link
         "HERMES_HOME": str(constants.hermes_home()),
         "BLACKBOX_INSTALL_DIR": str(constants.blackbox_home() / "node"),
-        "BLACKBOX_HELPER_DIR": str(HERE),
-        "BLACKBOX_PLUGIN_DIR": str(PLUGIN_DIR),
+        "BLACKBOX_HELPER_DIR": engine_link.stable(str(HERE)),
+        "BLACKBOX_PLUGIN_DIR": engine_link.stable(str(PLUGIN_DIR)),
         "BLACKBOX_REVISION": _revision(),
         "BLACKBOX_DKG_PACKAGE": DKG_PACKAGE,
         "BLACKBOX_DKG_INTEGRITY": DKG_INTEGRITY,
@@ -94,6 +94,7 @@ def _installer_command(store: str) -> list[str]:
 
 def cmd_setup(args: argparse.Namespace) -> int:
     """Run the installer in setup-only mode; its exit code is this command's."""
+    engine_link.remember()   # a caller's stable engine link, for every process after this one
     if not _hermes_bin():
         print("error: cannot find the hermes command this plugin runs in.")
         return 1

@@ -56,7 +56,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..... import audit
-from .....kernel import agent_hosts, constants, persistence_places, settings as kernel_settings
+from .....kernel import agent_hosts, constants, engine_link, persistence_places, settings as kernel_settings
 from .....kernel.bounded_files import atomic_write, read_small_text
 from .....kernel.config import load_blackbox_config, shield_entry
 from ....shield_api import ShieldApiError, ShieldContext
@@ -342,11 +342,11 @@ def install_shim(tools: Path, dashboard_url: str = "") -> None:
     only), talking to this Blackbox's dashboard (*dashboard_url*, by default its configured port);
     nothing when this OS has no shim (``platform.brew_shim`` answers "")."""
     url = dashboard_url or f"http://127.0.0.1:{load_blackbox_config().dashboard_port}"
-    shim = platform.brew_shim(str(tools), sys.executable, url)
+    shim = platform.brew_shim(str(tools), engine_link.stable(sys.executable), url)
     if not shim or not tools.is_dir():
         return
     client = read_small_text(str(_CLIENT), 256 * 1024) or ""
-    managed = platform.manager_shims(str(tools), sys.executable, url)   # global installs (sandbox permission global-installs)
+    managed = platform.manager_shims(str(tools), engine_link.stable(sys.executable), url)   # global installs (sandbox permission global-installs)
     for path, text in ((tools / CLIENT_NAME, client), (tools / "brew", shim), *((tools / name, text) for name, text in managed.items())):
         if read_small_text(str(path), 256 * 1024) != text or not os.access(path, os.X_OK):
             atomic_write(path, text, mode=0o755)

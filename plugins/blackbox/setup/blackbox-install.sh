@@ -2088,6 +2088,25 @@ use_running_hermes() {
     export PATH="$VENV_DIR/bin:$PATH"
 }
 
+# *path* written through the caller's stable engine link (BLACKBOX_ENGINE_LINK, recorded by
+# `blackbox setup` as kernel/engine_link) when it lies inside the link's target, else as is: a
+# service must keep naming the link, not the copy an update replaces (LES-179).
+through_engine_link() {
+    local path="$1" link="${BLACKBOX_ENGINE_LINK:-}" target real candidate
+    if [ -z "$link" ] && [ -f "${BLACKBOX_HOME:-}/engine-link" ]; then
+        link="$(head -n 1 "${BLACKBOX_HOME:-}/engine-link")"
+    fi
+    target="$(cd "$link" 2>/dev/null && pwd -P)" || { printf '%s\n' "$path"; return 0; }
+    real="$(cd "$path" 2>/dev/null && pwd -P || printf '%s' "$path")"
+    for candidate in "$path" "$real"; do
+        case "$candidate" in
+            "$target") printf '%s\n' "$link"; return 0 ;;
+            "$target"/*) printf '%s\n' "$link/${candidate#"$target"/}"; return 0 ;;
+        esac
+    done
+    printf '%s\n' "$path"
+}
+
 # True when *dir* (links resolved) lies inside a macOS app bundle (`….app/Contents/…`).
 inside_app_bundle() {
     local real
@@ -4142,7 +4161,7 @@ register_boot_service() {
         return 0
     fi
     local node_bin_dir
-    node_bin_dir="$(dirname "$(command -v node)")"
+    node_bin_dir="$(through_engine_link "$(dirname "$(command -v node)")")"
     secure_dkg_token_perms
     # One profile, written once (KI-541, E2E full5 2026-11-22): the node's sync switches in its
     # config.json are written by the plugin's own profile code — the same code every later sync
@@ -4325,7 +4344,7 @@ register_dashboard_service() {
         return 0
     fi
     local node_bin_dir
-    node_bin_dir="$(dirname "$(command -v node)")"
+    node_bin_dir="$(through_engine_link "$(dirname "$(command -v node)")")"
     case "$(uname -s)" in
         Linux)
             linux_services_unavailable >/dev/null && return 0   # register_boot_service already said so
