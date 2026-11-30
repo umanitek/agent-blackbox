@@ -3554,19 +3554,23 @@ blackbox_store_answers() {
 }
 
 verify_install() {
-    local failed=false supervisor dashboard_url="http://127.0.0.1:${BLACKBOX_DASHBOARD_PORT:-9700}/"
+    local failed=false part_ok=false node_answers=false supervisor dashboard_url="http://127.0.0.1:${BLACKBOX_DASHBOARD_PORT:-9700}/"
     heading "Checking the install"
-    verify_part() {   # verify_part "what" command…: report one part; remember any failure
+    verify_part() {   # verify_part "what" command…: report one part; remember any failure (part_ok: this one)
         local what="$1"; shift
-        if "$@" >/dev/null 2>&1; then ok "$what"; else err "$what — NOT working"; failed=true; fi
+        if "$@" >/dev/null 2>&1; then ok "$what"; part_ok=true; else err "$what — NOT working"; failed=true; part_ok=false; fi
     }
     [ "$BLACKBOX_INSTALL_INCOMPLETE" = true ] && { err "A step above did not complete."; failed=true; }
     verify_part "Hermes runs" "$HERMES_BIN" --version
     verify_part "Hermes loads the Blackbox plugin" "$HERMES_BIN" blackbox --help
     if [ "$SKIP_DKG" != true ]; then
         verify_part "DKG node answers at $BLACKBOX_DKG_DAEMON_URL" blackbox_dkg_answers
+        node_answers="$part_ok"
         verify_part "DKG store answers" blackbox_store_answers
-        supervisor="$(blackbox_dkg_supervisor)"
+        # Which service runs the node is said only of a node that answers (FIX-0578): a node that
+        # did not answer was reported "NOT working" and then "answers but runs outside its service".
+        supervisor=""
+        [ "$node_answers" = true ] && supervisor="$(blackbox_dkg_supervisor)"
         # Supervision is checked but never undoes the install (KI-527): a node that answers is
         # protecting the machine, and rolling back would stop it and leave nothing running. A
         # node outside its service is said plainly; Blackbox's next node restart goes through

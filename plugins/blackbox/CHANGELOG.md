@@ -114,6 +114,8 @@ that the two version fields agree.
   processes are known by every name the system matches, and the node's helpers count as its own.
 - When the engine is run through a stable link and keeps `hermes` in its own `bin` folder, the
   services' launcher now names `hermes` through the link, not the copy an update replaces.
+- The install check no longer says the DKG node "answers but runs outside its service" right after
+  reporting that the node does not answer; which service runs it is said only of a node that answers.
 
 ### Added
 
