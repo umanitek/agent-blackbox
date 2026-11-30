@@ -13,6 +13,7 @@ Usage::
     keeps_path_block("~/.zshrc", {"content": whole_new_text})             # True → the write keeps the block
     plain_startup_append("echo \"alias gl='git log'\" >> ~/.zshrc")       # True → the person's own line
     edit_reaches_path_block("~/.zshrc", [old_text, new_text])             # text-only fallback (a patch)
+    edited_text(current_text, {"edits": [...]})                           # the file an edit leaves, or None
 """
 
 from __future__ import annotations
@@ -83,16 +84,24 @@ def edit_keeps_path_block(path: str, args: dict[str, Any]) -> Optional[bool]:
     """Whether an edit of startup file *path* keeps the PATH block, judged on the RESULT: the edits
     applied to the file as it is now. None when it can not be applied here (a patch, an old text not
     in the file): the caller then judges the edit's own text (:func:`edit_reaches_path_block`)."""
-    pairs = _edit_pairs(args)
     current = read_small_text(os.path.expanduser(str(path)), MAX_CONFIG_BYTES)
-    if pairs is None or current is None:
+    result = None if current is None else edited_text(current, args)
+    return None if result is None else _block_kept(current, result)
+
+
+def edited_text(current: str, args: dict[str, Any]) -> Optional[str]:
+    """*current* with an edit tool's replacements applied as the tool applies them (each in turn,
+    the first match unless ``replace_all``), or None when they can not be applied here (a patch,
+    a diff, an old text not in the file)."""
+    pairs = _edit_pairs(args)
+    if pairs is None:
         return None
     result = current
     for old, new, every in pairs:
         if old not in result:
             return None
         result = result.replace(old, new) if every else result.replace(old, new, 1)
-    return _block_kept(current, result)
+    return result
 
 
 #: Words that can make an ``echo``/``printf`` line write something other than its own text.

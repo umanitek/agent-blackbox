@@ -45,6 +45,10 @@ that the two version fields agree.
   config. Before, it named only the bare one: while the dashboard was down, the hooks' local check
   could not read your settings, so calls Block mode refuses (reading an SSH key, editing the
   agent's hooks) passed.
+- An edit of Blackbox's hook command inside a coding agent's hooks file (Claude Code's
+  `settings.json` and the like), as an edit or a multi-edit, is refused like a rewrite of the file.
+  Before, only an edit that named Blackbox was refused, so changing the command's runner let the
+  hook stop working. An edit of the agent's own settings in that file is still the person's.
 
 ## [1.7.3] - 2026-11-30
 
