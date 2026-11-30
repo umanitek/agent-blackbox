@@ -45,7 +45,7 @@ from . import helper, mode as mode_module, monitor, system, system_api
 from .. import helper_link
 from .addresses import public_only
 from .monitor import remote_access, resolved, watch
-from .protect import connection_state, enforcement, remote_lock, weakening
+from .protect import connection_state, enforcement, enforcer_status, remote_lock, weakening
 from .respond import sessions, system_alerts
 
 OFF = "Switch Network Shield on to see this machine's network."
@@ -116,9 +116,9 @@ def overview(context: ShieldContext, _params: Mapping[str, str]) -> dict[str, An
         "blocking": context.blocking,
         "helper": helper.installed(),
         "addons": bool(extensions.providers()),
-        "enforcer": enforcement.summary(),
+        "enforcer": enforcer_status.summary(),
         "graph": _graph_state(context, indicators),
-        "top_blocked": enforcement.top_blocked(),
+        "top_blocked": enforcer_status.top_blocked(),
         "alerts": alerts(),
     }
 
@@ -155,7 +155,7 @@ def enforcement_plan(context: ShieldContext, params: Mapping[str, str]) -> Any:
 
 def blocks(_context: ShieldContext, params: Mapping[str, str]) -> dict[str, Any]:
     limit = int(params["limit"]) if str(params.get("limit", "")).isdigit() else 100
-    return {"recent": enforcement.recent_blocks(min(limit, enforcement.MAX_RECENT)), "top": enforcement.top_blocked()}
+    return {"recent": enforcer_status.recent_blocks(min(limit, enforcement.MAX_RECENT)), "top": enforcer_status.top_blocked()}
 
 
 def ssh(_context: ShieldContext, _params: Mapping[str, str]) -> dict[str, Any]:

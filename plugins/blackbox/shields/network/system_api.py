@@ -24,7 +24,7 @@ from ...shields.network import mode as mode_module
 from ...shields.shield_api import ShieldApiError, ShieldContext
 from .. import helper_link
 from .monitor import exposure, posture, system_report
-from .protect import enforcement, posture_fix, tamper_guard
+from .protect import enforcer_status, posture_fix, tamper_guard
 
 OFF = "Switch Network Shield on to see this machine's network."
 RESOLVER = "127.0.0.1"
@@ -64,7 +64,7 @@ def _tamper_status(raw: Any, summary: Mapping[str, Any]) -> dict[str, Any]:
 def exposure_read(_context: ShieldContext, _params: Mapping[str, str]) -> dict[str, Any]:
     _require_on()
     view = exposure.view()
-    view["tamper"] = _tamper_status(view.get("tamper"), enforcement.summary())
+    view["tamper"] = _tamper_status(view.get("tamper"), enforcer_status.summary())
     return view
 
 
@@ -72,7 +72,7 @@ def posture_read(_context: ShieldContext, _params: Mapping[str, str]) -> dict[st
     _require_on()
     snap = system_report.snapshot()
     facts = (snap or {}).get("posture")
-    summary = enforcement.summary()
+    summary = enforcer_status.summary()
     blackbox = {"running": summary.get("running"), "dns_active": summary.get("dns_active"), "firewall_active": summary.get("firewall_active"),
                 "remote_locked": bool(summary.get("ssh_lockdown_active") or summary.get("remote_lock_active"))}
     checks = posture.checks(facts, blackbox) if facts else []

@@ -191,7 +191,7 @@ def test_the_helpers_plan_is_never_complete_while_the_graph_is_still_syncing(mon
     keep_verified false — the helper was told a partial list was the whole truth, so it would drop the
     lists it kept (after a store reset). The plan and the overview answer from ONE sync state."""
     from plugins.blackbox.ruleset.live.network_lists import NetworkIndicators
-    from plugins.blackbox.shields.network.protect import enforcement
+    from plugins.blackbox.shields.network.protect import enforcement, enforcer_status
     monkeypatch.setattr(enforcement, "_plan_cache", {"key": None, "plan": None})
     monkeypatch.setattr(network_mode, "current", lambda: network_mode.build(enabled=True, protections=(network_mode.DNS, network_mode.FIREWALL)))
     lists = NetworkIndicators(domains=frozenset({"bad.example"}), ips=frozenset({"1.0.164.165"}), assets=1, read=1, complete=True, built_at=1.0)
@@ -328,7 +328,7 @@ def test_each_connection_says_whether_the_threat_firewall_drops_it_or_it_was_cut
     """KI-588 (d): a companion saw only firewall_active and cut_total, never what happened to ONE
     connection."""
     from plugins.blackbox.shields.network.monitor import watch
-    from plugins.blackbox.shields.network.protect import connection_state, enforcement
+    from plugins.blackbox.shields.network.protect import connection_state, enforcement, enforcer_status
 
     monkeypatch.setattr(nettop, "available", lambda: None)
     monkeypatch.setattr(nettop, "read", lambda: nettop.parse(NETTOP + "tcp4 192.168.1.5:5001<->203.0.113.9:443,100,900,\n"))
@@ -337,13 +337,13 @@ def test_each_connection_says_whether_the_threat_firewall_drops_it_or_it_was_cut
     reading = monitor.read(frozenset({"45.130.148.102"}))
     mode = network_mode.build(enabled=True, protections=(network_mode.FIREWALL,), block=("203.0.113.9",))
     now = 1_800_000_000.0
-    monkeypatch.setattr(enforcement, "summary", lambda: {"firewall_active": True})
+    monkeypatch.setattr(enforcer_status, "summary", lambda: {"firewall_active": True})
     monkeypatch.setattr(watch, "events", lambda limit: [{"kind": "connection-cut", "ts": now - 60, "remote_ip": "2001:db8::1"},
                                                         {"kind": "connection-cut", "ts": now - 4000, "remote_ip": "45.130.148.102"}])
     marked = connection_state.with_enforcement(reading, mode, frozenset({"45.130.148.102"}), now=now).as_json()
     found = {c["remote_ip"]: (c["dropped"], c["cut"]) for p in marked["processes"] for c in p["connections"]}
     assert found == {"45.130.148.102": (True, False), "203.0.113.9": (True, False), "2001:db8::1": (False, True)}
-    monkeypatch.setattr(enforcement, "summary", lambda: {"firewall_active": False})
+    monkeypatch.setattr(enforcer_status, "summary", lambda: {"firewall_active": False})
     off = connection_state.with_enforcement(reading, mode, frozenset({"45.130.148.102"}), now=now).as_json()
     assert {c["remote_ip"]: c["dropped"] for p in off["processes"] for c in p["connections"]}["45.130.148.102"] is False
 

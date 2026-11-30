@@ -19,7 +19,7 @@ from plugins.blackbox.shields.shield_api import ShieldApiError
 from plugins.blackbox.shields.network import api
 from plugins.blackbox.shields.network.monitor import remote_access
 from plugins.blackbox.shields.network.monitor.remote_access import catalog, names, records
-from plugins.blackbox.shields.network.protect import enforcement, remote_lock
+from plugins.blackbox.shields.network.protect import enforcement, enforcer_status, remote_lock
 from plugins.blackbox.shields.network.respond import sessions
 
 NOW = 1_795_219_000.0
@@ -71,7 +71,7 @@ def test_a_bad_session_refuses_the_whole_report_and_nothing_is_kept(bad):
     with pytest.raises(ShieldApiError) as refused:
         enforcement.record_report(_report(_remote(sessions=[bad])), now=NOW)
     assert refused.value.status == 400
-    assert remote_access.live_sessions(NOW) == [] and enforcement.read_state() == {}
+    assert remote_access.live_sessions(NOW) == [] and enforcer_status.read_state() == {}
 
 
 def test_a_bad_event_refuses_the_report():
@@ -260,15 +260,15 @@ def test_the_remote_reads_and_writes_refuse_while_the_shield_is_off(monkeypatch)
 
 
 def test_the_status_says_remote_access_is_locked_only_while_the_helper_reports_it_applied():
-    """Review 2026-11-21, finding 6b: enforcement.summary() had no remote_lock_active, so the
+    """Review 2026-11-21, finding 6b: enforcer_status.summary() had no remote_lock_active, so the
     posture check marked Remote Login "bad" while Blackbox's lock was on."""
     import time as _time
     now = _time.time()
     records.record(records.validate({"snapshot": {"sessions": [], "services": {"remote_login": True}}, "events": [],
                                      "lock_active": True}, now), now)
-    assert enforcement.summary(now=now)["remote_lock_active"] is True
+    assert enforcer_status.summary(now=now)["remote_lock_active"] is True
     stale = now + records.STALE_AFTER_SECONDS + 1
-    assert enforcement.summary(now=stale)["remote_lock_active"] is False, "a helper that stopped reporting is not a lock"
+    assert enforcer_status.summary(now=stale)["remote_lock_active"] is False, "a helper that stopped reporting is not a lock"
 
 
 def test_a_macos_system_program_is_never_taken_for_a_remote_control_app():

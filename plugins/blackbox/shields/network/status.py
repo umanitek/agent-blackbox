@@ -4,7 +4,7 @@ Agent network lockdown runs inside Blackbox's own guard, so it is active wheneve
 DNS Shield, the Threat Firewall, cutting connections and SSH lockdown are applied by the system
 protection helper (:mod:`.helper`): without it a row says so plainly; with it, a switched-on
 protection is shown active ONLY while the helper reports it active (its report is fresh,
-:data:`.protect.enforcement.STALE_AFTER_SECONDS`) — never on the setting alone.
+:data:`.protect.enforcer_status.STALE_AFTER_SECONDS`) — never on the setting alone.
 
 An add-on may decorate the card (``ShieldExtension.status``).
 """
@@ -18,7 +18,7 @@ from ...kernel.config import load_blackbox_config
 from ..contract import ShieldMode, ShieldStatus, StatusRow, StatusSection
 from . import helper, mode as mode_module
 from .. import helper_link
-from .protect import enforcement
+from .protect import enforcer_status
 
 #: How a person installs the helper on this OS (KI-661).
 HELPER_HOW = system_helper.INSTALL_HOW
@@ -105,7 +105,7 @@ def _helper_section(applied: Mapping[str, Any]) -> StatusSection:
 
 def build(mode: ShieldMode) -> ShieldStatus:
     """The card for *mode*."""
-    applied = enforcement.summary()
+    applied = enforcer_status.summary()
     rows = tuple(_row(protection, mode, applied) for protection in mode_module.PROTECTIONS)
     return ShieldStatus(shield_id=mode_module.SHIELD_ID, mode=mode, blocking=load_blackbox_config().mode == "block",
                         sections=(StatusSection("Protections", "What Network Shield runs on this machine.", rows),

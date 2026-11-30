@@ -16,7 +16,7 @@ import pytest
 from plugins.blackbox.shields import helper_link
 from plugins.blackbox.shields.network import helper, status
 from plugins.blackbox.shields.network import mode as network_mode
-from plugins.blackbox.shields.network.protect import enforcement
+from plugins.blackbox.shields.network.protect import enforcement, enforcer_status
 from plugins.blackbox.shields.shield_api import RawAnswer, ShieldApiError, ShieldContext
 
 KEY = bytes([7] * 32)
@@ -163,7 +163,7 @@ def test_the_card_says_not_paired_and_shows_the_helpers_health(home, monkeypatch
     _pair(home)
     enforcement.record_report({"running": True, "dns_active": False, "firewall_active": False, "auth": "signed",
                                "pf_enabled": False, "resolver_ok": False, "last_error": "pfctl -E failed"})
-    summary = enforcement.summary()
+    summary = enforcer_status.summary()
     assert (summary["auth"], summary["pf_enabled"], summary["resolver_ok"], summary["last_error"]) == (
         "signed", False, False, "pfctl -E failed")
     rows = [row.text for section in status.build(mode).sections for row in section.rows]

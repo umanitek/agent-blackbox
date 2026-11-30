@@ -56,29 +56,22 @@ import ipaddress
 import json
 import threading
 import time
-from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple, Optional
 
-from ....kernel import constants
-from ....kernel.bounded_files import read_json_object, write_json_object
+from ....kernel.bounded_files import write_json_object
 from ....shields.contract import ShieldMode
 from ....shields.shield_api import ShieldApiError
 from ....shields.network import mode as mode_module
 from ....shields.network.addresses import public_only
 from . import blocklists, never_block, remote_lock
 from ..monitor import remote_access, resolved, watch
+from .enforcer_status import _state_path, read_state, summary
 
 LISTS = ("verified", "lists", "block")
 MAX_RECENT = 300
 MAX_COUNTED = 2000
 MAX_BLOCKS_PER_REPORT = 500
-#: A report older than this means the enforcer is not running any more.
-STALE_AFTER_SECONDS = 180
 _lock = threading.Lock()
-
-
-def _state_path() -> Path:
-    return constants.blackbox_home() / "network-shield" / "state.json"
 
 
 def _is_ip(entry: str) -> bool:
@@ -350,51 +343,3 @@ def record_report(body: Mapping[str, Any], now: Optional[float] = None) -> dict[
     remote_access.record(remote, now)
     remote_lock.check_failures(now)   # brute-force auto-block (opt-in) reads the failed logins just kept
     return summary(state, now)
-
-
-def read_state() -> dict[str, Any]:
-    """The stored state (empty when the enforcer never reported)."""
-    return read_json_object(_state_path()) or {}
-
-
-def summary(state: Optional[Mapping[str, Any]] = None, now: Optional[float] = None) -> dict[str, Any]:
-    """The enforcer's status for the card and the app: is it running, and what it blocked."""
-    state = read_state() if state is None else state
-    now = time.time() if now is None else now
-    enforcer = state.get("enforcer") or {}
-    fresh = bool(enforcer) and now - float(enforcer.get("reported_at", 0)) < STALE_AFTER_SECONDS
-    return {
-        "installed": bool(enforcer),
-        "running": fresh and bool(enforcer.get("running")),
-        "dns_active": fresh and bool(enforcer.get("dns_active")),
-        "firewall_active": fresh and bool(enforcer.get("firewall_active")),
-        "cut_active": fresh and bool(enforcer.get("cut_active")),
-        "ssh_lockdown_active": fresh and bool(enforcer.get("ssh_lockdown_active")),
-        # Lock remote access is reported in the helper's remote-watch part (its own freshness).
-        "remote_lock_active": remote_access.lock_active(now),
-        # Why a protection is not applied, as the helper said (fresh reports only; helper/PLAN.md).
-        "errors": {name: result["error"] for name, result in (enforcer.get("protections") or {}).items()
-                   if fresh and not result.get("applied") and result.get("error")},
-        # The helper's own health (fresh reports only): how it authenticated, its last error,
-        # whether pf is really enabled and its resolver answers (None = it did not say).
-        "auth": enforcer.get("auth") if fresh else None,
-        "last_error": enforcer.get("last_error") if fresh else None,
-        "pf_enabled": enforcer.get("pf_enabled") if fresh else None,
-        "resolver_ok": enforcer.get("resolver_ok") if fresh else None,
-        "cut_total": watch.cut_total(),
-        "reported_at": enforcer.get("reported_at"),
-        "queries": state.get("queries", 0),
-        "firewall_dropped": state.get("firewall_dropped", 0),
-        "blocked_total": state.get("blocked_total", 0),
-    }
-
-
-def recent_blocks(limit: int = 100) -> list[dict[str, Any]]:
-    """The latest refused names, newest first."""
-    return list(read_state().get("recent", []))[:max(0, limit)]
-
-
-def top_blocked(limit: int = 20) -> list[dict[str, Any]]:
-    """The most often refused names, busiest first."""
-    counts = read_state().get("counts", {})
-    return [{"domain": name, **entry} for name, entry in list(counts.items())[:max(0, limit)]]

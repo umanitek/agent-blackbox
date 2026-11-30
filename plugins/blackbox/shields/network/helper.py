@@ -5,7 +5,7 @@ The helper (``blackbox-netd``) is a small root daemon: it applies the plan Netwo
 (:mod:`.protect.enforcement`) and reports back. It is installed as the LaunchDaemon
 :data:`SERVICE` (macOS's LaunchDaemon, Linux's systemd unit) — by Blackbox's installer when the person says yes to system protection, or
 by a companion app. Installed is not the same as working: a protection is shown active only
-while the helper REPORTS it active (:func:`.protect.enforcement.summary`).
+while the helper REPORTS it active (:func:`.protect.enforcer_status.summary`).
 
 Usage::
 

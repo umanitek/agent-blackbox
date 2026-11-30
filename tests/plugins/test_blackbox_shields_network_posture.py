@@ -19,7 +19,7 @@ from plugins.blackbox.shields.network import mode as network_mode
 from plugins.blackbox.shields.shield_api import ShieldApiError
 from plugins.blackbox.shields.network import system_api
 from plugins.blackbox.shields.network.monitor import posture, system_report
-from plugins.blackbox.shields.network.protect import enforcement, posture_fix, tamper_guard
+from plugins.blackbox.shields.network.protect import enforcement, enforcer_status, posture_fix, tamper_guard
 
 NOW = 1_795_300_000.0
 SAFE = {"filevault": "on", "firewall": "on", "stealth": "on", "gatekeeper": "on", "sip": "on", "passwordless_sudo": "no",
@@ -91,7 +91,7 @@ def test_the_tamper_guard_is_opt_in_and_strict():
 
 
 def test_the_posture_read_scores_the_helpers_facts(monkeypatch):
-    monkeypatch.setattr(enforcement, "summary", lambda: {"running": True, "dns_active": True, "firewall_active": True})
+    monkeypatch.setattr(enforcer_status, "summary", lambda: {"running": True, "dns_active": True, "firewall_active": True})
     body = {"watching": True, "exposure": [], "persistence": [], "tamper": None, "posture": {**SAFE, "firewall": "off"},
             "fixes": ["stealth-on"], "events": []}
     system_report.record(system_report.validate(body, NOW))

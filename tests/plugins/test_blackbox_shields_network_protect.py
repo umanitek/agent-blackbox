@@ -17,7 +17,7 @@ import pytest
 
 from plugins.blackbox.shields.network import api, helper, mode as network_mode, status
 from plugins.blackbox.shields import helper_link
-from plugins.blackbox.shields.network.protect import blocklists, enforcement
+from plugins.blackbox.shields.network.protect import blocklists, enforcement, enforcer_status
 from plugins.blackbox.shields.network.respond import events
 from plugins.blackbox.shields.shield_api import AssistantAnswer, ShieldApiError, ShieldContext
 
@@ -151,8 +151,8 @@ def test_reports_are_stored_bounded_and_go_stale():
     summary = enforcement.record_report(body, now=200)
     assert summary["running"] and summary["blocked_total"] == 2
     enforcement.record_report({**body, "blocks": [{"domain": f"n{i}.example.com", "list": "lists"} for i in range(500)]}, now=201)
-    assert len(enforcement.recent_blocks(1000)) == enforcement.MAX_RECENT
-    assert enforcement.summary(now=201 + enforcement.STALE_AFTER_SECONDS + 1)["running"] is False
+    assert len(enforcer_status.recent_blocks(1000)) == enforcement.MAX_RECENT
+    assert enforcer_status.summary(now=201 + enforcer_status.STALE_AFTER_SECONDS + 1)["running"] is False
 
 
 # ------------------------------------------------------------------ card, events, API
@@ -165,17 +165,17 @@ def test_the_card_never_says_active_without_the_helpers_report(tmp_path, monkeyp
     monkeypatch.setattr(helper_link, "pairing", lambda: helper_link.PAIRED)   # paired, but not reporting yet
     quiet = {"running": False, "dns_active": False, "firewall_active": False, "cut_active": False,
              "ssh_lockdown_active": False, "cut_total": 0, "blocked_total": 0, "firewall_dropped": 0}
-    monkeypatch.setattr(enforcement, "summary", lambda: quiet)
+    monkeypatch.setattr(enforcer_status, "summary", lambda: quiet)
     mode = _on(protections=(network_mode.DNS, network_mode.LOCKDOWN, network_mode.CUT))
     card = status.build(mode)
     assert [row.state for row in card.sections[0].rows] == ["waiting", "off", "active", "waiting", "off"]
     assert card.sections[1].rows[0].state == "waiting"
-    monkeypatch.setattr(enforcement, "summary", lambda: {**quiet, "running": True, "dns_active": True})
+    monkeypatch.setattr(enforcer_status, "summary", lambda: {**quiet, "running": True, "dns_active": True})
     assert [row.state for row in status.build(mode).sections[0].rows][:1] == ["active"]
 
 
 def test_stories_escape_outside_values(monkeypatch):
-    monkeypatch.setattr(enforcement, "recent_blocks", lambda limit: [{"domain": "<script>x</script>.com", "list": "verified", "ts": 1}])
+    monkeypatch.setattr(enforcer_status, "recent_blocks", lambda limit: [{"domain": "<script>x</script>.com", "list": "verified", "ts": 1}])
     story = events.report()[0].story
     assert "<script>" not in story and "&lt;script&gt;" in story
 
@@ -212,7 +212,7 @@ def test_a_protection_the_helper_could_not_apply_says_why_on_the_card(tmp_path, 
     monkeypatch.setattr(helper, "SERVICE", installed)
     enforcement.record_report({**_REPORT, "protections": {"dns": {"applied": False, "error": "port 53\nin use"},
                                                           "firewall": {"applied": True, "error": None}}})
-    assert enforcement.summary()["errors"] == {"dns": "port 53 in use"}
+    assert enforcer_status.summary()["errors"] == {"dns": "port 53 in use"}
     rows = status.build(_on(protections=(network_mode.DNS, network_mode.FIREWALL))).sections[0].rows
     assert (rows[0].state, rows[0].sub) == ("warn", "The helper says: port 53 in use")
     assert rows[1].state == "active"

@@ -25,7 +25,7 @@ from plugins.blackbox.shields.shield_api import ShieldApiError
 from plugins.blackbox.shields.network import system_api
 from plugins.blackbox.shields.network.monitor import exposure, system_report
 from plugins.blackbox.shields.network.monitor import signature
-from plugins.blackbox.shields.network.protect import enforcement, posture_fix, tamper_guard
+from plugins.blackbox.shields.network.protect import enforcement, enforcer_status, posture_fix, tamper_guard
 from plugins.blackbox.shields.network.respond import system_alerts
 
 NOW = 1_795_300_000.0
@@ -122,7 +122,7 @@ def test_events_become_alerts_with_sentences_and_severity(monkeypatch):
 
 
 def test_dns_moved_away_while_dns_shield_is_on_is_reported(monkeypatch):
-    monkeypatch.setattr(enforcement, "summary", lambda: {"dns_active": True, "running": True})
+    monkeypatch.setattr(enforcer_status, "summary", lambda: {"dns_active": True, "running": True})
     system_report.record(system_report.validate(_report(tamper={"dns_servers": ["8.8.8.8"], "proxy": ["socks"], "vpn_count": 1, "firewall": "on", "helper_files": 2}), NOW))
     monkeypatch.setattr(system_report, "snapshot", lambda now=None: system_report.read_json_object(system_report._path())["snapshot"])
     tamper = system_api.exposure_read(None, {})["tamper"]
