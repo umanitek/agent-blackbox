@@ -115,7 +115,7 @@ plugin that predates it ignores it; `supported: false` on a firewall that can no
 The helper saves the exact bytes of each new plan it applies (verified first when paired) in its
 root-only folder as `last-plan.json`, and applies that plan again the moment it starts — before
 the first poll — so a restart or an upgrade leaves no gap without DNS Shield or the firewall.
-End requests (`remote.end`) are never carried over a restart.
+End requests (`remote.end`) are never carried over a restart. While the plan holds one it is tried after every remote look until the session ends (a refusal is reported once per reason), and the processes the session started are ended with it, each only while it is still that process (same start).
 
 An upgrade is a hand-over (`src/handover.rs`, KI-537): `blackbox-netd install` writes a short-lived
 `handover` mark in the root-only folder before it stops the old helper, and the old helper then

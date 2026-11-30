@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{EndRequest, Enforcer, Filter, Observer, Pointed, SavedDns};
+use super::{EndRequest, Enforcer, Filter, Observer, Pointed, SavedDns, SessionProcesses};
 
 /// The helper does not run on this operating system yet.
 pub const SUPPORTED: bool = false;
@@ -44,7 +44,7 @@ impl Enforcer for SystemEnforcer {
     fn dropped(&self) -> u64 { 0 }
     fn filter_enabled(&self) -> Option<bool> { None }
     fn endpoints_supported(&self) -> bool { false }
-    fn end_session(&self, _pid: u32) -> Result<(), String> { Err(NOT_SUPPORTED.into()) }
+    fn end_session(&self, _pid: u32, _with: &[(u32, u64)]) -> Result<(), String> { Err(NOT_SUPPORTED.into()) }
     fn undo_hardening(&self) {}
 }
 
@@ -59,7 +59,7 @@ impl Observer for SystemObserver {
 
     fn look(&self, _watching: bool) -> bool { false }
     fn look_remote(&self, _watching: bool) -> bool { false }
-    fn verify_end(&self, _request: &EndRequest) -> Result<(), String> { Err(NOT_SUPPORTED.into()) }
+    fn verify_end(&self, _request: &EndRequest) -> Result<SessionProcesses, String> { Err(NOT_SUPPORTED.into()) }
     fn record_end(&self, _request: &EndRequest, _result: Result<(), String>) {}
     fn record(&self, _event: Value) {}
     fn watch_snapshot(&self) -> Option<Value> { None }

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::platform::{EndRequest, Observer};
+use crate::platform::{EndRequest, Observer, SessionProcesses};
 
 use super::NOT_YET;
 
@@ -42,7 +42,7 @@ impl Observer for LinuxObserver {
 
     fn look(&self, _watching: bool) -> bool { false }
     fn look_remote(&self, _watching: bool) -> bool { false }
-    fn verify_end(&self, _request: &EndRequest) -> Result<(), String> { Err(NOT_YET.into()) }
+    fn verify_end(&self, _request: &EndRequest) -> Result<SessionProcesses, String> { Err(NOT_YET.into()) }
     fn record_end(&self, _request: &EndRequest, _result: Result<(), String>) {}
     fn record(&self, event: Value) {
         self.keep(vec![event], true);

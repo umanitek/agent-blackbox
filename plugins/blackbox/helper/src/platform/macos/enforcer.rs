@@ -67,8 +67,8 @@ impl Enforcer for MacEnforcer {
         system::shield_in_effect()
     }
 
-    fn end_session(&self, pid: u32) -> Result<(), String> {
-        sessions::end(pid)
+    fn end_session(&self, pid: u32, with: &[(u32, u64)]) -> Result<(), String> {
+        sessions::end(pid, with)
     }
 
     fn undo_hardening(&self) {

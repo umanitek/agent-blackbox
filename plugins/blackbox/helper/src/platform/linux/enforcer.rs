@@ -74,6 +74,6 @@ impl Enforcer for LinuxEnforcer {
         Some(!dns::drifted(&dns::read_view()))
     }
 
-    fn end_session(&self, _pid: u32) -> Result<(), String> { Err(NOT_YET.into()) }
+    fn end_session(&self, _pid: u32, _with: &[(u32, u64)]) -> Result<(), String> { Err(NOT_YET.into()) }
     fn undo_hardening(&self) {}
 }

@@ -57,6 +57,11 @@ that the two version fields agree.
   it no longer happens silently: the next look at the hooks records a HIGH finding ("An AI
   agent's actions went unchecked") with the time, and Blackbox rewrites the hook launcher with
   the Pythons there are now.
+- "End session" in Network Shield's remote access (macOS, system protection helper) now ends the
+  programs the session started as well, not only its connection: a shell or a miner an intruder
+  left running no longer survives it. A request the helper could not carry out at once is tried
+  again every few seconds until the session ends, instead of only once. This needs the next
+  helper release.
 
 ### Added
 
