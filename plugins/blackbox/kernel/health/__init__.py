@@ -31,8 +31,8 @@ import os
 from .. import constants
 # Imported under these names to match inputs.py, where HealthInputs has fields called community_authority
 # and manifest_watch.
-from . import community_authority as community_alarms
-from . import manifest_watch as manifest_watcher
+from . import community_authority as community_alarms, config_read, manifest_watch as manifest_watcher
+from ..config_values import saved_entry
 from .manifest_watch import key_fingerprint
 from .days import days_between, today_utc, utc_day, utc_day_or
 from .inputs import HealthInputs   # the facts the rules read; its own module (this file is at its size limit)
@@ -87,7 +87,7 @@ def operator_health(inputs: HealthInputs) -> list[HealthItem]:
     """The operator's alarms for *inputs*, ACTION and SECURITY first."""
     items: list[HealthItem] = []
     items += _node_and_ruleset(inputs)
-    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch))
+    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem))
     if inputs.community_configured:
         items += _community(inputs)
         items += _trust(inputs)
@@ -356,7 +356,7 @@ def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked
         pending_shares=int(pending_shares),
         sharing_consent_problem=sharing_consent_problem if getattr(cfg, "community_enabled", False) else "",
         verified_lookup_problem=verified_lookup_problem,
-        first_sync=first_sync, node_starting=node_starting, store_damage=store_damage,
+        first_sync=first_sync, node_starting=node_starting, store_damage=store_damage, config_problem=saved_entry.problem(),
         admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)),
         shares_given_up=int(shares_given_up),
         curators_last_day=(view.last_statement_day if view is not None else ""),

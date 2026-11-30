@@ -136,6 +136,9 @@ that the two version fields agree.
 - A glob tool (Claude Code's Glob, Gemini's and OpenCode's glob, Cursor's glob_file_search) that
   lists a protected folder such as `~/.ssh` is now judged like a search over it. A glob that
   cannot name a protected file (`**/*.py` under your home) is still left alone.
+- A `config.yaml` that cannot be read now raises a health item naming the error and its line:
+  "config.yaml could not be read (…): Blackbox keeps the last good settings". Before, the last good
+  settings were kept silently, and a broken edit looked applied.
 
 ### Added
 
