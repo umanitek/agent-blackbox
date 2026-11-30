@@ -166,6 +166,8 @@ that the two version fields agree.
 - The sandbox picker no longer offers Blackbox's own runtime as "Hermes agent — supported". When
   the only Hermes is the engine's runtime, it reads "not installed on this machine yet", like any
   agent you have not installed.
+- The installer judges the plugin-enable step after your agents are protected, which also enables
+  the plugin. It warns only when the plugin is still not enabled at that point.
 
 ### Added
 

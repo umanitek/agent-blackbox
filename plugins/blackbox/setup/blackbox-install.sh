@@ -2636,6 +2636,19 @@ dkg_manual_hint() {
 }
 
 # ── Enable plugin + write config defaults (idempotent) ──────────────────────
+# After attach_all_agents: the plugin-enable step's failure, warned only when the plugin is still
+# not enabled (FIX-0597), with the command's own words.
+confirm_plugin_enabled() {
+    [ -n "${BLACKBOX_PLUGIN_ENABLE_OUTPUT:-}" ] || return 0
+    if blackbox_plugin_enabled; then
+        ok "Plugin enabled"
+        return 0
+    fi
+    warn "Could not run 'hermes plugins enable blackbox --no-allow-tool-override' automatically:"
+    printf '%s\n' "$BLACKBOX_PLUGIN_ENABLE_OUTPUT" | tail -n 5 | sed 's/^/      /'
+    step "Run it yourself after the install: hermes plugins enable blackbox --no-allow-tool-override"
+}
+
 # Whether this Hermes lists the blackbox plugin as enabled (its own reader, this HERMES_HOME).
 blackbox_plugin_enabled() {
     HERMES_HOME="$HERMES_HOME" "$VENV_DIR/bin/python" -c \
@@ -2655,9 +2668,10 @@ enable_and_configure() {
         # "could not run …" while the same command, run by hand, said "already enabled".
         ok "Plugin enabled"
     else
-        warn "Could not run 'hermes plugins enable blackbox --no-allow-tool-override' automatically:"
-        printf '%s\n' "$enable_output" | tail -n 5 | sed 's/^/      /'
-        step "Run it yourself after the install: hermes plugins enable blackbox --no-allow-tool-override"
+        # Judged again after the agents are protected (FIX-0597): `blackbox attach` enables the
+        # plugin too, so a failure here was warned about although the install ended enabled.
+        BLACKBOX_PLUGIN_ENABLE_OUTPUT="${enable_output:-no output}"
+        step "The plugin is not enabled yet; checked again once your agents are protected."
     fi
 
     step "Writing plugins.entries.blackbox defaults to $HERMES_HOME/config.yaml ..."
@@ -5506,6 +5520,7 @@ main() {
     enable_and_configure
     configure_blackbox_mode
     attach_all_agents
+    confirm_plugin_enabled
     setup_llm
     sync_ruleset
     # The node's service first, then the dashboard (KI-529). The dashboard's first sync restarts
