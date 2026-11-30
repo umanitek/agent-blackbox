@@ -69,6 +69,11 @@ that the two version fields agree.
   Blackbox's own programs (`kill -9 $(ps … | awk '/blackbox dashboard/…')`, `` kill `pgrep -f
   dashboard` ``). Before, those process numbers were not in the command, so the kill passed. A
   lookup that picks only other programs (`kill $(pgrep -f 'npm run dev')`) is still allowed.
+- File Shield no longer accepts the operating system's own folders or anything inside them
+  (`/etc`, `/usr`, `/System`, `/Library`, `/bin`…), however the path is written: `~/../../etc` was
+  accepted as `/private/etc` and cut every sandboxed agent off from secure web connections. The
+  folders `/Applications` and `/opt` are refused as a whole; one item inside them can still be
+  protected. An item like this already on the list is dropped when the list is read.
 
 ### Added
 

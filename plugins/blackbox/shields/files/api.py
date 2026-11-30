@@ -56,7 +56,7 @@ MAX_HITS = 200
 def _item(body: Mapping[str, Any]) -> str:
     item = mode_module.canonical_item(body.get("path"))
     if item is None:
-        raise ShieldApiError(400, "Name one file or folder, written from ~/ or / — not the whole disk or your whole home folder.")
+        raise ShieldApiError(400, "Name one file or folder, written from ~/ or / — not the whole disk, your whole home folder or a system folder (/etc, /usr, /System, /Library…).")
     return item
 
 
