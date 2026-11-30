@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
+from _clock import utc_today
 from _community_rows import GRAPH, NETWORK, Reporter
 from _machines import SWM, VM, Machine, Network, Node
 
@@ -96,8 +97,15 @@ def clean(monkeypatch):
     monkeypatch.delenv("BLACKBOX_COMMUNITY_ROOT_KEYS", raising=False)
 
 
+#: A date a year from the product's today (UTC). WHY relative, never a calendar date: the curator
+#: service renews a listing 30 days before it expires, and a pause ends on its day, so a fixed
+#: date turns every test that leans on "far away" into a failure once the calendar reaches it
+#: (a fixed 2026-12-31 failed the daily-limit test from 2026-11-30, FIX-0556).
+FAR_AWAY = (utc_today() + timedelta(days=365)).isoformat()
+
+
 def _listing(reporter, **over):
-    return {"listed": "yes", "class": "established", "org": "", "expires": "2026-12-31", "address": ADDRESS, **over}
+    return {"listed": "yes", "class": "established", "org": "", "expires": FAR_AWAY, "address": ADDRESS, **over}
 
 
 # ------------------------------------------------------------------ dormant, and the flow with no access to the verified graph
@@ -108,7 +116,7 @@ def _listing(reporter, **over):
     (Kind.CONFIRMATION, THREAT, {}, EVIDENCE),
     (Kind.REJECTION, THREAT, {"reason": "benign"}, ""),
     (Kind.DEFERRAL, THREAT, {}, ""),
-    (Kind.PAUSE, "curator", {"until": "2026-12-31"}, ""),
+    (Kind.PAUSE, "curator", {"until": FAR_AWAY}, ""),
 ])
 def test_while_dormant_the_tooling_signs_nothing_as_the_community_authority(tmp_path, monkeypatch, kind, identifier,
                                                                             fields, evidence):
