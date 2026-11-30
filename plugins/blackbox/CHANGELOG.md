@@ -88,6 +88,9 @@ that the two version fields agree.
   shell serves (Python, Perl, Node, `sh`, `nc`…) as "check it", and its new-listener alert to
   match. Before, `python3 -m http.server` with the system Python read "low — part of macOS",
   because the interpreter is signed by Apple. A local-only server keeps its rating.
+- Only one Blackbox install runs at a time. A second run, from another window or the terminal,
+  stops before changing anything and says another install is running. A lock left by an install
+  that crashed is taken over.
 
 ### Added
 

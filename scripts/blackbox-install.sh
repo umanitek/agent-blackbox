@@ -3733,6 +3733,34 @@ blackbox_store_docker_objects() {
     docker volume ls --format '{{.Name}}' 2>/dev/null | grep "^$BLACKBOX_STORE_CONTAINER_PREFIX" | sed 's/^/volume /'
 }
 
+# ── One install at a time (FIX-0570) ──────────────────────────────────────────────────────────
+# Two runs at once (two app windows, or a terminal run beside an app run) raced on the same
+# files: both failed, and one rollback reported leftovers. The lock is a folder made atomically
+# (mkdir; macOS has no flock) holding the owner's pid; a lock whose owner is gone (a crash, a
+# kill -9) is taken over. Taken before anything changes, so a refused run changes nothing.
+INSTALL_LOCK_DIR="$BLACKBOX_HOME/.install.lock"
+
+take_install_lock() {
+    mkdir -p "$(dirname "$INSTALL_LOCK_DIR")" 2>/dev/null || true
+    local holder
+    if ! mkdir "$INSTALL_LOCK_DIR" 2>/dev/null; then
+        holder="$(head -n 1 "$INSTALL_LOCK_DIR/pid" 2>/dev/null || true)"
+        if [ -n "$holder" ] && [ "$holder" != "$$" ] && kill -0 "$holder" 2>/dev/null; then
+            err "Another Blackbox install is already running (process $holder). Wait for it to finish, then run this again."
+            exit 1   # nothing has changed yet: no record, so no rollback
+        fi
+        rm -rf "$INSTALL_LOCK_DIR"   # its owner is gone: a crashed or killed run
+        mkdir "$INSTALL_LOCK_DIR" 2>/dev/null || { err "Another Blackbox install started at the same moment. Run this again when it has finished."; exit 1; }
+    fi
+    printf '%s\n' "$$" >"$INSTALL_LOCK_DIR/pid"
+    trap release_install_lock EXIT
+}
+
+release_install_lock() {
+    [ "$(head -n 1 "$INSTALL_LOCK_DIR/pid" 2>/dev/null || true)" = "$$" ] && rm -rf "$INSTALL_LOCK_DIR"
+    return 0
+}
+
 install_record_begin() {
     local path
     INSTALL_RECORD_DIR="$(mktemp -d)"
@@ -3889,6 +3917,7 @@ install_record_commit() {
     install_manifest_write || true   # the uninstall's list; a failure here never undoes a good install
     INSTALL_RECORD_COMMITTED=true
     trap - EXIT INT TERM
+    trap release_install_lock EXIT   # the rest of the run (dashboard, next steps) still holds the lock
     [ -n "$INSTALL_RECORD_DIR" ] && rm -rf "$INSTALL_RECORD_DIR"
     INSTALL_RECORD_DIR=""
 }
@@ -3902,6 +3931,7 @@ install_record_on_exit() {
         rollback_install
         rm -rf "$INSTALL_RECORD_DIR"
     fi
+    release_install_lock
     exit "$code"
 }
 
@@ -5367,6 +5397,7 @@ main() {
     heading "Checking your system"
     detect_os
     check_install_user
+    take_install_lock
     if [ "$BLACKBOX_SETUP_ONLY" != true ] && ! install_uses_local_checkout; then
         local existing_hermes=""
         local ours_dir=""
