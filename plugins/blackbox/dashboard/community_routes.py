@@ -276,6 +276,7 @@ def health_payload(community_read: CommunityReadSource, node_reachable: Callable
     reachable = node_reachable(cfg)
     inputs = health.gather(cfg, rs, reachable, read, audit.blocked_counts_by_identifier(), time.time(),
                            node_starting=not reachable and sync.node_starting(cfg),
+                           store_damage="" if reachable else sync.store_damage(cfg),
                            pending_shares=retries.pending, shares_given_up=retries.given_up,
                            sharing_consent_problem=community.consent.why_not(),
                            verified_lookup_problem=ruleset.live.HEALTH.read().problem(),

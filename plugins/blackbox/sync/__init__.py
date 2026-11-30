@@ -29,8 +29,9 @@ from .command import cmd_sync as _sync_with_node
 from .progress import read_durable_progress, read_recovery_backlog
 from .snapshot_readiness import defaults as snapshot_defaults, validate_requested_profile as validate_snapshot_profile
 
-__all__ = ["LAUNCHD_LABELS", "SYSTEMD_UNITS", "SYSTEM_UNIT_DIR", "WINDOWS_TASKS", "cmd_sync", "is_node_process", "node_starting", "progress", "read_durable_progress", "read_recovery_backlog",
-           "snapshot_defaults", "state", "validate_snapshot_profile", "write_node_profile"]
+__all__ = ["LAUNCHD_LABELS", "SYSTEMD_UNITS", "SYSTEM_UNIT_DIR", "WINDOWS_TASKS", "cmd_sync", "is_node_process",
+           "node_starting", "progress", "read_durable_progress", "read_recovery_backlog", "snapshot_defaults",
+           "state", "store_damage", "validate_snapshot_profile", "write_node_profile"]
 
 
 def node_starting(cfg) -> bool:
@@ -40,6 +41,15 @@ def node_starting(cfg) -> bool:
     from .node_process import node_starting as _starting
 
     return _starting(cfg, node_ready_wait_seconds())
+
+
+def store_damage(cfg) -> str:
+    """Why the node's graph store will not open (a corruption error, e.g. after a full disk), or ""
+    when it is not known to be damaged (``store_repair.damage``); ``blackbox sync --rebuild-store``
+    is the one action that rebuilds it."""
+    from .store_repair import damage
+
+    return damage(cfg.dkg_home)
 
 
 def is_node_process(cfg, pid: int) -> bool:
@@ -54,10 +64,15 @@ def cmd_sync(args: argparse.Namespace) -> int:
     """``blackbox sync``. On a machine with no DKG node for Blackbox — a Hermes plugin-catalog
     install brings the plugin only — it says how to install one instead of waiting on a node that
     is not there (exit 2 with ``--wait``); otherwise :func:`.command.cmd_sync`.
-    ``--node-profile-only``: :func:`write_node_profile` and nothing else."""
+    ``--node-profile-only``: :func:`write_node_profile` and nothing else. ``--rebuild-store``: the
+    damaged graph store set aside and the node started empty (:func:`.store_repair.rebuild`)."""
     cfg = load_blackbox_config()
     if getattr(args, "node_profile_only", False):
         return write_node_profile(cfg)
+    if getattr(args, "rebuild_store", False):
+        from .store_repair import rebuild_command
+
+        return rebuild_command(cfg)
     if not health.node_installed(cfg, DkgClient.for_config(cfg).reachable()):
         print("Blackbox setup has not run, so there is no DKG node and no threat graph to sync. "
               f"To {health.NODE_INSTALL_HINT}.")

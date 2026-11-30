@@ -76,6 +76,7 @@ HEARTBEAT_SILENCE_DAYS = 2
 NODE_INSTALL_HINT = ("finish the install: hermes blackbox setup — until then the built-in rules "
                      "(protected paths, secrets, Trader Shield) still protect")
 NODE_STARTING_HINT = "nothing to do — it answers within a few minutes of a restart; the last rules keep protecting"
+STORE_DAMAGED_HINT = "run `blackbox sync --rebuild-store` (the damaged copy is set aside, the graph downloads again: hours)"
 
 _CURATOR = "curator"
 
@@ -152,12 +153,14 @@ def _node_and_ruleset(inputs: HealthInputs) -> list[HealthItem]:
                            "threat graph is not loaded", NODE_INSTALL_HINT)]
     items = []
     stale = inputs.ruleset_age_s is None or inputs.ruleset_age_s > STALE_INTERVALS * max(1.0, inputs.sync_interval_s)
-    if inputs.node_starting and not inputs.node_reachable and not stale:   # LES-011: starting is not stale
+    if inputs.store_damage and not inputs.node_reachable:   # it never starts by itself: not "starting", not Stop/Start
+        items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"the threat graph's local store is damaged and will not open "
+                                f"({inputs.store_damage}): package checks against the graph are off", STORE_DAMAGED_HINT, key="store-damaged"))
+    elif inputs.node_starting and not inputs.node_reachable and not stale:   # LES-011: starting is not stale
         items.append(HealthItem(_OPERATOR, HealthClass.INFO, "the DKG node is starting", NODE_STARTING_HINT, key="node-starting"))
     elif not inputs.node_reachable or stale:
         why = "the DKG node is unreachable" if not inputs.node_reachable else "the local ruleset is old"
-        items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"my node is stale: {why}",
-                                "run `blackbox sync --wait`; check the DKG node is running"))
+        items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"my node is stale: {why}", "run `blackbox sync --wait`; check the DKG node is running"))
     if inputs.rule_count == 0:
         items.append(_empty_ruleset_item(inputs.first_sync))
     if inputs.verified_lookup_problem:
@@ -327,7 +330,7 @@ def node_installed(cfg: Any, node_reachable: bool) -> bool:
 def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked_by_identifier: Mapping[str, int],
            now: float, *, pending_shares: int = 0, shares_given_up: int = 0, sharing_consent_problem: str = "",
            verified_lookup_problem: str = "", first_sync: str = "", admission: str = "", node_starting: bool = False,
-           watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
+           store_damage: str = "", watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
     """Build :class:`HealthInputs` from a config, a compiled ruleset, node reachability, the last community
     read (or None), how many actions each threat blocked here (``audit.blocked_counts_by_identifier()``), the
     share-retry counts (``community.share_retry_stats()``) and this node's ``admission`` to the graph;
@@ -353,7 +356,7 @@ def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked
         pending_shares=int(pending_shares),
         sharing_consent_problem=sharing_consent_problem if getattr(cfg, "community_enabled", False) else "",
         verified_lookup_problem=verified_lookup_problem,
-        first_sync=first_sync, node_starting=node_starting,
+        first_sync=first_sync, node_starting=node_starting, store_damage=store_damage,
         admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)),
         shares_given_up=int(shares_given_up),
         curators_last_day=(view.last_statement_day if view is not None else ""),

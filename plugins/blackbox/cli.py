@@ -111,6 +111,11 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
 def _add_sync_parser(sub) -> None:
     sync = sub.add_parser("sync", help="Force a ruleset refresh from the DKG node")
     sync.add_argument(
+        "--rebuild-store",
+        action="store_true",
+        help="When the node's graph store is damaged (it will not open): set it aside and start the node empty to download the graph again",
+    )
+    sync.add_argument(
         "--wait",
         action="store_true",
         help="Wait for DKG catch-up before refreshing the Blackbox cache",
@@ -225,7 +230,8 @@ def _print_health(cfg: Any, rs: Any, client: DkgClient, reachable: bool) -> None
                                                  pending_shares=retries.pending, shares_given_up=retries.given_up,
                                                  sharing_consent_problem=community.consent.why_not(),
                                                  verified_lookup_problem=ruleset.live.HEALTH.read().problem(),
-                                                 node_starting=not reachable and sync.node_starting(cfg)))
+                                                 node_starting=not reachable and sync.node_starting(cfg),
+                                                 store_damage="" if reachable else sync.store_damage(cfg)))
     items += status_health_items(time.time())   # a curator node's own alarms: self-test suspension, halted quorum
     if cfg.context_graph_id:   # who curates, who is trusted, what is confirmed (the dashboard's trust panel shows the same)
         for line in community.trust_status_lines(community.trust_panel(read)):

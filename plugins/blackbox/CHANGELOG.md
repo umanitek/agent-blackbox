@@ -62,8 +62,16 @@ that the two version fields agree.
   left running no longer survives it. A request the helper could not carry out at once is tried
   again every few seconds until the session ends, instead of only once. This needs the next
   helper release.
+- When the node's local copy of the threat graph is damaged and will not open (for example after
+  the disk filled up), Blackbox now says so plainly, in `blackbox status` and on the dashboard,
+  instead of "the DKG node is starting" or advice to stop and start it, which never helped.
 
 ### Added
+
+- `blackbox sync --rebuild-store` rebuilds a damaged local threat-graph store: it sets the damaged
+  copy aside (never deleted; the message says where and how big), starts the node with an empty
+  store, and the graph downloads again (this takes hours). It refuses a store that is not damaged.
+  Nothing is rebuilt by itself.
 
 - A program that ships this engine and runs it through a link that stays put while the engine
   behind it is replaced can name that link in `BLACKBOX_ENGINE_LINK` when it runs
