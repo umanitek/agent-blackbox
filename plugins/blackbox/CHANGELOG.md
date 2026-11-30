@@ -49,6 +49,10 @@ that the two version fields agree.
   `settings.json` and the like), as an edit or a multi-edit, is refused like a rewrite of the file.
   Before, only an edit that named Blackbox was refused, so changing the command's runner let the
   hook stop working. An edit of the agent's own settings in that file is still the person's.
+- On a machine without `lsof` (a plain Linux install), the dashboard's login service now takes
+  its port over from the copy setup started. Before, it could not tell what held the port and
+  failed "address already in use" every 10 seconds for good. Blackbox still stops only its own
+  dashboard on that port, never another program.
 
 ## [1.7.3] - 2026-11-30
 

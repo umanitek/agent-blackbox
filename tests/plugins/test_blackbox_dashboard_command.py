@@ -85,3 +85,41 @@ def test_nothing_listening_means_the_port_is_ours(monkeypatch, killed):
 
     assert command._replace_existing_dashboard(9700) is True
     assert killed == []
+
+
+# ------------------------------------------------- a machine without lsof (FIX-0559)
+# A plain Linux install has no lsof. The port's holder went unnamed, so the login service's
+# dashboard could never take the port over from the one setup started: "address already in
+# use" every 10 s for good. The listener is now read through psutil, which ships with the engine.
+
+_LISTEN = ("import socket, sys, time\n"
+           "s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen()\n"
+           "print(s.getsockname()[1], flush=True)\n"
+           "time.sleep(120)\n")
+
+
+@pytest.fixture
+def running_dashboard(monkeypatch):
+    """A process THIS test starts, listening on loopback, whose command line reads ``… blackbox dashboard``."""
+    import shutil
+    import subprocess
+    import sys
+
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)   # no lsof (nor anything else) on PATH
+    child = subprocess.Popen([sys.executable, "-c", _LISTEN, "blackbox", "dashboard"], stdout=subprocess.PIPE, text=True)
+    port = int(child.stdout.readline())
+    yield child, port
+    if child.poll() is None:
+        child.kill()
+    child.wait(timeout=10)
+
+
+def test_the_dashboard_holding_the_port_is_found_without_lsof(running_dashboard):
+    child, port = running_dashboard
+    assert command._listening_pids(port) == {child.pid}
+
+
+def test_a_dashboard_found_without_lsof_is_stopped_so_the_service_can_take_the_port(running_dashboard):
+    child, port = running_dashboard
+    assert command.stop_running_dashboard(port) == [child.pid]
+    assert child.wait(timeout=10) is not None

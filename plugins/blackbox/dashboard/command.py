@@ -77,10 +77,13 @@ def stop_running_dashboard(port: int) -> list[int]:
 
 
 def _listening_pids(port: int) -> set[int]:
-    """Other processes listening on loopback ``port`` (empty when nothing answers or lsof is missing)."""
-    import shutil
+    """Other processes listening on loopback ``port`` (empty when nothing answers or none can be named).
+
+    WHY psutil, not ``lsof``: ``lsof`` is not on every machine (a plain Linux install has none), and
+    without it the port's holder went unnamed, so the login service's dashboard could never take
+    the port over from the one setup started and failed "address already in use" for good.
+    psutil ships with the engine and reads the listeners itself on every OS."""
     import socket
-    import subprocess
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(0.2)
@@ -89,17 +92,32 @@ def _listening_pids(port: int) -> set[int]:
             return set()
     finally:
         sock.close()
-    lsof = shutil.which("lsof")
-    if not lsof:
-        print(f"warning: port {port} in use but 'lsof' unavailable — cannot auto-restart.")
-        return set()
+    return {pid for pid in _listeners(int(port)) if pid != os.getpid()}
+
+
+def _listeners(port: int) -> set[int]:
+    """The pids with a TCP socket listening on *port*: the machine-wide table where this user may
+    read it (Linux), else each process this user may look into (macOS lets only root read the
+    table; a dashboard Blackbox may stop is always this user's own)."""
     try:
-        out = subprocess.run([lsof, "-tiTCP:" + str(int(port)), "-sTCP:LISTEN"],
-                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3, check=False).stdout
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        logger.debug("dashboard auto-restart: lsof failed: %s", exc)
+        import psutil
+    except ImportError:   # pragma: no cover - psutil ships with Hermes
         return set()
-    return {int(p) for p in out.split() if p.isdigit() and int(p) != os.getpid()}
+    def listening(connections) -> set[int]:
+        return {c.pid for c in connections if c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port and c.pid}
+    try:
+        return listening(psutil.net_connections(kind="tcp"))
+    except (psutil.AccessDenied, OSError):
+        pass
+    found: set[int] = set()
+    for process in psutil.process_iter():
+        try:
+            if any(c.status == psutil.CONN_LISTEN and c.laddr and c.laddr.port == port
+                   for c in process.net_connections(kind="tcp")):
+                found.add(process.pid)
+        except (psutil.Error, OSError):   # gone or not ours to look into
+            continue
+    return found
 
 
 def _is_blackbox_dashboard(pid: int) -> bool:
