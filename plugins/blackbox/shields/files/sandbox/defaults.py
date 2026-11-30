@@ -29,7 +29,7 @@ import logging
 from pathlib import Path
 from typing import Optional, Sequence
 
-from ....kernel import agent_hosts
+from ....kernel import agent_hosts, engine_link
 from ....kernel.settings import write_settings
 from ...contract import ShieldMode
 from .. import mode as mode_module
@@ -41,10 +41,12 @@ logger = logging.getLogger(__name__)
 
 
 def detected(home: Optional[Path] = None) -> tuple[str, ...]:
-    """The agents the sandbox can start that are installed here (the Hermes agent always is)."""
+    """The agents the sandbox can start that are installed here: the Hermes agent always, unless
+    it is only the engine's runtime (``engine_link.is_engine_runtime``, FIX-0580)."""
     home = home or Path.home()
+    own_hermes = not engine_link.is_engine_runtime()
     return tuple(host.id for host in mode_module.sandboxable()
-                 if host.id == agent_hosts.HERMES_ID or agent_hosts.BY_ID[host.id].installed(home))
+                 if (own_hermes if host.id == agent_hosts.HERMES_ID else agent_hosts.BY_ID[host.id].installed(home)))
 
 
 def picks(mode: ShieldMode, agents: Sequence[str]) -> list[str]:

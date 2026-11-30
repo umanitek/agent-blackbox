@@ -23,6 +23,7 @@ Usage::
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -71,4 +72,12 @@ def stable(path: str) -> str:
     return path
 
 
-__all__ = ["ENV", "RECORD", "link", "remember", "stable"]
+def is_engine_runtime() -> bool:
+    """Whether the Hermes this runs in is only the engine's runtime, not an agent the person uses:
+    a caller that ships the engine runs it through a stable link (:func:`link`), or the
+    interpreter lives inside an app bundle. The installer's ``hermes_is_engine_runtime`` is the
+    same rule. Lists of the person's agents leave such a Hermes out (FIX-0580)."""
+    return link() is not None or ".app/Contents/" in sys.prefix
+
+
+__all__ = ["ENV", "RECORD", "is_engine_runtime", "link", "remember", "stable"]

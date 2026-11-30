@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from ....kernel import agent_hosts, shell_path
+from ....kernel import agent_hosts, engine_link, shell_path
 from ...contract import OPTION_NOT_INSTALLED, OPTION_SUPPORTED, OPTION_UNAVAILABLE, ShieldMode
 from . import platform
 from .hermes import HERMES_SHELLS, code_note
@@ -53,10 +53,11 @@ def status(mode: ShieldMode) -> dict[str, Any]:
                     "launcher": all((folder / command).is_file() for command in commands) if agent in picked else False,
                     **protection(agent, agent in picked)}
                    for agent, commands in CLI_AGENTS.items()]
-                  + [{"id": agent_hosts.HERMES_ID, "name": agent_hosts.HERMES_NAME, "commands": ["hermes"],
-                      "sandboxed": agent_hosts.HERMES_ID in picked,
-                      "launcher": all((hermes_shell_dir() / shell).is_file() for shell in HERMES_SHELLS),
-                      **protection(agent_hosts.HERMES_ID, agent_hosts.HERMES_ID in picked)}],
+                  + ([] if engine_link.is_engine_runtime() else   # only the engine's runtime: not the person's agent (FIX-0580)
+                     [{"id": agent_hosts.HERMES_ID, "name": agent_hosts.HERMES_NAME, "commands": ["hermes"],
+                       "sandboxed": agent_hosts.HERMES_ID in picked,
+                       "launcher": all((hermes_shell_dir() / shell).is_file() for shell in HERMES_SHELLS),
+                       **protection(agent_hosts.HERMES_ID, agent_hosts.HERMES_ID in picked)}]),
         "coverage": shell_path.coverage(folder),
         "apps": [{"id": app, "name": name, "installed": os.path.exists(bundle), "note": APP_NOTE}
                  for app, (name, bundle) in platform.APPS.items()],

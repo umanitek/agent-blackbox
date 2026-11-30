@@ -119,6 +119,9 @@ that the two version fields agree.
 - The Docs page on what Blackbox protects in each coding agent now names the running engine's
   version. The registry's own version is shown as what it is: the Blackbox version its last
   recorded test ran with. Before, a newer engine read as "Blackbox 1.5.0".
+- A Hermes that is only Blackbox's own runtime (the engine run through a stable link, or from
+  inside an app bundle) is no longer listed among the person's agents in the sandbox's agent list,
+  nor picked by the sandbox default. A Hermes the person runs is listed as before.
 
 ### Added
 
