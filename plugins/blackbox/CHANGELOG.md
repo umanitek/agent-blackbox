@@ -80,6 +80,10 @@ that the two version fields agree.
 - A protected path with an accented letter (`~/Café`, `~/Résumés`) is now refused however a tool
   call writes the accent. macOS opens the same file whether é is one character or e plus a
   combining accent, but the check compared the bytes, so the other spelling passed.
+- An npm install by version range (`npm install pkg@~1.2.3`, `^1.2.0`, `">=1.2 <2"`, `1.2.x`) is
+  now checked against every listed malicious version the range could install. Before, only the
+  exact version and whole-package entries were looked up, so the range passed. A dist-tag such
+  as `latest` is still not resolved.
 
 ### Added
 

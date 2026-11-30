@@ -58,6 +58,13 @@ def _affects(rule: dict[str, Any], ecosystem: str, version: str) -> bool:
     return any(spelling in listed for spelling in threat_ids.version_spellings(ecosystem, version))
 
 
+def _in_range(rules: dict[str, dict[str, Any]], dep: dict[str, Any]) -> list[str]:
+    """The keys among *rules* whose version the install's version RANGE could install (``~1.2.3``,
+    ``^1.2``, ``>=1 <2``: FIX-0568); none for an exact version, a dist-tag or no version."""
+    ranges = threat_ids.version_ranges([(dep["ecosystem"].lower(), dep["name"], dep.get("version") or "")])
+    return sorted(key for key in rules if threat_ids.in_version_range(key, ranges)) if ranges else []
+
+
 def dependency_rules(ruleset: Any, candidates: list[Any]) -> dict[str, dict[str, Any]]:
     """The dependency rules for ``(ecosystem, name, version)`` *candidates*, keyed
     by ``dependency_key``. A :class:`~..ruleset.Ruleset` answers through
@@ -70,7 +77,9 @@ def dependency_rules(ruleset: Any, candidates: list[Any]) -> dict[str, dict[str,
     if callable(ask):
         return mark_answered_by(ask(candidates))
     compiled = getattr(ruleset, "dependency", {}) or {}
-    keys = (threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates)
+    keys = [threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates]
+    ranges = threat_ids.version_ranges(candidates)   # a range admits every listed version it could install
+    keys += [key for key in (compiled if ranges else ()) if threat_ids.in_version_range(key, ranges)]
     return {key: compiled[key] for key in keys if key in compiled}
 
 
@@ -133,7 +142,7 @@ def detect_dependency(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
         version = dep.get("version") or ""
         eco = dep["ecosystem"].lower()
         name = threat_ids.canonical_package_name(eco, dep["name"])
-        keys = [threat_ids.dependency_key(*candidate) for candidate in _dependency_candidates(dep)]
+        keys = [threat_ids.dependency_key(*candidate) for candidate in _dependency_candidates(dep)] + _in_range(rules, dep)
         key = next((k for k in keys if k in rules and _affects(rules[k], eco, version)), None)
         if key is None or key in seen:
             continue

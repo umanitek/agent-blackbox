@@ -130,7 +130,8 @@ class VerifiedLookup:
                 tuples.append((spelling, ecosystem, version.strip()))
         packages = list(dict.fromkeys((pkg, eco) for pkg, eco, _version in tuples))
         answer = self._run(packages, _dependency_sparql, "dependency", fallback_items=tuples)
-        rules = {key: rule for key, rule in answer.rules.items() if key in wanted}
+        ranges = threat_ids.version_ranges(candidates)
+        rules = {key: rule for key, rule in answer.rules.items() if key in wanted or threat_ids.in_version_range(key, ranges)}
         outcome = answer.outcome if not answer.known else HIT if rules else CLEAN
         return LookupAnswer(rules, outcome, answer.reason)
 
