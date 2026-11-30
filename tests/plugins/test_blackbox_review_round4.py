@@ -30,7 +30,7 @@ from plugins.blackbox.community.statements import curator_view as cv
 from plugins.blackbox.community.trust import manifests as trust_manifests
 from plugins.blackbox.detection import Finding
 from plugins.blackbox.kernel import signing
-from plugins.blackbox.kernel.config import DEFAULT_PROTECTED_PATHS, BlackboxConfig
+from plugins.blackbox.kernel.config import BlackboxConfig
 from plugins.blackbox.kernel.signing import key_manifest as km
 from plugins.blackbox.kernel.signing.statement_order import CuratorStatement as Kind
 from plugins.blackbox.ruleset import community_tier, compiler
@@ -162,7 +162,12 @@ def test_overrides_never_demote_custom_tier_findings_and_the_home_is_protected()
     verified = Finding(identifier=THREAT, category="dependency", severity="critical", title="v", confirmed=True, source="public", kind="malware")
     blocking, demoted = overrides.demote_blocking([kill, verified], frozenset({"kill:skill:evil@*", THREAT}))
     assert blocking == [kill] and demoted == [verified]
-    assert "~/.hermes/blackbox/*" in DEFAULT_PROTECTED_PATHS and "~/.hermes/plugins/blackbox/*" in DEFAULT_PROTECTED_PATHS
+    # The defaults name Blackbox's own state and plugin in THIS install's homes (FIX-0572).
+    from plugins.blackbox.kernel import constants
+    from plugins.blackbox.kernel.config import default_protected_paths
+    own = default_protected_paths()
+    assert any(constants.blackbox_home().name in p and p.endswith("/*") for p in own[-2:])
+    assert own[-1].endswith("plugins/blackbox/*")
 
 
 # ------------------------------------------------------------------ finding 7: salts live apart and die with their entries

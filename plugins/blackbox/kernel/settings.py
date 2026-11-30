@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterable, NamedTuple
 
 from . import constants
 from . import yaml_files
-from .config import DEFAULT_PROTECTED_PATHS, MODE_STARTING, agent_activity, hook_payload_limit_mb, load_blackbox_config, mode_answer
+from .config import default_protected_paths, MODE_STARTING, agent_activity, hook_payload_limit_mb, load_blackbox_config, mode_answer
 from .config_values import schema
 from .config_values.schema import DETECTION_CATEGORIES, MAX_PROTECTED_PATHS
 
@@ -84,7 +84,7 @@ def read_settings() -> dict[str, Any]:
         # What "Reset to defaults" restores. WHY it is served: an explicit empty list is kept as
         # given (a person who clears the list keeps it cleared), so a reset that sent [] would
         # strip ~/.ssh/*, .env, *.pem … — a reset must never leave the machine less protected.
-        "default_protected_paths": list(DEFAULT_PROTECTED_PATHS),
+        "default_protected_paths": list(default_protected_paths()),
         "llm": {
             "enabled": cfg.llm_enabled,
             "provider": cfg.llm_provider,

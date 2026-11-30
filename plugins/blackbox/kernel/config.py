@@ -24,7 +24,7 @@ from .config_values import (_as_bool, _as_int, _as_float, _env_or, _first_env,
                             _default_dkg_url, _is_default_dkg_home, _fallback_mode)
 from .config_values.semantic import SemanticConfig, semantic_config
 from .host_secrets import read_host_secret
-from .protected_defaults import DEFAULT_PROTECTED_PATHS   # re-exported: callers read the list from here
+from .protected_defaults import DEFAULT_PROTECTED_PATHS, default_protected_paths   # re-exported: callers read them here
 
 #: Re-exported: callers read the category list from here.
 DETECTION_CATEGORIES = schema.DETECTION_CATEGORIES
@@ -89,8 +89,8 @@ class BlackboxConfig:
     #: User-defined protected path patterns (globs / prefixes). Access to a
     #: matching path is flagged locally (source="custom", never shared to SWM)
     #: and blocks in block mode. Config key: ``protected_paths``. Defaults to
-    #: :data:`DEFAULT_PROTECTED_PATHS` when the key is absent.
-    protected_paths: tuple[str, ...] = DEFAULT_PROTECTED_PATHS
+    #: :func:`default_protected_paths` when the key is absent.
+    protected_paths: tuple[str, ...] = field(default_factory=default_protected_paths)
 
     @property
     def block_enabled(self) -> bool:
@@ -348,13 +348,13 @@ def _normalize_protected_paths(raw: Any) -> tuple[str, ...]:
     """Validate ``protected_paths`` into a tuple of non-empty pattern strings.
 
     A missing key (``None``) and a malformed one (a scalar such as ``protected_paths: ~/.ssh/*``)
-    fall back to :data:`DEFAULT_PROTECTED_PATHS` — a typo never drops Blackbox's own state from the
+    fall back to :func:`default_protected_paths` — a typo never drops Blackbox's own state from the
     list; an explicit list, an empty one included, is honoured verbatim (a cleared list stays cleared).
     """
     if raw is not None and not isinstance(raw, (list, tuple)):
         logger.warning("blackbox: protected_paths must be a list; keeping the default protected paths")
     if raw is None or not isinstance(raw, (list, tuple)):
-        return DEFAULT_PROTECTED_PATHS
+        return default_protected_paths()
     return tuple(schema.path_list(raw)[:schema.MAX_PROTECTED_PATHS])
 
 

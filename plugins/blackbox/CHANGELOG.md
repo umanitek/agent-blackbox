@@ -96,6 +96,10 @@ that the two version fields agree.
   had added inside an agent folder that existed before the attempt (an environment and package
   cache, about 1.9 GB). Every shell startup file the sandbox writes to is now saved before the
   attempt and restored, and new entries in the agent folder are removed.
+- The protected files Blackbox starts with name Blackbox's own folders where this install keeps
+  them. An engine whose home is not `~/.hermes` showed `~/.hermes/blackbox/*` (a folder that did
+  not exist), and an agent's read of its real settings and records was not refused. A list you
+  set yourself is unchanged.
 
 ### Added
 
