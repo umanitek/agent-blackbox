@@ -103,6 +103,8 @@ def _installer_command(store: str) -> list[str]:
 
 def cmd_setup(args: argparse.Namespace) -> int:
     """Run the installer in setup-only mode; its exit code is this command's."""
+    from .agent_home import BEFORE_ENV, agent_home, person_entries
+    before = person_entries(agent_home())   # before setup writes anything there (FIX-PENDING-8460a7)
     engine_link.remember()   # a caller's stable engine link, for every process after this one
     if not _hermes_bin():
         print("error: cannot find the hermes command this plugin runs in.")
@@ -118,8 +120,9 @@ def cmd_setup(args: argparse.Namespace) -> int:
           "the dashboard. This takes a few minutes.")
     # The installer asks its questions on the terminal itself (/dev/tty), never on stdin.
     protect = getattr(args, "setup_protect_new_agents", None)
+    env = {**setup_environment(protect_new_agents=protect), BEFORE_ENV: "\n".join(before)}
     completed = subprocess.run(   # health: allow HX006 -- the installer IS the setup: it ends by itself (rollback on failure, no sync wait)
-        _installer_command(store), env=setup_environment(protect_new_agents=protect), stdin=subprocess.DEVNULL, check=False)
+        _installer_command(store), env=env, stdin=subprocess.DEVNULL, check=False)
     return completed.returncode
 
 

@@ -168,6 +168,9 @@ that the two version fields agree.
   agent you have not installed.
 - The installer judges the plugin-enable step after your agents are protected, which also enables
   the plugin. It warns only when the plugin is still not enabled at that point.
+- A failed `blackbox setup` in an agent home that held nothing of yours yet now removes everything
+  the attempt left there: Hermes's start-up folders, its default `SOUL.md`, its logs and
+  Blackbox's engine-link record. It no longer says nothing was left behind while they stay.
 
 ### Added
 

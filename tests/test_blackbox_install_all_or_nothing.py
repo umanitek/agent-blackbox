@@ -794,3 +794,22 @@ def test_the_installer_snapshots_every_startup_file_the_sandbox_block_may_go_int
     from plugins.blackbox.kernel import shell_path
     installer = _assignment("BLACKBOX_STARTUP_FILES").split("=", 1)[1].strip('"').split()
     assert sorted(installer) == sorted(shell_path.STARTUP_FILES)
+
+
+# FIX-PENDING-8460a7: the agent home's before-list came from the installer, after the caller's Hermes had
+# laid out its start-up skeleton and `blackbox setup` had recorded its engine link, so a rollback
+# kept them (SOUL.md, logs, the engine-link record, empty folders) and said nothing was left.
+def test_a_failed_install_removes_what_setup_and_its_hermes_wrote_before_the_installer(tmp_path: Path) -> None:
+    paths = _sandbox(tmp_path)
+    for folder in ("logs", "sessions", "skills", "memories", "blackbox"):
+        (paths["hermes"] / folder).mkdir(parents=True)
+    (paths["hermes"] / "SOUL.md").write_text("default soul\n", encoding="utf-8")
+    (paths["hermes"] / "logs" / "agent.log").write_text("started\n", encoding="utf-8")
+    (paths["hermes"] / "blackbox" / "engine-link").write_text("/x/engine\n", encoding="utf-8")
+    result = _run(paths, """
+BLACKBOX_AGENT_HOME_BEFORE=''
+install_record_begin
+false
+""")
+    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert list(paths["hermes"].iterdir()) == []

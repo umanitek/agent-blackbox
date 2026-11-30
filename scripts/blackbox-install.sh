@@ -3829,8 +3829,12 @@ install_record_begin() {
     fi
     # An agent home that already existed (a caller made the folder before running setup) is not
     # removed whole on rollback; what this attempt added inside it is (FIX-0571: an environment
-    # and a package cache, 1.9 GB, stayed while the rollback said nothing was left).
-    if [ -d "$HERMES_HOME" ]; then
+    # and a package cache, 1.9 GB, stayed while the rollback said nothing was left). `blackbox
+    # setup` says which entries were the person's before it or its Hermes wrote there (FIX-PENDING-8460a7:
+    # Hermes's start-up skeleton and the engine-link record stayed); a direct run lists the home.
+    if [ -d "$HERMES_HOME" ] && [ -n "${BLACKBOX_AGENT_HOME_BEFORE+given}" ]; then
+        printf '%s\n' "$BLACKBOX_AGENT_HOME_BEFORE" | grep -v '^$' >"$INSTALL_RECORD_DIR/hermes-home-before" || true
+    elif [ -d "$HERMES_HOME" ]; then
         ls -A "$HERMES_HOME" >"$INSTALL_RECORD_DIR/hermes-home-before"
     fi
     if [ -d "$BLACKBOX_INSTALL_ROOT/.git" ]; then
