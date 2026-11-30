@@ -38,6 +38,8 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-11-30
+
 ### Added
 
 - Network Shield refuses the verified graph's address-and-port threats (endpoints) on Linux: the
@@ -1014,7 +1016,8 @@ The first version in the Hermes plugin catalog (commit `7d697683`, added by Herm
 in NousResearch/hermes-agent#140529). Its `plugin.yaml` said 1.0.0 while Blackbox's own code and
 dashboard reported 1.1.0; 1.1.0 is therefore skipped, so no two different builds share a number.
 
-[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.2...main
+[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.8.0...main
+[1.8.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.2...blackbox-v1.8.0
 [1.7.2]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.1...blackbox-v1.7.2
 [1.7.1]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.0...blackbox-v1.7.1
 [1.7.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.6.2...blackbox-v1.7.0
