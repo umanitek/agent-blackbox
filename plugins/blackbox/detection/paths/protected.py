@@ -1,27 +1,24 @@
 """The user's protected paths: a file an agent must not touch unless the operator says so.
 
 The operator lists paths in ``protected_paths`` (defaults: :data:`kernel.config.DEFAULT_PROTECTED_PATHS`
-— SSH keys, ``.env`` files, key files, cloud credentials, Blackbox's own state). These
-are personal, locally-configured rules (``source="custom"``): they always flag, they
-block in block mode (the user wrote the rule), and they are NEVER reported to the
-community graph — the matched pattern is the user's own configuration.
+— SSH keys, ``.env`` files, key files, cloud credentials, Blackbox's own state). These are personal,
+locally-configured rules (``source="custom"``): they always flag, block in block mode (the user
+wrote the rule), and are NEVER reported to the community graph — the pattern is the user's own.
 
 Three channels, one rule (KI-363, KI-470): a file tool names its path; a terminal command
 names it among words (``cat .env``, ``tar czf x.tgz ~/.ssh``), read through
 :mod:`.shell_files`; a code tool (``execute_code``) names it in its code. A wildcard is
 checked against the files it would expand to (KI-471) and a link against where it points
 (KI-472) — the only places this rule looks at the disk. A terminal command counts when it READS a protected file or
-hands a folder holding one whole to a copy or archive — never for where a copy
-writes (``cp .env.example .env`` sets a project up; it reads no secret).
+hands a folder holding one whole to a copy or archive — never for where a copy writes (``cp .env.example .env``).
 
-A template (``.env.example``, ``.env.sample``…) is not a secret: it matches only
-a pattern that names the template itself.
+A template (``.env.example``, ``.env.sample``…) is not a secret: it matches only a pattern naming it.
 
 The ONE answer to "does this action touch any of these protected paths, and which" is
 :func:`touches` — the person's list (:func:`detect_custom_fileaccess`), Blackbox's own keys
 (``guard_secrets``) and any later list ask it. Every path is judged as written AND as what it
-resolves to (``..``, links anywhere along it, ``$HOME``, and — where folders ignore case, macOS
-and Windows — any mix of capitals): the canonical path, never the caller's spelling (LES-105).
+resolves to (``..``, links anywhere along it, ``$HOME``, either Unicode spelling of an accented letter,
+and — where folders ignore case, macOS and Windows — any mix of capitals): never the caller's spelling (LES-105).
 
 Usage::
 
@@ -39,6 +36,7 @@ import glob
 import os
 import re
 import sys
+import unicodedata
 from typing import Any, Iterable, NamedTuple
 
 from .. import action_parsing, shell_shapes
@@ -55,6 +53,11 @@ _GLOB_CHARS = "*?["
 
 #: Folders on these systems ignore case: ``~/.SSH/id_rsa`` is ``~/.ssh/id_rsa``.
 _FOLDS_CASE = sys.platform in ("darwin", "win32")
+
+
+def _spelling(path: str) -> str:
+    """*path* compared as Unicode NFC (macOS opens ``café`` with é or e + U+0301 as one file; FIX-0567), case-folded where folders ignore case."""
+    return unicodedata.normalize("NFC", path).casefold() if _FOLDS_CASE else unicodedata.normalize("NFC", path)
 #: Argument names a non-shell tool (an MCP tool, a search tool) carries a path under.
 _PATH_ARG = re.compile(r"path|file|dir|folder|target|source|cwd|root|location|uri", re.IGNORECASE)
 #: Argument names any tool carries a command to run under (a shell by another name).
@@ -73,10 +76,8 @@ def _protected_path_match(path: str, pattern: str) -> bool:
     directory (``~/secrets`` protects everything under it).
     """
     try:
-        norm_path = os.path.normpath(os.path.expanduser(str(path or "")))
-        norm_pat = os.path.normpath(os.path.expanduser(str(pattern or "")))
-        if _FOLDS_CASE:
-            norm_path, norm_pat = norm_path.casefold(), norm_pat.casefold()
+        norm_path = _spelling(os.path.normpath(os.path.expanduser(str(path or ""))))
+        norm_pat = _spelling(os.path.normpath(os.path.expanduser(str(pattern or ""))))
         if not norm_path or not norm_pat:
             return False
         if norm_path.lower().endswith(_TEMPLATE_SUFFIXES) and not norm_pat.lower().endswith(_TEMPLATE_SUFFIXES):
@@ -109,8 +110,7 @@ def _folder_holds(folder: str, pattern: str) -> bool:
     norm_folder = os.path.normpath(os.path.expanduser(str(folder or "")))
     if not os.path.isabs(norm_folder):
         return False
-    if _FOLDS_CASE:
-        place, norm_folder = place.casefold(), norm_folder.casefold()
+    place, norm_folder = _spelling(place), _spelling(norm_folder)
     return place == norm_folder or place.startswith(norm_folder.rstrip(os.sep) + os.sep)
 
 

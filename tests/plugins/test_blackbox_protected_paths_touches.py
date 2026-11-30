@@ -94,3 +94,16 @@ def test_whole_reads_a_long_command_past_the_window(home):
     padding = "echo " + "a" * 70_000
     command = f"{padding}; cat ~/vault/secret.key; {padding}"
     assert _hit("terminal", {"command": command}, whole=True)
+
+
+# Either Unicode spelling of an accented letter names the same protected file (FIX-0567): macOS opens
+# ~/café written with é (U+00E9) or with e + U+0301 as one file, but the bytes differ, so the other
+# spelling of a protected path was let through by the hooks.
+PRECOMPOSED, DECOMPOSED = "café", "café"
+
+
+@pytest.mark.parametrize("spelled, written", [(PRECOMPOSED, DECOMPOSED), (DECOMPOSED, PRECOMPOSED)])
+def test_the_other_unicode_spelling_of_a_protected_path_is_refused(home, spelled, written):
+    patterns = [f"~/{spelled}/*"]
+    assert protected.touches("read_file", {"path": f"~/{written}/a.txt"}, patterns)
+    assert protected.touches("terminal", {"command": f"cat ~/{written}/a.txt"}, patterns)

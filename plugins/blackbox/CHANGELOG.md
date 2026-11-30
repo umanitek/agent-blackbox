@@ -77,6 +77,9 @@ that the two version fields agree.
 - Network Shield's overview no longer says DNS Shield, the firewall or the system protection
   helper are on after you switched them off or removed the helper. A protection shows as on only
   while your settings want it and a fresh report from an installed helper says it is in effect.
+- A protected path with an accented letter (`~/Café`, `~/Résumés`) is now refused however a tool
+  call writes the accent. macOS opens the same file whether é is one character or e plus a
+  combining accent, but the check compared the bytes, so the other spelling passed.
 
 ### Added
 
