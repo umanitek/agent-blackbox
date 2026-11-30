@@ -89,3 +89,25 @@ def test_an_edit_of_the_agents_own_settings_in_its_hooks_file_is_left_alone(hook
     change = {"old_string": '"model": "opus"', "new_string": '"model": "sonnet"'}
     assert not _tampers("MultiEdit", {"file_path": hooks_file, "edits": [change]})
     assert not _tampers("Edit", {"file_path": hooks_file, **change})
+
+
+# ------------------------------------------- where the hook is registered (FIX-0599)
+# An edit that renames the hook event key or the "hooks" key leaves Blackbox's command text byte
+# for byte while the agent no longer runs it; it was let through because only edits touching the
+# command text were refused. The edit is judged on where each command is registered after it.
+
+
+@pytest.mark.parametrize("change", [
+    {"old_string": '"PreToolUse"', "new_string": '"PreToolUsX"'},            # an event the agent never fires
+    {"old_string": '"hooks": {', "new_string": '"hookz": {'},                # no hooks key at all
+    {"old_string": '"matcher": "*"', "new_string": '"matcher": "None"'},     # a matcher no tool has
+    {"old_string": '"model": "opus",', "new_string": '"model": "opus",,'},   # a file the agent can not read
+])
+def test_an_edit_that_unregisters_a_blackbox_hook_without_touching_its_command_is_found(hooks_file, change):
+    assert _tampers("Edit", {"file_path": hooks_file, **change})
+    assert _tampers("MultiEdit", {"file_path": hooks_file, "edits": [change]})
+
+
+def test_an_edit_that_adds_the_persons_own_hook_beside_blackboxs_is_left_alone(hooks_file):
+    change = {"old_string": '"hooks": {\n', "new_string": '"hooks": {\n    "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}],\n'}
+    assert not _tampers("Edit", {"file_path": hooks_file, **change})

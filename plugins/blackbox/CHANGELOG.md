@@ -171,6 +171,9 @@ that the two version fields agree.
 - A failed `blackbox setup` in an agent home that held nothing of yours yet now removes everything
   the attempt left there: Hermes's start-up folders, its default `SOUL.md`, its logs and
   Blackbox's engine-link record. It no longer says nothing was left behind while they stay.
+- An agent can no longer switch Blackbox off by editing where its hook is registered in the
+  agent's hooks file: renaming the hook event or the `hooks` key, narrowing the matcher, or leaving
+  the file unreadable. These are now refused like an edit of the hook command itself.
 
 ### Added
 
