@@ -38,6 +38,14 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+### Fixed
+
+- On an engine that runs a bare Python with its libraries supplied from outside it (a bundled
+  engine), the coding-agent hooks' launcher now runs the engine's own Python, which can read your
+  config. Before, it named only the bare one: while the dashboard was down, the hooks' local check
+  could not read your settings, so calls Block mode refuses (reading an SSH key, editing the
+  agent's hooks) passed.
+
 ## [1.7.3] - 2026-11-30
 
 ### Added

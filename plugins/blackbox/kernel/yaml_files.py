@@ -46,6 +46,8 @@ logger = logging.getLogger(__name__)
 # Hermes 0.21.7 removed PyYAML and reads YAML through its own ruamel-backed ``hermes_yaml``
 # (same safe_load / safe_dump calls); older Hermes ships PyYAML. Without either, every config
 # read would come back empty and Blackbox would silently run on defaults — so say so loudly.
+#: The YAML modules config is read with, in the order the imports below try them.
+YAML_MODULES = ("hermes_yaml", "yaml")
 try:
     import hermes_yaml as yaml  # type: ignore[import-not-found]
 except ImportError:
