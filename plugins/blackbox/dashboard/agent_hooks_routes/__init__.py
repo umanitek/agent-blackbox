@@ -128,6 +128,17 @@ def _also(app: Any) -> None:
         _sweeper["thread"].start()
 
 
+def _agent_rows() -> list[dict[str, Any]]:
+    """Every agent row, with whether File Shield's sandbox still starts it. WHY: an agent's hook
+    switch and its sandbox are two layers with two switches; the list says both, or "off" reads
+    as unprotected while the agent still runs sandboxed (FIX-0581). Stopping the hooks says so
+    before the person confirms (``approvals.weakening``)."""
+    from ... import agent_hooks
+    from ...shields import sandboxed_agents
+    sandboxed = sandboxed_agents()
+    return [{**asdict(row), "sandboxed": row.id in sandboxed} for row in agent_hooks.rows()]
+
+
 def register(app: Any, swr: Cache) -> None:
     """Add the agent-hooks routes to *app* and start the sweep (once per process)."""
     from fastapi import Request
@@ -138,8 +149,7 @@ def register(app: Any, swr: Cache) -> None:
 
     @app.get("/api/agent-hooks")
     def agent_hooks_list() -> Any:
-        return JSONResponse({"agents": [asdict(row) for row in agent_hooks.rows()], "kinds": list(agent_hooks.KINDS)},
-                            headers=NO_CACHE)
+        return JSONResponse({"agents": _agent_rows(), "kinds": list(agent_hooks.KINDS)}, headers=NO_CACHE)
 
     async def _body(request: Request, limit: int = MAX_BODY_BYTES) -> Any:
         raw = await request.body()

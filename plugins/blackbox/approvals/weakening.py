@@ -190,8 +190,18 @@ def _agents(body: Mapping[str, Any], _current: Current) -> list[str]:
             if isinstance(item, Mapping) and item.get("enabled") is False]
 
 
+#: Added to "Stop protecting <agent>" when File Shield's sandbox still starts that agent (FIX-0581):
+#: the hooks and the sandbox are two switches, and the person decides knowing which stays on.
+SANDBOX_STAYS = ("its hooks only: its sandbox stays on, so its command still starts it inside Blackbox's sandbox "
+                 "(File Shield's own switch)")
+
+
 def _agent_hooks(body: Mapping[str, Any], _current: Current) -> list[str]:
-    return [f"Stop protecting {body.get('kind')}"] if body.get("enabled") is False else []
+    if body.get("enabled") is not False:
+        return []
+    from ..shields import sandboxed_agents
+    in_sandbox = body.get("kind") in sandboxed_agents()
+    return [f"Stop protecting {body.get('kind')}" + (f" — {SANDBOX_STAYS}" if in_sandbox else "")]
 
 
 Judge = Callable[[Mapping[str, Any], Current], list[str]]

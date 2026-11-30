@@ -82,7 +82,7 @@ __all__ = [
     "alerts", "all_shields", "allow_lists", "allows", "apply_sandbox_default", "attack_table",
     "browser_roots", "call_api", "check", "describe_change", "enter_hermes_process", "events", "get", "hook_permissions", "hosts_in",
     "loaded_packs", "pack_logo", "package_installs_weakening", "permission_refused", "prompt_findings", "reload_registry",
-    "remove_sandbox_placeholders", "run_hides_socket",
+    "remove_sandbox_placeholders", "run_hides_socket", "sandboxed_agents",
     "self_tests", "settings_validators", "settings_view", "shield_name", "snapshot", "statuses",
     "unlocked", "write_weakening",
 ]
@@ -91,6 +91,11 @@ __all__ = [
 enter_hermes_process = files.sandbox.enter_hermes_session
 #: Uninstall: the agent sandbox's still-empty startup placeholders taken back (Linux; KI-677).
 remove_sandbox_placeholders = files.sandbox.remove_placeholders
+def sandboxed_agents() -> frozenset[str]:
+    """The agents File Shield's sandbox starts now: a switch of its own, beside each agent's hooks."""
+    return frozenset(files.sandbox.chosen(files.mode.current()))
+
+
 #: File Shield's agent sandbox by default, on install, upgrade and attach (gated: ``sandbox.defaults``).
 apply_sandbox_default = files.sandbox.defaults.apply
 #: ``agent_packages``: Homebrew installs Blackbox makes for sandboxed agents; loosening it waits (approvals).

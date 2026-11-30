@@ -122,6 +122,9 @@ that the two version fields agree.
 - A Hermes that is only Blackbox's own runtime (the engine run through a stable link, or from
   inside an app bundle) is no longer listed among the person's agents in the sandbox's agent list,
   nor picked by the sandbox default. A Hermes the person runs is listed as before.
+- An agent's hooks and its sandbox are two switches, and Blackbox now says so. The agent list
+  shows whether the sandbox still starts each agent. Stopping an agent's protection says, before
+  you confirm, that only its hooks stop and its sandbox stays on.
 
 ### Added
 
