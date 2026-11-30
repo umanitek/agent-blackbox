@@ -4406,6 +4406,13 @@ PLIST
 # runs, so the services show as "Blackbox" and "Blackbox Node" rather than "hermes" and "dkg";
 # and an update that prunes an old environment never leaves a service pointing at nothing —
 # the launcher runs the program recorded now, else Hermes's own launcher.
+# Where Blackbox's own Python processes keep their bytecode: inside Blackbox's home, which uninstall
+# deletes. Without it Hermes's launcher writes ~/.cache/hermes-pycache, a cache shared with any Hermes
+# the person runs, so uninstall can not take it back (FIX-0592). Same folder as setup's environment.
+blackbox_pycache() {
+    printf '%s\n' "$BLACKBOX_HOME/pycache"
+}
+
 # Usage: write_service_launcher "Blackbox" "$HERMES_BIN" "$HOME/.local/bin/hermes"  → prints its path
 write_service_launcher() {
     local name="$1" dir="$BLACKBOX_HOME/bin" launcher program
@@ -4455,6 +4462,7 @@ Wants=blackbox-dkg.service
 Type=simple
 Environment=HOME=$HOME
 Environment=HERMES_HOME=$HERMES_HOME
+Environment=PYTHONPYCACHEPREFIX=$(blackbox_pycache)
 Environment=PATH=$HOME/.local/bin:$node_bin_dir:$BLACKBOX_SERVICE_SYSTEM_PATH
 ExecStart=$HERMES_BIN blackbox dashboard
 # always, not on-failure: a SIGTERM (kill's default) is a clean exit for systemd, and Linux round
@@ -4499,6 +4507,7 @@ DASHUNIT
   <key>EnvironmentVariables</key><dict>
     <key>PATH</key><string>$(xml_escape "$HOME/.local/bin:$node_bin_dir:$BLACKBOX_SERVICE_SYSTEM_PATH")</string>
     <key>HERMES_HOME</key><string>$HERMES_HOME</string>
+    <key>PYTHONPYCACHEPREFIX</key><string>$(xml_escape "$(blackbox_pycache)")</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -4662,6 +4671,7 @@ Wants=blackbox-dkg.service
 Type=simple
 Environment=HERMES_HOME=$HERMES_HOME
 Environment=BLACKBOX_HOME=$BLACKBOX_HOME
+Environment=PYTHONPYCACHEPREFIX=$(blackbox_pycache)
 ExecStart=$HERMES_BIN blackbox curate run$peer_args$publisher_arg
 Restart=on-failure
 RestartSec=30
@@ -4731,6 +4741,7 @@ Wants=blackbox-dkg.service
 Type=simple
 Environment=HERMES_HOME=$HERMES_HOME
 Environment=BLACKBOX_HOME=$BLACKBOX_HOME
+Environment=PYTHONPYCACHEPREFIX=$(blackbox_pycache)
 ExecStart=$HERMES_BIN blackbox curate watch --interval 60
 Restart=on-failure
 RestartSec=30
@@ -4852,6 +4863,7 @@ User=$user
 Group=$user
 Environment=HERMES_HOME=$HERMES_HOME
 Environment=BLACKBOX_HOME=$BLACKBOX_HOME
+Environment=PYTHONPYCACHEPREFIX=$(blackbox_pycache)
 ExecStart=$HERMES_BIN blackbox curate console --port $port
 NoNewPrivileges=yes
 ProtectSystem=strict

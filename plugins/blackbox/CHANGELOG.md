@@ -152,6 +152,9 @@ that the two version fields agree.
 - The finding that an agent's hook found no Python now says whether checking has resumed. While it
   has not, the fix it names is one every install has (reinstall Blackbox, or the app that installed
   it), not `blackbox setup`.
+- Blackbox's own Python processes (setup, the dashboard and curator services) keep their bytecode in
+  Blackbox's home, which uninstall deletes. They no longer write Hermes's shared
+  `~/.cache/hermes-pycache`, which uninstall could not take back.
 
 ### Added
 

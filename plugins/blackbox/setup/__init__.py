@@ -61,6 +61,10 @@ def _revision() -> str:
     return f"plugin-{constants.__version__}"
 
 
+#: Blackbox's bytecode cache folder, inside its home (the installer's ``blackbox_pycache``).
+PYCACHE_FOLDER = "pycache"
+
+
 def setup_environment(base: dict[str, str] | None = None, *,
                       protect_new_agents: bool | None = None) -> dict[str, str]:
     """The environment the installer runs with: setup-only mode in this Hermes, pinned DKG.
@@ -81,6 +85,9 @@ def setup_environment(base: dict[str, str] | None = None, *,
         "BLACKBOX_REVISION": _revision(),
         "BLACKBOX_DKG_PACKAGE": DKG_PACKAGE,
         "BLACKBOX_DKG_INTEGRITY": DKG_INTEGRITY,
+        # Blackbox's processes keep their bytecode in Blackbox's home (uninstall deletes it), not in
+        # Hermes's shared ~/.cache/hermes-pycache (FIX-0592); the installer's services use the same.
+        "PYTHONPYCACHEPREFIX": str(constants.blackbox_home() / PYCACHE_FOLDER),
     })
     if protect_new_agents is not None:
         env["BLACKBOX_AUTO_ATTACH"] = "1" if protect_new_agents else "0"
