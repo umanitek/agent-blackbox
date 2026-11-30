@@ -91,6 +91,11 @@ that the two version fields agree.
 - Only one Blackbox install runs at a time. A second run, from another window or the terminal,
   stops before changing anything and says another install is running. A lock left by an install
   that crashed is taken over.
+- A failed install now really puts the machine back. Before, it said "nothing was left behind"
+  while it kept the agent sandbox's PATH lines in a `~/.zshenv` it had created, and everything it
+  had added inside an agent folder that existed before the attempt (an environment and package
+  cache, about 1.9 GB). Every shell startup file the sandbox writes to is now saved before the
+  attempt and restored, and new entries in the agent folder are removed.
 
 ### Added
 

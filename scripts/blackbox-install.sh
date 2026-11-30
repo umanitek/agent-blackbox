@@ -3638,10 +3638,17 @@ system_packages_absent() {
 
 # Files (and the small plugin folder) this run may rewrite: copied before the first change
 # and put back on rollback; removed on rollback when they did not exist.
+# Every shell startup file the agent sandbox's PATH block may be written to: the SAME list as
+# kernel/shell_path STARTUP_FILES (a drift test holds them equal). ~/.zshenv was missing: a failed
+# install left the block it added there and still said nothing was left behind (FIX-0571).
+BLACKBOX_STARTUP_FILES=".zshrc .zshenv .zprofile .zlogin .zlogout .bashrc .bash_profile .bash_login .profile .bash_logout"
+
 install_rewritten_files() {
     local name label
-    printf '%s\n' "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile" \
-        "$HERMES_HOME/config.yaml" "$HERMES_HOME/.env" "$HERMES_HOME/plugins/blackbox" \
+    for name in $BLACKBOX_STARTUP_FILES; do
+        printf '%s\n' "$HOME/$name"
+    done
+    printf '%s\n' "$HERMES_HOME/config.yaml" "$HERMES_HOME/.env" "$HERMES_HOME/plugins/blackbox" \
         "$BLACKBOX_DKG_HOME/config.json" \
         "$BLACKBOX_DKG_CLI_DIR/package.json" "$BLACKBOX_DKG_CLI_DIR/package-lock.json" \
         "$BLACKBOX_HOME/bin/Blackbox" "$BLACKBOX_HOME/bin/Blackbox Node" \
@@ -3775,6 +3782,12 @@ install_record_begin() {
     if [ -d "$BLACKBOX_USER_BIN_DIR" ]; then
         ls -A "$BLACKBOX_USER_BIN_DIR" >"$INSTALL_RECORD_DIR/user-bin-before"
     fi
+    # An agent home that already existed (a caller made the folder before running setup) is not
+    # removed whole on rollback; what this attempt added inside it is (FIX-0571: an environment
+    # and a package cache, 1.9 GB, stayed while the rollback said nothing was left).
+    if [ -d "$HERMES_HOME" ]; then
+        ls -A "$HERMES_HOME" >"$INSTALL_RECORD_DIR/hermes-home-before"
+    fi
     if [ -d "$BLACKBOX_INSTALL_ROOT/.git" ]; then
         git -C "$BLACKBOX_INSTALL_ROOT" rev-parse -q --verify HEAD >"$INSTALL_RECORD_DIR/repo-head" 2>/dev/null || true
         # The checkout's file set as it is (an upgrade may narrow it: apply_checkout_layout).
@@ -3829,7 +3842,10 @@ install_own_dirs() {
 }
 
 install_startup_files() {
-    printf '%s\n' "$HOME/.zshrc" "$HOME/.zshenv" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"
+    local name
+    for name in $BLACKBOX_STARTUP_FILES; do
+        printf '%s\n' "$HOME/$name"
+    done
 }
 
 # Before the first change: each missing host path (and each missing folder above it, inside the
@@ -3973,6 +3989,7 @@ rollback_leftovers() {
             printf '%s (not restored)\n' "$path"
         fi
     done <"$INSTALL_RECORD_DIR/saved"
+    rollback_new_in_hermes_home
     if [ -e "$INSTALL_RECORD_DIR/helper-was-absent" ] && install_path_exists "$BLACKBOX_HELPER_DAEMON"; then
         printf '%s (the system protection helper)\n' "$BLACKBOX_HELPER_DAEMON"
     fi
@@ -4105,7 +4122,18 @@ rollback_files() {
             rm -rf "$path"
         fi
     done
+    rollback_new_in_hermes_home | while IFS= read -r path; do
+        install_path_removable "$path" && rm -rf "$path"
+    done
     return 0
+}
+
+# The entries of an agent home that existed before this attempt and that the attempt added.
+rollback_new_in_hermes_home() {
+    [ -f "$INSTALL_RECORD_DIR/hermes-home-before" ] && [ -d "$HERMES_HOME" ] || return 0
+    ls -A "$HERMES_HOME" | while IFS= read -r name; do
+        grep -qxF -- "$name" "$INSTALL_RECORD_DIR/hermes-home-before" || printf '%s\n' "$HERMES_HOME/$name"
+    done
 }
 
 # An existing checkout that this run moved to a new commit goes back to the commit it had.
