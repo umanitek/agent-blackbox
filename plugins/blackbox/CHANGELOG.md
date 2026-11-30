@@ -84,6 +84,10 @@ that the two version fields agree.
   now checked against every listed malicious version the range could install. Before, only the
   exact version and whole-package entries were looked up, so the range passed. A dist-tag such
   as `latest` is still not resolved.
+- Network Shield's Exposure rates a service the network can reach that a script interpreter or
+  shell serves (Python, Perl, Node, `sh`, `nc`…) as "check it", and its new-listener alert to
+  match. Before, `python3 -m http.server` with the system Python read "low — part of macOS",
+  because the interpreter is signed by Apple. A local-only server keeps its rating.
 
 ### Added
 

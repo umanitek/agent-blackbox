@@ -25,8 +25,8 @@ from plugins.blackbox.shields.shield_api import ShieldApiError
 from plugins.blackbox.shields.network import system_api
 from plugins.blackbox.shields.network.monitor import exposure, system_report
 from plugins.blackbox.shields.network.monitor import signature
-from plugins.blackbox.shields.network.protect import enforcement, enforcer_status, posture_fix, tamper_guard
 from plugins.blackbox.shields.network.respond import system_alerts
+from plugins.blackbox.shields.network.protect import enforcement, enforcer_status, posture_fix, tamper_guard
 
 NOW = 1_795_300_000.0
 
@@ -82,7 +82,8 @@ def test_listeners_and_startup_items_are_judged_by_their_signer(monkeypatch):
     system_report.record(system_report.validate(_report(exposure=[WEB, zoom], persistence=[AGENT, downloads, profile]), NOW))
     view = exposure.view(NOW)
     risks = {row["program"]: row["risk"] for row in view["listeners"]}
-    assert risks == {"/usr/bin/python3": "low", "/Applications/Zoom.app/Contents/MacOS/zoom": "medium"}
+    # The Apple-signed Python serving 0.0.0.0:8000 is "check it", not "part of macOS" (FIX-0569).
+    assert risks == {"/usr/bin/python3": "medium", "/Applications/Zoom.app/Contents/MacOS/zoom": "medium"}
     startup = {row["id"]: (row["risk"], row["kind_name"]) for row in view["startup"]}
     assert startup[AGENT["id"]][0] == "critical", "an unsigned startup item is critical"
     assert startup[downloads["id"]][0] == "critical", "a startup program in Downloads is critical"
@@ -205,3 +206,21 @@ def test_the_node_is_found_where_the_installer_put_it_not_in_the_fallback_folder
     system_report.record(system_report.validate(_report(exposure=[p2p]), NOW))
     row = exposure.view(NOW)["listeners"][0]
     assert row.get("claims_own") and not row.get("own"), row   # the pid file is the person's: a claim (finding 9)
+
+
+# A listener an interpreter serves to the network is judged by what it may run, not by the
+# interpreter's signature (FIX-0569): `python3 -m http.server --bind 0.0.0.0` with the system Python
+# was "low — part of macOS", and so was its new-listener alert.
+@pytest.mark.parametrize("program", ["/usr/bin/python3", "/usr/bin/perl", "/bin/zsh", "/usr/bin/nc", "/opt/homebrew/bin/node"])
+def test_a_network_listener_an_interpreter_serves_is_at_least_check(home, monkeypatch, program):
+    monkeypatch.setattr(signature, "lookup", lambda path: signature.Signature(kind="apple", signer="Software Signing"))
+    served = {**WEB, "program": program}
+    risk, why, _ = exposure.judge_listener(served)
+    assert risk == "medium" and "runs whatever script" in why
+    assert system_alerts.severity({"kind": "listener-new", **served}) == "medium"
+
+
+def test_a_loopback_listener_and_a_signed_server_keep_their_judgement(home, monkeypatch):
+    monkeypatch.setattr(signature, "lookup", lambda path: signature.Signature(kind="apple", signer="Software Signing"))
+    assert exposure.judge_listener({**WEB, "address": "127.0.0.1"})[0] == "low"       # a local dev server
+    assert exposure.judge_listener({**WEB, "program": "/usr/sbin/sshd"})[0] == "low"    # not an interpreter
