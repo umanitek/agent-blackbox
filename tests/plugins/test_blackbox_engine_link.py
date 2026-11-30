@@ -85,3 +85,15 @@ def test_the_installers_services_name_node_through_the_link(linked_engine, tmp_p
                          capture_output=True, text=True, timeout=30, check=True,
                          env={"BLACKBOX_ENGINE_LINK": str(link), "PATH": "/usr/bin:/bin", "BLACKBOX_HOME": "/nonexistent"})
     assert out.stdout.split() == [f"{link}/node/bin", str(elsewhere)]
+
+
+def test_a_hermes_found_on_path_inside_the_copy_is_handed_over_through_the_link(linked_engine, monkeypatch):
+    """FIX-0577: an engine that keeps ``hermes`` in its own ``bin`` (not beside the interpreter) was
+    found on PATH by its resolved path, so the services' launcher named the copy an update replaces."""
+    copy, link = linked_engine
+    (copy / "venv" / "bin" / "hermes").unlink()                 # nothing beside the interpreter
+    (copy / "bin").mkdir()
+    (copy / "bin" / "hermes").write_text("#!/bin/sh\n", encoding="utf-8")
+    (copy / "bin" / "hermes").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{copy / 'bin'}:/usr/bin:/bin")
+    assert setup.setup_environment(base={})["HERMES_BIN"] == str(link / "bin" / "hermes")

@@ -112,6 +112,8 @@ that the two version fields agree.
 - A kill by process name that reaches Blackbox's own programs (`killall python3`, `killall node`,
   `pkill -x python3`) is now refused by the hooks, not only by the agent sandbox. Blackbox's
   processes are known by every name the system matches, and the node's helpers count as its own.
+- When the engine is run through a stable link and keeps `hermes` in its own `bin` folder, the
+  services' launcher now names `hermes` through the link, not the copy an update replaces.
 
 ### Added
 

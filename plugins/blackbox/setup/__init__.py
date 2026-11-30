@@ -45,7 +45,9 @@ __all__ = ["DKG_INTEGRITY", "DKG_PACKAGE", "add_setup_parser", "cmd_setup", "set
 def _hermes_bin() -> str:
     """The `hermes` of the environment this command runs in, else the one on PATH."""
     beside = Path(sys.executable).with_name("hermes.exe" if os.name == "nt" else "hermes")
-    return engine_link.stable(str(beside)) if beside.is_file() else (shutil.which("hermes") or "")
+    # Through the stable link either way (FIX-0577): an engine that keeps `hermes` in its own `bin`
+    # is found on PATH by the path of the copy an update replaces.
+    return engine_link.stable(str(beside) if beside.is_file() else (shutil.which("hermes") or ""))
 
 
 def _revision() -> str:
