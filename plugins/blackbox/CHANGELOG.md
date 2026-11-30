@@ -160,6 +160,9 @@ that the two version fields agree.
 - A network listener served by macOS's own Python is now rated at least "check" on a real Mac too.
   The program macOS reports is the framework's `Python.app/…/Python` (capital P), which the
   interpreter match missed.
+- `killall node` and `pkill node` are now refused on an install whose node lives where the installer
+  recorded it. Blackbox's own-process list looked for the node's pid file in the fallback folder,
+  so the node was not on it.
 
 ### Added
 

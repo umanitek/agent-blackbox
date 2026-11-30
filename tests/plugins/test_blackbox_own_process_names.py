@@ -72,3 +72,26 @@ def test_the_node_daemons_helpers_are_blackboxs_own(tmp_path, fresh):
         assert guard_commands.signals_own("killall node", [p for p in own_processes._read() if p.pid == helper])
     finally:
         psutil.Process(helper).kill()
+
+
+def test_the_node_is_found_where_the_config_records_its_home(tmp_path, monkeypatch):
+    """FIX-0595: on a real install `killall node` stayed allowed — the node's home is recorded in the
+    config (``dkg_home``), and the list looked for its pid file in the fallback folder instead."""
+    from plugins.blackbox.kernel import config, yaml_files
+    monkeypatch.delenv("BLACKBOX_DKG_HOME", raising=False)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "hermes" / "blackbox"))
+    node_home = tmp_path / "install" / ".dkg"
+    node_home.mkdir(parents=True)
+    yaml_files.dump_yaml(tmp_path / "hermes" / "config.yaml", {"plugins": {"entries": {"blackbox": {"dkg_home": str(node_home)}}}})
+    config_entry = config.dkg_home()
+    assert config_entry == node_home
+    node = _program(tmp_path / "bin", "node")
+    daemon = subprocess.Popen([str(node), "-c", HOLD, "dkg", "start"])
+    try:
+        (node_home / "daemon.pid").write_text(str(daemon.pid), encoding="utf-8")
+        wait_until(lambda: any(p.pid == daemon.pid for p in own_processes._read()), what="the node listed")
+        assert guard_commands.signals_own("killall node", [p for p in own_processes._read() if p.pid == daemon.pid])
+    finally:
+        daemon.kill()
+        daemon.wait(timeout=10)

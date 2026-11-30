@@ -25,7 +25,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from .. import constants
+from .. import config
 from ..bounded_files import read_small_text
 
 __all__ = ["KEEP_SECONDS", "OwnProcess", "is_own", "running"]
@@ -70,7 +70,10 @@ def is_own(argv: list[str]) -> bool:
 
 
 def _node_pid() -> int:
-    text = read_small_text(constants.blackbox_dkg_home() / "daemon.pid", 64) or ""
+    """The pid THIS install's node pid file names. WHY ``config.dkg_home`` (FIX-0595): the installer
+    records the node's home there; the constant is only the fallback, and reading it left a real
+    install's node out of the list, so ``killall node`` was not refused."""
+    text = read_small_text(config.dkg_home() / "daemon.pid", 64) or ""
     return int(text.strip()) if text.strip().isdigit() else 0
 
 
