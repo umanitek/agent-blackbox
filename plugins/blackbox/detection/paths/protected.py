@@ -125,8 +125,8 @@ def _accesses(tool_name: str, args: Any, *, whole: bool = False, every_route: bo
     every path it names at all (``ls``, ``rm``, ``touch``, ``cd`` …) — for a list nothing may touch
     by any route (File Shield's protected items), not only what would leave a secret. *changes*:
     with *every_route*, a named path counts only for a command that changes it (:data:`_CHANGE_COMMANDS`)."""
-    access = action_parsing.file_access_arg(tool_name, args)
-    if access:
+    access = action_parsing.file_access_arg(tool_name, args) or action_parsing.glob_reach(tool_name, args)
+    if access:   # a glob: its fixed folder searched for names like its last part (FIX-0585)
         return [(access["tool"], access["path"], access["mode"])]
     tool = (tool_name or "").strip().lower()
     if tool in CODE_TOOLS and isinstance(args, dict) and isinstance(args.get("code"), str):

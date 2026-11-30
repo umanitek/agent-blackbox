@@ -133,6 +133,9 @@ that the two version fields agree.
 - The first seconds after a fresh install now read as "Setting up: the verified threat graph is
   loading for the first time", not "UNPROTECTED: the threat ruleset is empty — run `blackbox sync
   --wait`". A first sync that never shows progress still raises the alarm after 20 minutes.
+- A glob tool (Claude Code's Glob, Gemini's and OpenCode's glob, Cursor's glob_file_search) that
+  lists a protected folder such as `~/.ssh` is now judged like a search over it. A glob that
+  cannot name a protected file (`**/*.py` under your home) is still left alone.
 
 ### Added
 
