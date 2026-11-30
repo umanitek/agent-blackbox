@@ -157,6 +157,9 @@ that the two version fields agree.
   `~/.cache/hermes-pycache`, which uninstall could not take back.
 - Right after a fresh install, health no longer raises "my node is stale: the local ruleset is old".
   A ruleset that was never built is not old: the "Setting up" item says what is happening.
+- A network listener served by macOS's own Python is now rated at least "check" on a real Mac too.
+  The program macOS reports is the framework's `Python.app/…/Python` (capital P), which the
+  interpreter match missed.
 
 ### Added
 

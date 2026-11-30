@@ -56,8 +56,10 @@ _RISKY_PLACES = re.compile(r"^(/tmp/|/private/tmp/|/private/var/folders/|/var/fo
 _ORDER = {"critical": 0, "high": 1, "medium": 2, "checking": 3, "low": 4}
 #: Programs that run what they are given (a script, a module, a command): their own signature says
 #: nothing about what a listener they serve does, so such a listener is judged at least "medium".
+#: Case-insensitive (FIX-0594): on macOS the program a listener reports for `python3` is the framework's
+#: ``Python.app/Contents/MacOS/Python``, capital P — the shim at /usr/bin/python3 never listens itself.
 _INTERPRETERS = re.compile(r"(?:python[\d.]*|perl[\d.]*|ruby[\d.]*|php[\d.]*|node(?:js)?|deno|bun|osascript|java|"
-                           r"tclsh[\d.]*|lua[\d.]*|sh|bash|zsh|dash|ksh|tcsh|csh|fish|nc|ncat|netcat|socat)")
+                           r"tclsh[\d.]*|lua[\d.]*|sh|bash|zsh|dash|ksh|tcsh|csh|fish|nc|ncat|netcat|socat)", re.IGNORECASE)
 _LOOPBACK = re.compile(r"^(?:127\.|::1$|localhost$)")
 #: Blackbox's launchd labels all start so (dashboard, node, system protection helper, curator…).
 OWN_LABEL_PREFIX = "ai.umanitek.blackbox"

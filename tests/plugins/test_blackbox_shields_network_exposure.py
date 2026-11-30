@@ -211,7 +211,13 @@ def test_the_node_is_found_where_the_installer_put_it_not_in_the_fallback_folder
 # A listener an interpreter serves to the network is judged by what it may run, not by the
 # interpreter's signature (FIX-0569): `python3 -m http.server --bind 0.0.0.0` with the system Python
 # was "low — part of macOS", and so was its new-listener alert.
-@pytest.mark.parametrize("program", ["/usr/bin/python3", "/usr/bin/perl", "/bin/zsh", "/usr/bin/nc", "/opt/homebrew/bin/node"])
+@pytest.mark.parametrize("program", [
+    "/usr/bin/python3", "/usr/bin/perl", "/bin/zsh", "/usr/bin/nc", "/opt/homebrew/bin/node",
+    # FIX-0594: the program macOS really reports for `/usr/bin/python3 -m http.server` (a shim) is the
+    # framework's Python.app binary, capital P — what a listener on a Mac shows, not /usr/bin/python3.
+    "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+    "/opt/homebrew/Cellar/python@3.12/3.12.7/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python",
+])
 def test_a_network_listener_an_interpreter_serves_is_at_least_check(home, monkeypatch, program):
     monkeypatch.setattr(signature, "lookup", lambda path: signature.Signature(kind="apple", signer="Software Signing"))
     served = {**WEB, "program": program}
