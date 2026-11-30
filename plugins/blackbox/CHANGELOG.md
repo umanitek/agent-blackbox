@@ -106,6 +106,9 @@ that the two version fields agree.
   an AI model". When Hermes is only Blackbox's own runtime it says nothing about a model and
   calls it Blackbox's runtime, not "your Hermes". When Hermes is your agent, it says Hermes has
   no model yet and that coding agents Blackbox protects use their own.
+- While the dashboard is down, the hooks' own judgement now loads add-ons the way the dashboard
+  does. An add-on that imports the plugin through its package entry failed to load there, so the
+  places and checks it adds were not enforced while Blackbox was stopped.
 
 ### Added
 
