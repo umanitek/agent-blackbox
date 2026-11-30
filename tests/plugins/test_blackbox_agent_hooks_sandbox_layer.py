@@ -35,10 +35,10 @@ def test_an_agent_whose_hooks_are_off_but_runs_in_the_sandbox_says_so(monkeypatc
     row = _listed()
     assert row["state"] == "off" and row["sandboxed"] is True
     [reason] = weakening.JUDGES["/api/agent-hooks/protection"](STOP, None)
-    assert reason.startswith("Stop protecting claude-code") and "sandbox stays on" in reason
+    assert reason.startswith("Stop protecting Claude Code") and "sandbox stays on" in reason
 
 
 def test_an_agent_outside_the_sandbox_says_nothing_of_it(monkeypatch):
     _sandbox(monkeypatch, ())
     assert _listed()["sandboxed"] is False
-    assert weakening.JUDGES["/api/agent-hooks/protection"](STOP, None) == ["Stop protecting claude-code"]
+    assert weakening.JUDGES["/api/agent-hooks/protection"](STOP, None) == ["Stop protecting Claude Code"]

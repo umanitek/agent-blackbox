@@ -139,6 +139,8 @@ that the two version fields agree.
 - A `config.yaml` that cannot be read now raises a health item naming the error and its line:
   "config.yaml could not be read (…): Blackbox keeps the last good settings". Before, the last good
   settings were kept silently, and a broken edit looked applied.
+- The questions that confirm a weakening change now use the names on screen, such as "Stop
+  protecting Claude Code" and "Turn off Sensitive file access detection", not internal ids.
 
 ### Added
 

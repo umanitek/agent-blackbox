@@ -27,6 +27,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
+from ..kernel.agent_hosts import product_name
+from ..kernel.settings import CATEGORY_LABELS
+
 #: Stronger modes rank higher.
 MODE_RANK = {"audit": 0, "block": 1}
 SEVERITY_RANK = {name: rank for rank, name in enumerate(("info", "low", "medium", "high", "critical"))}
@@ -92,10 +95,10 @@ def _settings(body: Mapping[str, Any], current: Current) -> list[str]:
             was = current_categories.get(name) if isinstance(current_categories, Mapping) else None
             was = was if isinstance(was, Mapping) else {}
             if policy.get("enabled") is False and was.get("enabled", True) is not False:
-                out.append(f"Turn off {name} detection")
+                out.append(f"Turn off {CATEGORY_LABELS.get(name, name)} detection")   # FIX-0587: the screen's name
             floor = _saved_severity(policy.get("min_severity"))
             if floor and SEVERITY_RANK[floor] > SEVERITY_RANK.get(str(was.get("min_severity", "info")), 0):
-                out.append(f"Flag {name} only at {floor} and above")
+                out.append(f"Flag {CATEGORY_LABELS.get(name, name)} only at {floor} and above")
     activity = body.get("agent_activity")
     if isinstance(activity, Mapping) and activity.get("record_prompt_text") is True:
         was = now.get("agent_activity") if isinstance(now.get("agent_activity"), Mapping) else {}
@@ -186,7 +189,7 @@ def _describe(shield_id: str, option: str, values: list[Any], added: bool) -> st
 
 def _agents(body: Mapping[str, Any], _current: Current) -> list[str]:
     targets = body.get("targets") if isinstance(body.get("targets"), list) else []
-    return [f"Stop protecting {item.get('target') or item.get('kind')}" for item in targets
+    return [f"Stop protecting {item.get('target') or product_name(str(item.get('kind')))}" for item in targets
             if isinstance(item, Mapping) and item.get("enabled") is False]
 
 
@@ -201,7 +204,7 @@ def _agent_hooks(body: Mapping[str, Any], _current: Current) -> list[str]:
         return []
     from ..shields import sandboxed_agents
     in_sandbox = body.get("kind") in sandboxed_agents()
-    return [f"Stop protecting {body.get('kind')}" + (f" — {SANDBOX_STAYS}" if in_sandbox else "")]
+    return [f"Stop protecting {product_name(str(body.get('kind')))}" + (f" — {SANDBOX_STAYS}" if in_sandbox else "")]
 
 
 Judge = Callable[[Mapping[str, Any], Current], list[str]]

@@ -62,6 +62,18 @@ _SCALARS: dict[str, Callable[[Any], Any]] = {"mode": lambda raw: schema.choice(s
                                              "hook_payload_limit_mb": schema.hook_payload_limit}
 
 
+#: Each detection category's name on every screen (the settings page, the approval question).
+CATEGORY_LABELS = {
+    "injection": "Prompt injection",
+    "escalation": "Dangerous commands",
+    "dependency": "Vulnerable dependencies",
+    "fileaccess": "Sensitive file access",
+    "skill": "Suspicious skills",
+    "secret": "Secret exposure",
+    "ioc": "Malicious indicators",
+}
+
+
 def read_settings() -> dict[str, Any]:
     """Return the current settings as a JSON-friendly, fully-defaulted dict."""
     cfg = load_blackbox_config()
@@ -93,15 +105,7 @@ def read_settings() -> dict[str, Any]:
             "has_key": bool(cfg.llm_api_key),
         },
         "severity_order": list(constants.SEVERITY_ORDER),
-        "category_labels": {
-            "injection": "Prompt injection",
-            "escalation": "Dangerous commands",
-            "dependency": "Vulnerable dependencies",
-            "fileaccess": "Sensitive file access",
-            "skill": "Suspicious skills",
-            "secret": "Secret exposure",
-            "ioc": "Malicious indicators",
-        },
+        "category_labels": dict(CATEGORY_LABELS),
     }
 
 
