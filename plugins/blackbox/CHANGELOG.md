@@ -163,6 +163,9 @@ that the two version fields agree.
 - `killall node` and `pkill node` are now refused on an install whose node lives where the installer
   recorded it. Blackbox's own-process list looked for the node's pid file in the fallback folder,
   so the node was not on it.
+- The sandbox picker no longer offers Blackbox's own runtime as "Hermes agent — supported". When
+  the only Hermes is the engine's runtime, it reads "not installed on this machine yet", like any
+  agent you have not installed.
 
 ### Added
 

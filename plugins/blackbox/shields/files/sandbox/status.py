@@ -68,12 +68,14 @@ def offer(agent: str) -> tuple[str, str]:
     """``(status, note)`` of *agent* as a sandbox choice on this machine: ``unavailable`` with
     the reason when this OS can not sandbox agents, ``not installed`` when its program is not
     here (still pickable), otherwise ``supported``. The Hermes agent is the program Blackbox
-    runs in, so it is always installed."""
+    runs in — installed, unless it is only the engine's runtime (FIX-0596: the picker offered the
+    built-in runtime as the person's "Hermes agent — supported")."""
     reason = platform.unavailable()
     if reason:
         return OPTION_UNAVAILABLE, reason
     host = agent_hosts.BY_ID.get(agent)
-    if host is not None and not host.installed(Path.home()):
+    if (host is not None and not host.installed(Path.home())) or (
+            agent == agent_hosts.HERMES_ID and engine_link.is_engine_runtime()):
         return OPTION_NOT_INSTALLED, NOT_INSTALLED_NOTE
     return OPTION_SUPPORTED, ""
 

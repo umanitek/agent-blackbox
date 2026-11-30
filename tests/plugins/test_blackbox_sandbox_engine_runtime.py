@@ -11,8 +11,8 @@ import pytest
 
 from plugins.blackbox.kernel import agent_hosts, engine_link
 from plugins.blackbox.shields.contract import ShieldMode
-from plugins.blackbox.shields.files.sandbox import defaults
-from plugins.blackbox.shields.files.sandbox.status import status as sandbox_status
+from plugins.blackbox.shields.files.sandbox import defaults, platform as sandbox_platform
+from plugins.blackbox.shields.files.sandbox.status import offer, status as sandbox_status
 
 
 @pytest.fixture
@@ -39,3 +39,12 @@ def test_a_hermes_the_person_runs_is_still_listed(home):
     assert not engine_link.is_engine_runtime()
     assert agent_hosts.HERMES_ID in defaults.detected(home)
     assert agent_hosts.HERMES_ID in _listed(ShieldMode(enabled=True))
+
+
+def test_the_picker_does_not_offer_the_engines_runtime_as_installed(home, monkeypatch):
+    """FIX-0596: the settings picker still read "Hermes agent — supported" with no Hermes of the person's."""
+    monkeypatch.setattr(sandbox_platform, "unavailable", lambda: None)   # an OS that can sandbox agents
+    assert offer(agent_hosts.HERMES_ID)[0] == "supported"            # a Hermes the person runs
+    (home / "engine").mkdir()
+    monkeypatch.setenv(engine_link.ENV, str(home / "engine"))
+    assert offer(agent_hosts.HERMES_ID)[0] == "not installed"
