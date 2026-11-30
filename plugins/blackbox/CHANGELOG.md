@@ -128,6 +128,8 @@ that the two version fields agree.
 - Uninstall now takes back `~/.cache/blackbox` (the hooks' spool folder) once it is empty. It also
   removes a shell startup file (`~/.zshrc`, `~/.zshenv`) that Blackbox created for its PATH block
   when nothing but that block was left in it. A file you had, even an empty one, stays.
+- The protected-agents list (`/api/agents`) no longer shows a coding agent (Claude Code, Codex, …)
+  beside Hermes and OpenClaw. Coding agents are listed with their hooks (`/api/agent-hooks`).
 
 ### Added
 
