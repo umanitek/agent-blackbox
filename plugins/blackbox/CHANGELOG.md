@@ -125,6 +125,9 @@ that the two version fields agree.
 - An agent's hooks and its sandbox are two switches, and Blackbox now says so. The agent list
   shows whether the sandbox still starts each agent. Stopping an agent's protection says, before
   you confirm, that only its hooks stop and its sandbox stays on.
+- Uninstall now takes back `~/.cache/blackbox` (the hooks' spool folder) once it is empty. It also
+  removes a shell startup file (`~/.zshrc`, `~/.zshenv`) that Blackbox created for its PATH block
+  when nothing but that block was left in it. A file you had, even an empty one, stays.
 
 ### Added
 

@@ -32,7 +32,8 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from .. import agent_hosts
+from .. import agent_hosts, constants
+from ..bounded_files import atomic_write, read_small_text
 
 BEGIN = "# >>> Blackbox agent sandbox >>> (managed by Blackbox — `blackbox uninstall` removes it)"
 END = "# <<< Blackbox agent sandbox <<<"
@@ -111,6 +112,26 @@ def undoing_lines(added: str, before: str = "") -> list[str]:
             if line.strip() and not line.lstrip().startswith("#") and line.strip() not in kept and _UNDOES.search(line)]
 
 
+#: The startup files Blackbox created for its block, one absolute path a line, under Blackbox's
+#: home: :func:`remove` deletes such a file when nothing but the block was left in it, and never a
+#: file the person had, even an empty one (FIX-0582).
+CREATED_RECORD = "shell-files-created"
+_MAX_RECORD_BYTES = 16384
+
+
+def _created() -> set[str]:
+    text = read_small_text(str(constants.blackbox_home() / CREATED_RECORD), _MAX_RECORD_BYTES) or ""
+    return {line for line in text.splitlines() if line}
+
+
+def _write_created(paths: set[str]) -> None:
+    record = constants.blackbox_home() / CREATED_RECORD
+    if paths:
+        atomic_write(record, "".join(f"{path}\n" for path in sorted(paths)))
+    else:
+        record.unlink(missing_ok=True)
+
+
 def add(folder: Path, home: Optional[Path] = None) -> list[Path]:
     """Puts the block for *folder* at the END of each startup file; answers the files changed."""
     home = home or Path.home()
@@ -123,6 +144,8 @@ def add(folder: Path, home: Optional[Path] = None) -> list[Path]:
         base = without_block(text)
         wanted = base + ("" if not base or base.endswith("\n") else "\n") + wanted_block
         if wanted != text:
+            if not path.exists():
+                _write_created(_created() | {str(path)})
             path.write_text(wanted, encoding="utf-8")
             changed.append(path)
     return changed
@@ -131,16 +154,21 @@ def add(folder: Path, home: Optional[Path] = None) -> list[Path]:
 def remove(home: Optional[Path] = None) -> list[Path]:
     """Takes the block out of every startup file that holds it; answers the files changed."""
     home = home or Path.home()
-    changed = []
+    changed, created = [], _created()
     for name in ALWAYS + IF_PRESENT:
         path = home / name
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8-sig")
         cleaned = without_block(text)
-        if cleaned != text:
+        if cleaned != text and not cleaned.strip() and str(path) in created:
+            path.unlink()   # Blackbox made it for its block, and only the block was in it
+            changed.append(path)
+        elif cleaned != text:
             path.write_text(cleaned, encoding="utf-8")
             changed.append(path)
+        created.discard(str(path))
+    _write_created(created)
     return changed
 
 

@@ -139,6 +139,10 @@ def _delete_data(plan: UninstallPlan, report: list[str]) -> None:
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)
             report.append(f"deleted {target}")
+    try:   # the spool's own parent (~/.cache/blackbox), once nothing else is in it (FIX-0582)
+        spool_folder().parent.rmdir()
+    except OSError:   # absent, or holding something that is not the spool: left as it is
+        pass
     if plan.shim:
         plan.shim.unlink(missing_ok=True)
         report.append(f"removed {plan.shim}")
