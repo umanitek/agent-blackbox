@@ -40,7 +40,7 @@ from ..detection import Finding
 from ..kernel.config import one_entry_read
 from ..kernel.settings import SettingsValidator
 from . import extensions, files, network, trader
-from .change_words import describe_change, shield_name
+from .change_words import describe_change, protection_name, shield_name
 from .contract import (
     BrowserRoot,
     Capability,
@@ -81,7 +81,7 @@ __all__ = [
     "ShieldMode", "ShieldStatus", "ShieldsSnapshot", "addon_routes", "agent_sandbox_weakening",
     "alerts", "all_shields", "allow_lists", "allows", "apply_sandbox_default", "attack_table",
     "browser_roots", "call_api", "check", "describe_change", "enter_hermes_process", "events", "get", "hook_permissions", "hosts_in",
-    "loaded_packs", "pack_logo", "package_installs_weakening", "permission_refused", "prompt_findings", "reload_registry",
+    "loaded_packs", "pack_logo", "package_installs_weakening", "permission_refused", "prompt_findings", "protection_name", "reload_registry",
     "remove_sandbox_placeholders", "run_hides_socket", "sandboxed_agents",
     "self_tests", "settings_validators", "settings_view", "shield_name", "snapshot", "statuses",
     "unlocked", "write_weakening",

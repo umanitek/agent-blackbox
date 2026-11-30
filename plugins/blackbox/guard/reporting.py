@@ -180,8 +180,8 @@ def _rule_name(finding: detection.Finding) -> str:
         # WHY before "custom" (KI-696): a watch rule's finding is a custom one, and every custom
         # finding not named below used to read as self-protection — the person's own rule is not.
         return "your watch rule"
-    if finding.source == "custom":
-        return _LOCAL_RULE_NAMES.get(finding.matched, _SELF_PROTECTION)
+    if finding.source == "custom":   # a shield's own finding is named by its shield (FIX-0589)
+        return _LOCAL_RULE_NAMES.get(finding.matched) or shields.protection_name(finding.identifier) or _SELF_PROTECTION
     return _LOCAL_RULE_NAMES.get(finding.source, "a local Blackbox rule")
 
 

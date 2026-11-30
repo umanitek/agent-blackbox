@@ -144,6 +144,9 @@ that the two version fields agree.
 - The installer no longer warns that enabling the plugin failed when the plugin is enabled. It
   judges the step by whether the plugin ends up enabled. When it really is not, the warning now
   shows what the command said.
+- A refusal by a shield is now introduced by that shield's protection, for example "refused by
+  Network Shield's agent network lockdown". Before, it said "refused by Blackbox's
+  self-protection".
 
 ### Added
 
