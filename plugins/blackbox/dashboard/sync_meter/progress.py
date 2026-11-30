@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 #: A fresh node's first verified asset can take several minutes to arrive (its sync
 #: queue is busy at start), so the bar sits well above that wait (bench, 2026-10-22).
 STALL_SECONDS = 20 * 60
+#: :meth:`SyncProgressWatch.first_sync` before a first sync shows numbers (bounded by STALL_SECONDS).
+STARTING = "starting"
 
 
 def sync_phase(meter: SyncMeter, stalled: bool) -> tuple[str, str]:
@@ -85,7 +87,7 @@ class SyncProgressWatch:
     Usage::
 
         progress = WATCH.observe(meter)       # after each reading
-        WATCH.first_sync()                    # "running" | "stalled" | ""
+        WATCH.first_sync()                    # "running" | "stalled" | "starting" | ""
     """
 
     def __init__(self, clock: Callable[[], float] = time.time, store: Optional[Callable[[], Path]] = None) -> None:
@@ -98,6 +100,7 @@ class SyncProgressWatch:
         self._last_counts: Optional[tuple[Optional[int], ...]] = None
         self._status = ""
         self._observed = False
+        self._waiting_since: Optional[float] = None
 
     def _load(self) -> None:
         """Read the remembered times once (under the lock)."""
@@ -137,9 +140,15 @@ class SyncProgressWatch:
                 if self._since is not None:
                     self._since = self._last_change = self._last_counts = None
                     self._save()
-                self._status = ""
+                self._status, self._waiting_since = "", None
                 return SyncProgress(None, None, False)
             if meter.state not in ("syncing", "unknown"):   # could not tell (counting, unavailable): keep what we knew
+                if self._since is None:
+                    # No sync seen yet: a first sync that has not shown numbers reads as starting, for
+                    # at most STALL_SECONDS, then as nothing (the alarm) — a fresh install's first
+                    # seconds said "UNPROTECTED … run `blackbox sync --wait`" (FIX-0584).
+                    self._waiting_since = self._waiting_since or now
+                    self._status = STARTING if now - self._waiting_since < STALL_SECONDS else ""
                 return SyncProgress(self._since, self._last_change, False)
             counts = (meter.downloaded_assets, meter.compiled_assets, meter.graph_assets)
             changed = self._since is None or counts != self._last_counts
@@ -154,7 +163,8 @@ class SyncProgressWatch:
             return SyncProgress(self._since, self._last_change, stalled)
 
     def first_sync(self) -> str:
-        """"running" / "stalled" while a sync is in progress, else "" (for the health checks)."""
+        """"running" / "stalled" while a sync is in progress, :data:`STARTING` before the first one shows
+        numbers, else "" (for the health checks)."""
         with self._lock:
             return self._status
 

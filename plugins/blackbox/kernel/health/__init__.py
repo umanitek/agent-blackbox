@@ -180,7 +180,7 @@ def _empty_ruleset_item(first_sync: str) -> HealthItem:
     alarm: INFO, saying what happens and how long it takes (founder, 2026-10-22: a red
     "run blackbox sync --wait" over a sync already running read as broken). A stalled
     sync, or one nobody is watching, stays the ACTION alarm."""
-    if first_sync == "running":
+    if first_sync in ("running", "starting"):   # "starting": before the sync shows numbers (FIX-0584)
         return HealthItem(_OPERATOR, HealthClass.INFO,
                           "Setting up: Umanitek's verified threat graph is loading for the first time "
                           "(about 30 minutes on a new machine)",

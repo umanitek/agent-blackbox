@@ -68,7 +68,8 @@ class HealthInputs:
     #: caller passes ``ruleset.live.HEALTH.read().problem()`` (the kernel reads no feature).
     verified_lookup_problem: str = ""
     #: The first verified sync, as the dashboard's progress watch sees it: "running" (its
-    #: counts are moving), "stalled", or "" (not syncing, or nobody watching — the CLI).
+    #: counts are moving), "stalled", "starting" (no numbers yet, bounded), or "" (not syncing,
+    #: or nobody watching — the CLI).
     first_sync: str = ""
     #: Whether the graph's owner has admitted this node, as the node's own listing says
     #: (``community.Admission`` value: owner / approved / waiting / open / unknown; "" = not read).

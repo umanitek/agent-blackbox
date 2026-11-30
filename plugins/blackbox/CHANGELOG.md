@@ -130,6 +130,9 @@ that the two version fields agree.
   when nothing but that block was left in it. A file you had, even an empty one, stays.
 - The protected-agents list (`/api/agents`) no longer shows a coding agent (Claude Code, Codex, …)
   beside Hermes and OpenClaw. Coding agents are listed with their hooks (`/api/agent-hooks`).
+- The first seconds after a fresh install now read as "Setting up: the verified threat graph is
+  loading for the first time", not "UNPROTECTED: the threat ruleset is empty — run `blackbox sync
+  --wait`". A first sync that never shows progress still raises the alarm after 20 minutes.
 
 ### Added
 
