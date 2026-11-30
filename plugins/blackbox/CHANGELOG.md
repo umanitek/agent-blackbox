@@ -141,6 +141,9 @@ that the two version fields agree.
   settings were kept silently, and a broken edit looked applied.
 - The questions that confirm a weakening change now use the names on screen, such as "Stop
   protecting Claude Code" and "Turn off Sensitive file access detection", not internal ids.
+- The installer no longer warns that enabling the plugin failed when the plugin is enabled. It
+  judges the step by whether the plugin ends up enabled. When it really is not, the warning now
+  shows what the command said.
 
 ### Added
 

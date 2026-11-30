@@ -2636,14 +2636,27 @@ dkg_manual_hint() {
 }
 
 # ── Enable plugin + write config defaults (idempotent) ──────────────────────
+# Whether this Hermes lists the blackbox plugin as enabled (its own reader, this HERMES_HOME).
+blackbox_plugin_enabled() {
+    HERMES_HOME="$HERMES_HOME" "$VENV_DIR/bin/python" -c \
+        'import sys; from hermes_cli.plugins_cmd import _get_enabled_set; sys.exit(0 if "blackbox" in _get_enabled_set() else 1)' \
+        >/dev/null 2>&1 </dev/null
+}
+
 enable_and_configure() {
     heading "Enabling and configuring Blackbox"
 
     step "Enabling the blackbox plugin without privileged tool overrides ..."
-    if "$HERMES_BIN" plugins enable blackbox --no-allow-tool-override >/dev/null 2>&1; then
+    local enable_output=""
+    if enable_output="$("$HERMES_BIN" plugins enable blackbox --no-allow-tool-override 2>&1 </dev/null)"; then
+        ok "Plugin enabled"
+    elif blackbox_plugin_enabled; then
+        # Judged by the end state, not the exit status alone (FIX-0588): a fresh install warned
+        # "could not run …" while the same command, run by hand, said "already enabled".
         ok "Plugin enabled"
     else
-        warn "Could not run 'hermes plugins enable blackbox --no-allow-tool-override' automatically."
+        warn "Could not run 'hermes plugins enable blackbox --no-allow-tool-override' automatically:"
+        printf '%s\n' "$enable_output" | tail -n 5 | sed 's/^/      /'
         step "Run it yourself after the install: hermes plugins enable blackbox --no-allow-tool-override"
     fi
 
