@@ -215,6 +215,9 @@ that the two version fields agree.
 
 ### Added
 
+- On Linux a sandboxed agent can open a folder (`xdg-open <folder>`, `gio open <folder>`): Blackbox
+  shows it in your file manager, as macOS does in Finder, under the same "Open apps" permission
+  (FIX-0616).
 - The dashboard's Settings now has "Keep the text of your prompts" and "Keep agent history for" under
   Agents; turning prompt text on asks for your approval (FIX-0614).
 - `blackbox sync --rebuild-store` rebuilds a damaged local threat-graph store: it sets the damaged

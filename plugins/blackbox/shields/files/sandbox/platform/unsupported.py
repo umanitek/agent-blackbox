@@ -111,6 +111,13 @@ def open_with(_app_path: str, _files: object) -> int:
     raise OSError("Blackbox opens apps for agents only on macOS")
 
 
+FOLDER_OPENER = "a file manager"
+
+
+def open_folder(_path: str) -> int:
+    raise OSError("Blackbox opens folders for agents only on macOS and Linux")
+
+
 class ProcessFacts:   # the same shape as macOS's; never built here
     uid: int
     path: str

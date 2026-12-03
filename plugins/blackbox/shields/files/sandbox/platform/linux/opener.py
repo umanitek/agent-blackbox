@@ -171,4 +171,15 @@ def open_with(app_path: str, files: Sequence[str]) -> int:
     return _run(["gio", "launch", app_path, *files])
 
 
-__all__ = ["APP_DRIVER_APPS", "NO_DESKTOP", "SESSION_VARIABLES", "data_dirs", "find_app", "find_person_app", "is_driver", "open_url", "open_with"]
+#: What a folder opens in, for the words the agent is told.
+FOLDER_OPENER = "your file manager"
+
+
+def open_folder(path: str) -> int:
+    """Shows the folder *path* (checked by the caller) in the person's file manager — the twin of
+    macOS's Finder (BB-LINUX-047): ``gio open`` on a folder opens the desktop's folder handler."""
+    return _run(["gio", "open", path])
+
+
+__all__ = ["APP_DRIVER_APPS", "FOLDER_OPENER", "NO_DESKTOP", "SESSION_VARIABLES", "data_dirs", "find_app", "find_person_app", "is_driver", "open_folder",
+           "open_url", "open_with"]

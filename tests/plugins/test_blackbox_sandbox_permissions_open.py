@@ -190,3 +190,40 @@ def test_launchservices_stays_in_the_never_list(setting):
     from plugins.blackbox.shields.files.sandbox.platform.macos import profile as macos_profile
     text = sandbox.profiles.render_signed(sandbox.policy(files_mode.current()))
     assert "(deny lsopen)" in text.split(macos_profile.NEVER_MARK)[1]
+
+
+def test_a_folder_alone_opens_in_the_systems_folder_opener_and_never_a_kept_one(setting, monkeypatch):
+    """FIX-0616 (BB-LINUX-047): a folder alone opened only through macOS's Finder path; on
+    Linux the broker fell to a Finder bundle that does not exist. It now goes to the system's own
+    folder opener (``platform.open_folder``: Finder, or ``gio open`` on Linux), with the same checks."""
+    state, opened, real = setting
+    state["agent_sandbox"] = {"permissions": [{"permission": "open-apps", "mode": "allow"}]}
+    shown: list = []
+    monkeypatch.setattr(sandbox_platform, "open_folder", lambda path: shown.append(path) or 0)
+    done = _ended(brokered.API_WRITES["open-app"](_context(), {"argv": [str(real / "shop")], "pid": 4242}))
+    assert done["exit"] == 0 and shown == [str(real / "shop")] and opened == []
+    assert done["lines"] == [f"Opened in {sandbox_platform.FOLDER_OPENER}."]
+    for kept in (real / "Vault", real / "bb", real / "Applications" / "Preview.app"):
+        with pytest.raises(ShieldApiError) as refused:
+            brokered.API_WRITES["open-app"](_context(), {"argv": [str(kept)]})
+        assert refused.value.status == 403
+    assert shown == [str(real / "shop")]
+
+
+def test_the_linux_openers_hand_a_folder_to_the_broker_and_still_refuse_anything_else(tmp_path):
+    from plugins.blackbox.shields.files.sandbox.platform.linux import shims as linux_shims
+    stub = tmp_path / "stub.sh"
+    stub.write_text("#!/bin/sh\nshift 3\necho \"BROKER $*\"\nexit 0\n", encoding="utf-8")
+    stub.chmod(0o755)
+    folder = tmp_path / "project"
+    folder.mkdir()
+    for program, script in (("xdg-open", linux_shims.open_shim(str(tmp_path), str(stub), "http://127.0.0.1:9700")),
+                            ("gio", linux_shims.gio_shim(str(tmp_path), str(stub), "http://127.0.0.1:9700"))):
+        path = tmp_path / program
+        path.write_text(script, encoding="utf-8")
+        path.chmod(0o755)
+        argv = [str(path), str(folder)] if program == "xdg-open" else [str(path), "open", str(folder)]
+        ran = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
+        assert ran.returncode == 0 and ran.stdout.strip() == f"BROKER --action open-app {folder}", (program, ran.stdout, ran.stderr)
+        refused = subprocess.run(argv[:-1] + [str(tmp_path / "missing")], capture_output=True, text=True, timeout=30, check=False)
+        assert refused.returncode == 126

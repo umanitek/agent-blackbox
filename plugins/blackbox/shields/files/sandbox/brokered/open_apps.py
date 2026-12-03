@@ -41,6 +41,8 @@ PERMISSION = "open-apps"
 USER_APPS = "user-apps"
 MAX_FILES = 20
 FINDER = "Finder"
+#: The "app" a folder alone is opened with: the system's own folder opener (``platform.open_folder``).
+FOLDER = ""
 #: A folder Finder runs instead of showing: an app bundle, by name or by shape.
 BUNDLE_SUFFIX = ".app"
 BUNDLE_PROGRAMS = os.path.join("Contents", "MacOS")
@@ -71,11 +73,11 @@ def parse(argv: Any, folder: str) -> tuple[str, list[str], bool]:
     anything Blackbox does not open."""
     words = argv if isinstance(argv, list) and all(isinstance(word, str) for word in argv) else []
     protected = mode_module.protected(mode_module.current())
-    if len(words) == 1:   # open <folder>: Finder
+    if len(words) == 1:   # open <folder>: the system's folder opener (Finder; a Linux file manager, BB-LINUX-047)
         path = _file(words[0], folder, protected)
         if not os.path.isdir(path):
             raise ShieldApiError(400, "name the app: open -a App file")
-        return platform.find_app(FINDER) or "/System/Library/CoreServices/Finder.app", [path], False
+        return FOLDER, [path], False
     if len(words) < 2 or words[0] != "-a":
         raise ShieldApiError(400, "Blackbox opens a file in a named app: open -a App file")
     app = platform.find_app(words[1])
@@ -115,6 +117,8 @@ def open_app(context: ShieldContext, body: Mapping[str, Any]) -> Planned:
         raise ShieldApiError(400, "a request carries the app and the files only")
     asked = Asking.of(context, body)
     app, files, persons = parse(body.get("argv"), asked.folder)
+    if app == FOLDER:
+        return _open_folder(asked, files[0])
     name = os.path.splitext(os.path.basename(app))[0]   # "Preview" (.app), "org.gnome.Evince" (.desktop)
     command = f"open -a {name} " + " ".join(files)
     if persons:
@@ -131,3 +135,17 @@ def open_app(context: ShieldContext, body: Mapping[str, Any]) -> Planned:
 
 
 __all__ = ["FINDER", "MAX_FILES", "PERMISSION", "USER_APPS", "blocked_words", "open_app", "parse"]
+
+
+def _open_folder(asked: Asking, path: str) -> Planned:
+    """A folder alone (checked by :func:`parse`: never protected, never Blackbox's, never an app
+    bundle), shown in the system's folder opener; ``open-apps`` decides."""
+    command = f"open {path}"
+    decide(PERMISSION, asked, command)
+
+    def work() -> tuple[int, str]:
+        code = platform.open_folder(path)
+        audit.record_for(audit.SANDBOX_RECORDER, event="brokered_open", workspace=asked.folder,
+                         detail={"what": "folder", "app": platform.FOLDER_OPENER, "files": 1, "agent": asked.agent, "exit": code})
+        return code, f"Opened in {platform.FOLDER_OPENER}." if code == 0 else f"{machine_words().capitalize()} could not open it."
+    return Planned("open-app", command, asked, work)
