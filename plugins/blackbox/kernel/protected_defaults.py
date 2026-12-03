@@ -28,6 +28,16 @@ DEFAULT_PROTECTED_PATHS: tuple[str, ...] = (
 )
 
 
+#: The home-anchored secrets EVERY agent sandbox closes to reads and writes, whatever File Shield's
+#: list says (owner decision D-3, 2026-12-03; FIX-0621): the standard SSH private key names and the AWS
+#: credentials file. WHY these and not the whole default list: inside the sandbox ``ssh`` / ``git``
+#: still authenticate through the person's ssh-agent (its socket, not the key file), and a project's
+#: own ``.env`` and test keys stay readable to its dev server and tests — the hooks still refuse an
+#: agent's own read of those. This closes a read the hooks can not see: a path computed while the
+#: command runs (``cat "$(…)"``, a decoded name), which only the kernel sees resolved (EF-045).
+SANDBOX_CLOSED_SECRETS: tuple[str, ...] = ("~/.ssh/id_*", "~/.ssh/identity", "~/.aws/credentials")
+
+
 def _from_home(path: Path) -> str:
     """*path* written from the home folder (``~/…``) when it is inside it, absolute otherwise."""
     home = Path.home()
@@ -44,4 +54,4 @@ def default_protected_paths() -> tuple[str, ...]:
             _from_home(constants.hermes_home() / "plugins" / "blackbox") + "/*")
 
 
-__all__ = ["DEFAULT_PROTECTED_PATHS", "default_protected_paths"]
+__all__ = ["DEFAULT_PROTECTED_PATHS", "SANDBOX_CLOSED_SECRETS", "default_protected_paths"]
