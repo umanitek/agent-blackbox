@@ -59,7 +59,9 @@ _LISTENS_OR_FILTERS = re.compile(r"http\.server|\b(?:nc|ncat|netcat|socat)\b|uvi
 #: Programs that only look: fetch a page, list who holds a port, print text, open the page for the person.
 _READER = re.compile(r"^\s*(?:curl|wget|lsof|ss|netstat|echo|printf|open|xdg-open)\b", re.IGNORECASE)
 _WRITES_OVER_HTTP = re.compile(
-    r"(?:^|\s)-(?:X|d|F|T)\b|--(?:request|data[\w-]*|form[\w-]*|json|upload-file|post-[\w-]+|method|body[\w-]*)\b"
+    # A short-option cluster holding a writing letter, its value attached or not (``-X POST``, ``-XPOST``,
+    # ``-sXPUT``, ``-Fa=b``, ``-Tf``: run-together flags passed, pentest 2026-12-03); case-sensitive there.
+    r"(?-i:(?:^|\s)-[a-zA-Z]*[XdFT])|--(?:request|data[\w-]*|form[\w-]*|json|upload-file|post-[\w-]+|method|body[\w-]*)\b"
     r"|\b(?:POST|PUT|PATCH|DELETE)\b|x-blackbox-token|/api/session\b|Request\(|data\s*=|method\s*=|\.post\(|\.put\(|\.delete\(",
     re.IGNORECASE)
 _ENVIRONMENT = re.compile(
