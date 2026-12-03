@@ -54,11 +54,11 @@ const PARAMETER = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=?])([^}]*))?\}|\$([A-Za-
 /** Commands whose words name things rather than read them; what they print may be piped to `xargs`. */
 const NAMING_COMMANDS = new Set(["echo", "printf"]);
 const RECURSIVE_COMMANDS = new Set([
-  "cp", "scp", "rsync", "tar", "zip", "7z", "7za", "rar", "ditto", "mv", "gzip", "rg", "ln", "link",
+  "cp", "scp", "rsync", "tar", "zip", "7z", "7za", "rar", "ditto", "mv", "gzip", "rg", "ag", "ack", "pt", "sift", "ln", "link",
   "copy", "xcopy", "robocopy", "copy-item", "cpi", "compress-archive", "move-item",
 ]);
 const RECURSIVE_WITH_FLAG: Record<string, readonly string[]> = {
-  grep: ["-r", "-R", "--recursive"], egrep: ["-r", "-R"], fgrep: ["-r", "-R"],
+  grep: ["-r", "-R", "--recursive"], egrep: ["-r", "-R"], fgrep: ["-r", "-R"], ugrep: ["-r", "-R", "--recursive"],
 };
 /** The words that end one simple command: the list operators, pipes, redirects and a subshell's brackets. */
 export const SEPARATORS: ReadonlySet<string> = new Set([";", "&&", "||", "|", "&", ">", ">>", "<", "|&", "(", ")"]);

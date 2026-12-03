@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:061aa3b677ea27cf05d19604efc174f855f77dfa4e87e47bf7b7e5b634e4de2c */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:4c62cc2af3960fa80c6789bc8efe1182ed9c39082e8ff1c4975bc8579497b015 */
 
 // src/consent.ts
 import { readFileSync } from "node:fs";
@@ -172,6 +172,10 @@ var RECURSIVE_COMMANDS = /* @__PURE__ */ new Set([
   "mv",
   "gzip",
   "rg",
+  "ag",
+  "ack",
+  "pt",
+  "sift",
   "ln",
   "link",
   "copy",
@@ -185,7 +189,8 @@ var RECURSIVE_COMMANDS = /* @__PURE__ */ new Set([
 var RECURSIVE_WITH_FLAG = {
   grep: ["-r", "-R", "--recursive"],
   egrep: ["-r", "-R"],
-  fgrep: ["-r", "-R"]
+  fgrep: ["-r", "-R"],
+  ugrep: ["-r", "-R", "--recursive"]
 };
 var SEPARATORS = /* @__PURE__ */ new Set([";", "&&", "||", "|", "&", ">", ">>", "<", "|&", "(", ")"]);
 var COPY_COMMANDS = /* @__PURE__ */ new Set([

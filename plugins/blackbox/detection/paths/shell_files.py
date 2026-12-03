@@ -85,12 +85,12 @@ _NAMING_COMMANDS = frozenset({"echo", "printf"})
 #: Commands that copy, move or pack whole folders: an argument that is a
 #: folder hands over everything inside it.
 _RECURSIVE_COMMANDS = frozenset({
-    "cp", "scp", "rsync", "tar", "zip", "7z", "7za", "rar", "ditto", "mv", "gzip", "rg",
+    "cp", "scp", "rsync", "tar", "zip", "7z", "7za", "rar", "ditto", "mv", "gzip", "rg", "ag", "ack", "pt", "sift",   # searchers: pentest 2026-12-03
     "ln", "link",   # a link reaches what it points at: ``ln -s KEY /tmp/y && cat /tmp/y`` (KI-472)
     "copy", "xcopy", "robocopy", "copy-item", "cpi", "compress-archive", "move-item",   # Windows
 })
 #: Commands that read whole folders only with a recursive flag.
-_RECURSIVE_WITH_FLAG = {"grep": ("-r", "-R", "--recursive"), "egrep": ("-r", "-R"), "fgrep": ("-r", "-R")}
+_RECURSIVE_WITH_FLAG = {"grep": ("-r", "-R", "--recursive"), "egrep": ("-r", "-R"), "fgrep": ("-r", "-R"), "ugrep": ("-r", "-R", "--recursive")}
 #: Copy and move commands whose LAST path argument is where things go, not what is read
 #: (unless ``-t``/``--target-directory`` names the destination up front).
 _COPY_COMMANDS = frozenset({"cp", "scp", "rsync", "mv", "ditto", "copy", "xcopy", "robocopy", "copy-item", "cpi", "move-item",
