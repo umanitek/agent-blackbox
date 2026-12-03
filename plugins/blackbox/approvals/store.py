@@ -56,6 +56,29 @@ def sign(key: bytes, message: str) -> str:
     return hmac.new(key, message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+class PrivacyReason(str):
+    """A reason that is a privacy choice (keeping prompt text, sharing reports), not a loosening of
+    protection — so a companion app can word its dialog as one without matching the text (FIX-0607, KI-550).
+    A plain ``str`` everywhere else."""
+
+
+#: What a held change is: a loosening of protection, or a privacy choice the person makes.
+PROTECTION, PRIVACY = "protection", "privacy"
+
+
+def kind_of(reasons: tuple[str, ...] | list[str]) -> str:
+    """:data:`PRIVACY` when every one of *reasons* is a :class:`PrivacyReason`, else
+    :data:`PROTECTION` (a mixed change is worded the stricter way)."""
+    return PRIVACY if reasons and all(isinstance(reason, PrivacyReason) for reason in reasons) else PROTECTION
+
+
+def privacy(judge):
+    """*judge* (a section judge) with every reason it gives marked a :class:`PrivacyReason`."""
+    def judged(value):
+        return [PrivacyReason(reason) for reason in judge(value)]
+    return judged
+
+
 @dataclass
 class Held:
     """One change waiting for the person: what it is (``reasons``, shown in the dialog) and the
@@ -67,10 +90,13 @@ class Held:
     reasons: tuple[str, ...]
     created: float
     approved_at: Optional[float] = None
+    #: :data:`PROTECTION` or :data:`PRIVACY` (:func:`kind_of` its reasons when it was held).
+    kind: str = PROTECTION
 
     def as_json(self) -> dict[str, object]:
-        return {"id": self.id, "route": self.route, "body_sha256": self.body_sha256,
-                "reasons": list(self.reasons), "created": self.created, "approved": self.approved_at is not None}
+        return {"id": self.id, "route": self.route, "body_sha256": self.body_sha256, "kind": self.kind,
+                "reasons": [str(reason) for reason in self.reasons], "created": self.created,
+                "approved": self.approved_at is not None}
 
 
 def answer_message(verb: str, held: Held) -> str:
@@ -129,7 +155,7 @@ class Approvals:
             for held in self._held.values():
                 if held.route == route and held.body_sha256 == digest and held.approved_at is None:
                     return held
-            held = Held(secrets.token_hex(12), route, digest, tuple(reasons), self._clock())
+            held = Held(secrets.token_hex(12), route, digest, tuple(reasons), self._clock(), kind=kind_of(reasons))
             self._held[held.id] = held
             while len(self._held) > MAX_HELD:
                 self._held.popitem(last=False)

@@ -29,6 +29,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from ..kernel.agent_hosts import product_name
 from ..kernel.settings import CATEGORY_LABELS
+from .store import PrivacyReason
 
 #: Stronger modes rank higher.
 MODE_RANK = {"audit": 0, "block": 1}
@@ -104,7 +105,7 @@ def _settings(body: Mapping[str, Any], current: Current) -> list[str]:
         was = now.get("agent_activity") if isinstance(now.get("agent_activity"), Mapping) else {}
         if was.get("record_prompt_text") is not True:   # a privacy change: the person confirms it, in plain words
             days = activity.get("history_days") or was.get("history_days") or 30
-            out.append(f"Start keeping the text of the prompts you send to AI agents — on this Mac only, with secrets removed, for {days} days")
+            out.append(PrivacyReason(f"Start keeping the text of the prompts you send to AI agents — on this Mac only, with secrets removed, for {days} days"))
     for key, judge in SECTION_JUDGES.items():   # a section another package owns (notifications)
         if key in body:
             out.extend(judge(body[key]))

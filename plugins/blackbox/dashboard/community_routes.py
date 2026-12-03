@@ -369,7 +369,7 @@ def register_community_routes(app: Any, *, community_read: CommunityReadSource,
     from fastapi import Query
 
     from .. import approvals, community
-    approvals.SECTION_JUDGES[community.consent.SHARING_KEY] = community.consent.sharing_weakening   # consent is the person's
+    approvals.SECTION_JUDGES[community.consent.SHARING_KEY] = approvals.privacy(community.consent.sharing_weakening)   # consent is the person's
     verified_reports = _reports_of(community_read)
     reachable = node_reachable or (lambda cfg: True)
     driver = pulse_driver or PulseDriver()

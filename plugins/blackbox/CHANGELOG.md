@@ -40,6 +40,9 @@ that the two version fields agree.
 
 ### Fixed
 
+- A change waiting for the person's approval now says whether it is a privacy choice (keeping
+  prompt text, sharing reports) or a loosening of protection (`kind`), so a companion app no longer
+  tells them apart by the wording (FIX-0607).
 - On Linux the system protection helper now watches the program folder of every Node version
   nvm installed, so a program an agent's `npm install -g` leaves there is reported and named
   (FIX-0606).
