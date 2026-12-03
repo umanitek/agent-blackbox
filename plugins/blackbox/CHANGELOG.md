@@ -40,6 +40,8 @@ that the two version fields agree.
 
 ### Fixed
 
+- Network Shield no longer names a login item "(null)" when macOS reports it without a name or a
+  program: it reads as an unnamed item, or by its program (FIX-0605).
 - A `git commit` (or `git tag`, `gh pr create`) whose message mentions a shell startup file or
   a LaunchAgent is no longer refused as a write to it; a real write on the same line still is
   (FIX-0604).

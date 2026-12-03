@@ -230,3 +230,14 @@ def test_a_loopback_listener_and_a_signed_server_keep_their_judgement(home, monk
     monkeypatch.setattr(signature, "lookup", lambda path: signature.Signature(kind="apple", signer="Software Signing"))
     assert exposure.judge_listener({**WEB, "address": "127.0.0.1"})[0] == "low"       # a local dev server
     assert exposure.judge_listener({**WEB, "program": "/usr/sbin/sshd"})[0] == "low"    # not an interpreter
+
+
+def test_a_startup_item_macos_reports_as_null_is_never_named_null(monkeypatch):
+    """FIX-0605 (KI-523): macOS lists some login items with the label "(null)" and the program
+    "(null)"; the view showed "(null)" as their name. They read as an unnamed item instead."""
+    monkeypatch.setattr(signature, "lookup", _signed({}))
+    nameless = {"kind": "login-item", "id": "btm:1", "label": "(null)", "program": "(null)"}
+    named_by_program = {"kind": "login-item", "id": "btm:2", "label": "(null)", "program": "/Applications/Tool.app/Contents/MacOS/tool"}
+    system_report.record(system_report.validate(_report(persistence=[nameless, named_by_program]), NOW))
+    labels = {row["id"]: row["label"] for row in exposure.view(NOW)["startup"]}
+    assert labels == {"btm:1": "Unnamed item", "btm:2": "tool"}

@@ -191,6 +191,15 @@ def listeners(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda r: (_ORDER.get(r["risk"], 9), -(r["first_seen"] or 0)))
 
 
+#: The name shown for a startup item macOS reports with no name and no program.
+UNNAMED_ITEM = "Unnamed item"
+
+
+def _unnamed(value: Any) -> bool:
+    """Whether a name or program macOS reported is no name at all ("", None or its "(null)")."""
+    return not value or str(value).strip() == "(null)"
+
+
 def startup_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
     rows, unknown, seen = [], [], set()
     for item in snapshot.get("persistence", []):
@@ -202,8 +211,9 @@ def startup_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
             continue
         seen.add(key)
         original = item   # first-seen times are kept under the item as the helper reported it
-        if not item.get("label") or item.get("label") == "(null)":
-            item = {**item, "label": os.path.basename(str(item.get("program") or "")) or "Unnamed item"}
+        if _unnamed(item.get("label")):   # macOS's own "(null)" names nothing (KI-523): never shown as a name
+            program = "" if _unnamed(item.get("program")) else str(item.get("program"))
+            item = {**item, "label": os.path.basename(program) or UNNAMED_ITEM}
         if is_own_startup_item(item):
             rows.append({**item, "kind_name": ITEM_NAMES.get(kind, kind), "risk": "low", "own": True,
                          "why": f"{OWN_NAME}.", "signature": None, "added_at": system_report.first_seen(original)})
