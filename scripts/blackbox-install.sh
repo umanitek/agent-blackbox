@@ -548,7 +548,7 @@ ensure_user_lingering() {
     local user
     user="$(id -un)"
     [ -e "$BLACKBOX_LINGER_DIR/$user" ] && return 0
-    if loginctl enable-linger "$user" >/dev/null 2>&1 || sudo -n loginctl enable-linger "$user" >/dev/null 2>&1; then
+    if loginctl enable-linger "$user" >/dev/null 2>&1 || "$(system_sudo)" -n loginctl enable-linger "$user" >/dev/null 2>&1; then
         ok "Lingering on for $user: Blackbox's services keep running after logout and start at boot"
     else
         warn "Blackbox's services stop when $user logs out and start again only at the next login."
@@ -5301,16 +5301,54 @@ fetch_helper_binary() {
     printf '%s\n' "$expected"
 }
 
+# The system's own sudo by its fixed place, never one found on PATH. WHY (security review 2026-12-03):
+# the installer puts the person's ~/.local/bin and the venv first on PATH, and an AI agent running as
+# them can leave a "sudo" there that would receive the password prompt.
+system_sudo() {
+    local place
+    for place in /usr/bin/sudo /bin/sudo /run/wrappers/bin/sudo /usr/sbin/sudo; do
+        if [ -x "$place" ]; then printf '%s' "$place"; return 0; fi
+    done
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin command -v sudo || printf 'sudo'
+}
+
 # sudo with the terminal for its password prompt (under `curl | bash` stdin is the pipe); with no
 # terminal, only an already-cached sudo works (-n never hangs waiting for a password).
 sudo_with_tty() {
     if { exec 9<>/dev/tty; } 2>/dev/null; then
         exec 9>&-
         # shellcheck disable=SC2024 # the redirect is meant to be the person's own terminal
-        sudo "$@" </dev/tty
+        "$(system_sudo)" "$@" </dev/tty
     else
-        sudo -n "$@"
+        "$(system_sudo)" -n "$@"
     fi
+}
+
+# What root runs to start the helper: `sh -c <this> blackbox-netd FILE SHA256 VERB [ARGS…]`. It
+# copies FILE into a folder only root can reach, checks the SHA-256 of THAT copy, and runs the copy.
+# WHY (security review 2026-12-03): the download folder is the person's own, its checksum was
+# checked as the person, and sudo then waits for a password — time for an agent running as them to
+# put another program at that path, which root would have run. Now the program root runs is the
+# one whose checksum root itself just checked.
+helper_as_root_script() {
+    cat <<'ROOT'
+set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
+umask 077
+src="$1"; want="$2"; verb="$3"; shift 3
+if [ ! -f "$src" ] || [ -L "$src" ]; then echo "The helper is not a regular file: nothing was run as root." >&2; exit 97; fi
+dir="$(mktemp -d /var/tmp/blackbox-helper-root.XXXXXX)"
+trap 'rm -rf "$dir"' EXIT
+cp "$src" "$dir/blackbox-netd"
+if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$dir/blackbox-netd")"; else got="$(shasum -a 256 "$dir/blackbox-netd")"; fi
+if [ "${got%% *}" != "$want" ]; then echo "The helper changed after it was checked: nothing was run as root." >&2; exit 97; fi
+chmod 700 "$dir/blackbox-netd"
+if [ "$verb" = install ]; then
+    "$dir/blackbox-netd" install --from "$dir/blackbox-netd" --sha256 "$want" "$@"
+else
+    "$dir/blackbox-netd" "$verb" "$@"
+fi
+ROOT
 }
 
 # `install_system_protection [upgrade]` — with "upgrade", a helper is already installed: a failure
@@ -5325,9 +5363,10 @@ install_system_protection() {
     fi
     owner="$(id -u)"
     step "Installing the system protection helper ($BLACKBOX_ADMIN_PROMPT)"
-    # The binary runs as root only after its checksum matched above; `install` checks it again on
-    # a root-only copy before anything on the machine changes.
-    if sudo_with_tty "$folder/blackbox-netd" install --from "$folder/blackbox-netd" --sha256 "$sha" \
+    # Root never runs the file in this (the person's) folder: it copies it to a root-only place,
+    # checks that copy's checksum itself and runs the copy (helper_as_root_script); the helper's own
+    # `install` then checks it once more before anything on the machine changes.
+    if sudo_with_tty /bin/sh -c "$(helper_as_root_script)" blackbox-netd "$folder/blackbox-netd" "$sha" install \
         --key-for "$BLACKBOX_HELPER_KEY_DIR" --owner "$owner"; then
         forget_sudo
         rm -rf "$folder"
@@ -5337,7 +5376,7 @@ install_system_protection() {
     # A first install that failed must not leave a half-installed helper. An upgrade that failed
     # must not take away the protection the person already had (E2E 2026-11-21).
     if [ "$mode" != upgrade ]; then
-        sudo_with_tty "$folder/blackbox-netd" uninstall >/dev/null 2>&1 || true
+        sudo_with_tty /bin/sh -c "$(helper_as_root_script)" blackbox-netd "$folder/blackbox-netd" "$sha" uninstall >/dev/null 2>&1 || true
     fi
     forget_sudo
     rm -rf "$folder"
@@ -5347,7 +5386,7 @@ install_system_protection() {
 # Forgets the password sudo just took (`sudo -k`): WHY — sudo keeps it for minutes per terminal, and
 # an AI agent started from this terminal right after the install would inherit root without asking
 # (Linux round L1: with sudo cached or passwordless, agents wrote /etc).
-forget_sudo() { sudo -k >/dev/null 2>&1 || true; }
+forget_sudo() { "$(system_sudo)" -k >/dev/null 2>&1 || true; }
 
 # Blackbox's own notifier (macOS): notifications appear under Blackbox's name. The archive is the
 # release's blackbox-notify-darwin.zip checked against the SHA-256 in this checkout's helper
