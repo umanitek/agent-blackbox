@@ -15,7 +15,7 @@ import logging
 from typing import Any
 import time
 from . import attach, audit, community, ruleset, shields, sync
-from .approvals import add_approve_parser
+from .approvals import add_terminal_parsers
 from .kernel import health
 from .kernel.config import load_blackbox_config, reads_graph_directly
 from .kernel.dkg_client import DkgClient, DkgError
@@ -62,7 +62,7 @@ def setup_cli(parser: argparse.ArgumentParser) -> None:
     _add_sync_parser(sub)
 
     _add_attach_parsers(sub)
-    add_approve_parser(sub)   # confirm held changes from the person's own terminal (KI-659)
+    add_terminal_parsers(sub)   # approve held changes (KI-659), the person's Stop and Start (FIX-0617)
     add_report_parser(sub, compiled_community=lambda cfg: ruleset.peek(cfg).community)
     add_curate_parser(sub, compiled_ruleset=lambda cfg: ruleset.peek(cfg))
     dash = sub.add_parser("dashboard", help="Start the local Blackbox dashboard")

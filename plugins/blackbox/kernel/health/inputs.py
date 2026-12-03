@@ -85,6 +85,8 @@ class HealthInputs:
     #: Why the last verified-graph sync stopped before the graph was complete ("" = it did not, or
     #: none ran): the caller passes ``sync.unfinished_reason(cfg)`` (the kernel reads no feature).
     graph_sync_problem: str = ""
+    #: The person's Stop is in force (``kernel.protection_stop``): nothing is checked.
+    protection_stopped: bool = False
     #: Community sharing is on (``cfg.community_enabled``): a "waiting" node's shares are refused.
     sharing_enabled: bool = False
     #: Seconds since the person opted in to sharing (``community.consent.in_force_since()``), None

@@ -162,6 +162,15 @@ def transcript_model(payload: dict) -> str:
 AGENT_TURN_MARKS = ("<task-notification", "<system-reminder")
 
 
+def protection_stopped(mark: Path) -> bool:
+    """True while the person's confirmed Stop is in force: *mark* is a regular file, never a link
+    (the same rule as ``kernel.protection_stop.stopped``; FIX-0617)."""
+    try:
+        return stat.S_ISREG(os.lstat(mark).st_mode)
+    except OSError:
+        return False
+
+
 def inside_sandbox(canary: Path) -> bool:
     """True when this process runs inside Blackbox's OS sandbox: only a sandboxed process is refused
     *canary*. A refusal counts only when the canary's own permissions can not explain it, the same

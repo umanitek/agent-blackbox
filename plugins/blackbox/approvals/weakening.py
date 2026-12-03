@@ -208,11 +208,21 @@ def _agent_hooks(body: Mapping[str, Any], _current: Current) -> list[str]:
     return [f"Stop protecting {product_name(str(body.get('kind')))}" + (f" — {SANDBOX_STAYS}" if in_sandbox else "")]
 
 
+#: What the person confirms for a Stop (FIX-0617): everything it switches off, said once.
+STOP_REASON = ("Stop Blackbox: every agent's hooks pass everything and record nothing, and agents you start "
+               "from now on run outside Blackbox's sandbox, until you start it again")
+
+
+def _protection_stop(body: Mapping[str, Any], _current: Current) -> list[str]:
+    return [STOP_REASON] if body.get("stopped") is True else []
+
+
 Judge = Callable[[Mapping[str, Any], Current], list[str]]
 JUDGES: dict[str, Judge] = {
     "/api/settings": _settings,
     "/api/agents/protection": _agents,
     "/api/agent-hooks/protection": _agent_hooks,
+    "/api/protection/stop": _protection_stop,
 }
 SHIELD_API = re.compile(r"/api/shields/([a-z0-9-]{1,48})/api/([a-z][a-z0-9-]{0,47})")
 

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import os
 
-from .. import constants
+from .. import constants, protection_stop
 # Imported under these names to match inputs.py, where HealthInputs has fields called community_authority
 # and manifest_watch.
 from . import admission, community_authority as community_alarms, config_read, graph_sync, manifest_watch as manifest_watcher
@@ -87,7 +87,7 @@ def operator_health(inputs: HealthInputs) -> list[HealthItem]:
     """The operator's alarms for *inputs*, ACTION and SECURITY first."""
     items: list[HealthItem] = []
     items += _node_and_ruleset(inputs)
-    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem)) + _wrap(graph_sync.alarms(inputs.graph_sync_problem, first_sync=inputs.first_sync))
+    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem)) + _wrap(graph_sync.alarms(inputs.graph_sync_problem, first_sync=inputs.first_sync)) + _wrap(protection_stop.alarms(inputs.protection_stopped))
     if inputs.community_configured:
         items += _community(inputs)
         items += _trust(inputs)
@@ -356,7 +356,7 @@ def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked
         pending_shares=int(pending_shares),
         sharing_consent_problem=sharing_consent_problem if getattr(cfg, "community_enabled", False) else "",
         verified_lookup_problem=verified_lookup_problem,
-        first_sync=first_sync, node_starting=node_starting, store_damage=store_damage, config_problem=saved_entry.problem(), graph_sync_problem=graph_sync_problem,
+        first_sync=first_sync, node_starting=node_starting, store_damage=store_damage, config_problem=saved_entry.problem(), graph_sync_problem=graph_sync_problem, protection_stopped=protection_stop.stopped(),
         admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)), sharing_age_s=None if sharing_since is None else now - sharing_since,
         shares_given_up=int(shares_given_up),
         curators_last_day=(view.last_statement_day if view is not None else ""),

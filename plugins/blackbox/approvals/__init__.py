@@ -17,7 +17,7 @@ Usage::
 from __future__ import annotations
 
 from . import system_prompt, terminal
-from .approve_command import add_approve_parser
+from .stop_command import add_terminal_parsers
 from .store import PRIVACY, PROTECTION, Approvals, Held, PrivacyReason, answer_message, kind_of, pair_message, privacy, sign
 from .weakening import SECTION_JUDGES, Current, gated, reasons
 
@@ -25,4 +25,4 @@ from .weakening import SECTION_JUDGES, Current, gated, reasons
 STORE = Approvals()
 
 
-__all__ = ["PRIVACY", "PROTECTION", "SECTION_JUDGES", "STORE", "Approvals", "Current", "Held", "PrivacyReason", "add_approve_parser", "answer_message", "gated", "kind_of", "pair_message", "privacy", "reasons", "sign", "system_prompt", "terminal"]
+__all__ = ["PRIVACY", "PROTECTION", "SECTION_JUDGES", "STORE", "Approvals", "Current", "Held", "PrivacyReason", "add_terminal_parsers", "answer_message", "gated", "kind_of", "pair_message", "privacy", "reasons", "sign", "system_prompt", "terminal"]

@@ -49,12 +49,12 @@ from pathlib import Path
 if __package__:
     from .answers import allow_output, deny_output, note_output, post_output, prompt_output
     from .judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, keep, payload_limit_bytes, process_age
-    from .identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, transcript_model, workspace
+    from .identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, protection_stopped, transcript_model, workspace
     from .tool_shapes import READ_MANY_NAMES, cline_tool, many_read, parsed_json
 else:
     from answers import allow_output, deny_output, note_output, post_output, prompt_output
     from judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, keep, payload_limit_bytes, process_age
-    from identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, transcript_model, workspace
+    from identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, protection_stopped, transcript_model, workspace
     from tool_shapes import READ_MANY_NAMES, cline_tool, many_read, parsed_json
 
 #: The most of stdin read by default (a write tool's whole file, or the file Cursor's beforeReadFile is
@@ -282,6 +282,8 @@ def _session(payload: dict) -> str:
 #: source tree. Files below it are created at run time, never shipped as package data.
 INSTALLED_HOME = Path(__file__).resolve().parent.parent
 
+#: The person's confirmed Stop (``kernel.protection_stop.MARK_NAME``): while it is there nothing is judged (FIX-0617).
+STOPPED_MARK = INSTALLED_HOME / "protection-stopped.json"
 #: The launcher's record of the profile an agent started in (``<file>#<sha256 prefix>``).
 SANDBOX_PROFILE_ENV = "BLACKBOX_SANDBOX_PROFILE"
 MAX_PROFILE_CHARS = 600
@@ -339,13 +341,15 @@ def main(argv: list, detach: bool = False) -> int:
     agent, event, url = effective_agent(argv[1]), argv[2], argv[3].rstrip("/")
     if not agent:
         return 0   # Devin's own hook reports this action
-    payload, unread = {}, False
+    payload, unread, stopped = {}, False, protection_stopped(STOPPED_MARK)
     try:
-        read = _payload()
+        read = _payload()   # read even when stopped, so the agent's write never meets a closed pipe
         unread, payload = read is None, read or {}
-        body = summary(agent, event, payload)
+        body = {} if stopped else summary(agent, event, payload)
     except Exception:   # health: allow BLE001 -- fail open: the agent continues without Blackbox's answer
         body = {}
+    if stopped:   # "off is off": the call passes, nothing is recorded
+        return _respond(agent, event, payload, {})
     if unread and event == "pre_tool" and body:   # not read whole: refused and kept, as a call not checked in time
         body, verdict = {**body, "tool_name": "unread", "args": {}}, Verdict({"decision": "block", "message": NOT_READ}, unrecorded=True)
     else:   # any other event not read whole fails open (it can only flag)

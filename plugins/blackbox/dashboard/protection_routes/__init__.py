@@ -10,6 +10,10 @@ whole, and the person's watch rules.
 * ``POST /api/protection/watch/promote`` ``{rule_id}`` → ``{ok, errors}``; the rule now blocks.
 * ``POST /api/protection/watch/suggest`` ``{finding}`` → ``{suggestion: {kind, value, note} | null}``
   — a rule pre-filled from a finding row, for the person to confirm.
+* ``GET /api/protection/stop`` → ``{stopped, since}``; ``POST /api/protection/stop`` ``{stopped: bool}``
+  → ``{ok, stopped}``. The person's Stop (``kernel.protection_stop``, FIX-0617): ``true`` turns every
+  check and the agent sandbox off, so the approval gate holds it until the person confirms
+  (``approvals.weakening`` judges this route); ``false`` (Start) applies at once.
 * ``GET /protection`` and ``/protection.js`` — the page.
 
 Taking a rule off, or moving a blocking rule back to watch, is saved through ``POST /api/settings``
@@ -59,6 +63,8 @@ def register(app: Any, swr: Cache) -> None:
         finding = body.get("finding")
         return JSONResponse({"suggestion": watch.suggest(finding) if isinstance(finding, dict) else None}, headers=NO_CACHE)
 
+    _register_stop(app)
+
     @app.get("/protection")
     def protection_page() -> Any:
         return FileResponse(str(PAGE), media_type="text/html", headers=NO_CACHE)
@@ -66,3 +72,26 @@ def register(app: Any, swr: Cache) -> None:
     @app.get("/protection.js")
     def protection_script() -> Any:
         return FileResponse(str(SCRIPT), media_type="application/javascript", headers=NO_CACHE)
+
+
+def _register_stop(app: Any) -> None:
+    """The person's Stop and Start (``GET`` / ``POST /api/protection/stop``)."""
+    from fastapi.responses import JSONResponse
+
+    from ...kernel import protection_stop
+
+    @app.get("/api/protection/stop")
+    def protection_stopped() -> Any:
+        return JSONResponse({"stopped": protection_stop.stopped(), "since": protection_stop.since()}, headers=NO_CACHE)
+
+    @app.post("/api/protection/stop")
+    def protection_stop_or_start(body: dict[str, Any]) -> Any:
+        wanted = body.get("stopped")
+        if not isinstance(wanted, bool):
+            return JSONResponse({"ok": False, "errors": ["stopped must be true or false"]}, status_code=400, headers=NO_CACHE)
+        # A true here has passed the approval gate: the person confirmed it.
+        if wanted:
+            protection_stop.stop()
+        else:
+            protection_stop.start()
+        return JSONResponse({"ok": True, "stopped": protection_stop.stopped()}, headers=NO_CACHE)

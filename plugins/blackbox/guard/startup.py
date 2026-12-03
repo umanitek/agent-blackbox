@@ -222,9 +222,19 @@ def wait_seconds() -> float:
     return max(WAIT_FLOOR_SECONDS, min(WAIT_CAP_SECONDS, timeout - HOOK_TIMEOUT_MARGIN_SECONDS))
 
 
+def _stopped() -> bool:
+    """The person's confirmed Stop (``kernel.protection_stop``). WHY imported here: this module
+    imports only the standard library at load time; a hook call runs after Hermes's plugin discovery."""
+    from ..kernel import protection_stop
+    return protection_stop.stopped()
+
+
 def pre_tool_call(*args: Any, **kwargs: Any) -> Optional[dict[str, str]]:
     """Hermes's ``pre_tool_call``: the guard's verdict, waiting for the guard while it loads;
-    refused when it is still loading after :func:`wait_seconds`; passed when it is broken."""
+    refused when it is still loading after :func:`wait_seconds`; passed when it is broken, and while
+    the person's confirmed Stop is in force (``kernel.protection_stop``, FIX-0617: "off is off")."""
+    if _stopped():
+        return None
     hooks = START.hooks if START.state == READY else START.ready_hooks(wait_seconds())
     if hooks is not None:
         return hooks.on_pre_tool_call(*args, **kwargs)
@@ -235,6 +245,8 @@ def pre_tool_call(*args: Any, **kwargs: Any) -> Optional[dict[str, str]]:
 
 def _observer(name: str) -> Callable[..., None]:
     def gate(*args: Any, **kwargs: Any) -> None:
+        if _stopped():   # the person's Stop: nothing is checked or recorded
+            return
         hooks = START.hooks_or_queue(name, args, kwargs)
         if hooks is not None:
             getattr(hooks, _GUARD_NAMES[name])(*args, **kwargs)
