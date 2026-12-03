@@ -524,6 +524,9 @@ function uploadArgs(name: string, args: string[]): ShellFileArg[] {
     if (word.startsWith("file://")) paths.push(word.slice("file://".length));
     else if (word.includes("@") && !word.startsWith("-") && (word.startsWith("@") || word.includes("=@"))) paths.push(word.slice(word.indexOf("@") + 1));
     else if (UPLOAD_FILE_OPTIONS.has(word) && position + 1 < args.length) paths.push(args[position + 1]!);
+    else if (UPLOAD_FILE_OPTIONS.has(word.split("=")[0]!) || (word.startsWith("-T") && word.length > 2)) {
+      paths.push(word.includes("=") ? word.slice(word.indexOf("=") + 1) : word.slice(2));
+    }
   });
   return paths.filter(Boolean).map((path) => ({ path, command: name, recursive: false, destination: false }));
 }

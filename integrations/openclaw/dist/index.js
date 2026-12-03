@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:4c62cc2af3960fa80c6789bc8efe1182ed9c39082e8ff1c4975bc8579497b015 */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:3eded6ace31576c6af98f10407a9c1b1c657835cd4d7d71528f1ea9a9771b355 */
 
 // src/consent.ts
 import { readFileSync } from "node:fs";
@@ -590,6 +590,9 @@ function uploadArgs(name, args) {
     if (word.startsWith("file://")) paths.push(word.slice("file://".length));
     else if (word.includes("@") && !word.startsWith("-") && (word.startsWith("@") || word.includes("=@"))) paths.push(word.slice(word.indexOf("@") + 1));
     else if (UPLOAD_FILE_OPTIONS.has(word) && position + 1 < args.length) paths.push(args[position + 1]);
+    else if (UPLOAD_FILE_OPTIONS.has(word.split("=")[0]) || word.startsWith("-T") && word.length > 2) {
+      paths.push(word.includes("=") ? word.slice(word.indexOf("=") + 1) : word.slice(2));
+    }
   });
   return paths.filter(Boolean).map((path2) => ({ path: path2, command: name, recursive: false, destination: false }));
 }

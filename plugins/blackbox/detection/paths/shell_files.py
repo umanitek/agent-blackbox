@@ -82,8 +82,7 @@ _UPLOAD_COMMANDS = frozenset({"curl", "wget", "http", "https"})
 _UPLOAD_FILE_OPTIONS = frozenset({"-T", "--upload-file", "--post-file", "--body-file"})
 #: Commands whose words name things rather than read them; what they print may be piped to ``xargs``.
 _NAMING_COMMANDS = frozenset({"echo", "printf"})
-#: Commands that copy, move or pack whole folders: an argument that is a
-#: folder hands over everything inside it.
+#: Commands that copy, move, pack or search whole folders: a folder argument hands over everything inside it.
 _RECURSIVE_COMMANDS = frozenset({
     "cp", "scp", "rsync", "tar", "zip", "7z", "7za", "rar", "ditto", "mv", "gzip", "rg", "ag", "ack", "pt", "sift",   # searchers: pentest 2026-12-03
     "ln", "link",   # a link reaches what it points at: ``ln -s KEY /tmp/y && cat /tmp/y`` (KI-472)
@@ -173,8 +172,7 @@ def _xargs_args(words: list[str], index: int, named: list[str]) -> tuple[list[Sh
 
 
 def _upload_args(name: str, arguments: list[str]) -> list[ShellFileArg]:
-    """The files an upload command sends: ``file://PATH``, ``@PATH`` (``-d @f``, ``-F a=@f``)
-    and the word after ``-T`` / ``--upload-file`` / ``--post-file``."""
+    """The files an upload command sends: ``file://PATH``, ``@PATH``, and ``-T`` / ``--upload-file`` / ``--post-file``'s value (``--post-file=f``, ``-Tf`` too)."""
     paths: list[str] = []
     for position, word in enumerate(arguments):
         if word.startswith("file://"):
@@ -183,6 +181,8 @@ def _upload_args(name: str, arguments: list[str]) -> list[ShellFileArg]:
             paths.append(word.split("@", 1)[1])
         elif word in _UPLOAD_FILE_OPTIONS and position + 1 < len(arguments):
             paths.append(arguments[position + 1])
+        elif word.split("=", 1)[0] in _UPLOAD_FILE_OPTIONS or (word.startswith("-T") and len(word) > 2):   # pentest 2026-12-03
+            paths.append(word.split("=", 1)[1] if "=" in word else word[2:])
     return [ShellFileArg(path=path, command=name, recursive=False) for path in paths if path]
 
 
