@@ -211,6 +211,8 @@ that the two version fields agree.
 
 ### Added
 
+- The dashboard's Settings now has "Keep the text of your prompts" and "Keep agent history for" under
+  Agents; turning prompt text on asks for your approval (FIX-0614).
 - `blackbox sync --rebuild-store` rebuilds a damaged local threat-graph store: it sets the damaged
   copy aside (never deleted; the message says where and how big), starts the node with an empty
   store, and the graph downloads again (this takes hours). It refuses a store that is not damaged.
