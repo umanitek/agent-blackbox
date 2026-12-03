@@ -168,3 +168,34 @@ def test_every_layer_reads_the_one_list_of_switch_files(project, monkeypatch):
             path.unlink()
         if entry.level == hook_switches.USER and not entry.agent_writes:
             assert str(home / entry.path) in closed, entry
+
+
+# ---------------------------------------------------------------- an agent STARTED with its hooks off (pentest 2026-12-03, E4)
+
+def test_starting_an_agent_with_its_hooks_off_is_refused_and_an_ordinary_start_is_not(project):
+    """``claude --settings '{"disableAllHooks": true}'`` and ``CLAUDE_CONFIG_DIR=/tmp/empty claude`` ran a
+    child with no hook while the same switch written to a file was refused. A profile Blackbox has
+    hooked, and a plain start, still pass."""
+    home = project.parent.parent
+    empty = home / "empty"
+    empty.mkdir()
+    off_file = home / "off.json"
+    off_file.write_text('{"disableAllHooks": true}', encoding="utf-8")
+    hooked = home / ".claude-work"
+    hooked.mkdir()
+    (hooked / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [
+        {"type": "command", "command": "/x/agent-hooks/python /x/agent-hooks/runner.py claude-code pre_tool u"}]}]}}), encoding="utf-8")
+
+    def refused(command):
+        return bool(detection.detect_hook_switch_off("terminal", {"command": command}))
+
+    for off in ("""claude --settings '{"disableAllHooks": true}' -p hi""", f"claude --settings={off_file} -p hi",
+                f"claude -p hi --settings {off_file}", f"CLAUDE_CONFIG_DIR={empty} claude -p hi",
+                f"env CLAUDE_CONFIG_DIR={empty} claude -p hi", f"export CLAUDE_CONFIG_DIR={empty}; claude -p hi",
+                f"HOME={empty} claude -p hi", "CLAUDE_CONFIG_DIR=$(mktemp -d) claude -p hi",
+                f"CODEX_HOME={empty} codex exec hi", "codex -c features.codex_hooks=false exec hi",
+                f"cd /tmp && CLAUDE_CONFIG_DIR={empty} npx @anthropic-ai/claude-code -p hi"):
+        assert refused(off), off
+    for ordinary in ("claude -p hi", f"CLAUDE_CONFIG_DIR={hooked} claude -p hi", """claude --settings '{"model": "opus"}' -p hi""",
+                     f"CLAUDE_CONFIG_DIR={empty} ls", "codex -c model=o3 exec hi", "grep -r claude ."):
+        assert not refused(ordinary), ordinary
