@@ -46,8 +46,19 @@ def node_starting(cfg) -> bool:
 
 def unfinished_reason(cfg) -> str:
     """Why the last verified-graph sync stopped before the graph was complete ("" = it did not):
-    health's "sync did not finish" item (``state.unfinished_reason``)."""
-    return state.unfinished_reason(getattr(cfg, "context_graph_id", "") or "")
+    health's "sync did not finish" item (``state.unfinished_reason``). A failed or cut-short sync
+    whose graph is nonetheless WHOLE in the rules — every verified asset compiled, nothing stopped
+    early (``ruleset.verified_progress``) — is no unfinished sync: dev node 2026-12-03 said "did not
+    finish: SNAPSHOT_UNAVAILABLE" beside 2815 of 2815 assets compiled (only the fast path failed)."""
+    graph = getattr(cfg, "context_graph_id", "") or ""
+    reason = state.unfinished_reason(graph)
+    if reason and graph:
+        from .. import ruleset
+        done = ruleset.verified_progress(graph) or {}
+        total = int(done.get("assets_total") or 0)
+        if total and int(done.get("assets_compiled") or 0) >= total and not done.get("stopped_early"):
+            return ""
+    return reason
 
 
 def disk_floor_check(cfg) -> str:

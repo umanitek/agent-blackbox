@@ -98,3 +98,20 @@ def test_a_failed_sync_is_said_and_one_still_loading_its_first_rules_is_left_to_
     assert not [item for item in loading if "did not finish" in item.message]
     state.write("partial", context_graph_id="g", phase="verified-rules-available")   # the node fetches the rest: normal
     assert state.unfinished_reason("g") == ""
+
+
+def test_a_failed_sync_whose_graph_is_whole_in_the_rules_is_no_alarm(tmp_path, monkeypatch):
+    """Dev node 2026-12-03 (FIX-0637): the core-snapshot fast path failed (SNAPSHOT_UNAVAILABLE) while
+    every verified asset was compiled into rules — health said "the sync did not finish". Only a
+    graph whole in the rules (every asset compiled, nothing stopped early) silences it."""
+    from plugins.blackbox import ruleset, sync
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path))
+    cfg = config.BlackboxConfig(context_graph_id="g")
+    state.write("failed", context_graph_id="g", phase="snapshot-recovery-unavailable", error="SNAPSHOT_UNAVAILABLE")
+    progress = {"assets_total": 2815, "assets_compiled": 2815, "stopped_early": ""}
+    monkeypatch.setattr(ruleset, "verified_progress", lambda graph: dict(progress))
+    assert sync.unfinished_reason(cfg) == ""
+    progress["assets_compiled"] = 2000
+    assert "SNAPSHOT_UNAVAILABLE" in sync.unfinished_reason(cfg)
+    progress.update(assets_compiled=2815, stopped_early="the read ceiling was reached")
+    assert "SNAPSHOT_UNAVAILABLE" in sync.unfinished_reason(cfg)
