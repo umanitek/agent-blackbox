@@ -36,3 +36,19 @@ def test_scaffolders_run_their_create_package_and_ordinary_commands_install_noth
     assert parse_dependency_installs("poetry add evil==1.0") == [{"ecosystem": "pypi", "name": "evil", "version": "1.0"}]
     for command in ("npm run build", "npm ci", "npm test", "go build ./...", "npm install", "echo going to install"):
         assert parse_dependency_installs(command) == [], command
+
+
+def test_pipenv_pdm_and_packages_named_by_with_are_read():
+    """Pentest 2026-12-03 (E13): ``pipenv install x`` and ``uv run --with x s.py`` installed a package
+    whose name never reached the threat-graph check; ``uvx --with x tool`` lost the tool."""
+    from plugins.blackbox.detection.command_line.dependency_installs import parse_dependency_installs as parse
+
+    def names(command):
+        return [(p["ecosystem"], p["name"]) for p in parse(command)]
+
+    assert names("pipenv install evilpkg") == [("pypi", "evilpkg")]
+    assert names("pdm add evilpkg==1.0") == [("pypi", "evilpkg")]
+    assert names("uv run --with evilpkg python s.py") == [("pypi", "evilpkg")]
+    assert names("uv run --with=a,b --with c s.py") == [("pypi", "a"), ("pypi", "b"), ("pypi", "c")]
+    assert names("uvx --with evilpkg ruff check") == [("pypi", "evilpkg"), ("pypi", "ruff")]
+    assert names("uv run pytest -q") == [] and names("uv run s.py --with x") == []

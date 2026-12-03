@@ -34,13 +34,16 @@ from typing import Optional
 from ..paths import shell_words
 
 #: The cheap gate, read with quotes and backslashes taken out: no manager word, no parse.
-_MANAGER_WORD = re.compile(r"\b(?:pip|uv|uvx|pipx|npm|pnpm|pnpx|yarn|bun|bunx|npx|cargo|gem|brew|deno|volta|poetry|go)", re.IGNORECASE)
+_MANAGER_WORD = re.compile(r"\b(?:pip|pipenv|pdm|uv|uvx|pipx|npm|pnpm|pnpx|yarn|bun|bunx|npx|cargo|gem|brew|deno|volta|poetry|go)", re.IGNORECASE)
 _PIP = re.compile(r"^pip(?:\d+(?:\.\d+)*)?$")
 _PYTHON = re.compile(r"^python(?:\d+(?:\.\d+)*)?$")
 #: manager → {subcommand (or "" for none): (ecosystem, how many more words before the packages)}.
 _MANAGERS: dict[str, dict[str, str]] = {
     "pip": {"install": "pypi"},
-    "uv": {"add": "pypi"},
+    "pipenv": {"install": "pypi", "update": "pypi", "upgrade": "pypi"},
+    "pdm": {"add": "pypi"},
+    # ``uv run --with X cmd``: only the packages ``--with`` names; the first plain word is the command it runs.
+    "uv": {"add": "pypi", "run": "pypi"},
     "uvx": {"": "pypi"},
     "pipx": {"install": "pypi", "run": "pypi"},
     # npm accepts every abbreviation and common misspelling of install (npm's own alias table).
@@ -65,6 +68,8 @@ _MANAGERS: dict[str, dict[str, str]] = {
 _DEEPER = {("uv", "pip"): ("install",), ("uv", "tool"): ("install", "run"), ("yarn", "global"): ("add",)}
 #: Subcommands that run the first package they name; every later word is its own argument.
 _RUNS_FIRST = frozenset({"", "run", "dlx", "exec", "x", "init", "create"})
+#: Options that name extra packages to install for the run (``uvx --with a,b tool``, ``uv run --with a s.py``).
+_WITH_OPTIONS = frozenset({"--with", "--with-editable", "-w"})
 #: Options a manager takes BEFORE its subcommand whose next word is their value (``npm --prefix . install``).
 _GLOBAL_VALUE_OPTIONS = frozenset({"--prefix", "-C", "--dir", "--cwd", "--loglevel", "--registry", "--userconfig", "--cache",
                                    "--workspace", "-w", "--filter"})
@@ -125,6 +130,8 @@ def _manager_at(words: list[str], index: int) -> tuple[str, str, int]:
     table = _MANAGERS.get(name)
     if table is None:
         return "", "", -1
+    if "" in table:   # a runner (``npx``, ``uvx``): its options are read with its words (``uvx --with a tool``)
+        return table[""], "", index + 1
     at = index + 1   # past the options a manager takes before its subcommand (``npm -g install``, ``npm --prefix . i``)
     while at < len(words) and words[at].startswith("-") and words[at] not in shell_words.SEPARATORS:
         at += 2 if words[at] in _GLOBAL_VALUE_OPTIONS else 1
@@ -134,8 +141,6 @@ def _manager_at(words: list[str], index: int) -> tuple[str, str, int]:
     if deeper:
         third = words[index + 2].lower() if index + 2 < len(words) else ""
         return ("pypi" if name == "uv" else "npm", "run" if third == "run" else third, index + 3) if third in deeper else ("", "", -1)
-    if "" in table:
-        return table[""], "", index + 1
     return (table[sub], sub, index + 2) if sub in table else ("", "", -1)
 
 
@@ -154,22 +159,30 @@ def parse_dependency_installs(command: str) -> list[dict[str, str]]:
         if start < 0:
             index += 1
             continue
+        plain_uv_run = sub == "run" and start >= 2 and words[start - 2].rsplit("/", 1)[-1].lower() == "uv"
         index = start
         while index < len(words) and words[index] not in shell_words.SEPARATORS:
             word = words[index]
             index += 1
+            named: list[str] = [word]
             if word.startswith("-"):
-                if word in _VALUE_OPTIONS and _ECOSYSTEM_ONLY.get(word, ecosystem) == ecosystem:
+                option, glued, value = word.partition("=")
+                if ecosystem != "pypi" or sub not in _RUNS_FIRST or option not in _WITH_OPTIONS:
+                    if word in _VALUE_OPTIONS and _ECOSYSTEM_ONLY.get(word, ecosystem) == ecosystem:
+                        index += 1
+                    continue
+                if not glued:   # ``--with a,b``: its value is the next word
+                    value = words[index] if index < len(words) and words[index] not in shell_words.SEPARATORS else ""
                     index += 1
-                continue
-            parsed = _package(word, manager_ecosystem)
-            if not parsed:
-                continue
-            key = f"{ecosystem}:{parsed['name'].lower()}:{parsed['version']}"
-            if key not in seen:
-                seen.add(key)
-                out.append({"ecosystem": ecosystem, **parsed})
-            if sub in _RUNS_FIRST:
+                named = value.split(",")
+            elif plain_uv_run:
+                break   # ``uv run s.py``: the first plain word is what it runs, never a package
+            for parsed in filter(None, (_package(name, manager_ecosystem) for name in named)):
+                key = f"{ecosystem}:{parsed['name'].lower()}:{parsed['version']}"
+                if key not in seen:
+                    seen.add(key)
+                    out.append({"ecosystem": ecosystem, **parsed})
+            if sub in _RUNS_FIRST and not word.startswith("-"):
                 break   # ``npx pkg arg…``: only the first word is a package, the rest are its arguments
         while index < len(words) and words[index] not in shell_words.SEPARATORS:
             index += 1
