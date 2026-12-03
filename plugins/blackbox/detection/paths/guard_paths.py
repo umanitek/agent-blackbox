@@ -273,3 +273,36 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
     if named == HOLDS_ONE and name in _ONLY_ADDS:
         return False      # it adds a folder; it cannot reach what the folder already holds (KI-591)
     return not _only_reads(name, rest)
+
+
+#: Programs that, with the options below refused, only READ what they are pointed at (and may
+#: write a copy or an archive ELSEWHERE): the commands a sandboxed agent may sweep a folder ABOVE a
+#: protected item with, the kernel skipping the item (FIX-0626, owner decision D-14).
+SWEEP_READERS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ack", "du", "ls", "tree", "wc", "stat", "file", "find", "zip",
+                           "tar", "cp", "head", "tail", "sort", "uniq", "cut", "tr", "cat", "less", "more"})
+#: Options that make one of them delete, move, run a program or write where it was pointed.
+_SWEEP_REFUSED = {"find": {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"},
+                  "zip": {"-m", "--move", "-TT", "--unzip-command", "-T"}, "rg": {"--pre"},
+                  "tar": {"--remove-files", "--to-command", "-x", "--extract", "--delete", "-u", "--update", "-r", "--append"}}
+
+
+def only_reads_sweep(command: str) -> bool:
+    """True when every simple command in *command* is a :data:`SWEEP_READERS` program without an
+    option that changes, moves or runs anything — and nothing in it is decided at run time (a
+    substitution, a variable program, ``eval``). Anything else: False (the hook keeps refusing)."""
+    if not command or re.search(r"[`]|\$\(|<\(|>\(", command):
+        return False
+    found = False
+    for segment in shell_words.segments(shell_words.words(command)):
+        name, rest = command_of(segment)
+        if not name or name not in SWEEP_READERS or _DECIDED_LATER.search(segment[_program_at(segment)]):
+            return False
+        refused = _SWEEP_REFUSED.get(name, set())
+        if any(word.split("=", 1)[0] in refused for word in rest):
+            return False
+        first = rest[0] if rest else ""
+        if name == "tar" and not (first == "--create" or (not first.startswith("--") and "c" in first.lstrip("-"))):
+            return False   # tar only when it CREATES an archive (its first word: c, czf, -czf, --create)
+        found = True
+    return found
+

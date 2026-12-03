@@ -59,7 +59,7 @@ __all__ = ["CLI_AGENTS", "HELPER_REPORTS_REFUSALS", "HERMES_CODE_LAUNCHER", "HER
            "NOT_INSTALLED_NOTE", "SANDBOXED", "SHELLS_ONLY", "HermesCover", "Places", "act_on", "brokered",
            "canary_path", "chosen", "enter_hermes_process", "enter_hermes_session", "hermes_shell_dir", "home",
            "launcher_dir", "network_rules", "offer", "on_refusal", "open_app", "policy", "profile_path", "protection", "proven",
-           "remove_placeholders", "restorations", "run_hides_socket", "self_protected_files", "status", "sync", "unavailable"]
+           "remove_placeholders", "restorations", "run_closes", "run_hides_socket", "self_protected_files", "status", "sync", "unavailable"]
 
 
 def unavailable() -> Optional[str]:
@@ -248,6 +248,18 @@ def run_hides_socket(profile_ref: str, socket: str) -> bool:
     if not started or not real.startswith(os.path.realpath(str(layout.profiles_dir())) + "/") or profiles.digest_of(real) != started:
         return False
     return platform.hides_socket(profiles.read_profile(real), socket)
+
+
+def run_closes(profile_ref: str, item: str) -> bool:
+    """True when the profile a sandboxed run STARTED with (*profile_ref*, ``<file>#<digest>`` from its
+    own hook) is the CURRENT one — the file inside Blackbox's profiles folder still carries that
+    digest, so it was rendered from today's protected list — and it closes *item* (its canonical
+    path is in the profile's text). Checked per call, never cached (FIX-0626, D-14)."""
+    path, _, started = profile_ref.rpartition("#")
+    real = os.path.realpath(path) if path.startswith("/") else ""
+    if not started or not real.startswith(os.path.realpath(str(layout.profiles_dir())) + "/") or profiles.digest_of(real) != started:
+        return False
+    return bool(item) and canonical(item) in profiles.read_profile(real)
 
 
 def stop_run(run: RunningAgent) -> bool:

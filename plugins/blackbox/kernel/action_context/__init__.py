@@ -32,6 +32,10 @@ MAX_AGENT_CHARS = 80
 
 _FOLDER: contextvars.ContextVar[str] = contextvars.ContextVar("blackbox_working_folder", default="")
 _AGENT: contextvars.ContextVar[str] = contextvars.ContextVar("blackbox_acting_agent", default="")
+#: The sandbox profile (``<file>#<digest>``) the action's process runs in, when its hook PROVED it
+#: runs inside Blackbox's sandbox (the canary test); "" otherwise (FIX-0626).
+_SANDBOX: contextvars.ContextVar[str] = contextvars.ContextVar("blackbox_sandbox_profile", default="")
+MAX_PROFILE_CHARS = 600
 
 
 @contextlib.contextmanager
@@ -47,6 +51,23 @@ def working_in(folder: str, agent: str = "") -> Iterator[None]:
         _FOLDER.reset(token)
 
 
+@contextlib.contextmanager
+def sandboxed_in(profile_ref: str) -> Iterator[None]:
+    """The checks inside this block judge an action whose hook proved it runs inside Blackbox's
+    sandbox, in the profile *profile_ref* (``<file>#<digest>``; "" = not proven). Whether that
+    profile is current and closes an item is checked per use (``shields.files.sandbox.run_closes``)."""
+    token = _SANDBOX.set(profile_ref[:MAX_PROFILE_CHARS] if isinstance(profile_ref, str) else "")
+    try:
+        yield
+    finally:
+        _SANDBOX.reset(token)
+
+
+def sandbox_profile() -> str:
+    """The proven sandbox profile of the action being judged; "" when not proven."""
+    return _SANDBOX.get()
+
+
 def working_folder() -> str:
     """The folder the action being judged runs in; "" when its caller did not say."""
     return _FOLDER.get()
@@ -57,4 +78,4 @@ def acting_agent() -> str:
     return _AGENT.get()
 
 
-__all__ = ["acting_agent", "working_folder", "working_in"]
+__all__ = ["acting_agent", "sandbox_profile", "sandboxed_in", "working_folder", "working_in"]

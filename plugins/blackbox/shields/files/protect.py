@@ -34,8 +34,8 @@ from typing import Any
 
 from ... import audit
 from ...detection import (KIND_FLAG_ONLY, PERSON_PROTECTED, SHELL_TOOLS, Finding, builds_hidden_command, command_from_args,
-                           protected_path_mentions, protected_path_touches, script_files as written)
-from ...kernel import threat_ids
+                           only_reads_sweep, protected_path_mentions, protected_path_touches, script_files as written)
+from ...kernel import action_context, threat_ids
 from ...kernel.persistence_places import STARTUP_ITEM
 from ..contract import FindingKind, ShieldMode
 from . import mode as mode_module, mounts
@@ -77,7 +77,8 @@ def detect(tool_name: str, args: Any, mode: ShieldMode) -> list[Finding]:
     items = mode_module.protected(mode)
     if not items:
         return []
-    for touch in protected_path_touches(tool_name, args, items, whole=True, first_only=True, every_route=True):
+    touches = protected_path_touches(tool_name, args, items, whole=True, every_route=True)
+    for touch in [touch for touch in touches if not _kernel_skips(tool_name, args, touch)][:1]:
         folder = is_folder(touch.pattern)
         what = "folder" if folder else "file"
         return [Finding(
@@ -88,6 +89,22 @@ def detect(tool_name: str, args: Any, mode: ShieldMode) -> list[Finding]:
             confirmed=False, source="custom",
             fields={"path": touch.path[:400], "item": touch.pattern, "route": touch.mode, "kind": what})]
     return _mount_hit(tool_name, args, items) or _script_hit(tool_name, args, items) or _unseen_route(tool_name, args, items)
+
+
+def _kernel_skips(tool_name: str, args: Any, touch: Any) -> bool:
+    """True when the kernel, not this hook, keeps *touch* away from the item (FIX-0626, owner decision
+    D-14, KI-592): a command that only READS a folder ABOVE the item (``grep -r ~``, ``zip -r b.zip
+    ~/Documents``, ``du``, ``find`` without -delete/-exec: ``detection.only_reads_sweep``), run by a
+    session whose hook proved it is inside Blackbox's sandbox, in a profile that is current and
+    closes this item (``sandbox.run_closes``, checked on every call). The sweep then runs and the
+    sandbox skips the item ("not permitted"). Naming the item itself is refused as before."""
+    profile = action_context.sandbox_profile()
+    if not profile or touch.mode not in ("tree", "copy") or not sweep_advice(touch.path, touch.pattern, ""):
+        return False
+    if (tool_name or "").strip().lower() not in SHELL_TOOLS or not only_reads_sweep(command_from_args(tool_name, args)):
+        return False
+    from .sandbox import run_closes   # late: the sandbox package builds on this module
+    return run_closes(profile, touch.pattern)
 
 
 def _mount_hit(tool_name: str, args: Any, items: list[str]) -> list[Finding]:

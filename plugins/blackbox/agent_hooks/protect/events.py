@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 from ... import audit, guard
-from ...kernel import constants
+from ...kernel import action_context, constants
 from ...kernel.bounded_files import read_json_object, write_json_object
 from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, EVENTS
 from ..observe import host_pid
@@ -185,9 +185,8 @@ def _merge(verdicts: list[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def _tool_verdicts(tool_name: str, args: Any, cwd: str = "", agent: str = "") -> list[Mapping[str, Any]]:
-    """The tool call itself, run by *agent* in its folder *cwd* — and, for Codex's ``apply_patch``,
-    each file it touches as a write (a deletion as a whole-file write, an update or addition with
-    the patch as its edit)."""
+    """The tool call itself, run by *agent* in its folder *cwd* — and, for Codex's ``apply_patch``, each file
+    it touches as a write (a deletion as a whole-file write, an update or addition with the patch)."""
     verdicts = [guard.tool_call_verdict(tool_name=tool_name, args=args, cwd=cwd, agent=agent)]
     if tool_name == "read_file" and isinstance(args, dict) and isinstance(args.get("paths"), list):
         # One call that reads several files (Cline's read_files): each file is judged.
@@ -205,7 +204,8 @@ def _tool_verdicts(tool_name: str, args: Any, cwd: str = "", agent: str = "") ->
 def _verdict(event: Mapping[str, Any]) -> dict[str, Any]:
     kind, text = event["event"], event["text"]
     if kind == "pre_tool" and event["tool_name"]:
-        verdicts = _tool_verdicts(event["tool_name"], event["args"], event["cwd"], event["agent"])
+        with action_context.sandboxed_in(event["sandbox_profile"] if event["sandboxed"] is True else ""):   # FIX-0626
+            verdicts = _tool_verdicts(event["tool_name"], event["args"], event["cwd"], event["agent"])
         if text:   # a file a pre-read hook is about to let the agent read
             verdicts.append(guard.text_verdict([("in-tool-output", text)]))
         return _merge(verdicts)
