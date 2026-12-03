@@ -51,6 +51,8 @@ MAX_ENTRIES = 5000
 MAX_BYTES = 4 * 1024 * 1024
 MAX_FIELD_CHARS = 64
 LOCK_TIMEOUT_S = 2.0
+#: How often an unlocked check reads the log and its head again before it believes a mismatch.
+_READS = 3
 OK, BROKEN, REWOUND, DRIFT, EMPTY = "ok", "broken", "rewound", "drift", "empty"
 
 
@@ -108,10 +110,8 @@ def _check(entries: list[Any], base: dict[str, Any]) -> LogHead:
     return LogHead(seq=seq, hash=previous, state=OK if entries else EMPTY)
 
 
-def verify() -> LogHead:
-    """Check the whole log against itself and against the head written last."""
-    entries = _entries()
-    saved = read_json_object(_head_file()) or {}
+def _judged(entries: list[Any] | None, saved: dict[str, Any]) -> LogHead:
+    """What one reading of the log (*entries*) and of the head written last (*saved*) shows."""
     if entries is None:
         return LogHead(seq=int(saved.get("seq") or 0), hash=str(saved.get("hash") or ""), state=BROKEN, first_bad=0)
     found = _check(entries, saved.get("base") or {})
@@ -125,6 +125,28 @@ def verify() -> LogHead:
     return found
 
 
+def verify() -> LogHead:
+    """Check the whole log against itself and against the head written last.
+
+    The log and its head are two files an append writes one after the other, so they are read
+    under the append's own lock. WHY (BB-015): read without it, a check that fell between the two
+    writes saw the new log with the old head (or the reverse) and called an intact log ``rewound``
+    or ``broken`` — a false tamper alarm on a busy machine. When the lock can not be had in time,
+    the two files are read until the head is the same before and after the log (:data:`_READS`)."""
+    with file_lock(_log().with_suffix(".lock"), timeout_s=LOCK_TIMEOUT_S) as held:
+        if held:
+            return _judged(_entries(), read_json_object(_head_file()) or {})
+    found = LogHead(seq=0, hash="", state=BROKEN)
+    for _attempt in range(_READS):
+        before = read_json_object(_head_file()) or {}
+        entries = _entries()
+        saved = read_json_object(_head_file()) or {}
+        found = _judged(entries, saved)
+        if before == saved and found.state in (OK, EMPTY):
+            break
+    return found
+
+
 def head() -> LogHead:
     """The log's head and the result of the check (the same as :func:`verify`)."""
     return verify()
@@ -134,7 +156,9 @@ def append(kind: str, what: str, *, agent: str = "") -> LogHead:
     """Add one entry and move the head. Raises ``OSError`` when the log can not be written (the
     caller, on a hook's path, is fail-open). A log that no longer checks is NOT repaired: the new
     entry links to its last good one, and the break stays visible."""
-    with file_lock(_log().with_suffix(".lock"), timeout_s=LOCK_TIMEOUT_S):
+    with file_lock(_log().with_suffix(".lock"), timeout_s=LOCK_TIMEOUT_S) as held:
+        if not held:   # two unlocked appends would each link to the same entry and break the chain themselves
+            raise OSError("the protection log is busy; this entry was not added")
         entries = _entries()
         if entries is None:   # never replaced by a fresh log: that would hide what was done to it
             raise OSError("the protection log can not be read; it is left as it is")

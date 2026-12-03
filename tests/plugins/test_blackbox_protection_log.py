@@ -102,3 +102,44 @@ def test_a_long_log_keeps_its_newest_entries_and_still_checks(monkeypatch):
 def test_an_agent_can_not_edit_the_log():
     refused = detect_guard_tamper("terminal", {"command": f"sed -i '' 1d {protection_log._log()}"})
     assert refused and refused[0].matched == threat_ids.SELF_PROTECTION
+
+
+def test_a_check_that_falls_between_an_appends_two_writes_does_not_call_the_log_broken(monkeypatch):
+    """BB-015: the log and its head are written one after the other. A check reading between the
+    two saw the new head with the old log and reported an intact log as rewound — a false tamper
+    alarm. The check now reads under the append's lock; here the append's second write runs a
+    check from another thread, which must wait for the append and then find the log whole."""
+    import threading
+    _three()
+    seen: list[str] = []
+    real_write = protection_log.write_json_object
+
+    def write_then_check(path, data, **kw):
+        result = real_write(path, data, **kw)   # the head is written; the append still holds the lock
+        checker = threading.Thread(target=lambda: seen.append(protection_log.verify().state))
+        checker.start()
+        checker.join(timeout=0.2)               # it waits on the lock: no answer yet
+        assert seen == []
+        threads.append(checker)
+        return result
+
+    threads: list[threading.Thread] = []
+    monkeypatch.setattr(protection_log, "write_json_object", write_then_check)
+    protection_log.append("stop", "x")
+    for thread in threads:
+        thread.join(timeout=5)
+    assert seen == [protection_log.OK]
+
+
+def test_an_append_that_can_not_have_the_lock_adds_nothing(monkeypatch):
+    import contextlib
+    _three()
+    before = _lines()
+
+    @contextlib.contextmanager
+    def never(*_a, **_k):
+        yield False
+    monkeypatch.setattr(protection_log, "file_lock", never)
+    with pytest.raises(OSError):
+        protection_log.append("stop", "x")
+    assert _lines() == before and protection_log.verify().state == protection_log.OK
