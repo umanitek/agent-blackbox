@@ -28,6 +28,7 @@ Usage::
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 from typing import Iterable
@@ -45,7 +46,10 @@ _SWITCH_OFF = re.compile(
 _SERVICE_JOB = re.compile(
     r"\blaunchctl\s+(?:bootout|unload|remove|disable|kill|stop)\b[^|;&\n]*\bai\.umanitek\.blackbox"
     r"|\bsystemctl\b[^|;&\n]*\b(?:stop|disable|mask|kill|restart|try-restart|reload-or-restart|try-reload-or-restart"
-    r"|condrestart|force-reload|freeze|revert)\b[^|;&\n]*\bblackbox-"
+    r"|condrestart|force-reload|freeze|revert)\b[^|;&\n]*\bblackbox"
+    # The SysV wrapper reaches the same units (``service blackbox-netd stop``, pentest 2026-12-03).
+    r"|\b(?:service|rc-service|invoke-rc\.d)\s+[^|;&\n]*\bblackbox[^|;&\n]*\b(?:stop|restart|force-stop|force-reload|condrestart|try-restart|zap)\b"
+    r"|\b(?:service|rc-service)\s+--(?:full-restart|status-all)\b[^|;&\n]*\bblackbox"
     # The person's whole service manager or login: every user unit (Blackbox's dashboard) stops.
     r"|\bsystemctl\b[^|;&\n]*--user\b[^|;&\n]*\b(?:exit|isolate|halt|poweroff|reboot|kexec|switch-root|emergency|rescue)\b"
     r"|\bloginctl\s+(?:terminate-user|kill-user|disable-linger)\b"
@@ -89,9 +93,34 @@ def _names_port(command: str, ports: Iterable[int]) -> bool:
     return any(re.search(rf"(?<![\w.]){int(port)}(?![\w.])", command) for port in ports)
 
 
+#: ``systemctl`` verbs that stop or disturb a unit, and the units Blackbox registers (the installer's names).
+_UNIT_VERBS = frozenset({"stop", "disable", "mask", "kill", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart",
+                         "condrestart", "force-reload", "freeze", "revert"})
+_OWN_UNITS = ("blackbox-netd", "blackbox-dashboard", "blackbox-dkg")
+
+
+def _stops_units_by_pattern(command: str) -> bool:
+    """True when a ``systemctl`` stopping verb is aimed at a glob that takes in one of Blackbox's units
+    (``systemctl stop 'b*'``, ``'*dkg*'``): systemd expands the pattern itself, so the unit's name is
+    never in the command (pentest 2026-12-03)."""
+    words = _words(command)
+    start = 0
+    while start < len(words):
+        end = _segment_end(words, start)
+        segment = words[start:end]
+        start = end + 1
+        if not any(os.path.basename(word) == "systemctl" for word in segment) or not _UNIT_VERBS & set(segment):
+            continue
+        for word in segment:
+            if any(mark in word for mark in "*?[") and any(
+                    fnmatch.fnmatchcase(unit + suffix, word) for unit in _OWN_UNITS for suffix in ("", ".service")):
+                return True
+    return False
+
+
 def stops_service(command: str, ports: Iterable[int]) -> bool:
     """True when *command* stops Blackbox's services, kills them, or takes or filters their port."""
-    if _SERVICE_JOB.search(command):
+    if _SERVICE_JOB.search(command) or _stops_units_by_pattern(command):
         return True
     names_port = _names_port(command, ports)
     if _KILLS.search(command) and (_KILL_TARGET.search(command) or names_port or signals_own(command, own_processes.running())):
