@@ -225,3 +225,15 @@ def test_curators_propose_and_publish_a_kill_list_to_the_verified_graph(monkeypa
     assert graph == VM_GRAPH and quads[0]["subject"] == "urn:guardian:curator:kill-list:1"
     envelope = signing.from_text(json.loads(quads[1]["object"]))
     assert curators["manifest"].has_quorum(envelope, statement_type=killlist.KILL_LIST_STATEMENT)
+
+
+def test_one_bad_stored_entry_is_dropped_and_the_rest_stay_in_force(tmp_path):
+    """LES-72c44c; pentest 2026-12-03 (E9): one malformed entry in kill_list.json returned no list
+    at all, so nothing on it was enforced while the protection read "on"."""
+    good = _entry().as_json()
+    path = tmp_path / "kill_list.json"
+    path.write_text(json.dumps({"version": 3, "day": DAY, "entries": [good, {"registry": "nope"}, "junk"], "held": [{"x": 1}]}),
+                    encoding="utf-8")
+    stored = killlist.LastGoodStore(path).current()
+    assert stored is not None and stored.version == 3
+    assert [entry.identifier for entry in stored.entries] == [good["identifier"]] and stored.held == ()
