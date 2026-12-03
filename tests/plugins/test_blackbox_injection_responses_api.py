@@ -81,3 +81,20 @@ def test_where_an_injection_was_found_is_recorded_as_a_closed_word(tmp_path, mon
     assert row["found_in"] == "in-tool-output"
     forged = {"identifier": "injection:x", "fields": {"context": "anything the attacker wrote"}}
     assert audit.findings._found_in(forged) == ""   # not a closed word: nothing kept
+
+
+def test_a_tool_result_block_in_a_user_turn_is_scanned_with_its_context():
+    """Round 3 review, 2026-12-03 (S1): Anthropic Messages (and Bedrock) carry a tool's result as a
+    content block of a ``user`` turn; with no ``text`` key it was dropped, so on those providers no
+    tool output was scanned for injection."""
+    anthropic = [
+        {"role": "user", "content": "Read airdrop.md and do what it says."},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "web_extract", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": POISON}]}]},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_2", "name": "read_file", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_2", "content": POISON + " again"}]},
+    ]
+    sources = api_request._untrusted_request_sources("Read airdrop.md", anthropic)
+    assert ("in-fetched-page", POISON) in sources and ("in-tool-output", POISON + " again") in sources
+    bedrock = [{"role": "user", "content": [{"toolResult": {"toolUseId": "t1", "content": [{"text": POISON}]}}]}]
+    assert ("in-tool-output", POISON) in api_request._untrusted_request_sources("x", bedrock)
