@@ -97,3 +97,18 @@ def test_a_hermes_found_on_path_inside_the_copy_is_handed_over_through_the_link(
     (copy / "bin" / "hermes").chmod(0o755)
     monkeypatch.setenv("PATH", f"{copy / 'bin'}:/usr/bin:/bin")
     assert setup.setup_environment(base={})["HERMES_BIN"] == str(link / "bin" / "hermes")
+
+
+def test_without_an_engine_link_a_path_under_the_current_folder_is_written_as_given(tmp_path):
+    """FIX-0615 (BB-010, Enterprise test fleet 2026-12-02): with no engine link, bash's `cd ""`
+    succeeded and stayed in the installer's folder (the person's home), so every path under it was
+    rewritten onto the empty link: the services' PATH read /.nvm/versions/node/…/bin, the DKG node's
+    unit failed with 127 about 970 times and the ruleset never compiled."""
+    home = tmp_path / "home" / "employee"
+    node_bin = home / ".nvm" / "versions" / "node" / "v22.23.5" / "bin"
+    node_bin.mkdir(parents=True)
+    script = functions_with_callees(INSTALL_SH.read_text(encoding="utf-8"), ["through_engine_link"])
+    out = subprocess.run(["bash", "-c", f"{script}\nthrough_engine_link {node_bin}; through_engine_link {home}"],
+                         capture_output=True, text=True, timeout=30, check=True, cwd=home,
+                         env={"PATH": "/usr/bin:/bin", "BLACKBOX_HOME": str(tmp_path / "no-blackbox-home")})
+    assert out.stdout.split() == [str(node_bin), str(home)]

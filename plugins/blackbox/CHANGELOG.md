@@ -40,6 +40,10 @@ that the two version fields agree.
 
 ### Fixed
 
+- **Linux: the installer wrote a broken PATH into Blackbox's services when Node came from nvm.** The
+  DKG node's service read `/.nvm/...` instead of your home's `.nvm`, failed to start, stopped the
+  node the installer had started, and the threat rules were never compiled. Paths are now written
+  as found (FIX-0615).
 - Installing or updating Claude Code (`claude install`, `claude update`, `claude doctor` …) is no longer
   reported as "Claude Code is running without Blackbox": those commands start no session (FIX-0613).
 - Cline's Blackbox plugin now waits for Blackbox's answer as long as the hook may take: it gave up

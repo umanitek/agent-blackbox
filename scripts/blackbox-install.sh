@@ -2105,6 +2105,10 @@ through_engine_link() {
     if [ -z "$link" ] && [ -f "${BLACKBOX_HOME:-}/engine-link" ]; then
         link="$(head -n 1 "${BLACKBOX_HOME:-}/engine-link")"
     fi
+    # No link: the path as given. WHY (FIX-0615, BB-010): bash's `cd ""` succeeds and stays put, so an empty
+    # link took the CURRENT folder (the person's home) as its target and wrote every path under it
+    # onto "" — the services' PATH became /.nvm/versions/node/…/bin and the DKG node never started.
+    [ -n "$link" ] || { printf '%s\n' "$path"; return 0; }
     target="$(cd "$link" 2>/dev/null && pwd -P)" || { printf '%s\n' "$path"; return 0; }
     real="$(cd "$path" 2>/dev/null && pwd -P || printf '%s' "$path")"
     for candidate in "$path" "$real"; do
