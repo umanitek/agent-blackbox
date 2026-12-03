@@ -146,6 +146,26 @@ def detect_escalation(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
     return out
 
 
+def _dependency_finding(tool_name: str, dep: dict[str, str], key: str, rule: dict[str, Any]) -> Finding:
+    """The finding for install *dep* matching rule *rule* (its ``dependency_key`` *key*)."""
+    eco, version = dep["ecosystem"].lower(), dep.get("version") or ""
+    name, src, shown = threat_ids.canonical_package_name(eco, dep["name"]), _rule_source(rule), version or "*"
+    return Finding(
+        identifier=rule.get("identifier") or f"dep:{key}", category="dependency", severity=rule.get("severity", "high"),
+        title=rule.get("name") or f"Vulnerable dependency {name}@{shown}", tool_name=tool_name or "", matched=key,
+        evidence=f"{dep['ecosystem']}:{dep['name']}@{shown}" + (f" ({rule.get('advisoryId')})" if rule.get("advisoryId") else ""),
+        confirmed=src == "public", source=src, rule_subject=rule_subject(rule), kind=rule.get("kind"),
+        fields={
+            "ecosystem": eco,
+            "package_name": name,
+            "package_version": key.rsplit("@", 1)[1],   # the matched rule's version (or "*")
+            "advisory_id": rule.get("advisoryId"),
+            "kind": rule.get("kind"), "reason": osv.advisory_reason(rule.get("advisoryId")),
+            **({"answered_by": rule["answered_by"]} if rule.get("answered_by") else {}),
+        },
+    )
+
+
 def detect_dependency(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
     """Parse install commands, then look each package up in the ruleset.
 
@@ -159,44 +179,21 @@ def detect_dependency(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
     installs = action_parsing.parse_dependency_installs(command)
     # One round trip asks for every candidate of every install at once.
     rules, could_not_tell = dependency_answer(ruleset, [c for dep in installs for c in _dependency_candidates(dep)])
-    out: list[Finding] = [_unchecked(tool_name, installs, could_not_tell)] if could_not_tell else []
+    out: list[Finding] = []
+    unchecked: list[dict[str, str]] = []   # installs with no hit while the lookup could not tell
     seen: set = set()
     for dep in installs:
         version = dep.get("version") or ""
         eco = dep["ecosystem"].lower()
-        name = threat_ids.canonical_package_name(eco, dep["name"])
         keys = [threat_ids.dependency_key(*candidate) for candidate in _dependency_candidates(dep)] + _in_range(rules, dep)
         key = next((k for k in keys if k in rules and _affects(rules[k], eco, version)), None)
+        if key is None:
+            unchecked.append(dep)
         if key is None or key in seen:
             continue
         seen.add(key)
-        rule = rules[key]
-        src = _rule_source(rule)
-        shown = version or "*"
-        out.append(
-            Finding(
-                identifier=rule.get("identifier") or f"dep:{key}",
-                category="dependency",
-                severity=rule.get("severity", "high"),
-                title=rule.get("name") or f"Vulnerable dependency {name}@{shown}",
-                tool_name=tool_name or "",
-                matched=key,
-                evidence=f"{dep['ecosystem']}:{dep['name']}@{shown}"
-                + (f" ({rule.get('advisoryId')})" if rule.get("advisoryId") else ""),
-                confirmed=src == "public",
-                source=src, rule_subject=rule_subject(rule),
-                kind=rule.get("kind"),
-                fields={
-                    "ecosystem": eco,
-                    "package_name": name,
-                    "package_version": key.rsplit("@", 1)[1],   # the matched rule's version (or "*")
-                    "advisory_id": rule.get("advisoryId"),
-                    "kind": rule.get("kind"), "reason": osv.advisory_reason(rule.get("advisoryId")),
-                    **({"answered_by": rule["answered_by"]} if rule.get("answered_by") else {}),
-                },
-            )
-        )
-    return out
+        out.append(_dependency_finding(tool_name, dep, key, rules[key]))
+    return out + ([_unchecked(tool_name, unchecked, could_not_tell)] if could_not_tell and unchecked else [])
 
 
 def detect_fileaccess(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
