@@ -235,7 +235,10 @@ def tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agen
     by a relative path is the right file (``kernel.action_context``). *agent*: the asking agent's
     catalogue id (``claude-code``), so a folder rule the person scoped to it applies.
     """
-    judged = _judge(tool_name, args, cwd, agent)
+    try:
+        judged = _judge(tool_name, args, cwd, agent)
+    except Exception as exc:   # the caller falls back to its own checks — unless the every-mode rules refuse it
+        return ToolCallVerdict(**reporting.verdict_after_failure(exc, tool_name, args))
     decision = _decision(judged.cfg, judged.findings, judged.blocking, judged.overridden) if judged.findings else ""
     return ToolCallVerdict(findings=[finding.to_dict() for finding in judged.findings],
                            blocked=[finding.identifier for finding in judged.blocking], decision=decision,
@@ -269,6 +272,7 @@ def on_pre_tool_call(
 
     Only CONFIRMED graph findings can block; discovery candidates only alert.
     """
+    blocking: Optional[list[detection.Finding]] = None   # None until the judgement is made
     try:
         judged = _judge(tool_name, args, host_process.facts()["cwd"], agent_hosts.HERMES_ID)   # this Hermes process's folder
         cfg, findings, blocking = judged.cfg, judged.findings, judged.blocking
@@ -292,9 +296,8 @@ def on_pre_tool_call(
         if blocking:
             return {"action": "block", "message": blackbox_block_message(blocking)}
         return None
-    except Exception as exc:  # pragma: no cover - fail open, said out loud (FIX-0160)
-        reporting.hook_failed("pre_tool_call", exc, tool_name=tool_name, consequence="the action passed unchecked")
-        return None
+    except Exception as exc:  # fail open, said out loud (FIX-0160) — but never past what is refused in every mode
+        return reporting.after_pre_tool_failure(exc, tool_name, args, blocking)
 
 
 def _is_blackbox_assistant() -> bool:
