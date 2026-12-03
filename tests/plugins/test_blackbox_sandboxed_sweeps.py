@@ -55,3 +55,19 @@ def test_naming_the_item_changing_the_folder_or_any_doubt_stays_refused(setup):
                     "find ~ -exec cat {} +", "mv ~/Documents /tmp/d", "zip -m b.zip ~/Documents",
                     "python3 -c 'import os; os.walk(\"/\")'"):
         assert _refused(mode, command, profile), command
+
+
+def test_options_and_prefixes_that_delete_move_or_run_are_never_a_sweep(setup):
+    """Pentest 2026-12-03 (FIX-PENDING-7cc701): a deny-list of options let clustered, abbreviated and unlisted
+    options through (``zip -rm``, ``tar --remove-fil``, ``sort --compress-program``), and an environment
+    prefix ran another program (``PATH=… grep``). Each program now has an ALLOW-list."""
+    mode, profile = setup
+    for command in ("zip -rm b.zip ~/Documents", "zip -r --mo b.zip ~/Documents", "tar --remove-fil -czf a ~",
+                    "tar czf a --remove-files ~", "PATH=/tmp/evil:$PATH grep -r x ~",
+                    "tar --checkpoint-action=exec=x -czf a ~",
+                    "zip -rT b.zip ~", "tar xcf a ~", "cp -r /tmp/evil ~/Documents", "env grep -r x ~", "rg --pre=sh x ~"):
+        assert _refused(mode, command, profile), command
+    from plugins.blackbox.detection import only_reads_sweep
+    for command in ("sort --compress-program=x ~/a", "LESSOPEN='|x' less ~/a", "ag --pager=x x ~", "sort -o ~/.zshrc ~/a", "tree -o x ~", "find ~ -fls x"):
+        assert not only_reads_sweep(command), command
+    assert only_reads_sweep("grep -rn --include=*.py x ~") and only_reads_sweep("find ~ -type f -name '*.md' -print")

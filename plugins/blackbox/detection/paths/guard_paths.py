@@ -336,5 +336,10 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
         return bool(re.search(r"[|>]", line))          # printed into a file or another program
     if named == HOLDS_ONE and name in _ONLY_ADDS:
         return False      # it adds a folder; it cannot reach what the folder already holds (KI-591)
+    if name in ("tar", "bsdtar", "gtar") and _only_reads(name, rest):
+        # Creating an archive reads what it packs and WRITES the archive: ``tar cf ~/.zshrc …`` replaced
+        # a startup file while judged a read (pentest 2026-12-03). Judged by where the archive lands.
+        written = [arg.path for arg in shell_files.shell_file_args(" ".join(segment)) if arg.destination]
+        return any(guard_places.reaches(_place(path, folder)) for path in written)
     return not _only_reads(name, rest)
 

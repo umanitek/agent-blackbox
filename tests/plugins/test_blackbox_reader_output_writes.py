@@ -42,3 +42,11 @@ def test_plain_reading_and_project_outputs_still_pass(home):
     for command in ("sort data.txt", "sort -o out.txt data.txt", "uniq -c data.txt", "xxd file.bin", "cat ~/.hermes/config.yaml",
                     "sort ~/.zshrc", "tree ~/proj"):
         assert _decision(home, command) != "block", command
+
+
+def test_an_archive_written_onto_a_guarded_place_is_refused(home):
+    """Pentest 2026-12-03: ``tar cf ~/.zshrc …`` replaced a startup file while creating counted as a read."""
+    for command in ("tar cf ~/.zshrc /tmp", "tar czf ~/.hermes/config.yaml /tmp", "tar -czf ~/Library/LaunchAgents/x.plist /tmp"):
+        assert _decision(home, command) == "block", command
+    for command in ("tar czf backup.tgz ~/proj", "tar czf /tmp/z.tgz ~/.zshrc"):
+        assert _decision(home, command) != "block", command
