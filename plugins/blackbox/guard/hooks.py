@@ -21,6 +21,7 @@ from . import api_request, background, graph_rules
 from . import injection_sites
 from . import reporting
 from .reporting import blackbox_block_message
+from .graph_rules import ALLOWED_BY_PERMISSION, held as _held_unchecked
 from . import dependency_files, host_process, session_context
 from .activity import record_activity as _record_activity
 
@@ -86,10 +87,6 @@ def _blocking(cfg: BlackboxConfig, findings: list[detection.Finding]) -> list[de
     return _split(cfg, findings)[0]
 
 
-#: ``Finding.fields`` key: the person's permission that let a finding through (its audit row shows it).
-ALLOWED_BY_PERMISSION = "allowed_by_permission"
-
-
 def _permitted(findings: list[detection.Finding], permissions: shields.HookPermissions) -> list[detection.Finding]:
     """*findings* less those a HOOK-route permission the person ALLOWED lets through (each marked)."""
     for finding in findings:
@@ -124,7 +121,7 @@ def _would_block(cfg: BlackboxConfig, findings: list[detection.Finding],
         f for f in findings
         if (f.confirmed or f.source in ("custom", "secret")) and getattr(f, "kind", None) not in flag_kinds
         and f.category != "ioc" and cfg.meets_block_threshold(f.severity) and f not in always
-    ]
+    ] + _held_unchecked(findings, permissions, action_context.acting_agent(), action_context.working_folder())   # FIX-0618
 
 
 def _raw_findings(cfg: BlackboxConfig, rs: Any, tool_name: str, args: Any,

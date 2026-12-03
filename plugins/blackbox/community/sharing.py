@@ -31,7 +31,7 @@ HOST_FRAMEWORK = "hermes"
 #: Sources that must never leave the machine in any form. Secret findings
 #: could carry the shape of a leak; custom rules and LLM opinions are the
 #: operator's private judgment. Enforced BEFORE any graph write.
-NEVER_SHARED_SOURCES = ("custom", "llm", "secret")
+NEVER_SHARED_SOURCES = ("custom", "llm", "secret", "package-unchecked")   # the last: Blackbox could not check (FIX-0618)
 
 
 def is_vulnerability_finding(finding: dict[str, Any]) -> bool:

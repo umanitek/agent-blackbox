@@ -1,6 +1,28 @@
-"""Resolve per-action graph rules and preserve explicit degraded-read evidence."""
+"""Resolve per-action graph rules and preserve explicit degraded-read evidence; and what Block mode
+does when the graph could not tell about a package install (:func:`held`, FIX-0618).
+
+A lookup that could not tell — the verified rules still loading after an install, a start or a
+restart, or the graph store slow, busy or down — used to read as "clean": in Block mode a
+graph-listed package installed in that window with no finding (BB-LINUX-033; the first minute
+after each start). Could-not-tell is never clean (LES-159). Detection now raises a MEDIUM
+``package-unchecked`` finding in every mode (``detection.detectors``); here, in Block mode, the
+person's ``unchecked-packages`` permission decides it:
+
+* ``allow`` — flagged only (the guard's :func:`~.hooks._permitted` lets it through);
+* ``ask`` (the default) — the person is asked to allow this install once, from Blackbox's
+  dashboard or companion; the call is refused until they do, and their one grant lets the next
+  identical install through. Requests live in the dashboard process, so this applies to the agents
+  it judges (the coding agents, OpenClaw); Hermes judges in its own process, where nobody would see
+  the question, so there it is refused as on ``block``;
+* ``block`` (or a setting that can not be read) — refused until the check works again.
+
+Usage::
+
+    held(findings, permissions, agent, folder)   # the unchecked findings that refuse this call
+"""
 import logging
-from .. import audit, ruleset
+from .. import audit, detection, ruleset, shields
+from ..kernel import agent_hosts, constants
 from ..kernel.config import reads_graph_directly
 
 logger = logging.getLogger(__name__)
@@ -31,3 +53,31 @@ def detection_rules(cfg, tool_name, args):
             logger.exception("blackbox: could not load last known trusted rules")
     ruleset.pulse(cfg)
     return read.rules, read.evidence()
+
+#: ``Finding.fields`` key: the person's permission that let a finding through (its audit row shows it).
+ALLOWED_BY_PERMISSION = "allowed_by_permission"
+#: What the agent is told while the person has been asked (added to the finding's advice).
+WAITING_ADVICE = ("Blackbox asked the person to allow this install once; tell them, and run it again after they allow it — "
+                  "or once the check is back.")
+REFUSED_ADVICE = "Run it again once the check is back, or ask the person to install it themselves."
+
+
+def held(findings: list[detection.Finding], permissions: shields.HookPermissions, agent: str, folder: str) -> list[detection.Finding]:
+    """The ``package-unchecked`` findings among *findings* that refuse this call in Block mode (the
+    ones a permission on ``allow`` let through are already gone). One the person allowed once is
+    marked with that permission and passes."""
+    out = []
+    for finding in findings:
+        if finding.matched != constants.UNCHECKED_PACKAGE:
+            continue
+        permission = permissions.asking(finding.matched)
+        if permission and agent != agent_hosts.HERMES_ID:
+            decision = shields.ask_once(permission, agent, agent, folder, f"install {finding.evidence} (not checked)")
+            if decision == shields.ASK_ALLOWED:
+                finding.fields[ALLOWED_BY_PERMISSION] = permission
+                continue
+            finding.advice = WAITING_ADVICE if decision == shields.ASK_WAITING else REFUSED_ADVICE
+        else:
+            finding.advice = REFUSED_ADVICE
+        out.append(finding)
+    return out

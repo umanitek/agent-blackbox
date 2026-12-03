@@ -20,15 +20,21 @@ from typing import Any, Iterable, Optional, Sequence
 from ...kernel import threat_ids
 from ...kernel.store import StoreClient
 from . import browse, fallback_index
-from .lookup import CLEAN, HIT, LookupAnswer, VerifiedLookup
+from .lookup import CLEAN, COULD_NOT_TELL, HIT, LookupAnswer, VerifiedLookup
 from .scope import VerifiedScope
 
 
+#: Why a package lookup could not tell while a verified graph is configured but its rules are not
+#: loaded yet (a fresh install, a start or a restart: FIX-0618) — never "clean".
+NOT_LOADED = "the verified threat rules are still loading"
+
+
 class LiveAnswering:
-    """Mixed into :class:`~..compiler.Ruleset`; expects ``verified_scope``,
+    """Mixed into :class:`~..compiler.Ruleset`; expects ``verified_scope``, ``context_graph_id``,
     ``dependency``, ``ioc`` and ``iter_rules()`` on ``self``."""
 
     verified_scope: Optional[VerifiedScope]
+    context_graph_id: str
     dependency: dict[str, dict[str, Any]]
     ioc: dict[str, dict[str, Any]]
 
@@ -49,9 +55,14 @@ class LiveAnswering:
         generation has one; the compiled ``dependency`` dict fills the keys it did
         not answer (community-materialised rules, or a fully compiled tier). Public
         therefore beats community by construction. A lookup that could not tell
-        keeps that outcome even when the dict filled a hit."""
+        keeps that outcome even when the dict filled a hit. A verified graph that is
+        configured (``context_graph_id``) but has no usable scope yet could not tell
+        (:data:`NOT_LOADED`); with none configured the compiled dict stands alone."""
         lookup = self.live_lookup()
-        answer = lookup.dependencies(candidates) if lookup else LookupAnswer({}, CLEAN)
+        if lookup is not None:
+            answer = lookup.dependencies(candidates)
+        else:
+            answer = LookupAnswer({}, COULD_NOT_TELL, NOT_LOADED) if self.context_graph_id else LookupAnswer({}, CLEAN)
         keys = [threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates]
         ranges = threat_ids.version_ranges(candidates)   # a range admits every compiled version it could install
         keys += [key for key in (self.dependency if ranges else ()) if threat_ids.in_version_range(key, ranges)]

@@ -107,7 +107,7 @@ def answer(body: Mapping[str, Any], act: Act) -> dict[str, Any]:
         if permission.acts_on_answer:
             act(request)
     elif choice is Choice.ONCE:
-        if permission.route is Route.BROKER and not permission.acts_on_answer:
+        if permission.route in (Route.BROKER, Route.HOOK) and not permission.acts_on_answer:   # HOOK: unchecked-packages (FIX-0618)
             grants.grant(OnceGrant(request.permission, Scope(agent=request.agent, project=request.project), request.digest,
                                    time.time() + grants.ONCE_SECONDS))
         else:

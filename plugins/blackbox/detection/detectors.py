@@ -32,7 +32,7 @@ from .paths.keychain import detect_keychain_access
 from .paths.protected import detect_custom_fileaccess
 from .secrets_handled.exposure import (detect_exchange_key_misdirection, detect_model_request_secrets, detect_own_wallet_keys,
                                        detect_secret_exposure)
-from ..kernel import threat_ids
+from ..kernel import constants, threat_ids
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,29 @@ def _in_range(rules: dict[str, dict[str, Any]], dep: dict[str, Any]) -> list[str
     ``^1.2``, ``>=1 <2``: FIX-0568); none for an exact version, a dist-tag or no version."""
     ranges = threat_ids.version_ranges([(dep["ecosystem"].lower(), dep["name"], dep.get("version") or "")])
     return sorted(key for key in rules if threat_ids.in_version_range(key, ranges)) if ranges else []
+
+
+def dependency_answer(ruleset: Any, candidates: list[Any]) -> tuple[dict[str, dict[str, Any]], str]:
+    """``(rules, why the verified graph could not tell)`` for *candidates* — :func:`dependency_rules`
+    plus the lookup's own word: "" when it answered (or the ruleset has no live lookup)."""
+    if not candidates:
+        return {}, ""
+    ask = getattr(ruleset, "dependency_rules", None)
+    if not callable(ask):
+        return dependency_rules(ruleset, candidates), ""
+    answer = ask(candidates)
+    return mark_answered_by(answer), ("" if getattr(answer, "known", True) else str(getattr(answer, "reason", "") or "no answer"))
+
+
+def _unchecked(tool_name: str, installs: list[dict[str, str]], reason: str) -> Finding:
+    """The MEDIUM finding for installs the verified graph could not answer for (FIX-0618): flagged in
+    every mode, never shared; in Block mode the guard holds the call for the person's OK."""
+    shown = ", ".join(f"{dep['ecosystem']}:{dep['name']}" + (f"@{dep['version']}" if dep.get("version") else "") for dep in installs[:5])
+    return Finding(identifier=f"blackbox:{constants.UNCHECKED_PACKAGE}", category="dependency", severity="medium",
+                   title=f"Package not checked against the verified threat graph: {reason}", tool_name=tool_name or "",
+                   matched=constants.UNCHECKED_PACKAGE, evidence=shown[:300], confirmed=False, source=constants.UNCHECKED_PACKAGE,
+                   advice="Blackbox could not tell whether this package is listed as malicious. Allow it once from Blackbox "
+                          "if you trust it, or run the install again once the check is back.")
 
 
 def dependency_rules(ruleset: Any, candidates: list[Any]) -> dict[str, dict[str, Any]]:
@@ -135,8 +158,8 @@ def detect_dependency(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
         return []
     installs = action_parsing.parse_dependency_installs(command)
     # One round trip asks for every candidate of every install at once.
-    rules = dependency_rules(ruleset, [c for dep in installs for c in _dependency_candidates(dep)])
-    out: list[Finding] = []
+    rules, could_not_tell = dependency_answer(ruleset, [c for dep in installs for c in _dependency_candidates(dep)])
+    out: list[Finding] = [_unchecked(tool_name, installs, could_not_tell)] if could_not_tell else []
     seen: set = set()
     for dep in installs:
         version = dep.get("version") or ""

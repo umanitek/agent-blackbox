@@ -17,7 +17,7 @@ import threading
 from typing import Any, Iterator, Optional
 from .. import audit, desktop, detection, shields, watch
 from .. import community
-from ..kernel import identity
+from ..kernel import constants, identity
 from ..kernel.config import BlackboxConfig
 from ..kernel.dkg_client import DkgClient
 from . import host_process, report_queue
@@ -170,7 +170,8 @@ _GRAPH_SOURCES = frozenset({"public", "community"})
 _LOCAL_RULE_NAMES = {"user-protected": "your protected-path rule", detection.PERSON_PROTECTED: "your File Shield protection",
                      detection.MANAGER_ORDER: "an order from the organisation that manages this machine",
                      "secret": "Blackbox's built-in secret protection",
-                     "heuristic": "Blackbox's built-in checks", "llm": "Blackbox's AI review"}
+                     "heuristic": "Blackbox's built-in checks", "llm": "Blackbox's AI review",
+                     constants.UNCHECKED_PACKAGE: "Blackbox's rule for packages it could not check"}
 _SELF_PROTECTION = "Blackbox's self-protection"
 
 
