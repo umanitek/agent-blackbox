@@ -353,10 +353,33 @@ def ssh_destination(rest: list[str]) -> tuple[str, int]:
 
 
 #: Programs that, naming a file, only create, remove or re-permission it — never read it out — or
-#: only print its NAME (``echo``, ``printf``), and the shell's own ``source`` / ``.``, which loads a project's ``.env`` into the environment to run
-#: the app (ordinary project work, left alone before as after).
+#: only print its NAME (``echo``, ``printf``) or its metadata (``ls``, ``stat``, ``test``: they can not
+#: print what is in it), and the shell's own ``source`` / ``.``, which loads a project's ``.env`` into
+#: the environment to run the app (ordinary project work, left alone before as after).
 NAMING_WITHOUT_READING = frozenset({"touch", "rm", "rmdir", "unlink", "mkdir", "chmod", "chown", "chgrp", "ssh-keygen", "truncate",
-                                    "source", ".", "echo", "printf"})
+                                    "source", ".", "echo", "printf", "ls", "stat", "test", "[", "[[", "basename", "dirname",
+                                    "realpath", "readlink", "du"})
+#: ``git`` subcommands that name a file without printing what is in it.
+_GIT_NAMING_ONLY = frozenset({"check-ignore", "rm", "ls-files", "status"})
+#: An option that hands a file to the program as its environment (``docker run --env-file .env``,
+#: ``node --env-file=.env``): the same ordinary project work as ``source .env``.
+_ENV_FILE_OPTION = re.compile(r"^--env-file(?:=|$)")
+
+
+def _names_without_reading(segment: list[str], path: str) -> bool:
+    """True when the simple command *segment* names *path* only in a way that can not read it out
+    (or does not name it: ``.env.example`` is not ``.env``)."""
+    plain = [word for word in segment if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word)]
+    program = plain[0].rsplit("/", 1)[-1].lower() if plain else ""
+    whole = re.compile(re.escape(path) + r"(?![\w.-])")
+    naming = [index for index, word in enumerate(segment) if whole.search(word)]
+    if program in ("cp", "mv", "install", "ln") and naming and naming[-1] == len(segment) - 1:
+        naming.pop()   # the last word is where it WRITES
+    if not naming or program in NAMING_WITHOUT_READING:
+        return True
+    if program == "git" and next((word for word in plain[1:] if not word.startswith("-")), "") in _GIT_NAMING_ONLY:
+        return True
+    return all(_ENV_FILE_OPTION.match(segment[index]) or (index and segment[index - 1] == "--env-file") for index in naming)
 
 
 def names_only_to_write(command: str, path: str) -> bool:
@@ -366,8 +389,7 @@ def names_only_to_write(command: str, path: str) -> bool:
     — ``perl -ne print``, ``xz -c``, ``split`` — reads all the same; pentest 2026-12-03)."""
     redirected = re.compile(r"(?:\d*|&)(?:>>?|>\|)\s*['\"]?" + re.escape(path) + r"['\"]?(?=\s|$|[;&|)])")
     for segment in segments(words(redirected.sub(" ", command))):
-        program = next((word.rsplit("/", 1)[-1].lower() for word in segment if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word)), "")
-        if path in " ".join(segment) and program not in NAMING_WITHOUT_READING:
+        if path in " ".join(segment) and not _names_without_reading(segment, path):
             return False
     return True
 

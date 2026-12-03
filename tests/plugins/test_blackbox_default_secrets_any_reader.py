@@ -44,3 +44,15 @@ def test_any_reader_of_a_default_secret_is_refused(block):
 def test_commands_that_only_write_a_secret_file_still_pass(block):
     for command in WRITES:
         assert _decision(block, command) != "block", command
+
+
+def test_commands_that_can_not_read_a_secret_out_still_pass(block):
+    """Re-review 2026-12-03 (R1): the any-reader rule also refused commands that only look at a
+    file's name or metadata, or hand a project's ``.env`` to its app — ordinary work that passed before."""
+    for command in ("ls -la .env", "test -f .env", "[ -f .env ] || cp .env.example .env", "stat ~/.aws/credentials",
+                    "docker run --env-file .env app", "docker compose --env-file=.env up -d", "git check-ignore .env",
+                    "git rm --cached .env", "git status .env", "du -h ~/.ssh/id_ed25519"):
+        assert _decision(block, command) != "block", command
+    for command in ("docker run --env-file .env -v $PWD/.env:/x app", "test -f .env && cat .env",
+                    "ls .env; perl -ne print .env"):
+        assert _decision(block, command) == "block", command
