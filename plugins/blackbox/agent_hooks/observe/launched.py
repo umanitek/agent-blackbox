@@ -22,11 +22,18 @@ launched or not. The worst a forged value buys is a delayed finding, never a mis
 Usage::
 
     launched_by_blackbox(pid)   # True / False
+    still_sandboxed()           # [SandboxedProcess(pid, name)]: uninstall names them (FIX-0602, BB-006)
+
+:func:`still_sandboxed` serves uninstall and Stop: a process's sandbox lasts until it exits (no
+OS takes a running process out of one), so they name the sessions the person must restart.
+Its answer can only ADD a sentence telling the person to restart something, never hide one.
 """
 
 from __future__ import annotations
 
+import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from ...kernel import constants
@@ -64,4 +71,30 @@ def launched_by_blackbox(pid: int) -> bool:
     return bool(digest) and found is not None and found.group(1) == digest
 
 
-__all__ = ["PROFILE_ENV", "launched_by_blackbox"]
+@dataclass(frozen=True)
+class SandboxedProcess:
+    """A process Blackbox's launcher started in the agent sandbox that is still running."""
+
+    pid: int
+    name: str
+
+    def describe(self) -> str:
+        return f"{self.name} (process {self.pid})"
+
+
+def still_sandboxed() -> list[SandboxedProcess]:
+    """The person's running processes Blackbox's launcher started in the sandbox, top-most only
+    (an agent's shells and tools inherit its sandbox and its variable, and go when it goes);
+    [] when the processes can not be listed. Read before the sandbox folder is deleted."""
+    try:
+        import psutil
+        mine = [proc for proc in psutil.process_iter(["pid", "ppid", "name", "uids"])
+                if not hasattr(os, "getuid") or (proc.info["uids"] and proc.info["uids"].real == os.getuid())]
+    except Exception:   # health: allow BLE001 -- no process list: nothing to name, uninstall goes on
+        return []
+    launched = {proc.info["pid"]: proc for proc in mine if launched_by_blackbox(proc.info["pid"])}
+    return [SandboxedProcess(pid, proc.info["name"] or "a program") for pid, proc in sorted(launched.items())
+            if proc.info["ppid"] not in launched]
+
+
+__all__ = ["PROFILE_ENV", "SandboxedProcess", "launched_by_blackbox", "still_sandboxed"]

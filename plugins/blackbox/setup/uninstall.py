@@ -98,6 +98,9 @@ class UninstallPlan:
     store: Optional[ManagedStore] = None
     #: What the add-ons' manifests ask to have removed (read before their folders go), checked.
     addon_cleanup: addon_cleanup.CleanupPlan = field(default_factory=addon_cleanup.CleanupPlan)
+    #: Sessions still running in the agent sandbox (``agent_hooks.still_sandboxed``): they keep it
+    #: until they exit, so the person is told to restart them (FIX-0602, BB-006).
+    sandboxed: tuple[str, ...] = ()
 
 
 def _configured_dkg_home(home: Path) -> Optional[Path]:
@@ -154,6 +157,7 @@ def build_plan(*, purge: bool, keep_logs: bool, now: Optional[_dt.datetime] = No
     addon_folders = tuple(home / "plugins" / name for home in hermes_homes for name in addons.found(home / "plugins"))
     return UninstallPlan(
         system_helper=helper, agent_hooks=tuple(agent_hooks.hooked_agents()), addons=addon_folders,
+        sandboxed=tuple(run.describe() for run in agent_hooks.still_sandboxed()),
         system=system, hermes_homes=hermes_homes, blackbox_home=blackbox_home, dkg_home=dkg_home, store=managed_store(dkg_home),
         key_files=tuple(p for p in keys if p.is_file()),
         backup_dir=None if purge else Path.home() / f"blackbox-backup-{stamp}",
@@ -206,7 +210,15 @@ def describe(plan: UninstallPlan) -> list[str]:
             lines.append(f"  - {folder} stays either way: you added to it since the install ({names})")
     else:
         lines.append("Your Hermes itself, other DKG nodes and Docker's other containers are not touched.")
-    return lines + [f"Note: {n}" for n in plan.notes]
+    return lines + [f"Note: {n}" for n in plan.notes] + restart_note(plan)
+
+
+def restart_note(plan: UninstallPlan) -> list[str]:
+    """What still runs in the agent sandbox and keeps it until it exits ([] when nothing does)."""
+    if not plan.sandboxed:
+        return []
+    return [f"Still running in Blackbox's sandbox: {', '.join(plan.sandboxed)}. A running program keeps its "
+            "sandbox until it exits: close and start these again to give them back the whole computer."]
 
 
 def host_question(plan: UninstallPlan) -> str:
@@ -352,6 +364,8 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     if plan.manifest.has_host and not remove_host:
         print("\n".join(host_kept_note(plan)))
     print("Blackbox is uninstalled." + (f" Your keys are in {plan.backup_dir}" if plan.backup_dir and plan.key_files else ""))
+    for line in restart_note(plan):   # said last too: the one thing left for the person to do
+        print(line)
     return 0
 
 

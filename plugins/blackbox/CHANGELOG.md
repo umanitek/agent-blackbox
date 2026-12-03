@@ -40,6 +40,8 @@ that the two version fields agree.
 
 ### Fixed
 
+- `blackbox uninstall` now names the agent sessions still running in the agent sandbox and says
+  to close and start them again: a running program keeps its sandbox until it exits (FIX-0602).
 - Seed-phrase detection now stays on in a Windows checkout, where git writes its word list with
   Windows line endings; a changed word still switches it off (FIX-0601).
 - Right after you turn community sharing on, the wait to be admitted to the community graph is now
