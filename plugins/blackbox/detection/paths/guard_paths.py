@@ -258,8 +258,8 @@ def line_changes_a_place(line: str, folder: str) -> tuple[bool, str]:
     return any(guard_places.reaches(_place(target, folder)) for target in sent if target), folder
 
 
-#: A line that hands ssh's output to a program here that runs it (``ssh h 'echo …' | sh``): the remote
-#: words then run HERE, so they are judged as local (pentest 2026-12-03).
+#: A line that hands ssh's output to a shell or interpreter HERE that runs it: the remote words then run
+#: on this machine, so they are judged as local (pentest 2026-12-03).
 _SSH_OUTPUT_RUN_HERE = re.compile(r"\|\s*(?:\S*/)?(?:sudo\s+|env\s+|command\s+)*(?:\S*/)?"
                                   r"(?:sh|bash|zsh|dash|ksh|fish|python[0-9.]*|perl|ruby|node|osascript|xargs|source|eval|\.)(?:\s|$)")
 
