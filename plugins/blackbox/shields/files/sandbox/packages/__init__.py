@@ -149,9 +149,9 @@ def _decide(context: ShieldContext, body: Mapping[str, Any], request: jobs.Reque
 WATCH_CATEGORY, FLAG_ONLY = "watch", "flag-only"
 
 
-def _listed(context: ShieldContext, request: jobs.Request) -> list[str]:
-    """The names a threat rule — or a blocking rule — matches as a package action; every name when
-    it can not be asked."""
+def _listed(context: ShieldContext, request: jobs.Request, agent: str = "") -> list[str]:
+    """The names a threat rule — or a blocking rule — matches as a package action, judged as *agent*
+    (the one the job is for) asked it; every name when it can not be asked."""
     if request.verb == "uninstall":
         return []
     judge = context.tool_call_verdict
@@ -160,7 +160,7 @@ def _listed(context: ShieldContext, request: jobs.Request) -> list[str]:
     listed = []
     for name in request.names:
         try:
-            verdict = judge("terminal", {"command": request.check_command(name)})
+            verdict = judge("terminal", {"command": request.check_command(name)}, agent=agent)
         except Exception:   # health: allow BLE001 -- the verdict could not be asked: fail closed
             listed.append(name)
             continue
@@ -171,10 +171,13 @@ def _listed(context: ShieldContext, request: jobs.Request) -> list[str]:
     return listed
 
 
-def _threat_check(context: ShieldContext, request: jobs.Request) -> jobs.Check:
-    """The job's check (:func:`jobs.start`): the refusal when a threat rule lists a name, else ""."""
+def _threat_check(context: ShieldContext, request: jobs.Request, owner: Any = None) -> jobs.Check:
+    """The job's check (:func:`jobs.start`): the refusal when a threat rule lists a name, else "";
+    judged for *owner*'s agent (the asker), so a watch rule's hit names it, never the host (FIX-0609, KI-708)."""
+    agent = str(getattr(owner, "agent", "") or "")
+
     def check() -> str:
-        listed = _listed(context, request)
+        listed = _listed(context, request, agent)
         return f"{', '.join(listed)}: a threat rule lists this package, so Blackbox will not install it" if listed else ""
     return check
 
@@ -188,7 +191,7 @@ def _brew(context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:
     brew = jobs.brew_path()
     if not brew:
         raise ShieldApiError(404, "Homebrew is not installed on this Mac.")
-    job = jobs.start(request, brew, done=_record, owner=owner, check=_threat_check(context, request))
+    job = jobs.start(request, brew, done=_record, owner=owner, check=_threat_check(context, request, owner))
     return {"job": job.id, "command": request.shown()}
 
 
@@ -256,7 +259,7 @@ def _install(context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:
     if npm_prefix(program):
         env["npm_config_prefix"] = npm_prefix(program)
     job = jobs.start(request, program, done=_record, owner=owner, env=env,
-                     check=_threat_check(context, request))
+                     check=_threat_check(context, request, owner))
     return {"job": job.id, "command": request.shown()}
 
 

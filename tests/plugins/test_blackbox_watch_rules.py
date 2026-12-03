@@ -133,7 +133,7 @@ def test_the_global_install_broker_installs_a_package_that_is_only_watched(monke
     from plugins.blackbox.shields.files.sandbox import packages
     from plugins.blackbox.shields.shield_api import ShieldContext
     context = ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None,
-                            tool_call_verdict=lambda tool, args: guard.tool_call_verdict(tool, args, agent="claude-code"))
+                            tool_call_verdict=lambda tool, args, agent="": guard.tool_call_verdict(tool, args, agent=agent))
     from plugins.blackbox.shields.files.sandbox.packages import managers
     request = managers.parse("npm", ["install", "-g", "is-odd"])
     _block_mode(True)
@@ -143,3 +143,18 @@ def test_the_global_install_broker_installs_a_package_that_is_only_watched(monke
     assert watch.promote(_rule("npm:is-odd")["rule_id"])["ok"]
     assert packages._listed(context, request) == ["is-odd"]
     assert packages.WATCH_CATEGORY == watch.CATEGORY   # the broker's word for a watch finding is the watch's own
+
+
+def test_a_watch_hit_the_broker_counts_names_the_agent_the_install_is_for(monkeypatch):
+    """FIX-0609 (KI-708, macOS round R9): a sandboxed Claude Code's watched npm install went through the broker,
+    and the rule's hit read last_agent "hermes": the broker asked the verdict without naming the agent."""
+    from plugins.blackbox.shields.files.sandbox import packages
+    from plugins.blackbox.shields.files.sandbox.packages import managers
+    from plugins.blackbox.shields.shield_api import ShieldContext
+    context = ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None,
+                            tool_call_verdict=lambda tool, args, agent="": guard.tool_call_verdict(tool, args, agent=agent))
+    request = managers.parse("npm", ["install", "-g", "is-odd"])
+    assert watch.add("package", "npm:is-odd")["ok"]
+    owner = type("Owner", (), {"agent": "claude-code", "instance": "claude-code:abc"})()
+    assert packages._threat_check(context, request, owner)() == ""
+    assert _rule("npm:is-odd")["last_agent"] == "claude-code"

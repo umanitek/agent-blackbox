@@ -113,7 +113,7 @@ def test_the_shim_sends_only_a_global_install_to_the_broker(tmp_path, program, a
 
 def _context():
     return ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None,
-                         tool_call_verdict=lambda tool, args: {"decision": "block" if "evil" in args["command"] else "", "findings": []})
+                         tool_call_verdict=lambda tool, args, agent="": {"decision": "block" if "evil" in args["command"] else "", "findings": []})
 
 
 def test_the_broker_decides_checks_and_runs_the_fixed_argv(setting, monkeypatch, tmp_path):

@@ -70,7 +70,7 @@ def setting(monkeypatch, tmp_path):
 
 def _context(block=""):
     return ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None,
-                         tool_call_verdict=lambda tool, args: {"decision": "block" if block and block in args["command"] else "",
+                         tool_call_verdict=lambda tool, args, agent="": {"decision": "block" if block and block in args["command"] else "",
                                                                "findings": []})
 
 
@@ -110,7 +110,7 @@ def test_a_link_is_answered_at_once_while_its_threat_check_is_slow(setting):
     _, opened, _ = setting
     graph_answers = threading.Event()
 
-    def slow_verdict(tool, args):
+    def slow_verdict(tool, args, agent=""):
         assert graph_answers.wait(30)
         return {"decision": "", "findings": []}
     slow = ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None, tool_call_verdict=slow_verdict)
@@ -124,7 +124,7 @@ def test_a_link_is_answered_at_once_while_its_threat_check_is_slow(setting):
 
 def test_a_check_that_fails_refuses_and_a_failing_open_is_told(setting, monkeypatch):
     _, opened, _ = setting
-    def broken(tool, args):
+    def broken(tool, args, agent=""):
         raise RuntimeError("store down")
     failing = ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None, tool_call_verdict=broken)
     assert _ended(brokered.API_WRITES["open-link"](failing, {"argv": ["https://github.com/"]}))["refused"] and opened == []

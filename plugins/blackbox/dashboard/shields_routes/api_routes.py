@@ -94,7 +94,7 @@ def context(body: bytes = b"", headers: Any = None, peer: Optional[shields.Peer]
         lookup_hashes=lookup_hashes,
         blocking=load_blackbox_config().mode == "block",
         finding_owners=finding_owners,
-        tool_call_verdict=lambda tool, args: guard.tool_call_verdict(tool_name=tool, args=args),
+        tool_call_verdict=lambda tool, args, agent="": guard.tool_call_verdict(tool_name=tool, args=args, agent=agent),
         owner_of_pid=owner_of_pid,
         sandboxed_runs=sandboxed_runs,
     )

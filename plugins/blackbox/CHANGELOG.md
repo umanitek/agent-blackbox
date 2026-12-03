@@ -40,6 +40,8 @@ that the two version fields agree.
 
 ### Fixed
 
+- A watch-list hit counted when Blackbox installs a package for a sandboxed agent now names that
+  agent, not "hermes" (FIX-0609).
 - After a wrong sudo password, `blackbox approve` can be run again at once for the same waiting
   change, instead of saying "nothing to confirm" until it expires (FIX-0608).
 - A change waiting for the person's approval now says whether it is a privacy choice (keeping
