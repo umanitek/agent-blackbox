@@ -706,3 +706,21 @@ def test_redaction_runs_before_truncation(monkeypatch):
     text = ("x" * 30) + "sk-ABCDEFGHIJKLMNOP0123456789"
     llm.review_injection(text, cfg)
     assert "sk-ABCDEFGHIJKLMNOP" not in captured["text"]
+
+
+def test_a_record_holding_a_line_separator_or_a_lone_surrogate_is_written_and_read_back(tmp_path, monkeypatch):
+    """Round 3 review, 2026-12-03 (S3, S4): a finding whose arguments held U+2028 was written as one
+    line and read back as fragments (skipped everywhere), and one holding a lone surrogate was never
+    written at all — no audit row, no tamper count. An agent chooses those characters."""
+    from plugins.blackbox import audit
+    from plugins.blackbox.audit import log_store
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / ".hermes" / "blackbox"))
+    finding = {"identifier": "fileaccess:terminal:x", "category": "fileaccess", "severity": "high", "title": "t", "advice": "a"}
+    for index, text in enumerate(("a b", "a b", "a\ud800b")):
+        audit.record(event="pre_tool_call", findings=[{**finding, "identifier": f"fileaccess:terminal:x{index}"}],
+                     detail={"tool_name": "terminal", "args": {"command": text}})
+    from plugins.blackbox.kernel.bounded_files.jsonl import read_jsonl
+    found = read_jsonl(log_store._home() / "findings.jsonl")
+    assert [row["finding"]["identifier"] for row in found] == [f"fileaccess:terminal:x{i}" for i in range(3)]

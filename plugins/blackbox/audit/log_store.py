@@ -133,7 +133,9 @@ def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
     WHY not append without the lock (review 2026-11-26): the holder may be trimming — it read
     the tail and is about to rename the kept tail over the log — and a record appended to the
     old file in that moment was lost with it."""
-    line = json.dumps(record, ensure_ascii=False)
+    # U+2028 / U+2029 written as their JSON escapes: raw, a line-splitting reader broke the record there
+    # and skipped it, so an agent could make its own finding vanish (round 3 review, 2026-12-03).
+    line = json.dumps(record, ensure_ascii=False).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     with _lock, _logs_lock(path) as locked:
         if locked is None:   # this process cannot use the lock at all: nobody trims through it either
             append_line(path, line)
@@ -176,7 +178,7 @@ def _merge_pending(path: Path) -> None:
     for entry in entries[:_PENDING_MERGE_MAX]:
         try:
             text = Path(entry.path).read_text(encoding="utf-8-sig")
-            for line in text.splitlines():
+            for line in text.split("\n"):
                 if line.strip():
                     append_line(path, line)
             os.unlink(entry.path)

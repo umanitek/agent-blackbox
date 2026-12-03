@@ -38,6 +38,10 @@ def append_line(path: Path, line: str, *, mode: Optional[int] = None, durable: b
     None keeps the process default. *durable* — flush the bytes to the disk before
     returning. Raises ``OSError`` when the line cannot be written.
     """
+    # A lone surrogate (a JSON ``\ud800`` escape decodes to one) can not be written as UTF-8: the write
+    # raised and the record was lost (round 3 review, 2026-12-03). Written as its escape, it is the
+    # same value inside a JSON string and plain text anywhere else.
+    line = line.encode("utf-8", "backslashreplace").decode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, _DEFAULT_MODE if mode is None else mode)
     with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
@@ -51,7 +55,9 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     """Every line of *path* that is a JSON object, in file order. Never raises: a missing or
     unreadable file is ``[]``; a blank, damaged or non-object line is skipped."""
     try:
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        # Split on the newline the writer ends a record with — never ``splitlines()``: it also breaks at
+        # U+2028 / U+2029 and others, so a record holding one read back as fragments and was skipped.
+        lines = path.read_text(encoding="utf-8-sig").split("\n")
     except (OSError, ValueError):
         return []
     rows: list[dict[str, Any]] = []
