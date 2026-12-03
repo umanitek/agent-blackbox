@@ -40,6 +40,8 @@ that the two version fields agree.
 
 ### Fixed
 
+- Cline's Blackbox plugin now waits for Blackbox's answer as long as the hook may take: it gave up
+  after 2.5 s, so on a busy machine a refusal that came later let the tool run (FIX-0612).
 - When Blackbox installs a package for a sandboxed agent, it now finds an npm that lives only under
   nvm, at the Node version the person's shell uses (FIX-0611).
 - The agent coverage page shows a partial test run as "Partly tested" and a failed one as "Tested —

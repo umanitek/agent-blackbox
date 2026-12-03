@@ -256,3 +256,22 @@ def test_every_file_of_a_several_file_read_is_judged(monkeypatch):
     answer = agent_hooks.record_event({"agent": "cline", "event": "pre_tool", "session": "conv-read", "tool_name": "read_file",
                                        "args": {"path": "/a/.env", "paths": ["/a/.env", "/b/id_rsa"]}, "tool_call_id": "call-read-1"})
     assert answer["decision"] == "block" and seen == ["/a/.env", "/b/id_rsa"]
+
+
+def test_every_agent_plugin_waits_longer_than_the_runner_may_take(tmp_path):
+    """FIX-0612 (BB-LINUX-012 round L7): the runner answers inside its budget (FIX-0500), but
+    Cline's plugin killed it after 2.5 s, so on a busy machine a refusal decided later was thrown
+    away and the tool ran. Every plugin Blackbox writes waits past the runner's budget."""
+    import re
+
+    from plugins.blackbox.agent_hooks.protect import judge_here
+    written = []
+    for host in (CLINE, OPENCODE):
+        (tmp_path / host.id).mkdir()
+        _seen, invocations = _invocations(host, tmp_path / host.id, {}, {})
+        assert own_files.install(host, tmp_path / host.id, invocations).ok
+        written += [path for path in (tmp_path / host.id).rglob("*.js")]
+    waits = {str(path.relative_to(tmp_path)): [int(ms) for ms in re.findall(r"timeout: (\d+)", path.read_text(encoding="utf-8"))]
+             for path in written}
+    assert len(waits) >= 2 and all(waits.values()), waits
+    assert all(ms > judge_here.BUDGET_SECONDS * 1000 for found in waits.values() for ms in found), waits
