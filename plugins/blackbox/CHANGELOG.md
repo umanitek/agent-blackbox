@@ -40,6 +40,8 @@ that the two version fields agree.
 
 ### Fixed
 
+- After a wrong sudo password, `blackbox approve` can be run again at once for the same waiting
+  change, instead of saying "nothing to confirm" until it expires (FIX-0608).
 - A change waiting for the person's approval now says whether it is a privacy choice (keeping
   prompt text, sharing reports) or a loosening of protection (`kind`), so a companion app no longer
   tells them apart by the wording (FIX-0607).
