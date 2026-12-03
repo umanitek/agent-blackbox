@@ -132,10 +132,13 @@
   function readItems() {
     getJSON(API + "protected").then(function (view) {
       var host = document.getElementById("items"); host.textContent = ""; host.className = "";
-      if (!view.items || !view.items.length) { host.className = "muted"; host.textContent = view.enabled ? "Nothing protected yet." : "File Shield is off."; return; }
-      view.items.forEach(function (row) {
+      var rows = view.items || [], own = rows.filter(function (row) { return !row.built_in; });
+      if (!rows.length) { host.className = "muted"; host.textContent = view.enabled ? "Nothing protected yet." : "File Shield is off."; return; }
+      if (!own.length) host.appendChild(el("div", "muted", view.enabled ? "Nothing added yet. Protected by default:" : "File Shield is off. Still protected by default:"));
+      rows.forEach(function (row) {
         var line = el("div", "row"), left = el("div");
         left.appendChild(el("div", "item", String(row.item)));
+        if (row.built_in) { left.appendChild(el("div", "muted", "Protected by default")); line.appendChild(left); host.appendChild(line); return; }
         left.appendChild(el("div", "muted", (row.kind === "folder" ? "Folder" : "File") + (row.exists ? "" : " · not there yet") +
           " · " + (row.hits ? row.hits + " refused" : "no agent has tried")));
         var remove = el("button", null, "Stop protecting");

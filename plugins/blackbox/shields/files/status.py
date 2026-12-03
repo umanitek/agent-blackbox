@@ -29,11 +29,21 @@ def _items_section(mode: ShieldMode) -> StatusSection:
                  for item in items[:MAX_ROWS])
     if len(items) > MAX_ROWS:
         rows += (StatusRow(icon="more", state="on", text=f"and {len(items) - MAX_ROWS} more"),)
-    if not items:
-        rows = (StatusRow(icon="file", state="off", text="Nothing protected yet",
+    defaults = load_blackbox_config().protected_paths
+    if not items:   # BBD-018: never "nothing protected" while the defaults are enforced
+        rows = (StatusRow(icon="file", state="off", text="Nothing added yet" if defaults else "Nothing protected yet",
                           sub="Add a file or folder no AI agent may touch."),)
     return StatusSection("Protected from every AI agent",
                          "Refused in Audit and Block mode, by any route an agent's tools take.", rows)
+
+
+def _defaults_section() -> StatusSection:
+    """What Blackbox protects from install, whatever is on File Shield's own list."""
+    defaults = load_blackbox_config().protected_paths
+    rows = tuple(StatusRow(icon="file", state="on", text=item, sub="Protected by default") for item in defaults[:MAX_ROWS])
+    if len(defaults) > MAX_ROWS:
+        rows += (StatusRow(icon="more", state="on", text=f"and {len(defaults) - MAX_ROWS} more"),)
+    return StatusSection("Protected by default", "Credential stores and Blackbox's own files, closed to every AI agent from install.", rows)
 
 
 def _watch_section(mode: ShieldMode) -> StatusSection:
@@ -51,4 +61,5 @@ def _watch_section(mode: ShieldMode) -> StatusSection:
 def build(mode: ShieldMode) -> ShieldStatus:
     """The card for *mode*."""
     return ShieldStatus(shield_id=mode_module.SHIELD_ID, mode=mode, blocking=load_blackbox_config().mode == "block",
-                        sections=(_items_section(mode), _watch_section(mode)) if mode.enabled else ())
+                        sections=(_items_section(mode), *((_defaults_section(),) if load_blackbox_config().protected_paths else ()),
+                                  _watch_section(mode)) if mode.enabled else ())
