@@ -42,6 +42,9 @@ _SWITCH_OFF = re.compile(
     r"|\bconfig\s+(?:set|unset|edit|delete|remove)\b[^|;&\n]*(?:blackbox|plugins)"
     r"|\bblackbox\s+(?:detach|uninstall|settings|approve|rules\s+(?:unblock|allow|override|remove))\b"
     r"|\bblackbox\s+(?:attach|setup)\b[^|;&\n]*--no-(?:auto|protect)"
+    # The person's consent to share, and their reporter key, are theirs to give (argparse takes any
+    # unambiguous prefix: ``--enable-s``, ``--cons``). The dashboard's switch waits for approval; this did not.
+    r"|\bblackbox\s+report\b[^|;&\n]*\s--(?:en|con|rest)[\w-]*"
     r"|\b(?:pip3?|uv\s+pip|uv\s+tool|pipx)\s+uninstall\b[^|;&\n]*hermes", re.IGNORECASE)
 _SERVICE_JOB = re.compile(
     r"\blaunchctl\s+(?:bootout|unload|remove|disable|kill|stop)\b[^|;&\n]*\bai\.umanitek\.blackbox"
