@@ -21,6 +21,8 @@ Pure and deterministic; reads no files.
 
 from __future__ import annotations
 
+import fnmatch
+import os
 import re
 from dataclasses import dataclass
 
@@ -101,35 +103,105 @@ def _segment_end(words: list[str], start: int) -> int:
 _ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 
 
-#: A variable where it is used: ``$NAME``, ``${NAME}``, or ``${NAME<op>WORD}`` with a default
-#: (``:-`` ``-``), an assignment (``:=`` ``=``) or a check (``:?`` ``?``).
-_PARAMETER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=?])([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+#: A variable where it is used: ``$NAME``, ``${NAME}``, ``${NAME<op>…}`` (every parameter-expansion
+#: operator: defaults, substrings, pattern removal and replacement, case changes), ``${!NAME}``
+#: (indirection) and ``${NAME[i]}`` (an array element).
+_PARAMETER = re.compile(r"\$\{(!?)([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?([^}]*)\}|\$([A-Za-z_][A-Za-z0-9_]*|[1-9])")
+
+
+def _expanded(value: str, operation: str) -> str:
+    """*value* after the parameter-expansion *operation* (``:0``, ``%/``, ``#x``, ``//a/b``, ``^^``,
+    ``:-d``, ``:+w`` …), worked out as the shell does for the cases a path can use; an operation it
+    does not know leaves *value* as it is (pentest 2026-12-03: ``${HOME:0}``, ``${HOME%/}`` …)."""
+    if not operation:
+        return value
+    if operation[0] == ":" and operation[1:2] in ("-", "=", "?"):
+        return value or operation[2:]
+    if operation[0] in ("-", "=", "?"):
+        return value
+    if operation[:2] == ":+" or operation[0] == "+":
+        return operation.split("+", 1)[1] if value else ""
+    if operation[0] == ":" and re.match(r"^:\s*\d+(?::\d+)?$", operation):
+        start, _, length = operation[1:].strip().partition(":")
+        return value[int(start):int(start) + int(length)] if length else value[int(start):]
+    for marker, longest, strip_end in (("##", True, False), ("#", False, False), ("%%", True, True), ("%", False, True)):
+        if operation.startswith(marker):
+            pattern = operation[len(marker):]
+            cuts = range(len(value) + 1) if not longest else range(len(value), -1, -1)
+            for cut in (sorted(cuts, reverse=not longest) if strip_end else cuts):
+                piece = value[cut:] if strip_end else value[:cut]
+                if fnmatch.fnmatchcase(piece, pattern or ""):
+                    return value[:cut] if strip_end else value[cut:]
+            return value
+    if operation.startswith("/"):
+        every = operation.startswith("//")
+        old, _, new = operation[2 if every else 1:].partition("/")
+        return value.replace(old, new) if every else value.replace(old, new, 1) if old else value
+    return {"^^": value.upper(), ",,": value.lower(), "^": value[:1].upper() + value[1:], ",": value[:1].lower() + value[1:]}.get(operation, value)
+
+
+def _sets(segment: list[str]) -> dict[str, str]:
+    """What one simple command sets for the words after it: ``printf -v NAME '%s' VALUE``,
+    ``read NAME <<< VALUE``, ``set -- A B`` (``$1``, ``$2`` …)."""
+    if segment[:2] == ["printf", "-v"] and len(segment) >= 5 and segment[3] in ("%s", "%s\\n"):
+        return {segment[2]: segment[4]}
+    if segment[:1] == ["read"] and "<<<" in segment:
+        names = [word for word in segment[1:segment.index("<<<")] if not word.startswith("-")]
+        value = segment[segment.index("<<<") + 1] if segment.index("<<<") + 1 < len(segment) else ""
+        return {names[0]: value} if names else {}
+    if segment[:2] == ["set", "--"]:
+        return {str(number): word for number, word in enumerate(segment[2:11], start=1)}
+    return {}
 
 
 def with_variables(words: list[str]) -> list[str]:
     """*words* with the variables set earlier on the same line put in where they are used:
-    after ``H=$HOME``, ``$H/.ssh/key`` reads as ``$HOME/.ssh/key``. ``${HOME<op>…}`` is ``$HOME`` (it is
-    always set), and a variable not set on the line that carries a default (``${NOPE:-~}``) reads as
-    its default — what the shell gives for an unset one. Any other variable is kept as written; an
-    assignment word itself too."""
+    after ``H=$HOME``, ``$H/.ssh/key`` reads as ``$HOME/.ssh/key``. ``$HOME`` with any operation is the
+    home folder worked out (``${HOME:0}``, ``${HOME%/}``, ``${HOME//q/q}`` …); ``${!NAME}`` follows the
+    name; an array element, ``printf -v``, ``read <<<`` and ``set --`` set values too. A variable not set
+    on the line that carries a default reads as its default. Any other variable is kept as written."""
     values: dict[str, str] = {}
+    arrays: dict[str, list[str]] = {}
+    home = os.path.expanduser("~")
 
     def value(found: re.Match) -> str:
-        name, operator, default = found.group(1) or found.group(4), found.group(2), found.group(3)
+        indirect, name, index, operation = found.group(1), found.group(2) or found.group(5), found.group(3), found.group(4) or ""
+        if indirect:
+            name = values.get(name, "")
+            if not name:
+                return found.group(0)
+        if index is not None:
+            items = arrays.get(name) or []
+            return items[0] if items and index in ("[0]", "[@]", "[*]") else found.group(0)
+        if name == "HOME" and name not in values:   # the home folder itself keeps its one spelling
+            result = _expanded(home, operation)
+            return "$HOME" if result == home else result
         if name in values:
-            return values[name]
-        if name == "HOME":
-            return "$HOME"
-        return default if operator and operator.lstrip(":") in ("-", "=") else found.group(0)
+            return _expanded(values[name], operation)
+        if operation[:1] in ("-", "=") or operation[:2] in (":-", ":="):   # not set on the line: its default
+            return operation.lstrip(":")[1:]
+        return found.group(0)
 
     out: list[str] = []
-    for word in words:
-        assignment = _ASSIGNMENT.match(word)
-        if assignment:
-            values[assignment.group(1)] = assignment.group(2)
+    current: list[str] = []
+    for index, word in enumerate(words):
+        if word.endswith("=") and _ASSIGNMENT.match(word) and words[index + 1:index + 2] == ["("]:   # NAME=( a b ): the lexer splits it
+            end = words.index(")", index) if ")" in words[index:] else len(words)
+            arrays[word[:-1]] = [_PARAMETER.sub(value, item) if "$" in item else item for item in words[index + 2:end]]
+        if word in SEPARATORS:
+            values.update(_sets(current))
+            current = []
             out.append(word)
             continue
-        out.append(_PARAMETER.sub(value, word) if "$" in word else word)
+        assignment = _ASSIGNMENT.match(word)
+        if assignment:
+            values[assignment.group(1)] = _PARAMETER.sub(value, assignment.group(2)) if "$" in assignment.group(2) else assignment.group(2)
+            out.append(word)
+            current.append(word)
+            continue
+        expanded = _PARAMETER.sub(value, word) if "$" in word else word
+        out.append(expanded)
+        current.append(expanded)
     return out
 
 
@@ -280,11 +352,11 @@ def ssh_destination(rest: list[str]) -> tuple[str, int]:
     return rest[index], index + 1
 
 
-#: Programs that, naming a file, only create, remove or re-permission it — never read it out — and
-#: the shell's own ``source`` / ``.``, which loads a project's ``.env`` into the environment to run
+#: Programs that, naming a file, only create, remove or re-permission it — never read it out — or
+#: only print its NAME (``echo``, ``printf``), and the shell's own ``source`` / ``.``, which loads a project's ``.env`` into the environment to run
 #: the app (ordinary project work, left alone before as after).
 NAMING_WITHOUT_READING = frozenset({"touch", "rm", "rmdir", "unlink", "mkdir", "chmod", "chown", "chgrp", "ssh-keygen", "truncate",
-                                    "source", "."})
+                                    "source", ".", "echo", "printf"})
 
 
 def names_only_to_write(command: str, path: str) -> bool:
