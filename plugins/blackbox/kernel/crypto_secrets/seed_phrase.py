@@ -55,7 +55,8 @@ from .text_view import TextView, readings
 logger = logging.getLogger(__name__)
 
 WORDLIST_FILE = Path(__file__).with_name("bip39_english.txt")
-#: SHA-256 of the official list (bitcoin/bips bip-0039/english.txt), checked at load.
+#: SHA-256 of the official list (bitcoin/bips bip-0039/english.txt), checked at load on its
+#: LF form: the pin guards the words, and a Windows checkout writes the same file with CRLF (FIX-0601).
 WORDLIST_SHA256 = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"
 #: Fewest words a phrase can have.
 MIN_WORDS = 12
@@ -99,6 +100,7 @@ def _wordlist() -> Optional[dict[str, int]]:
     except OSError as exc:
         logger.warning("blackbox: BIP-39 wordlist unreadable (%s); seed-phrase detection is OFF", exc)
         return None
+    data = data.replace(b"\r\n", b"\n")   # git's CRLF conversion changes line endings, never words
     if hashlib.sha256(data).hexdigest() != WORDLIST_SHA256:
         logger.warning("blackbox: BIP-39 wordlist does not match its pinned SHA-256; seed-phrase detection is OFF")
         return None

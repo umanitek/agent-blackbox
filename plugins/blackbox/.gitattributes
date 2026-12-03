@@ -1,0 +1,3 @@
+# Data files whose content is pinned by a hash are read as written upstream (LF), on every OS.
+*.txt text eol=lf
+*.json text eol=lf

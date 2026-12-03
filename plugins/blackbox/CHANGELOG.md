@@ -40,6 +40,8 @@ that the two version fields agree.
 
 ### Fixed
 
+- Seed-phrase detection now stays on in a Windows checkout, where git writes its word list with
+  Windows line endings; a changed word still switches it off (FIX-0601).
 - Right after you turn community sharing on, the wait to be admitted to the community graph is now
   a calm note for the first 30 minutes, not a red "needs attention"; it turns red only if the
   admission has still not arrived after that (FIX-0600).
