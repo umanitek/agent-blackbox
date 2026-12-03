@@ -50,7 +50,7 @@ from ..finding import Finding
 from ...kernel import action_context, addons as guarded_extra, agent_hosts, shell_path, threat_ids
 from ...kernel.bounded_files import read_small_text
 from ...kernel.config import BlackboxConfig, load_blackbox_config
-from . import config_sections, guard_commands, guard_patch, guard_paths, guard_places, guard_secrets, guard_startup, protected, shell_files
+from . import config_sections, guard_commands, guard_patch, guard_paths, guard_places, guard_secrets, guard_startup, protected, shell_files, shell_words
 from .shell_scripts import _LITERAL
 
 MATCHED = threat_ids.SELF_PROTECTION
@@ -167,7 +167,7 @@ def _lines(text: str, code: list[tuple[str, str]]) -> list[str]:
             return found.group("head")
         runs = _script_kind(target, "") or os.path.basename(target) in _STARTUP_FILES or text.count(target) != 1
         return found.group(0) if (not target or runs) else found.group("head")
-    return _decoded(_TEXT_HEREDOC.sub(plain, text) if "<<" in text else text).split("\n")
+    return _decoded(_TEXT_HEREDOC.sub(plain, shell_words.without_message_heredocs(text)) if "<<" in text else text).split("\n")
 
 
 def _patch_path(path: str) -> str:

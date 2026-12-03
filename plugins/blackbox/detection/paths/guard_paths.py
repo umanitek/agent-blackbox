@@ -247,6 +247,8 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
     if name in _OWN_COMMANDS:
         return False
     own = guard_places.scope() == guard_places.OWN
+    rest = shell_words.without_message_text(name, rest)   # a git/gh message is text, never a path (FIX-0604)
+    segment = segment[:_program_at(segment) + 1] + rest
     named = _named_places(_without_a_run_folder(segment, folder) if own else rest, folder)
     if guard_places.inside(folder) and rest:
         named = NAMES_ONE

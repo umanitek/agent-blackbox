@@ -11,6 +11,8 @@ commands read which of their words, and :mod:`.shell_scripts` reads paths out of
 * :func:`with_variables` — variables set earlier on the line put in where they are used, and
   ``${NAME:-default}`` read as the shell reads it.
 * :func:`segments` — the simple commands of a list of words.
+* :func:`without_message_text` / :func:`without_message_heredocs` — the message a ``git commit`` /
+  ``git tag`` / ``gh`` command is given is text, never a path (FIX-0604).
 * :func:`home_as_tilde`, :func:`is_anchored`, :data:`SEPARATORS` (the public surface), ``_looks_like_path``, ``_segment_end``;
   the underscore names of the public ones stay for the callers that already use them.
 
@@ -152,3 +154,55 @@ def is_anchored(path: str) -> bool:
 
 
 _is_anchored = is_anchored
+
+
+#: The options whose value is a message (text the program stores, never opens), per program and
+#: sub-command. BB-002: ``git commit -m "update ~/.zshrc handling"`` was refused as a write to the
+#: shell's startup file, because a quoted word naming a guarded place counts as naming it.
+MESSAGE_OPTIONS: dict[str, dict[str, frozenset[str]]] = {
+    "git": {verb: frozenset({"-m", "--message"}) for verb in ("commit", "tag", "merge", "notes", "stash")},
+    "gh": {verb: frozenset({"-t", "--title", "-b", "--body", "-n", "--notes"}) for verb in ("pr", "issue", "release")},
+}
+
+
+def without_message_text(name: str, rest: list[str]) -> list[str]:
+    """*rest* (the words after program *name*) without the values of its message options:
+    ``-m TEXT``, ``--message=TEXT``, ``-mTEXT`` and git's run-together ``-am TEXT``. Every other
+    word stays, so a path the same command also names is still judged."""
+    by_verb = MESSAGE_OPTIONS.get(name)
+    after_globals = rest[2:] if rest[:1] in (["-C"], ["-c"]) else rest   # git -C <folder> commit …
+    verb = next((word for word in after_globals if not word.startswith("-")), "")
+    options = by_verb.get(verb) if by_verb else None
+    if not options:
+        return rest
+    kept: list[str] = []
+    skip = False
+    for word in rest:
+        if skip:
+            skip = False
+            continue
+        short = next((option for option in options if len(option) == 2 and word.startswith(option)
+                      and len(word) > 2 and not word.startswith("--")), "")
+        if word in options or (name == "git" and re.fullmatch(r"-[a-zA-Z]*m", word or "")):
+            skip = True
+            kept.append(word)
+        elif any(word.startswith(option + "=") for option in options if option.startswith("--")) or short:
+            kept.append(word.split("=", 1)[0] if "=" in word else short)
+        else:
+            kept.append(word)
+    return kept
+
+
+#: A heredoc handed to ``git commit`` / ``git tag`` as the message on standard input (``-F -``):
+#: only when ``git`` is the program of that simple command and nothing between it and ``<<`` ends
+#: the command (a ``python3 - <<EOF`` after a ``;`` keeps its body judged as code).
+_MESSAGE_HEREDOC = re.compile(
+    r"(?m)^(?P<head>(?:[^\n]*?(?:&&|\|\||;)[ \t]*)?[ \t]*git(?:[ \t]+-[Cc][ \t]+[^\s;&|<>]+)?[ \t]+(?:commit|tag)\b"
+    r"[^\n;&|<>]*?(?:-F|--file)[ =]?-(?=[ \t])[^\n;&|<>]*<<-?[ \t]*"
+    r"(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)[^\n]*)\n(?P<body>.*?)\n[ \t]*(?P=tag)[ \t]*$", re.DOTALL)
+
+
+def without_message_heredocs(text: str) -> str:
+    """*text* with the body of each heredoc that is a git commit or tag message taken out (its
+    command line stays and is judged as usual): the message is git's text, not command lines."""
+    return _MESSAGE_HEREDOC.sub(lambda found: found.group("head"), text) if "<<" in text else text

@@ -40,6 +40,9 @@ that the two version fields agree.
 
 ### Fixed
 
+- A `git commit` (or `git tag`, `gh pr create`) whose message mentions a shell startup file or
+  a LaunchAgent is no longer refused as a write to it; a real write on the same line still is
+  (FIX-0604).
 - A verified-graph sync that is still loading is no longer cut off after a fixed hour: past its
   wait it goes on while the graph still arrives (up to 6 hours). A sync that stops before the graph
   is complete now shows in `blackbox status` and the dashboard as needing attention, instead of
