@@ -40,6 +40,8 @@ that the two version fields agree.
 
 ### Fixed
 
+- The agent coverage page shows a partial test run as "Partly tested" and a failed one as "Tested —
+  did not pass", instead of plain "Tested" (FIX-0610).
 - A watch-list hit counted when Blackbox installs a package for a sandboxed agent now names that
   agent, not "hermes" (FIX-0609).
 - After a wrong sudo password, `blackbox approve` can be run again at once for the same waiting

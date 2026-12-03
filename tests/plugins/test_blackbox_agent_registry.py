@@ -237,3 +237,17 @@ def test_a_program_that_is_not_verified_is_said_so_and_only_real_doubt_is_a_risk
     assert sentence in detail.signature
     program_risks = [item for item in detail.risks if "/usr/local/bin/claude" in item]
     assert ([risk in item for item in program_risks] == [True]) if risk else program_risks == []
+
+
+def test_a_partial_or_failed_run_is_never_shown_as_plain_tested():
+    """FIX-0610 (KI-554): a run recorded with result partial showed as plain "Tested" in its row
+    and flipped the agent's summary cell from "Built, not yet run" to "Tested"."""
+    agent = {"coverage": [{"os": "macos", "launch": "interactive", "layer": "hooks", "status": "tested", "result": "partial"},
+                          {"os": "linux", "launch": "interactive", "layer": "sandbox", "status": "tested", "result": "fail"},
+                          {"os": "macos", "launch": "interactive", "layer": "os", "status": "covered-untested"}]}
+    assert agent_registry._levels(agent) == {"hooks": "Partly tested", "sandbox": "Tested — did not pass",
+                                             "os": "Built, not yet run in the product"}
+    assert [agent_registry.status_label(row) for row in agent["coverage"]] == [
+        "Partly tested", "Tested — did not pass", "Built, not yet run in the product"]
+    agent["coverage"].append({"os": "linux", "launch": "interactive", "layer": "hooks", "status": "tested", "result": "pass"})
+    assert agent_registry._levels(agent)["hooks"] == "Tested"            # a passed run is the best a layer shows
