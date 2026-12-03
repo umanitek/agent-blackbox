@@ -278,7 +278,7 @@ def _destinations(name: str, arguments: list[str], paths: list[str]) -> set:
         return {paths[-1]} if len(paths) >= 2 else set()
     if name == "tar":
         archive, writes = tar_words.archive_of(arguments)   # every spelling of the archive (R3)
-        return {archive} if writes and archive else set()   # extracting or listing: the archive is READ
+        return {archive} if writes and archive not in ("", "-") else set()   # reading it, or stdout: nothing written
     if name in _ARCHIVE_FIRST:
         if "-" in arguments[:arguments.index(paths[0])] if paths else False:
             return set()   # ``zip -r - SRC``: the archive goes to stdout, every path is read
