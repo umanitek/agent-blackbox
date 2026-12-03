@@ -373,16 +373,14 @@ def mentions(text: str, patterns: Iterable[str]) -> list[PathTouch]:
 def detect_custom_fileaccess(
     tool_name: str, args: Any, protected_paths: Iterable[str]
 ) -> list[Finding]:
-    """Match a file tool or terminal command against the USER'S protected-path list.
-
-    These are personal, locally-configured rules (``source="custom"``): they
-    always flag, they block in block mode (the user wrote the rule), and they
-    are NEVER reported to the community graph — the matched pattern is the
-    user's own configuration, not shared threat intel. One finding per call.
-    """
-    # Read whole, like Blackbox's own keys: one parse of the command serves both rules, and padding
-    # a command past the bounded window no longer hides a protected path from the person's rule.
-    for touch in touches(tool_name, args, protected_paths, whole=True, first_only=True):
+    """Match a file tool or terminal command against the USER'S protected-path list (``source="custom"``:
+    flags always, blocks in block mode, never reported to the community graph). Read whole, like
+    Blackbox's own keys. A command that NAMES a protected path counts as reading it unless it only
+    writes it (``shell_words.names_only_to_write``): a reader Blackbox does not list reads all the
+    same (pentest 2026-12-03, FIX-PENDING-c83f2f). One finding per call."""
+    command = shell_shapes.command_from_args(tool_name, args, any_tool=True) or ""
+    for touch in [t for t in touches(tool_name, args, protected_paths, whole=True, every_route=True)
+                  if t.mode in ("read", "copy") or (t.mode == "name" and not shell_words.names_only_to_write(command, t.path))][:1]:
         return [
             Finding(
                 identifier=threat_ids.fileaccess_identifier(touch.tool, "user-protected"),

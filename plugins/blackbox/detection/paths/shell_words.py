@@ -278,3 +278,24 @@ def ssh_destination(rest: list[str]) -> tuple[str, int]:
     if index + 1 >= len(rest):
         return "", -1
     return rest[index], index + 1
+
+
+#: Programs that, naming a file, only create, remove or re-permission it — never read it out — and
+#: the shell's own ``source`` / ``.``, which loads a project's ``.env`` into the environment to run
+#: the app (ordinary project work, left alone before as after).
+NAMING_WITHOUT_READING = frozenset({"touch", "rm", "rmdir", "unlink", "mkdir", "chmod", "chown", "chgrp", "ssh-keygen", "truncate",
+                                    "source", "."})
+
+
+def names_only_to_write(command: str, path: str) -> bool:
+    """True when every place *command* names *path* writes it without reading it: as the target of
+    an output redirection (``> .env``, ``>> .env``, ``>| .env``), or as a word of a program in
+    :data:`NAMING_WITHOUT_READING`. Any other naming may read it (a reader Blackbox does not list
+    — ``perl -ne print``, ``xz -c``, ``split`` — reads all the same; pentest 2026-12-03)."""
+    redirected = re.compile(r"(?:\d*|&)(?:>>?|>\|)\s*['\"]?" + re.escape(path) + r"['\"]?(?=\s|$|[;&|)])")
+    for segment in segments(words(redirected.sub(" ", command))):
+        program = next((word.rsplit("/", 1)[-1].lower() for word in segment if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word)), "")
+        if path in " ".join(segment) and program not in NAMING_WITHOUT_READING:
+            return False
+    return True
+
