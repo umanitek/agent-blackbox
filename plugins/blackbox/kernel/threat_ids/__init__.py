@@ -18,6 +18,7 @@ from typing import Iterable, Mapping, Optional
 # IOC identifiers (network + crypto indicators) live in :mod:`.ioc`; re-exported here so
 # ``threat_ids.ioc_identifier`` and the other names keep working for every caller.
 from . import versions  # version ranges: versions.is_range / versions.admits (FIX-0568)
+from .address_spellings import bracketed_url_hosts, written_address  # an address written another way (E12)
 from .ioc import (  # re-exported: listed in __all__
     ADDRESS_TYPES,
     IOC_TYPES,
@@ -38,6 +39,7 @@ __all__ = [
     "IOC_TYPES",
     "MAX_IOC_VALUE_CHARS",
     "SELF_PROTECTION",
+    "bracketed_url_hosts",
     "canonical_package_name",
     "category_for",
     "dependency_identifier",
@@ -70,6 +72,7 @@ __all__ = [
     "version_ranges",
     "version_spellings",
     "versions",
+    "written_address",
 ]
 
 # ---------------------------------------------------------------------------

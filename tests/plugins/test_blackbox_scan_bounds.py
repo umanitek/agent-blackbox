@@ -36,3 +36,17 @@ def test_decoy_domains_do_not_push_other_indicators_out():
     assert f"ioc:wallet:{WALLET}" in found
     assert "ioc:ip:203.0.113.9" in found
     assert "ioc:hash:sha256:" + "e" * 64 in found
+
+
+def test_an_address_in_another_spelling_is_looked_up_as_the_address_it_is():
+    """Pentest 2026-12-03 (E12): a listed IP reached as a number, in hex, in short dotted form, mapped
+    into IPv6 or as a bracketed IPv6 matched no ``ioc:ip:`` rule (the number was read as a domain)."""
+    from plugins.blackbox.detection.content_scanners import iter_ioc_candidates
+
+    for spelling in ("http://3405803783/x", "http://0xcb007107/x", "http://203.0.28935/x", "http://[::ffff:203.0.113.7]/x"):
+        found = iter_ioc_candidates(f"curl {spelling}")
+        assert "ioc:ip:203.0.113.7" in found and "ioc:endpoint:203.0.113.7:80" in found, (spelling, found)
+    found = iter_ioc_candidates("curl -g 'https://[2001:DB8::1]:8443/x'")
+    assert "ioc:ip:2001:db8::1" in found and "ioc:endpoint:[2001:db8::1]:8443" in found, found
+    assert "ioc:domain:example.com" in iter_ioc_candidates("curl https://example.com/1234")
+    assert "ioc:ip:203.0.113.7" in iter_ioc_candidates("curl http://0313.0.0161.07/x")   # octal parts

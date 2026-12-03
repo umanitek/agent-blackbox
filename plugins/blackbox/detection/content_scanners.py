@@ -311,11 +311,24 @@ def _network_candidates(text: str) -> Iterator[tuple[str, str]]:
         clean = url.rstrip(".,);'\"")
         yield "url", clean
         authority = clean.split("://", 1)[-1].split("/", 1)[0].split("@")[-1]
-        for suffix in _host_suffixes(authority.split(":", 1)[0]):
-            yield "domain", suffix
+        if authority.startswith("["):
+            continue   # a bracketed IPv6 host: read whole below
+        ported = ":" in authority and not authority.endswith("]") and authority.rsplit(":", 1)[-1].isdigit()
+        host, _sep, port = authority.rpartition(":") if ported else (authority, "", "")
+        address = threat_ids.written_address(host)
+        if address:   # an address in another spelling: looked up as the address it is
+            yield "ip", address
+            authority = f"[{address}]" if ":" in address else address
+            authority += f":{port}" if port else ""
+        else:
+            for suffix in _host_suffixes(authority.split(":", 1)[0]):
+                yield "domain", suffix
         endpoint = _url_endpoint(clean.split("://", 1)[0].lower(), authority)
         if endpoint:
             yield "endpoint", endpoint
+    for address, port in threat_ids.bracketed_url_hosts(text):
+        yield "ip", address
+        yield "endpoint", (f"[{address}]" if ":" in address else address) + f":{port}"
     for host in _DOMAIN_RE.findall(text):
         for suffix in _host_suffixes(host):
             yield "domain", suffix
