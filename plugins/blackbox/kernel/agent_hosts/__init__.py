@@ -187,7 +187,12 @@ class Host:
 
     def installed(self, home: Path) -> bool:
         """True when the agent is on this machine (its folder, app or command)."""
-        if any((home / sign).exists() or Path(sign).exists() for sign in self.signs):
+        # A sign is read under *home* only. A relative sign (``.claude``) is the agent's folder there;
+        # an absolute sign (a macOS app bundle) collapses ``home / sign`` to the absolute path, so it is
+        # covered too. Never a bare ``Path(sign)``: a relative sign then matched the directory Blackbox
+        # happened to run from, so a project's own ``.claude/`` made the agent look installed from the
+        # wrong place, not from its home (local pentest 2026-12-03).
+        if any((home / sign).exists() for sign in self.signs):
             return True
         folders = [str(home / folder) for folder in USER_BIN_DIRS]
         return any(_real_command(command) or any(shutil.which(command, path=folder) for folder in folders)
