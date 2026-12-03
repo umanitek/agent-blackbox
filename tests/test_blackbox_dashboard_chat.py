@@ -262,7 +262,10 @@ def test_dashboard_automatic_sync_runs_canonical_verified_cli(monkeypatch):
         "123",
         "--require-rules",
     ]
-    assert calls[0][1]["timeout"] == 153
+    # The outer subprocess kill follows the 6 h ceiling (plus a 60 s grace), not the soft --timeout
+    # (123 s, below the ceiling): a sync still making progress past --timeout is not cut off
+    # (dfc8ad76b3 — server._network_sync_once).
+    assert calls[0][1]["timeout"] == int(server.WAIT_CEILING_SECONDS) + 60
 
 
 def test_dashboard_lists_more_than_five_thousand_vm_threats_with_exact_totals(monkeypatch):
