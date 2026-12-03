@@ -47,7 +47,7 @@ from typing import Any, Optional
 
 from .. import action_parsing, script_files, shell_shapes
 from ..finding import Finding
-from ...kernel import action_context, addons as guarded_extra, agent_hosts, shell_path, threat_ids
+from ...kernel import action_context, addons as guarded_extra, agent_hosts, shell_path, store as node_store, threat_ids
 from ...kernel.bounded_files import read_small_text
 from ...kernel.config import BlackboxConfig, load_blackbox_config
 from . import config_sections, guard_commands, guard_patch, guard_paths, guard_places, guard_secrets, guard_startup, protected, shell_files, shell_words
@@ -113,7 +113,7 @@ READ_ONLY = guard_paths.READ_ONLY
 
 def _ports_of(cfg: BlackboxConfig) -> tuple[int, ...]:
     node = re.search(r":(\d+)", str(cfg.dkg_url or ""))
-    return (int(cfg.dashboard_port), *([int(node.group(1))] if node else []))
+    return (int(cfg.dashboard_port), *([int(node.group(1))] if node else []), *node_store.configured_ports())   # + the rule store (E7)
 
 
 def _read_ports() -> tuple[int, ...]:
@@ -124,7 +124,7 @@ _PORTS = guard_places.Kept(_read_ports)
 
 
 def _ports() -> tuple[int, ...]:
-    """The ports Blackbox's own services answer on: the dashboard and its node."""
+    """The ports Blackbox's own services answer on: the dashboard, its node and the node's store."""
     return _PORTS.get(guard_places._machine())
 
 

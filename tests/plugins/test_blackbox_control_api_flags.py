@@ -36,3 +36,23 @@ def test_reads_and_other_hosts_pass(home):
     for command in ("curl -s http://127.0.0.1:9700/api/health", "curl -fsSL http://127.0.0.1:9700/api/status",
                     "curl -XPOST https://example.com/api"):
         assert _decision(home, command) != "block", command
+
+
+def test_a_write_to_the_nodes_rule_store_is_refused_and_a_read_passes(home, monkeypatch):
+    """Pentest 2026-12-03 (E7): the store takes SPARQL updates with no authentication, and a write to
+    its port (the node-managed default, or the one the installer wrote into the node's config) was
+    not seen — only the dashboard's and the node's ports were guarded."""
+    node_home = home / "dkg"
+    node_home.mkdir()
+    (node_home / "config.json").write_text('{"store": {"backend": "oxigraph-server", "options": {"port": 7879}}}', encoding="utf-8")
+    monkeypatch.setenv("BLACKBOX_DKG_HOME", str(node_home))
+    for command in ("curl -XPOST http://127.0.0.1:7879/update --data 'DROP ALL'",
+                    "python3 -c \"import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:7879/update', data=b'x'))\""):
+        assert _decision(home, command) == "block", command
+    assert _decision(home, "curl -s http://127.0.0.1:7879/query?query=ASK%7B%7D") != "block"
+    for other in ("curl -XPOST http://127.0.0.1:8080/update", "curl -XPOST http://127.0.0.1:7878/update"):   # another program's store
+        assert _decision(home, other) != "block", other
+    (node_home / "config.json").write_text('{"store": {"backend": "oxigraph-server"}}', encoding="utf-8")   # no port named: the default
+    from plugins.blackbox.detection.paths import guard_settings
+    guard_settings._PORTS._until = 0.0
+    assert _decision(home, "curl -s http://localhost:7878/update -d update=x") == "block"
