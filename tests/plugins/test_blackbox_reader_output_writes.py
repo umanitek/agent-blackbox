@@ -50,3 +50,16 @@ def test_an_archive_written_onto_a_guarded_place_is_refused(home):
         assert _decision(home, command) == "block", command
     for command in ("tar czf backup.tgz ~/proj", "tar czf /tmp/z.tgz ~/.zshrc"):
         assert _decision(home, command) != "block", command
+
+
+def test_every_spelling_of_tars_archive_is_read_where_it_lands(home):
+    """Re-review 2026-12-03 (R3): only ``tar cf X`` / ``-cf X`` named the archive. ``--file=``,
+    ``--file X``, a glued ``-fX``, an abbreviated ``--fil=``, a value before it (``cbf 20 X``) and
+    ``bsdtar`` wrote a startup file or Blackbox's config while no write there was seen."""
+    for command in ("tar --create --file=~/.zshrc /tmp", "tar --create --file ~/.zshrc /tmp", "tar -c -f~/.zshrc /tmp",
+                    "tar -c --fil=~/.zshrc /tmp", "tar cbf 20 ~/.zshrc /tmp", "bsdtar -cf ~/.zshrc /tmp",
+                    "gtar --create --file=~/.hermes/config.yaml /tmp"):
+        assert _decision(home, command) == "block", command
+    for command in ("tar --create --file=backup.tar ~/proj", "tar -xf in.tar -C /tmp", "tar --extract --file=in.tar",
+                    "tar tzf a.tgz", "bsdtar -cf /tmp/b.tar ~/proj"):
+        assert _decision(home, command) != "block", command

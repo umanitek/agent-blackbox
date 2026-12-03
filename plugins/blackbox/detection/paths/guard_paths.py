@@ -137,6 +137,10 @@ def _place(word: str, folder: str) -> str:
 NAMES_NOTHING, HOLDS_ONE, NAMES_ONE = 0, 1, 2
 
 
+#: A short option with a path glued on as its value (``tar -f~/.zshrc``, ``sort -o/etc/x``).
+_GLUED_PATH = re.compile(r"^-[A-Za-z][~/$.]")
+
+
 def _named_places(words: list[str], folder: str) -> int:
     """:data:`NAMES_ONE` when one of *words* — or a word inside one that was quoted, or the value
     of a ``--flag=value`` / ``NAME=value`` — names a guarded place (or a wildcard matching one);
@@ -144,6 +148,7 @@ def _named_places(words: list[str], folder: str) -> int:
     level = NAMES_NOTHING
     for word in words:
         pieces = [(word, False), *((value, False) for value in word.split("=", 1)[1:]),
+                  *((word[2:], False) for _glued in (1,) if _GLUED_PATH.match(word)),   # ``-f~/.zshrc``: a short option's value
                   *((piece, True) for piece in (word.split() if " " in word else []))]
         for piece, in_text in pieces:
             if in_text and folder == START_FOLDER and _WILDCARD_IN_TEXT.match(piece):
