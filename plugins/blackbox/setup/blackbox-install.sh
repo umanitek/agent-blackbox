@@ -3468,6 +3468,13 @@ MODELNOTE
 # let a machine pass and then fill its disk during the first sync.
 BLACKBOX_MIN_FREE_GB_FRESH=20
 BLACKBOX_MIN_FREE_GB_UPGRADE=2
+# The memory Blackbox's DKG node and its graph store need together during a sync, beside
+# everything else the person runs (BB-LINUX-036: on a 6 GB machine with no swap the kernel's
+# out-of-memory killer stopped the node mid-sync — store 2-2.7 GB + node 1.7 GB). Below it the
+# install goes on with a warning: the node restarts by itself and agents keep working. WHY the
+# test is 7 GiB for "8 GB": the kernel keeps part of an 8 GB machine's memory for itself.
+BLACKBOX_RECOMMENDED_MEMORY_GB=8
+BLACKBOX_MEMORY_WARN_BELOW_KB=$((7 * 1024 * 1024))
 BLACKBOX_PREFLIGHT_NETWORK_SECONDS=20
 BLACKBOX_NPM_REGISTRY_PING="https://registry.npmjs.org/-/ping"
 
@@ -3475,6 +3482,7 @@ preflight_install() {
     heading "Checking this machine can take the whole install"
     preflight_one_checkout
     preflight_disk
+    preflight_memory
     preflight_network
     preflight_store_choice
     ok "Pre-flight passed; installing"
@@ -3514,6 +3522,27 @@ preflight_disk() {
         exit 1
     fi
     ok "Disk: $((free_kb / 1024 / 1024)) GB free ($need_gb GB needed)"
+}
+
+# This machine's memory in kilobytes ("" when it can not be read): Linux's /proc, macOS's sysctl.
+machine_memory_kb() {
+    if [ -r /proc/meminfo ]; then
+        awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo
+    else
+        sysctl -n hw.memsize 2>/dev/null | awk '{ printf "%d\n", $1 / 1024 }'
+    fi
+}
+
+preflight_memory() {
+    local memory_kb
+    memory_kb="$(machine_memory_kb)"
+    case "$memory_kb" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$memory_kb" -lt "$BLACKBOX_MEMORY_WARN_BELOW_KB" ]; then
+        warn "Memory: this machine has $(((memory_kb + 524288) / 1024 / 1024)) GB; Blackbox's threat-graph node needs about $BLACKBOX_RECOMMENDED_MEMORY_GB GB with everything else you run."
+        step "The install goes on. With less, the system may stop the node during a sync; it restarts by itself and your agents keep working. More memory or swap avoids it."
+        return 0
+    fi
+    ok "Memory: $(((memory_kb + 524288) / 1024 / 1024)) GB"
 }
 
 # Whether this script runs from inside the checkout it installs (no clone, no fetch).
