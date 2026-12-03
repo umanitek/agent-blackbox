@@ -208,14 +208,25 @@ def without_message_heredocs(text: str) -> str:
     return _MESSAGE_HEREDOC.sub(lambda found: found.group("head"), text) if "<<" in text else text
 
 
-#: ssh's options that take a value (``-p 22`` or ``-p22``).
-SSH_VALUE_OPTIONS = frozenset("BbcDEeFIiJLlmOopQRSWw")
-#: ``-o`` settings (and ``-F``, another config) under which ssh runs a command on THIS machine.
-_SSH_LOCAL_RUNS = re.compile(r"^(?:proxycommand|localcommand|permitlocalcommand|knownhostscommand)\b", re.IGNORECASE)
+#: ssh's flags that take no value and change nothing on THIS machine.
+SSH_PLAIN_FLAGS = frozenset("46AaCfGgKkMNnqsTtVvXxYy")
+#: ssh's options that take a value and change nothing on THIS machine (port, user, key, cipher,
+#: forwards, jump host, bind address). Every OTHER option — ``-F`` (another config), ``-S`` (a
+#: control socket that may lead here), ``-E`` (a log file written here), ``-I`` (a library loaded
+#: here), ``-w``, ``-e`` — makes the command judged as local (pentest 2026-12-03).
+SSH_SAFE_VALUES = frozenset("pliocmbBDLRWJQ")
+#: ``-o`` settings that change nothing on this machine; any other (HostName, ProxyCommand,
+#: LocalCommand, ControlPath, UserKnownHostsFile, Include…) is judged as local.
+SSH_SAFE_SETTINGS = frozenset({
+    "port", "user", "connecttimeout", "connectionattempts", "batchmode", "stricthostkeychecking", "serveraliveinterval",
+    "serveralivecountmax", "identitiesonly", "identityfile", "loglevel", "compression", "requesttty", "forwardagent",
+    "passwordauthentication", "pubkeyauthentication", "preferredauthentications", "addressfamily", "tcpkeepalive",
+    "sendenv", "setenv", "kbdinteractiveauthentication", "gssapiauthentication"})
 
 
-#: A redirection word: the shell applies it HERE, whatever program the command runs (``>``, ``2>>f``, ``&>f``, ``<f``).
-_REDIRECTION = re.compile(r"^(?:\d*|&)(?:>>?|<<?<?|>&|<&)")
+#: A redirection word: the shell applies it HERE, whatever program the command runs (``>``, ``>|``,
+#: ``2>>f``, ``&>f``, ``<f``, ``<>f``).
+_REDIRECTION = re.compile(r"^(?:\d*|&)(?:>\||>>?|<>|<<?<?|>&|<&)")
 
 
 def local_redirections(words: list[str]) -> list[str]:
@@ -231,10 +242,28 @@ def local_redirections(words: list[str]) -> list[str]:
     return kept
 
 
+def _ssh_option(rest: list[str], index: int) -> int:
+    """The index after the option word(s) at *index* (getopt-style: ``-vp22``, ``-vo Port=2``), or
+    -1 when one of them may act on THIS machine (see :data:`SSH_SAFE_VALUES`)."""
+    word = rest[index]
+    for position in range(1, len(word)):
+        letter = word[position]
+        if letter in SSH_PLAIN_FLAGS:
+            continue
+        if letter not in SSH_SAFE_VALUES:
+            return -1
+        attached = word[position + 1:]
+        value = attached or (rest[index + 1] if index + 1 < len(rest) else "")
+        if letter == "o" and value.replace("=", " ", 1).split(" ", 1)[0].strip().lower() not in SSH_SAFE_SETTINGS:
+            return -1
+        return index + (1 if attached else 2)
+    return index + 1
+
+
 def ssh_destination(rest: list[str]) -> tuple[str, int]:
     """``(destination, index of the first remote-command word)`` for ssh's words *rest*; ``("", -1)``
-    when there is no remote command, or ssh is told to run something here (``-o ProxyCommand=…``,
-    ``-o LocalCommand=…``, ``-F`` another config) — such a command is judged as local (FIX-0622)."""
+    when there is no remote command, or any option may make ssh act on THIS machine — such a
+    command is judged as local (FIX-0622; strict since the pentest of 2026-12-03)."""
     index = 0
     while index < len(rest):
         word = rest[index]
@@ -243,14 +272,9 @@ def ssh_destination(rest: list[str]) -> tuple[str, int]:
             break
         if not word.startswith("-") or word == "-":
             break
-        option = word[1:2]
-        if option == "F":
+        index = _ssh_option(rest, index)
+        if index < 0:
             return "", -1
-        value = word[2:] if option in SSH_VALUE_OPTIONS and len(word) > 2 else (rest[index + 1] if option in SSH_VALUE_OPTIONS and index + 1 < len(rest) else "")
-        if option == "o" and _SSH_LOCAL_RUNS.match(value.strip()):
-            return "", -1
-        index += 2 if option in SSH_VALUE_OPTIONS and len(word) == 2 else 1
     if index + 1 >= len(rest):
         return "", -1
     return rest[index], index + 1
-

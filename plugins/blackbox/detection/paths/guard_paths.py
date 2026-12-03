@@ -236,6 +236,12 @@ def line_changes_a_place(line: str, folder: str) -> tuple[bool, str]:
     return any(guard_places.reaches(_place(target, folder)) for target in sent if target), folder
 
 
+#: A line that hands ssh's output to a program here that runs it (``ssh h 'echo …' | sh``): the remote
+#: words then run HERE, so they are judged as local (pentest 2026-12-03).
+_SSH_OUTPUT_RUN_HERE = re.compile(r"\|\s*(?:\S*/)?(?:sudo\s+|env\s+|command\s+)*(?:\S*/)?"
+                                  r"(?:sh|bash|zsh|dash|ksh|fish|python[0-9.]*|perl|ruby|node|osascript|xargs|source|eval|\.)(?:\s|$)")
+
+
 def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], folder: str, line: str) -> bool:
     """True when one simple command (*name* with words *rest*) changes a guarded place.
 
@@ -248,7 +254,7 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
         return False
     own = guard_places.scope() == guard_places.OWN
     rest = shell_words.without_message_text(name, rest)   # a git/gh message is text, never a path (FIX-0604)
-    if name == "ssh":   # a command run only on ANOTHER machine changes nothing here (FIX-0622)
+    if name == "ssh" and not _SSH_OUTPUT_RUN_HERE.search(line):   # a command run only on ANOTHER machine changes nothing here (FIX-0622)
         destination, remote_at = shell_words.ssh_destination(rest)
         if remote_at > 0 and remote_hosts.is_remote(destination):   # its redirections still act here
             rest = rest[:remote_at] + shell_words.local_redirections(rest[remote_at:])

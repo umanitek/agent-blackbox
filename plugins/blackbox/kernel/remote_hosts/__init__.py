@@ -28,6 +28,7 @@ import glob
 import ipaddress
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -141,11 +142,33 @@ def _named_local(name: str) -> bool:
     return _local_address(name) or _hosts_file_local(name)
 
 
+#: A host NAME this test can judge: dot-separated labels of letters, digits and hyphens, the last one
+#: holding a letter (``2130706433``, ``0x7f000001``, ``127.1`` are addresses the resolver reads as
+#: loopback, never names). Anything else that is not a strict IP literal is uncertain, so local.
+_HOST_NAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9-]*[a-z][a-z0-9-]*$")
+
+
+def _judgeable(host: str) -> bool:
+    """True for a strict IP literal (``ipaddress``) or a :data:`_HOST_NAME`; False for every other
+    spelling (numeric or hex shorthand, a trailing dot, ``*.localhost``, a mapped IPv6 of IPv4) —
+    those are judged local (pentest 2026-12-03)."""
+    try:
+        address = ipaddress.ip_address(host.strip("[]").split("%", 1)[0])
+    except ValueError:
+        try:
+            socket.inet_aton(host)   # an address in shorthand (0x7f000001, 127.1, 017700000001): not a name
+            return False
+        except OSError:
+            return bool(_HOST_NAME.match(host)) and not (host == "localhost" or host.endswith(".localhost"))
+    mapped = getattr(address, "ipv4_mapped", None)
+    return mapped is None and not getattr(address, "sixtofour", None)
+
+
 def is_remote(destination: str, home: Optional[str] = None) -> bool:
     """True only when ssh *destination* (``[user@]host``, ``[::1]``) is clearly another machine (see
     the module doc); False for this machine and for anything uncertain."""
     host = destination.rsplit("@", 1)[-1].strip().lower()
-    if not host or host.startswith("-") or any(char in host for char in "$`*?/\\'\" "):
+    if not host or not _judgeable(host):
         return False
     if _named_local(host):
         return False

@@ -57,3 +57,20 @@ def test_a_remote_only_command_is_not_refused_but_anything_acting_here_is(home):
                  "ssh -F /tmp/cfg vps 'echo x >> ~/.zshrc'", "ssh vps 'cat x' > ~/.zshrc",
                  "ssh vps sh -c 'x' >> ~/.hermes/config.yaml", "ssh vps 'x' && echo y >> ~/.zshrc"):
         assert _refused(here), here
+
+
+def test_spellings_and_options_that_may_reach_this_machine_are_judged_local(home):
+    """Pentest 2026-12-03 (FIX-PENDING-ff5c31): loopback in shorthand (``127.1``, ``2130706433``, ``0x7f000001``),
+    a trailing dot, ``*.localhost``, a mapped IPv6, ``-o HostName``, a ``-F`` / ProxyCommand hidden in
+    a flag cluster, ``-S`` / ``-E``, the ``>|`` redirection and remote output run by a local shell all
+    reached this machine while judged remote. Only plain, allow-listed options and a strict host
+    spelling count as remote now."""
+    for destination in ("127.1", "2130706433", "0x7f000001", "0", "localhost.", "foo.localhost", "::ffff:127.0.0.1"):
+        assert not remote_hosts.is_remote(destination, str(home)), destination
+    for here in ("ssh -o HostName=127.0.0.1 vps 'echo x >> ~/.zshrc'", "ssh -oHostname=localhost vps 'echo x >> ~/.zshrc'",
+                 "ssh -vFcfg vps 'echo x >> ~/.zshrc'", "ssh -voProxyCommand=nc vps 'echo x >> ~/.zshrc'",
+                 "ssh -S /tmp/ctl vps 'echo x >> ~/.zshrc'", "ssh -E ~/.zshrc vps true", "ssh vps x >|~/.zshrc",
+                 "ssh vps 'echo \"echo x >> ~/.zshrc\"' | sh", "ssh 127.1 'echo x >> ~/.zshrc'"):
+        assert _refused(here), here
+    for remote in ("ssh -vp22 vps 'echo x >> ~/.zshrc'", "ssh -o Port=22 -o BatchMode=yes vps 'echo x >> ~/.zshrc'"):
+        assert not _refused(remote), remote
