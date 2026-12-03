@@ -4320,7 +4320,7 @@
     var connected = !s.join_state || s.join_state === "joined";
     var tile = $("stat-community-meta");
     tile.textContent = connected
-      ? (s.graph ? s.graph + " \u00b7 " : "") + num(s.contributing_agents || 0) + " agent" +
+      ? (s.graph ? s.graph + " \u00b7 " : "") + num(s.contributing_agents || 0) + " machine" +
         (s.contributing_agents === 1 ? "" : "s") + " \u00b7 " + num(s.corroborated_2plus || 0) + " with 2+ reporters"
       : (s.join_text || "connecting to the community graph");
     tile.title = (s.graph_id ? "Community graph " + s.graph_id + ". " : "") +

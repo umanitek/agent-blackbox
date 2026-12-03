@@ -6,7 +6,7 @@ hands in as *community_read* (the cached :class:`..community.CommunityRead`,
 stale-while-revalidate, never blocking a request). Every community-authored
 string is served through :func:`.safe_payloads.safe_text`.
 
-* ``GET /api/community-stats`` — contributing agents, corroboration, health.
+* ``GET /api/community-stats`` — contributing machines (``contributing_agents``), corroboration, health.
 * ``GET /api/reports`` — the corroboration board + this node's outbound ledger.
 * ``GET /api/community-statements`` — Refine R2: every statement the reader
   honoured, with who / when / why: disputes, curator verdicts, counted
@@ -114,7 +114,7 @@ def community_stats_payload(verified_reports: VerifiedReportsRead) -> Any:
         # read too (dev node 2026-11-26: "nothing shared yet" after two accepted sandbox shares)
         "sandbox": bool(cfg.community_sandbox),
         "sandbox_last_share": next(iter(sanitized_ledger(1, sandbox=True)), None) if cfg.community_sandbox else None,
-        # distinct VERIFIED signers (R0d); None when no graph is configured
+        # distinct VERIFIED signers (R0d): one key per Blackbox home, shown as machines; None = no graph
         "contributing_agents": community.contributing_agent_count(verified_reports(cfg)) if graph else None,
         # which graph this node joined and whether it is connected yet (2026-10-12: a new
         # install saw "some community graph" and a "not authorized" log line with no explanation)

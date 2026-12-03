@@ -1336,7 +1336,7 @@ function StatCards({ status, setTab }) {
         setTab ? () => showFindings(setTab) : null),
       card('shield', 'Verified threats synced', num(g.curated), "from Umanitek's curated graph"),
       card('history', 'Last sync', ago(g.last_sync), minutes ? `auto every ${minutes >= 60 ? `${Math.round(minutes / 60)}h` : `${minutes}m`}` : ''),
-      card('organization', 'Community graph', num(c.community_threats), [c.graph && c.graph.split('/').pop(), `${num(c.contributing_agents)} agents`, `${num(c.corroborated_2plus)} with 2+ reporters`].filter(Boolean).join(' · '),
+      card('organization', 'Community graph', num(c.community_threats), [c.graph && c.graph.split('/').pop(), `${num(c.contributing_agents)} machines`, `${num(c.corroborated_2plus)} with 2+ reporters`].filter(Boolean).join(' · '),
         c.join_state ? jsx('div', { className: 'bbx-ok', children: c.join_text || c.join_state }) : null, true),
       card('broadcast', 'Threat sharing', sharing ? 'on' : 'off', sharing ? 'privacy-safe reports to the community' : 'opt in from settings', null, true)
     ]

@@ -63,7 +63,8 @@ class ReportedThreat(TypedDict):
 
 
 def contributing_agent_count(reports: Iterable[VerifiedReport]) -> int:
-    """Distinct verified signers across all reports."""
+    """Distinct verified signers across all reports: one reporter key per Blackbox home, so this
+    counts MACHINES, not agents (shown as "contributing machines"; owner decision D-18)."""
     return len({report.author for report in reports})
 
 
