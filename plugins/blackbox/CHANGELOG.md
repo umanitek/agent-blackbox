@@ -40,6 +40,9 @@ that the two version fields agree.
 
 ### Fixed
 
+- On Linux the system protection helper now watches the program folder of every Node version
+  nvm installed, so a program an agent's `npm install -g` leaves there is reported and named
+  (FIX-0606).
 - Network Shield no longer names a login item "(null)" when macOS reports it without a name or a
   program: it reads as an unnamed item, or by its program (FIX-0605).
 - A `git commit` (or `git tag`, `gh pr create`) whose message mentions a shell startup file or
