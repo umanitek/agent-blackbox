@@ -100,3 +100,26 @@ def test_the_install_broker_says_not_checked_and_installs_it_in_audit_mode():
     assert broker("") == ""   # Audit mode: flagged by the hook, installed
     refused = broker("block")
     assert "could not check" in refused and "threat rule lists" not in refused
+
+
+def test_an_allow_once_covers_exactly_the_command_the_person_saw(machine, monkeypatch):
+    """Pentest 2026-12-03 (FIX-0638): the grant was keyed on the first five packages and no flags, so
+    allowing "a1 … a5" let "a1 … a5 easy-day-js" through, and allowing "lodash" let it come from
+    another registry. The request now names every package and is bound to the whole command."""
+    monkeypatch.setattr(guard_hooks, "_config", lambda: config_mod.BlackboxConfig(mode="block", report=False, discover=False))
+
+    def allow_once(command: str) -> None:
+        assert guard_hooks.tool_call_verdict("Bash", {"command": command}, cwd="/tmp", agent="claude-code")["decision"] == "block"
+        [asked] = requests.pending()
+        answers.answer({"id": asked.id, "choice": "once"}, act=lambda request: None)
+
+    allow_once("npm install a1 a2 a3 a4 a5")
+    wider = guard_hooks.tool_call_verdict("Bash", {"command": "npm install a1 a2 a3 a4 a5 easy-day-js"}, cwd="/tmp", agent="claude-code")
+    assert wider["decision"] == "block"
+    requests.reset()
+    allow_once("npm install lodash")
+    elsewhere = guard_hooks.tool_call_verdict("Bash", {"command": "npm install lodash --registry=http://203.0.113.5/"}, cwd="/tmp",
+                                              agent="claude-code")
+    assert elsewhere["decision"] == "block"
+    same = guard_hooks.tool_call_verdict("Bash", {"command": "npm install lodash"}, cwd="/tmp", agent="claude-code")
+    assert same["decision"] != "block"   # the exact command the person allowed, once

@@ -72,7 +72,10 @@ def held(findings: list[detection.Finding], permissions: shields.HookPermissions
             continue
         permission = permissions.asking(finding.matched)
         if permission and agent != agent_hosts.HERMES_ID:
-            decision = shields.ask_once(permission, agent, agent, folder, f"install {finding.evidence} (not checked)")
+            # The request names every package and is bound to THIS command (its digest): one "allow once"
+            # can not let a longer list or another registry through (pentest 2026-12-03).
+            what = f"install {finding.evidence} (not checked) #{finding.fields.get('call', '')}"
+            decision = shields.ask_once(permission, agent, agent, folder, what, show_whole=True)
             if decision == shields.ASK_ALLOWED:
                 finding.fields[ALLOWED_BY_PERMISSION] = permission
                 continue

@@ -17,6 +17,7 @@ are caught per rule and oversized inputs are capped.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any, Callable, Dict, Iterable, List
 
@@ -77,13 +78,18 @@ def dependency_answer(ruleset: Any, candidates: list[Any]) -> tuple[dict[str, di
     return mark_answered_by(answer), ("" if getattr(answer, "known", True) else str(getattr(answer, "reason", "") or "no answer"))
 
 
-def _unchecked(tool_name: str, installs: list[dict[str, str]], reason: str) -> Finding:
+def _unchecked(tool_name: str, installs: list[dict[str, str]], reason: str, command: str = "") -> Finding:
     """The MEDIUM finding for installs the verified graph could not answer for (FIX-0619): flagged in
-    every mode, never shared; in Block mode the guard holds the call for the person's OK."""
-    shown = ", ".join(f"{dep['ecosystem']}:{dep['name']}" + (f"@{dep['version']}" if dep.get("version") else "") for dep in installs[:5])
+    every mode, never shared; in Block mode the guard holds the call for the person's OK. ``fields
+    ["call"]`` is a digest of the WHOLE command, so the person's allow-once covers exactly this
+    command — every package and every flag (a registry, an index) — never a wider one (pentest
+    2026-12-03); the command itself is never kept."""
+    shown = ", ".join(f"{dep['ecosystem']}:{dep['name']}" + (f"@{dep['version']}" if dep.get("version") else "") for dep in installs)
+    call = hashlib.sha256(" ".join(command.split()).encode("utf-8", "replace")).hexdigest()[:16]
     return Finding(identifier=f"blackbox:{constants.UNCHECKED_PACKAGE}", category="dependency", severity="medium",
                    title=f"Package not checked against the verified threat graph: {reason}", tool_name=tool_name or "",
-                   matched=constants.UNCHECKED_PACKAGE, evidence=shown[:300], confirmed=False, source=constants.UNCHECKED_PACKAGE,
+                   matched=constants.UNCHECKED_PACKAGE, evidence=shown if len(shown) <= 300 else shown[:297] + "…", confirmed=False,
+                   source=constants.UNCHECKED_PACKAGE, fields={"call": call, "packages": len(installs)},
                    advice="Blackbox could not tell whether this package is listed as malicious. Allow it once from Blackbox "
                           "if you trust it, or run the install again once the check is back.")
 
@@ -193,7 +199,7 @@ def detect_dependency(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
             continue
         seen.add(key)
         out.append(_dependency_finding(tool_name, dep, key, rules[key]))
-    return out + ([_unchecked(tool_name, unchecked, could_not_tell)] if could_not_tell and unchecked else [])
+    return out + ([_unchecked(tool_name, unchecked, could_not_tell, command)] if could_not_tell and unchecked else [])
 
 
 def detect_fileaccess(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
