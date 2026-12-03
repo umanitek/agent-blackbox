@@ -29,8 +29,44 @@ COMMAND_VARIABLES = frozenset({"LESSOPEN", "LESSCLOSE", "PAGER", "GIT_PAGER", "M
                                "SUDO_ASKPASS", "BROWSER", "RSYNC_RSH", "PROMPT_COMMAND", "BASH_ENV", "ENV", "FZF_DEFAULT_COMMAND"})
 COMMAND_OPTIONS = frozenset({"--pager", "--pre", "--rsh-command", "--rsh", "--to-command", "--use-compress-program",
                              "--compress-program", "--checkpoint-action", "--new-volume-script", "--info-script", "--editor"})
-#: Options whose value is a command only for one program (``rsync -e``, ``tar -I``).
-_PROGRAM_COMMAND_OPTIONS = {"rsync": ("-e",), "tar": ("-I", "-F"), "gtar": ("-I", "-F"), "bsdtar": ("-I",)}
+#: Options whose value is a command only for one program (``rsync -e``, ``tar -I``, ``man -P``), also as
+#: the last letter of a run of short options (``rsync -ae cmd``, ``tar -cI cmd``).
+_PROGRAM_COMMAND_OPTIONS = {"rsync": ("-e",), "tar": ("-I", "-F"), "gtar": ("-I", "-F"), "bsdtar": ("-I",), "man": ("-P",)}
+#: The shortest spelling of a long option still read as one of :data:`COMMAND_OPTIONS`: GNU programs
+#: take any unambiguous prefix (``--to-comman=``, ``--use-compress-prog=``, ``--compress-prog=``).
+_MIN_PREFIX_CHARS = 5
+#: ``git -c key=value`` keys whose value git runs; ``pager.<cmd>`` and ``alias.<name>`` (a ``!cmd``) too.
+_GIT_COMMAND_KEYS = frozenset({"core.pager", "core.sshcommand", "core.editor", "core.fsmonitor", "core.askpass", "diff.external",
+                               "sequence.editor", "credential.helper", "gpg.program", "gpg.ssh.program", "merge.tool",
+                               "uploadpack.packobjectshook", "interactive.difffilter"})
+#: ``ssh -o Key=value`` keys whose value ssh runs on this machine.
+_SSH_COMMAND_KEYS = frozenset({"proxycommand", "localcommand", "knownhostscommand"})
+_SSH_PROGRAMS = frozenset({"ssh", "scp", "sftp", "rsync"})
+
+
+def _is_command_option(name: str, program: str) -> bool:
+    """True when option *name* of *program* takes a command: a listed one, a long option written
+    as a prefix of a listed one, or a short-option run ending in the program's command letter."""
+    if name in COMMAND_OPTIONS or name in _PROGRAM_COMMAND_OPTIONS.get(program, ()):
+        return True
+    if name.startswith("--"):
+        return len(name) >= _MIN_PREFIX_CHARS and any(option.startswith(name) for option in COMMAND_OPTIONS)
+    return bool(re.fullmatch(r"-[A-Za-z]{2,12}", name)) and any(name.endswith(option[1:]) for option in _PROGRAM_COMMAND_OPTIONS.get(program, ()))
+
+
+def _keyed_command(program: str, word: str, following: str) -> str:
+    """The command in a ``key=value`` setting handed to *program*: ``git -c core.pager=cmd``,
+    ``ssh -o ProxyCommand=cmd`` (``-oProxyCommand=cmd``, ``-o 'ProxyCommand cmd'``); "" for none."""
+    if program == "git" and word in ("-c", "--config-env"):
+        key, _sep, value = following.partition("=")
+        if key.lower() in _GIT_COMMAND_KEYS or key.lower().startswith(("pager.", "alias.")):
+            return value.lstrip("!")
+    if program in _SSH_PROGRAMS and word.startswith("-o"):
+        setting = word[2:] or following
+        key, _sep, value = re.sub(r"^([A-Za-z]+)[ \t]+", r"\1=", setting.strip("'\"")).partition("=")
+        if key.lower() in _SSH_COMMAND_KEYS:
+            return value
+    return ""
 
 
 def _command_value(value: str) -> str:
@@ -55,9 +91,10 @@ def valued_commands(words: list[str]) -> list[str]:
             continue
         if not program and not _SETS_VARIABLE.match(word):
             program = word.rsplit("/", 1)[-1].lower()
-        option_values = COMMAND_OPTIONS | set(_PROGRAM_COMMAND_OPTIONS.get(program, ()))
-        if has_value and name in option_values:
+        following = words[index + 1] if index + 1 < len(words) else ""
+        if has_value and _is_command_option(name, program):
             found.append(_command_value(value))
-        elif word in option_values and index + 1 < len(words):
-            found.append(_command_value(words[index + 1]))
+        elif not has_value and _is_command_option(word, program) and following:
+            found.append(_command_value(following))
+        found.append(_command_value(_keyed_command(program, word, following)))
     return [each for each in found if each]

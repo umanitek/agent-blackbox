@@ -110,9 +110,9 @@ def _nested_code(command: str) -> list[str]:
 
 #: Signs that a command line may hand something hidden on: a shell's ``-c``, ``eval``, inline code
 #: (``-e``, ``-p``, ``-r``, ``-E``, ``eval``), a substitution, a decode, ANSI-C quoting or a wrapper.
-_MAY_HIDE = re.compile(r" -[a-zA-Z]*[cepErSIF]\b|\beval\b|[A-Z_]*(?:OPEN|CLOSE|PAGER|EDITOR|VISUAL|SSH|DIFF|ASKPASS|BROWSER|RSH|COMMAND|_ENV|ENV)=|"
-                       r"--(?:pager|pre|rsh|to-command|use-compress-program|compress-program|checkpoint-action|new-volume-script|"
-                       r"info-script|editor)\b|\$\(|`|\$'|base64|base32|xxd|printf|\b(?:env|nohup|nice|stdbuf|caffeinate|time|"
+_MAY_HIDE = re.compile(r" -[a-zA-Z]*[cepErSIFP]\b|\beval\b|[Pp]roxy[Cc]ommand|[Ll]ocal[Cc]ommand|[Kk]nown[Hh]osts[Cc]ommand|[A-Z_]*(?:OPEN|CLOSE|PAGER|EDITOR|VISUAL|SSH|DIFF|ASKPASS|BROWSER|RSH|COMMAND|_ENV|ENV)=|"
+                       # the first letters are enough: GNU programs take a long option's unambiguous prefix (--to-comman=)
+                       r"--(?:page|pre|rsh|to-c|use-c|comp|chec|new-|info|edit)|\$\(|`|\$'|base64|base32|xxd|printf|\b(?:env|nohup|nice|stdbuf|caffeinate|time|"
                        r"command|exec|sudo|doas|g?timeout|script|arch|flock|unbuffer|taskpolicy)\b")
 
 

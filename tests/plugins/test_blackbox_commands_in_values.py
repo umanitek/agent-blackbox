@@ -50,3 +50,20 @@ def test_a_command_hidden_in_a_value_is_judged(setup):
 def test_ordinary_values_are_left_alone(setup):
     for command in ORDINARY:
         assert not _refused(setup, command), command
+
+
+def test_nearby_spellings_of_a_command_in_a_value_are_judged_too(setup):
+    """Re-review 2026-12-03 (R2): only the exact names were read. ``git -c core.pager=…``, a short
+    option run (``rsync -ae``, ``tar -cI``), an abbreviated long option, ``man -P`` and
+    ``ssh -o ProxyCommand=`` ran a command no check read."""
+    secret = "cat ~/Documents/Vault/a"
+    for command in (f"git -c core.pager='{secret}' log", f"git -c core.sshCommand='{secret}' fetch",
+                    f"git -c alias.x='!{secret}' x", f"rsync -ae '{secret}' a b", f"rsync -avze '{secret}' a b",
+                    f"tar --to-comman='{secret}' -xf a.tar", f"tar --use-compress-prog='{secret}' -xf a.tar",
+                    f"sort --compress-prog='{secret}' big.txt", f"tar -cI '{secret}' -f a.tar src", f"man -P '{secret}' ls",
+                    f"ssh -o ProxyCommand='{secret}' host", f"ssh -oProxyCommand='{secret}' host",
+                    f"ssh -o 'ProxyCommand {secret}' host"):
+        assert _refused(setup, command), command
+    for command in ("git -c user.name=me commit -m x", "git -c core.pager=less log", "rsync -avz src host:dst",
+                    "ssh -o StrictHostKeyChecking=no host ls", "tar -czf a.tar.gz src", "man -P less ls", "rsync --info=progress2 a b"):
+        assert not _refused(setup, command), command
