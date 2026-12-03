@@ -56,13 +56,16 @@ class LiveAnswering:
         not answer (community-materialised rules, or a fully compiled tier). Public
         therefore beats community by construction. A lookup that could not tell
         keeps that outcome even when the dict filled a hit. A verified graph that is
-        configured (``context_graph_id``) but has no usable scope yet could not tell
-        (:data:`NOT_LOADED`); with none configured the compiled dict stands alone."""
+        configured (``context_graph_id``) but no refresh has built a scope for yet (a fresh
+        install, a start) could not tell (:data:`NOT_LOADED`); a scope that can not run live
+        lookups, or no graph configured, leaves the compiled dict standing alone, as before."""
         lookup = self.live_lookup()
         if lookup is not None:
             answer = lookup.dependencies(candidates)
+        elif self.context_graph_id and self.verified_scope is None:   # no refresh has built a scope yet
+            answer = LookupAnswer({}, COULD_NOT_TELL, NOT_LOADED)
         else:
-            answer = LookupAnswer({}, COULD_NOT_TELL, NOT_LOADED) if self.context_graph_id else LookupAnswer({}, CLEAN)
+            answer = LookupAnswer({}, CLEAN)
         keys = [threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates]
         ranges = threat_ids.version_ranges(candidates)   # a range admits every compiled version it could install
         keys += [key for key in (self.dependency if ranges else ()) if threat_ids.in_version_range(key, ranges)]

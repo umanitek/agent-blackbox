@@ -79,3 +79,24 @@ def test_audit_mode_only_flags_and_hermes_is_refused_without_a_question(machine,
     monkeypatch.setattr(guard_hooks, "_config", lambda: config_mod.BlackboxConfig(mode="block", report=False, discover=False))
     hermes = guard_hooks.tool_call_verdict("terminal", INSTALL, cwd="/tmp", agent="hermes")
     assert hermes["decision"] == "block" and requests.pending() == []
+
+
+def test_the_install_broker_says_not_checked_and_installs_it_in_audit_mode():
+    """A package-unchecked finding is no threat rule: the broker refuses only when the verdict does,
+    and says the graph could not be asked — never "a threat rule lists this package"."""
+    from plugins.blackbox.shields.files.sandbox import packages
+    from plugins.blackbox.shields.files.sandbox.packages import managers
+    from plugins.blackbox.shields.shield_api import ShieldContext
+    unchecked = {"identifier": "blackbox:package-unchecked", "matched": constants.UNCHECKED_PACKAGE,
+                 "source": constants.UNCHECKED_PACKAGE, "category": "dependency"}
+    request = managers.parse("npm", ["install", "-g", "is-odd"])
+
+    def broker(decision: str) -> str:
+        verdict = {"decision": decision, "findings": [unchecked], "blocked": [unchecked["identifier"]] if decision else []}
+        context = ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None,
+                                tool_call_verdict=lambda tool, args, agent="": verdict)
+        return packages._threat_check(context, request)()
+
+    assert broker("") == ""   # Audit mode: flagged by the hook, installed
+    refused = broker("block")
+    assert "could not check" in refused and "threat rule lists" not in refused

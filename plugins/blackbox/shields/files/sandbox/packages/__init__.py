@@ -152,23 +152,37 @@ WATCH_CATEGORY, FLAG_ONLY = "watch", "flag-only"
 def _listed(context: ShieldContext, request: jobs.Request, agent: str = "") -> list[str]:
     """The names a threat rule — or a blocking rule — matches as a package action, judged as *agent*
     (the one the job is for) asked it; every name when it can not be asked."""
+    listed, unchecked = _refusals(context, request, agent)
+    return listed + unchecked
+
+
+def _refusals(context: ShieldContext, request: jobs.Request, agent: str = "") -> tuple[list[str], list[str]]:
+    """``(names a threat or blocking rule matches, names refused only because the threat graph could
+    not be asked about them)``. A ``package-unchecked`` finding is no threat rule: it refuses only
+    when the verdict itself does (Block mode, the person's ``unchecked-packages`` permission; FIX-0619)."""
     if request.verb == "uninstall":
-        return []
+        return [], []
     judge = context.tool_call_verdict
     if judge is None:
-        return list(request.names) or ["(the threat graph can not be asked)"]
-    listed = []
+        return list(request.names) or ["(the threat graph can not be asked)"], []
+    listed: list[str] = []
+    unchecked: list[str] = []
     for name in request.names:
         try:
             verdict = judge("terminal", {"command": request.check_command(name)}, agent=agent)
         except Exception:   # health: allow BLE001 -- the verdict could not be asked: fail closed
             listed.append(name)
             continue
-        rules = [found for found in verdict.get("findings") or [] if found.get("source") != HEURISTIC
+        rules = [found for found in verdict.get("findings") or [] if found.get("source") not in (HEURISTIC, constants.UNCHECKED_PACKAGE)
                  and found.get("category") != WATCH_CATEGORY and found.get("kind") != FLAG_ONLY]
-        if verdict.get("decision") == "block" or rules:
+        blocked, blocking = verdict.get("decision") == "block", set(verdict.get("blocked") or [])
+        only_unchecked = blocked and {str(found.get("matched") or "") for found in verdict.get("findings") or []
+                                      if found.get("identifier") in blocking} == {constants.UNCHECKED_PACKAGE}
+        if rules or (blocked and not only_unchecked):
             listed.append(name)
-    return listed
+        elif only_unchecked:
+            unchecked.append(name)
+    return listed, unchecked
 
 
 def _threat_check(context: ShieldContext, request: jobs.Request, owner: Any = None) -> jobs.Check:
@@ -177,8 +191,11 @@ def _threat_check(context: ShieldContext, request: jobs.Request, owner: Any = No
     agent = str(getattr(owner, "agent", "") or "")
 
     def check() -> str:
-        listed = _listed(context, request, agent)
-        return f"{', '.join(listed)}: a threat rule lists this package, so Blackbox will not install it" if listed else ""
+        listed, unchecked = _refusals(context, request, agent)
+        if listed:
+            return f"{', '.join(listed)}: a threat rule lists this package, so Blackbox will not install it"
+        return (f"{', '.join(unchecked)}: Blackbox could not check this package against the threat graph yet; "
+                "allow it once from Blackbox or try again once the check is back") if unchecked else ""
     return check
 
 

@@ -25,6 +25,10 @@ def _home(tmp_path, monkeypatch):
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "blackbox"))
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
     (tmp_path / "hermes").mkdir()
+    # A loaded ruleset with no threat rules: these tests are about watch rules. With NOTHING loaded
+    # yet an install is "not checked" and held in Block mode (FIX-0619), which is not their subject.
+    from plugins.blackbox import ruleset
+    monkeypatch.setattr(ruleset, "get", lambda cfg=None: ruleset.Ruleset())
 
 
 def _block_mode(on: bool) -> None:
