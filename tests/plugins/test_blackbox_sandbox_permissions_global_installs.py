@@ -184,3 +184,22 @@ def test_npm_is_given_homebrews_prefix_unless_the_person_set_their_own(tmp_path,
     assert packages.npm_prefix(_program(brew / "bin", "pipx")) == ""
     (tmp_path / ".npmrc").write_text("prefix=${HOME}/.npm-global\n", encoding="utf-8")
     assert packages.npm_prefix(npm) == ""
+
+
+def test_an_npm_that_lives_only_under_nvm_is_found_at_the_version_the_shell_uses(tmp_path, monkeypatch):
+    """FIX-0611 (BB-LINUX-004): the broker looked for npm in fixed folders and the dashboard's
+    PATH; most people on Linux have it only under ~/.nvm/versions/node/<version>/bin."""
+    from plugins.blackbox.shields.files.sandbox import packages
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "/nonexistent")
+    monkeypatch.setattr(packages, "MANAGER_PATHS", ())
+    for version in ("v20.11.1", "v22.23.5", "v22.9.0"):
+        program = tmp_path / ".nvm" / "versions" / "node" / version / "bin" / "npm"
+        program.parent.mkdir(parents=True)
+        program.write_text("#!/bin/sh\n", encoding="utf-8")
+        program.chmod(0o755)
+    found = packages.manager_path("npm")
+    assert found.endswith("/v22.23.5/bin/npm")                        # no alias: the newest installed
+    (tmp_path / ".nvm" / "alias").mkdir()
+    (tmp_path / ".nvm" / "alias" / "default").write_text("20\n", encoding="utf-8")
+    assert packages.manager_path("npm").endswith("/v20.11.1/bin/npm")   # the person's default

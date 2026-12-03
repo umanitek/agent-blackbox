@@ -40,6 +40,8 @@ that the two version fields agree.
 
 ### Fixed
 
+- When Blackbox installs a package for a sandboxed agent, it now finds an npm that lives only under
+  nvm, at the Node version the person's shell uses (FIX-0611).
 - The agent coverage page shows a partial test run as "Partly tested" and a failed one as "Tested —
   did not pass", instead of plain "Tested" (FIX-0610).
 - A watch-list hit counted when Blackbox installs a package for a sandboxed agent now names that

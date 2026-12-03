@@ -220,10 +220,35 @@ def manager_path(program: str) -> str:
     shims live there) nor in a Homebrew keg (:func:`_in_a_keg`)."""
     own = os.path.realpath(str(constants.blackbox_home()))
     home = os.path.expanduser("~")
-    folders = [place.replace("{home}", home) for place in MANAGER_PATHS]
+    folders = [place.replace("{home}", home) for place in MANAGER_PATHS] + nvm_folders(home)
     folders += [part for part in os.environ.get("PATH", "").split(os.pathsep) if part.startswith("/")]
     safe = [folder for folder in dict.fromkeys(folders) if not os.path.realpath(folder).startswith(own) and not _in_a_keg(folder)]
     return shutil.which(program, path=os.pathsep.join(safe)) or ""
+
+
+#: Where nvm keeps the Node versions it installed, and the alias the person's shell starts with.
+NVM_VERSIONS, NVM_DEFAULT = ".nvm/versions/node", ".nvm/alias/default"
+
+
+def _version_key(name: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", name)[:3])
+
+
+def nvm_folders(home: str) -> list[str]:
+    """The ``bin`` of the Node version the person's shell gets from nvm ([] without nvm): the one
+    nvm's ``default`` alias names (``22``, ``v22.23.5``), else the newest installed. WHY (BB-LINUX-004,
+    FIX-0611): on Linux most people's npm lives only there, so the broker found none."""
+    root = os.path.join(home, NVM_VERSIONS)
+    try:
+        versions = sorted((name for name in os.listdir(root) if os.path.isdir(os.path.join(root, name, "bin"))),
+                          key=_version_key, reverse=True)
+    except OSError:
+        return []
+    alias = (read_small_text(os.path.join(home, NVM_DEFAULT), 256) or "").strip().lstrip("v")
+    wanted = alias if re.fullmatch(r"\d+(?:\.\d+){0,2}", alias) else ""
+    chosen = next((name for name in versions if wanted and (name.lstrip("v") == wanted
+                                                          or name.lstrip("v").startswith(wanted + "."))), "")
+    return [os.path.join(root, chosen or versions[0], "bin")] if versions else []
 
 
 #: An npmrc line that sets the global prefix.
