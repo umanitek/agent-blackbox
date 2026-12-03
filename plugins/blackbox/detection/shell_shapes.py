@@ -110,7 +110,9 @@ def _nested_code(command: str) -> list[str]:
 
 #: Signs that a command line may hand something hidden on: a shell's ``-c``, ``eval``, inline code
 #: (``-e``, ``-p``, ``-r``, ``-E``, ``eval``), a substitution, a decode, ANSI-C quoting or a wrapper.
-_MAY_HIDE = re.compile(r" -[a-zA-Z]*[cepErS]\b|\beval\b|\$\(|`|\$'|base64|base32|xxd|printf|\b(?:env|nohup|nice|stdbuf|caffeinate|time|"
+_MAY_HIDE = re.compile(r" -[a-zA-Z]*[cepErSIF]\b|\beval\b|[A-Z_]*(?:OPEN|CLOSE|PAGER|EDITOR|VISUAL|SSH|DIFF|ASKPASS|BROWSER|RSH|COMMAND|_ENV|ENV)=|"
+                       r"--(?:pager|pre|rsh|to-command|use-compress-program|compress-program|checkpoint-action|new-volume-script|"
+                       r"info-script|editor)\b|\$\(|`|\$'|base64|base32|xxd|printf|\b(?:env|nohup|nice|stdbuf|caffeinate|time|"
                        r"command|exec|sudo|doas|g?timeout|script|arch|flock|unbuffer|taskpolicy)\b")
 
 
