@@ -31,7 +31,7 @@ import os
 from .. import constants
 # Imported under these names to match inputs.py, where HealthInputs has fields called community_authority
 # and manifest_watch.
-from . import community_authority as community_alarms, config_read, manifest_watch as manifest_watcher
+from . import admission, community_authority as community_alarms, config_read, manifest_watch as manifest_watcher
 from ..config_values import saved_entry
 from .manifest_watch import key_fingerprint
 from .days import days_between, today_utc, utc_day, utc_day_or
@@ -195,12 +195,12 @@ def _empty_ruleset_item(first_sync: str) -> HealthItem:
                       "run `blackbox sync --wait` to load the threat graph")
 
 
-def _not_admitted_item(sharing_enabled: bool) -> HealthItem:
-    """The graph's owner has not admitted this node yet — or approved it but the approval has
-    not reached the node (bench 2026-10-22: approved 13 times, the allowlist never arrived, every
-    share refused). Founder: the dashboard must SAY so, not leave a silent "share failed"."""
-    message = ("not admitted to the community graph yet: the graph owner's approval has not reached "
-               "this node")
+def _not_admitted_item(sharing_enabled: bool, sharing_age_s: Optional[float] = None) -> HealthItem:
+    """Not admitted yet, or approved but the approval has not reached the node (bench 2026-10-22: approved 13 times, every
+    share refused); the dashboard must SAY so. Just after opting in it is the normal wait, a note (:mod:`.admission`)."""
+    if sharing_enabled and admission.just_opted_in(sharing_age_s):
+        return HealthItem(_OPERATOR, HealthClass.INFO, admission.WAITING_MESSAGE, admission.WAITING_TODO, key=admission.WAITING_KEY)
+    message = "not admitted to the community graph yet: the graph owner's approval has not reached this node"
     if sharing_enabled:
         return HealthItem(_OPERATOR, HealthClass.ACTION, message,
                           "anything this node shares is refused until it arrives; it keeps asking by itself — "
@@ -213,7 +213,7 @@ def _not_admitted_item(sharing_enabled: bool) -> HealthItem:
 def _community(inputs: HealthInputs) -> list[HealthItem]:
     items = []
     if inputs.admission == "waiting":
-        items.append(_not_admitted_item(inputs.sharing_enabled))
+        items.append(_not_admitted_item(inputs.sharing_enabled, inputs.sharing_age_s))
     if inputs.read_unavailable_reason:
         items.append(HealthItem(_OPERATOR, HealthClass.INFO, f"community graph could not be read: {inputs.read_unavailable_reason}",
                                 "nothing to do — the last good community tier is kept; verified rules still enforce"))
@@ -329,11 +329,11 @@ def node_installed(cfg: Any, node_reachable: bool) -> bool:
 
 def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked_by_identifier: Mapping[str, int],
            now: float, *, pending_shares: int = 0, shares_given_up: int = 0, sharing_consent_problem: str = "",
-           verified_lookup_problem: str = "", first_sync: str = "", admission: str = "", node_starting: bool = False,
+           verified_lookup_problem: str = "", first_sync: str = "", admission: str = "", node_starting: bool = False, sharing_since: Optional[float] = None,
            store_damage: str = "", watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
     """Build :class:`HealthInputs` from a config, a compiled ruleset, node reachability, the last community
     read (or None), how many actions each threat blocked here (``audit.blocked_counts_by_identifier()``), the
-    share-retry counts (``community.share_retry_stats()``) and this node's ``admission`` to the graph;
+    share-retry counts (``community.share_retry_stats()``), this node's ``admission`` and ``sharing_since`` (``consent.in_force_since()``);
     *watch* is the manifest watcher's facts (``manifest_watch.watch_inputs``), None = not watched."""
     view = getattr(read, "curator", None)
     revoked = {ident: int(blocked_by_identifier.get(ident, 0)) for ident in (view.revoked if view is not None else ())}
@@ -357,7 +357,7 @@ def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked
         sharing_consent_problem=sharing_consent_problem if getattr(cfg, "community_enabled", False) else "",
         verified_lookup_problem=verified_lookup_problem,
         first_sync=first_sync, node_starting=node_starting, store_damage=store_damage, config_problem=saved_entry.problem(),
-        admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)),
+        admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)), sharing_age_s=None if sharing_since is None else now - sharing_since,
         shares_given_up=int(shares_given_up),
         curators_last_day=(view.last_statement_day if view is not None else ""),
         today=today,

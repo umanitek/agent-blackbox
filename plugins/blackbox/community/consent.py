@@ -25,6 +25,7 @@ accepted; no gate reads them.
 Usage::
 
     consent.in_force()                      # the gate's question: True only after an opt-in
+    consent.in_force_since()                # when that opt-in was made (epoch seconds), None when off
     consent.record()                        # opt in (CLI `--consent` / `--enable-sharing`)
     consent.for_settings(payload)           # a settings write that turns sharing on opts in
     consent.withdraw()                      # opt out: stops sharing
@@ -109,6 +110,20 @@ def in_force() -> bool:
     An unreadable or malformed record file reads as no record (off)."""
     record = current()
     return record is not None and bool(record.accepted_at) and not record.withdrawn_at
+
+
+def in_force_since() -> Optional[float]:
+    """When the opt-in now in force was made, in epoch seconds; None when sharing is not in
+    force or the record's time can not be read. Health uses it to tell a node that has only just
+    opted in (still waiting to be admitted, minutes) from one whose admission never arrived."""
+    entry = current()
+    if entry is None or not entry.accepted_at or entry.withdrawn_at:
+        return None
+    try:
+        accepted = datetime.fromisoformat(entry.accepted_at)
+    except ValueError:
+        return None
+    return (accepted if accepted.tzinfo else accepted.replace(tzinfo=UTC)).timestamp()
 
 
 def sharing_on(cfg: Any) -> bool:

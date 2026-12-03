@@ -215,3 +215,45 @@ def test_the_dashboard_admission_is_the_state_machines_join_decision(entry):
 
 def test_an_empty_chain_record_is_not_proof_the_graph_is_open():
     assert admission_of({"accessPolicy": "public", "onChain": {}}, "", "g") is Admission.UNKNOWN
+
+
+# --- the first minutes after opting in are the normal wait, not an alarm (FIX-0600) ----
+
+@pytest.mark.parametrize("age_s", [0.0, 5 * 60.0, 29 * 60.0])
+def test_a_node_that_has_just_opted_in_is_told_it_is_waiting_not_alarmed(age_s):
+    """Admission takes minutes after opting in; the advice itself said to act only after about 30
+    minutes, so a red action item in those minutes read as broken."""
+    from plugins.blackbox.kernel import health
+
+    items = health.operator_health(_health_inputs(admission="waiting", sharing_enabled=True, sharing_age_s=age_s))
+    waiting = [item for item in items if "admit" in item.message]
+    assert [item.klass for item in waiting] == [health.HealthClass.INFO]
+    assert not health.red(waiting[0]) and _not_admitted(items) == []      # no pop-up while waiting
+
+
+@pytest.mark.parametrize("age_s", [30 * 60.0, 6 * 3600.0, None, -60.0])
+def test_past_the_wait_or_with_no_known_opt_in_time_it_is_the_alarm(age_s):
+    from plugins.blackbox.kernel import health
+
+    items = _not_admitted(health.operator_health(_health_inputs(admission="waiting", sharing_enabled=True,
+                                                                sharing_age_s=age_s)))
+    assert [item.klass for item in items] == [health.HealthClass.ACTION]
+
+
+def test_the_opt_in_time_reaches_health_from_the_consent_record(tmp_path, monkeypatch):
+    import time
+
+    from plugins.blackbox.community import consent
+    from plugins.blackbox.kernel import health
+
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path))
+    assert consent.in_force_since() is None                              # never opted in
+    assert consent.record() is not None
+    since = consent.in_force_since()
+    assert since is not None and abs(time.time() - since) < 5
+    cfg = type("Cfg", (), {"community_enabled": True, "context_graph_id": "g"})()
+    rs = type("Rs", (), {"counts": lambda self: {"x": 1}, "synced_at": time.time()})()
+    inputs = health.gather(cfg, rs, True, None, {}, time.time() + 60, admission="waiting", sharing_since=since)
+    assert inputs.sharing_age_s is not None and 55 < inputs.sharing_age_s < 70
+    consent.withdraw()
+    assert consent.in_force_since() is None                              # opted out: no wait to tell

@@ -40,6 +40,9 @@ that the two version fields agree.
 
 ### Fixed
 
+- Right after you turn community sharing on, the wait to be admitted to the community graph is now
+  a calm note for the first 30 minutes, not a red "needs attention"; it turns red only if the
+  admission has still not arrived after that (FIX-0600).
 - On an engine that runs a bare Python with its libraries supplied from outside it (a bundled
   engine), the coding-agent hooks' launcher now runs the engine's own Python, which can read your
   config. Before, it named only the bare one: while the dashboard was down, the hooks' local check

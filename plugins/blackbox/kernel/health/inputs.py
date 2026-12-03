@@ -84,6 +84,9 @@ class HealthInputs:
     config_problem: str = ""
     #: Community sharing is on (``cfg.community_enabled``): a "waiting" node's shares are refused.
     sharing_enabled: bool = False
+    #: Seconds since the person opted in to sharing (``community.consent.in_force_since()``), None
+    #: when not known: a node waiting to be admitted within its first minutes is a note, not an alarm.
+    sharing_age_s: Optional[float] = None
     #: trust-and-threat-lab R1: why the shipped legacy asset list was refused ("" = fine) — the
     #: caller passes ``rs.verified_scope.legacy_refused``; the last-good asset tiers stay in force.
     legacy_list_refused: str = ""
