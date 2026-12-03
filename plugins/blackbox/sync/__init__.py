@@ -30,7 +30,7 @@ from .command import cmd_sync as _sync_with_node
 from .progress import read_durable_progress, read_recovery_backlog
 from .snapshot_readiness import defaults as snapshot_defaults, validate_requested_profile as validate_snapshot_profile
 
-__all__ = ["LAUNCHD_LABELS", "SYSTEMD_UNITS", "SYSTEM_UNIT_DIR", "WAIT_CEILING_SECONDS", "WINDOWS_TASKS", "cmd_sync", "is_node_process",
+__all__ = ["LAUNCHD_LABELS", "SYSTEMD_UNITS", "SYSTEM_UNIT_DIR", "WAIT_CEILING_SECONDS", "WINDOWS_TASKS", "cmd_sync", "disk_floor_check", "is_node_process",
            "node_starting", "progress", "read_durable_progress", "read_recovery_backlog", "snapshot_defaults",
            "state", "store_damage", "unfinished_reason", "validate_snapshot_profile", "write_node_profile"]
 
@@ -48,6 +48,14 @@ def unfinished_reason(cfg) -> str:
     """Why the last verified-graph sync stopped before the graph was complete ("" = it did not):
     health's "sync did not finish" item (``state.unfinished_reason``)."""
     return state.unfinished_reason(getattr(cfg, "context_graph_id", "") or "")
+
+
+def disk_floor_check(cfg) -> str:
+    """Pause the node when the disk holding its store is nearly full, resume it once there is room
+    (``store_repair.disk_floor.check``): "paused", "resumed" or ""."""
+    from .store_repair.disk_floor import check
+
+    return check(cfg)
 
 
 def store_damage(cfg) -> str:

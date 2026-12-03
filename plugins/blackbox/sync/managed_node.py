@@ -17,7 +17,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
-from ..kernel import constants
+from ..kernel import constants, node_pause
 from ..kernel.config import BlackboxConfig
 from ..kernel.dkg_client import DkgClient, DkgError
 from . import node_process, node_service, process_limits
@@ -225,9 +225,15 @@ def _daemon_pid(cfg: BlackboxConfig) -> Optional[int]:
     return node_process.managed_daemon_pid(cfg)
 
 
-def _restart_managed_dkg(cfg: BlackboxConfig) -> None:
-    """Restart the managed node with bounded native reconciliation enabled.
+def _refuse_while_paused() -> None:
+    """Raise while the node is paused to protect the disk (FIX-0624): only the disk floor starts it again."""
+    why = node_pause.reason()
+    if why:
+        raise DkgError(f"the node is paused to protect the disk ({why}); {node_pause.HINT}")
 
+
+def _restart_managed_dkg(cfg: BlackboxConfig) -> None:
+    """Restart the managed node with bounded native reconciliation enabled (never while paused).
     A node supervised by a systemd unit is restarted THROUGH systemd. Running
     ``dkg stop``/``dkg start`` behind the unit's back kills the unit's main
     process (systemd records a failure and restarts it), and the unit's
@@ -239,6 +245,7 @@ def _restart_managed_dkg(cfg: BlackboxConfig) -> None:
     cannot supervise, and launchd's copy then fails "Daemon already running" for
     ever (KI-426). See :func:`_restart_through_service`.
     """
+    _refuse_while_paused()
     env = _dkg_sync_environment(cfg)
     command = str(cfg.dkg_bin)
     old_pid = _daemon_pid(cfg)

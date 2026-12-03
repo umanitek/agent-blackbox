@@ -29,13 +29,14 @@ def _systemd_unit(cfg: BlackboxConfig, home: Path) -> Optional[NodeService]:
             continue
         if enabled:
             return NodeService(f"{SYSTEMD_UNIT}.service", (*systemctl, "show", "-p", "MainPID", "--value", SYSTEMD_UNIT),
-                               (*systemctl, "restart", SYSTEMD_UNIT))
+                               (*systemctl, "restart", SYSTEMD_UNIT), (*systemctl, "stop", SYSTEMD_UNIT))
     return None
 
 
 def service_for_unit(unit: str) -> NodeService:
     """The systemd unit *unit* (e.g. found from the node process's cgroup) as a NodeService."""
-    return NodeService(unit, ("systemctl", "show", "-p", "MainPID", "--value", unit), ("systemctl", "restart", unit))
+    return NodeService(unit, ("systemctl", "show", "-p", "MainPID", "--value", unit), ("systemctl", "restart", unit),
+                       ("systemctl", "stop", unit))
 
 
 #: The name managed_node knew it by (a unit found from the node process's cgroup).
