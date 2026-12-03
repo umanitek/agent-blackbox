@@ -73,7 +73,7 @@ _READER = re.compile(r"^\s*(?:curl|wget|lsof|ss|netstat|echo|printf|open|xdg-ope
 _WRITES_OVER_HTTP = re.compile(
     # A short-option cluster holding a writing letter, its value attached or not (``-X POST``, ``-XPOST``,
     # ``-sXPUT``, ``-Fa=b``, ``-Tf``: run-together flags passed, pentest 2026-12-03); case-sensitive there.
-    r"(?-i:(?:^|\s)-[a-zA-Z]*[XdFT])|--(?:request|data[\w-]*|form[\w-]*|json|upload-file|post-[\w-]+|method|body[\w-]*)\b"
+    r"(?-i:(?:^|\s)-[a-zA-Z]*[XdFT])|--(?:req|dat|form|json|upl|post|meth|bod)[\w-]*"   # any prefix curl / wget still reads (``--dat``)
     r"|\b(?:POST|PUT|PATCH|DELETE)\b|x-blackbox-token|/api/session\b|Request\(|data\s*=|method\s*=|\.post\(|\.put\(|\.delete\(",
     re.IGNORECASE)
 _ENVIRONMENT = re.compile(
@@ -267,7 +267,8 @@ def uses_control_api(text: str, ports: Iterable[int]) -> bool:
         return True
     if not any(re.search(rf":{int(port)}(?!\d)", text) for port in ports):
         return False
-    return bool(_WRITES_OVER_HTTP.search(text)) or not _READER.search(text)
+    bare = re.sub(r"[\"']", "", text)   # ``curl "-XPOST"``: the quotes are the shell's, the flag is the same
+    return bool(_WRITES_OVER_HTTP.search(text) or _WRITES_OVER_HTTP.search(bare)) or not _READER.search(text)
 
 
 def names_control_address(text: str, ports: Iterable[int]) -> bool:

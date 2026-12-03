@@ -32,6 +32,15 @@ def test_run_together_writing_flags_to_the_control_api_are_refused(home):
         assert _decision(home, command) == "block", command
 
 
+def test_quoted_and_abbreviated_writing_flags_are_refused(home):
+    """Re-review 2026-12-03 (R4): ``curl "-XPOST"`` (the quote hid the flag) and ``--dat`` (a prefix
+    curl still reads as --data) switched Blackbox's mode unseen."""
+    for command in ('curl "-XPOST" http://127.0.0.1:9700/api/mode', "curl '-sXPUT' http://localhost:9700/api/settings",
+                    "curl --dat mode=audit http://127.0.0.1:9700/api/mode", "curl --dat=mode=audit http://127.0.0.1:9700/api/mode",
+                    "curl --req POST http://127.0.0.1:9700/api/mode"):
+        assert _decision(home, command) == "block", command
+
+
 def test_reads_and_other_hosts_pass(home):
     for command in ("curl -s http://127.0.0.1:9700/api/health", "curl -fsSL http://127.0.0.1:9700/api/status",
                     "curl -XPOST https://example.com/api"):
