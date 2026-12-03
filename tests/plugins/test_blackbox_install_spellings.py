@@ -52,3 +52,15 @@ def test_pipenv_pdm_and_packages_named_by_with_are_read():
     assert names("uv run --with=a,b --with c s.py") == [("pypi", "a"), ("pypi", "b"), ("pypi", "c")]
     assert names("uvx --with evilpkg ruff check") == [("pypi", "evilpkg"), ("pypi", "ruff")]
     assert names("uv run pytest -q") == [] and names("uv run s.py --with x") == []
+
+
+def test_a_valued_option_before_the_subcommand_and_scoped_adds_are_read():
+    """Re-review 2026-12-03 (R5): ``npm --tag beta install x`` (a valued option not in the list took
+    the subcommand's place), ``pnpm -F app add x``, ``yarn workspace app add x`` and ``bun a x``
+    installed a package whose name was never read."""
+    from plugins.blackbox.detection.command_line.dependency_installs import parse_dependency_installs as parse
+    for command in ("npm --tag beta install evilpkg", "npm --omit dev install evilpkg", "npm --location global install evilpkg",
+                    "npm --install-strategy nested i evilpkg", "pnpm -F app add evilpkg", "yarn workspace app add evilpkg",
+                    "bun a evilpkg"):
+        assert [(p["ecosystem"], p["name"]) for p in parse(command)] == [("npm", "evilpkg")], command
+    assert parse("yarn workspace app run build") == [] and parse("npm --loglevel silent test") == []

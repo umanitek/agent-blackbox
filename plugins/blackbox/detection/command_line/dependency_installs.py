@@ -52,7 +52,7 @@ _MANAGERS: dict[str, dict[str, str]] = {
             "exec": "npm", "x": "npm", "init": "npm-init", "create": "npm-init"},
     "pnpm": {"add": "npm", "install": "npm", "i": "npm", "update": "npm", "up": "npm", "dlx": "npm", "exec": "npm", "create": "npm-init"},
     "yarn": {"add": "npm", "dlx": "npm", "create": "npm-init", "up": "npm", "upgrade": "npm"},
-    "bun": {"add": "npm", "install": "npm", "i": "npm", "x": "npm", "update": "npm", "create": "npm-init"},
+    "bun": {"add": "npm", "a": "npm", "install": "npm", "i": "npm", "x": "npm", "update": "npm", "create": "npm-init"},
     "npx": {"": "npm"},
     "pnpx": {"": "npm"},
     "bunx": {"": "npm"},
@@ -66,13 +66,16 @@ _MANAGERS: dict[str, dict[str, str]] = {
 }
 #: Two-word subcommands: ``uv pip install``, ``uv tool install|run``, ``yarn global add``.
 _DEEPER = {("uv", "pip"): ("install",), ("uv", "tool"): ("install", "run"), ("yarn", "global"): ("add",)}
+#: ``yarn workspace <name> add x``: the workspace's name sits between the manager and its subcommand.
+_NAMED_SCOPE = {("yarn", "workspace")}
 #: Subcommands that run the first package they name; every later word is its own argument.
 _RUNS_FIRST = frozenset({"", "run", "dlx", "exec", "x", "init", "create"})
 #: Options that name extra packages to install for the run (``uvx --with a,b tool``, ``uv run --with a s.py``).
 _WITH_OPTIONS = frozenset({"--with", "--with-editable", "-w"})
 #: Options a manager takes BEFORE its subcommand whose next word is their value (``npm --prefix . install``).
 _GLOBAL_VALUE_OPTIONS = frozenset({"--prefix", "-C", "--dir", "--cwd", "--loglevel", "--registry", "--userconfig", "--cache",
-                                   "--workspace", "-w", "--filter"})
+                                   "--workspace", "-w", "--filter", "-F", "--tag", "--omit", "--include", "--location",
+                                   "--install-strategy", "--otp", "--scope", "--before", "--node-options", "--config"})
 #: Options whose next word is their value (a file, an address, a folder), never a package.
 _VALUE_OPTIONS = frozenset({
     "-r", "--requirement", "-c", "--constraint", "-e", "--editable", "-i", "--index-url", "--extra-index-url",
@@ -137,6 +140,8 @@ def _manager_at(words: list[str], index: int) -> tuple[str, str, int]:
         at += 2 if words[at] in _GLOBAL_VALUE_OPTIONS else 1
     index = at - 1
     sub = words[index + 1].lower() if index + 1 < len(words) else ""
+    if (name, sub) in _NAMED_SCOPE and index + 3 < len(words):
+        index, sub = index + 2, words[index + 3].lower()
     deeper = _DEEPER.get((name, sub))
     if deeper:
         third = words[index + 2].lower() if index + 2 < len(words) else ""
