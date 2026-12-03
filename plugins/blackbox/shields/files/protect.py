@@ -33,8 +33,8 @@ import re
 from typing import Any
 
 from ... import audit
-from ...detection import (KIND_FLAG_ONLY, PERSON_PROTECTED, SHELL_TOOLS, Finding, builds_hidden_command, command_from_args,
-                           only_reads_sweep, protected_path_mentions, protected_path_touches, script_files as written)
+from ...detection import (KIND_FLAG_ONLY, PERSON_PROTECTED, SHELL_TOOLS, Finding, awk_named_paths, builds_hidden_command,
+                           command_from_args, only_reads_sweep, protected_path_mentions, protected_path_touches, script_files as written)
 from ...kernel import action_context, threat_ids
 from ...kernel.persistence_places import STARTUP_ITEM
 from ..contract import FindingKind, ShieldMode
@@ -88,7 +88,26 @@ def detect(tool_name: str, args: Any, mode: ShieldMode) -> list[Finding]:
             evidence=f"{touch.mode} {touch.path} — protected {what} {touch.pattern}"[:400],
             confirmed=False, source="custom",
             fields={"path": touch.path[:400], "item": touch.pattern, "route": touch.mode, "kind": what})]
-    return _mount_hit(tool_name, args, items) or _script_hit(tool_name, args, items) or _unseen_route(tool_name, args, items)
+    return (_mount_hit(tool_name, args, items) or _awk_hit(tool_name, args, items) or _script_hit(tool_name, args, items)
+            or _unseen_route(tool_name, args, items))
+
+
+def _awk_hit(tool_name: str, args: Any, items: list[str]) -> list[Finding]:
+    """A refusal when an awk program reads or writes a protected item by a path written INSIDE its
+    text (``getline < f``, ``print > f``), where no word of the command shows it (pentest 2026-12-03)."""
+    if (tool_name or "").strip().lower() not in SHELL_TOOLS:
+        return []
+    for path in awk_named_paths(command_from_args(tool_name, args)):
+        real = os.path.realpath(os.path.expanduser(path))
+        for item in items:
+            inside = os.path.realpath(os.path.expanduser(item))
+            if real == inside or real.startswith(inside.rstrip(os.sep) + os.sep):
+                what = "folder" if is_folder(item) else "file"
+                return [Finding(identifier=FOLDER_HIT_ID if what == "folder" else FILE_HIT_ID, category=CATEGORY, severity="critical",
+                                title=f"File Shield: an AI agent tried to use your protected {what} {item}", tool_name=tool_name,
+                                matched=PERSON_PROTECTED, advice="", evidence=f"awk program names {path} — protected {what} {item}"[:400],
+                                confirmed=False, source="custom", fields={"path": path[:400], "item": item, "route": "name", "kind": what})]
+    return []
 
 
 def _kernel_skips(tool_name: str, args: Any, touch: Any) -> bool:

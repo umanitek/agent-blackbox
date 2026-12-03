@@ -69,7 +69,7 @@ _OWN_COMMANDS = frozenset({"hermes", "blackbox"})
 #: absolute path (``\\/`` too), a ``cd`` or ``git``, the first folder of a guarded place written
 #: relatively, or a decode the shell does first (``printf '\\x2f' | xargs rm -rf`` shows no path).
 _CAN_NAME_A_PLACE = re.compile(
-    r"[~$*?\[`]|(?:^|[\s=:'\"(<>])\\?/|\b(?:cd|pushd|git|printf|base64|base32|xxd)\b|\.(?:hermes|openclaw|config|local)\b|Library|blackbox|integrations"
+    r"[~$*?\[`]|\b[gmn]?awk\b|(?:^|[\s=:'\"(<>])\\?/|\b(?:cd|pushd|git|printf|base64|base32|xxd)\b|\.(?:hermes|openclaw|config|local)\b|Library|blackbox|integrations"
     # An agent's settings folder named relative to the folder it works in (``> .claude/settings.local.json``).
     + "".join(sorted({rf"|(?<![\w.]){re.escape(entry.path.split('/')[0])}/" for entry in agent_hosts.hook_switches.switch_files()})),
     re.IGNORECASE)
@@ -242,6 +242,40 @@ _SSH_OUTPUT_RUN_HERE = re.compile(r"\|\s*(?:\S*/)?(?:sudo\s+|env\s+|command\s+)*
                                   r"(?:sh|bash|zsh|dash|ksh|fish|python[0-9.]*|perl|ruby|node|osascript|xargs|source|eval|\.)(?:\s|$)")
 
 
+#: awk and its kin: their program text can write a file (``print > f``, ``printf … >> f``, ``| "cmd"``,
+#: ``system(…)``) whose name is assembled INSIDE the program, where no word of the command shows it.
+AWKS = frozenset({"awk", "gawk", "mawk", "nawk", "busybox-awk"})
+_AWK_ACTS = re.compile(r">|\|\s*\"|\bsystem\s*\(|\bgetline\b")
+_AWK_PATH = re.compile(r"(?:~|/)[^\s;,)}{\[\]]+")
+
+
+def awk_program_paths(word: str) -> list[str]:
+    """The paths an awk program *word* names inside its text when it reads, writes or runs anything
+    (``print > f``, ``getline < f``, ``system(…)``): ``ENVIRON["HOME"]`` read as ``~`` and string
+    pieces joined; [] for a program that only filters its input (pentest 2026-12-03:
+    ``print … >> ENVIRON["HOME"]"/.hermes/config.yaml"`` wrote Blackbox's settings unseen)."""
+    if not _AWK_ACTS.search(word) and "<" not in word:
+        return []
+    joined = re.sub(r"ENVIRON\s*\[\s*\"HOME\"\s*\]", "~", word).replace('"', "").replace(" ", "")
+    return _AWK_PATH.findall(joined)
+
+
+def awk_named_paths(command: str) -> list[str]:
+    """Every path named inside the program of an awk command on *command* (:func:`awk_program_paths`)."""
+    found: list[str] = []
+    for segment in shell_words.segments(shell_words.words(command)):
+        name, rest = command_of(segment)
+        if name in AWKS:
+            found += [path for word in rest for path in awk_program_paths(word)]
+    return found
+
+
+def _awk_writes_a_place(rest: list[str], folder: str) -> bool:
+    """True when an awk program among *rest* names a guarded place while it writes or runs something."""
+    return any(_AWK_ACTS.search(word) and any(guard_places.reaches(_place(path, folder)) for path in awk_program_paths(word))
+               for word in rest)
+
+
 def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], folder: str, line: str) -> bool:
     """True when one simple command (*name* with words *rest*) changes a guarded place.
 
@@ -249,6 +283,8 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
     one of the places it names (``/opt/homebrew/bin/git status``), and a folder that only HOLDS
     one is not reached (deleting ``~/.ssh`` leaves nothing that starts by itself)."""
     if name == "git" and _git_rewrites_a_checkout(rest, folder):
+        return True
+    if name in AWKS and _awk_writes_a_place(rest, folder):
         return True
     if name in _OWN_COMMANDS:
         return False
