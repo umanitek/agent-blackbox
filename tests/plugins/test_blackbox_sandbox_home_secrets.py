@@ -40,9 +40,9 @@ def home(tmp_path, monkeypatch):
 
 def test_every_profile_closes_the_home_secrets_with_an_empty_protected_list(home):
     places = sandbox.policy(files_mode.build(enabled=True, protected=(), sandboxed=("codex",)))
-    assert os.path.join(str(home), ".ssh", "id_*") in places.denied_globs
+    assert os.path.join(str(home), ".ssh", "*_ed25519") in places.denied_globs
     assert str(home / ".aws" / "credentials") in places.denied_files
-    assert protected_defaults.SANDBOX_CLOSED_SECRETS == ("~/.ssh/id_*", "~/.ssh/identity", "~/.aws/credentials")
+    assert {"~/.ssh/*_ed25519", "~/.ssh/identity", "~/.aws/credentials"} <= set(protected_defaults.SANDBOX_CLOSED_SECRETS)
 
 
 @REAL
@@ -56,3 +56,23 @@ def test_a_sandboxed_program_can_not_read_the_keys_but_reads_known_hosts(home):
     done = subprocess.run([str(sandbox.launcher_dir() / "codex"), *files], capture_output=True, text=True, timeout=30, check=False,
                           env={"PATH": f"{sandbox.launcher_dir()}:{fake}:/usr/bin:/bin", "HOME": str(home)})
     assert done.stdout.split() == ["REFUSED", "REFUSED", "HOSTS", "REGION"], done.stderr
+
+
+@REAL
+def test_a_key_under_any_name_is_closed_and_what_ssh_needs_stays_open(home):
+    """Pentest 2026-12-03 (FIX-PENDING-c50253): only the standard names were closed — ``~/.ssh/github_ed25519`` and
+    ``~/.ssh/work.pem`` printed inside the sandbox. Every file in ``~/.ssh`` that is not ssh's config,
+    known hosts, a public key or authorized_keys is closed now."""
+    for name, text in (("github_ed25519", "K1"), ("work.pem", "K2"), ("deploy", "K3"), ("config", "CONF"),
+                       ("id_ed25519.pub", "PUB")):
+        (home / ".ssh" / name).write_text(text + "\n", encoding="utf-8")
+    sandbox.sync(files_mode.build(enabled=True, protected=(), sandboxed=("codex",)))
+    fake = home / "real-bin"
+    fake.mkdir()
+    (fake / "codex").write_text("#!/bin/sh\nfor f in \"$@\"; do cat \"$f\" 2>/dev/null || echo REFUSED; done\n", encoding="utf-8")
+    (fake / "codex").chmod(0o755)
+    files = [str(home / ".ssh" / name) for name in ("github_ed25519", "work.pem", "deploy", "config", "id_ed25519.pub", "known_hosts")]
+    done = subprocess.run([str(sandbox.launcher_dir() / "codex"), *files], capture_output=True, text=True, timeout=30, check=False,
+                          env={"PATH": f"{sandbox.launcher_dir()}:{fake}:/usr/bin:/bin", "HOME": str(home)})
+    assert done.stdout.split() == ["REFUSED", "REFUSED", "REFUSED", "CONF", "PUB", "HOSTS"], done.stderr
+

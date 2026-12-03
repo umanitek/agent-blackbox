@@ -11,6 +11,7 @@ Usage::
 
 from __future__ import annotations
 
+import fnmatch
 from pathlib import Path
 
 from . import constants
@@ -35,7 +36,23 @@ DEFAULT_PROTECTED_PATHS: tuple[str, ...] = (
 #: own ``.env`` and test keys stay readable to its dev server and tests — the hooks still refuse an
 #: agent's own read of those. This closes a read the hooks can not see: a path computed while the
 #: command runs (``cat "$(…)"``, a decoded name), which only the kernel sees resolved (EF-045).
-SANDBOX_CLOSED_SECRETS: tuple[str, ...] = ("~/.ssh/id_*", "~/.ssh/identity", "~/.aws/credentials")
+SANDBOX_CLOSED_SECRETS: tuple[str, ...] = ("~/.ssh/identity", "~/.aws/credentials", "~/.ssh/*.pem", "~/.ssh/*.key", "~/.ssh/*_rsa",
+                                          "~/.ssh/*_ed25519", "~/.ssh/*_ecdsa", "~/.ssh/*_dsa", "~/.ssh/*_ed25519_sk", "~/.ssh/*_ecdsa_sk")
+#: The files in ``~/.ssh`` ssh needs to READ that hold no private key (everything else there is closed).
+SSH_OPEN_NAMES: tuple[str, ...] = ("config", "known_hosts*", "*.pub", "authorized_keys*", "environment", "rc")
+
+
+def sandbox_closed_secrets(home: str = "") -> tuple[str, ...]:
+    """:data:`SANDBOX_CLOSED_SECRETS` plus every file already in ``~/.ssh`` that is not one of
+    :data:`SSH_OPEN_NAMES` — a key under any name (``~/.ssh/github``, ``work.pem``) is closed too; the
+    globs cover a key made later under a usual name (pentest 2026-12-03: only ``id_*`` was closed)."""
+    folder = Path(home or Path.home()) / ".ssh"
+    try:
+        found = sorted(entry.name for entry in folder.iterdir() if entry.is_file()
+                       and not any(fnmatch.fnmatch(entry.name, pattern) for pattern in SSH_OPEN_NAMES))
+    except OSError:
+        found = []
+    return (*SANDBOX_CLOSED_SECRETS, *(f"~/.ssh/{name}" for name in found[:200]))
 
 
 def _from_home(path: Path) -> str:
@@ -54,4 +71,4 @@ def default_protected_paths() -> tuple[str, ...]:
             _from_home(constants.hermes_home() / "plugins" / "blackbox") + "/*")
 
 
-__all__ = ["DEFAULT_PROTECTED_PATHS", "SANDBOX_CLOSED_SECRETS", "default_protected_paths"]
+__all__ = ["DEFAULT_PROTECTED_PATHS", "SANDBOX_CLOSED_SECRETS", "SSH_OPEN_NAMES", "default_protected_paths", "sandbox_closed_secrets"]

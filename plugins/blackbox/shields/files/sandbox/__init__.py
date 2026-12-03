@@ -93,7 +93,7 @@ def policy(mode: ShieldMode) -> Places:
     # walked Blackbox's Cline hooks away and a planted TaskStart took their place; ``mv
     # ~/.config/opencode`` did the same to the OpenCode plugin). The ONE list every layer reads (LES-137).
     holders = own_places.holders([*hooks, *own, *settings])
-    secrets = [os.path.expanduser(place) for place in protected_defaults.SANDBOX_CLOSED_SECRETS]   # in every profile (D-3)
+    secrets = [os.path.expanduser(place) for place in protected_defaults.sandbox_closed_secrets()]   # in every profile (D-3)
     globbed = [place for place in secrets if any(mark in place for mark in "*?[")]
     items = [*mode_module.protected(mode), *(place for place in secrets if place not in globbed)]
     return build(items, [*blackbox_key_patterns(), *globbed], own, str(canary_path()), is_folder=is_folder,
