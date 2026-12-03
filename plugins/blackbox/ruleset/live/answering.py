@@ -25,7 +25,7 @@ from .scope import VerifiedScope
 
 
 #: Why a package lookup could not tell while a verified graph is configured but its rules are not
-#: loaded yet (a fresh install, a start or a restart: FIX-0618) — never "clean".
+#: loaded yet (a fresh install, a start or a restart: FIX-0619) — never "clean".
 NOT_LOADED = "the verified threat rules are still loading"
 
 

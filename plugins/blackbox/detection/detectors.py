@@ -78,7 +78,7 @@ def dependency_answer(ruleset: Any, candidates: list[Any]) -> tuple[dict[str, di
 
 
 def _unchecked(tool_name: str, installs: list[dict[str, str]], reason: str) -> Finding:
-    """The MEDIUM finding for installs the verified graph could not answer for (FIX-0618): flagged in
+    """The MEDIUM finding for installs the verified graph could not answer for (FIX-0619): flagged in
     every mode, never shared; in Block mode the guard holds the call for the person's OK."""
     shown = ", ".join(f"{dep['ecosystem']}:{dep['name']}" + (f"@{dep['version']}" if dep.get("version") else "") for dep in installs[:5])
     return Finding(identifier=f"blackbox:{constants.UNCHECKED_PACKAGE}", category="dependency", severity="medium",

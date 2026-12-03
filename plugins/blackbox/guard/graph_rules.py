@@ -1,5 +1,5 @@
 """Resolve per-action graph rules and preserve explicit degraded-read evidence; and what Block mode
-does when the graph could not tell about a package install (:func:`held`, FIX-0618).
+does when the graph could not tell about a package install (:func:`held`, FIX-0619).
 
 A lookup that could not tell — the verified rules still loading after an install, a start or a
 restart, or the graph store slow, busy or down — used to read as "clean": in Block mode a

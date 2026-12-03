@@ -121,7 +121,7 @@ def _would_block(cfg: BlackboxConfig, findings: list[detection.Finding],
         f for f in findings
         if (f.confirmed or f.source in ("custom", "secret")) and getattr(f, "kind", None) not in flag_kinds
         and f.category != "ioc" and cfg.meets_block_threshold(f.severity) and f not in always
-    ] + _held_unchecked(findings, permissions, action_context.acting_agent(), action_context.working_folder())   # FIX-0618
+    ] + _held_unchecked(findings, permissions, action_context.acting_agent(), action_context.working_folder())   # FIX-0619
 
 
 def _raw_findings(cfg: BlackboxConfig, rs: Any, tool_name: str, args: Any,

@@ -1,4 +1,4 @@
-"""A package install the verified threat graph could not answer for is never "clean" (FIX-0618).
+"""A package install the verified threat graph could not answer for is never "clean" (FIX-0619).
 
 BB-LINUX-033 and the first minute after each start: while the verified rules were still loading,
 or the graph store was slow or down, the package lookup answered nothing and a graph-listed

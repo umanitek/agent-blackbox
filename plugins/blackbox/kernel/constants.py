@@ -116,7 +116,7 @@ KIND_MALWARE = "malware"
 KIND_VULNERABILITY = "vulnerability"
 #: ``Finding.matched`` of an install that names no publisher while a publisher-wide kill is in force.
 UNNAMED_PUBLISHER = "unnamed-publisher"
-UNCHECKED_PACKAGE = "package-unchecked"   # ``Finding.matched``/``source``: an install the verified graph could not answer for (FIX-0618)
+UNCHECKED_PACKAGE = "package-unchecked"   # ``Finding.matched``/``source``: an install the verified graph could not answer for (FIX-0619)
 
 # file-access predicates (g:toolName reused; category is new) ----------------
 CATEGORY_PRED = f"{BLACKBOX_ONTOLOGY}category"
