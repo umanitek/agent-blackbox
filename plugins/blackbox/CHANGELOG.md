@@ -40,6 +40,10 @@ that the two version fields agree.
 
 ### Fixed
 
+- A verified-graph sync that is still loading is no longer cut off after a fixed hour: past its
+  wait it goes on while the graph still arrives (up to 6 hours). A sync that stops before the graph
+  is complete now shows in `blackbox status` and the dashboard as needing attention, instead of
+  "ok" (FIX-0603).
 - `blackbox uninstall` now names the agent sessions still running in the agent sandbox and says
   to close and start them again: a running program keeps its sandbox until it exits (FIX-0602).
 - Seed-phrase detection now stays on in a Windows checkout, where git writes its word list with

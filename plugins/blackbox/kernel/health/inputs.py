@@ -82,6 +82,9 @@ class HealthInputs:
     store_damage: str = ""
     #: Why config.yaml could not be read at the last read ("" = it read): the last good settings stand.
     config_problem: str = ""
+    #: Why the last verified-graph sync stopped before the graph was complete ("" = it did not, or
+    #: none ran): the caller passes ``sync.unfinished_reason(cfg)`` (the kernel reads no feature).
+    graph_sync_problem: str = ""
     #: Community sharing is on (``cfg.community_enabled``): a "waiting" node's shares are refused.
     sharing_enabled: bool = False
     #: Seconds since the person opted in to sharing (``community.consent.in_force_since()``), None

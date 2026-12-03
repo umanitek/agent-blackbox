@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import node_service, progress, state
 from .node_service import LAUNCHD_LABELS, SYSTEMD_UNITS, SYSTEM_UNIT_DIR, WINDOWS_TASKS
+from .core_snapshot import CEILING_SECONDS as WAIT_CEILING_SECONDS   # the longest a moving sync is watched
 from ..kernel import health
 from ..kernel.config import load_blackbox_config
 from ..kernel.dkg_client import DkgClient
@@ -29,9 +30,9 @@ from .command import cmd_sync as _sync_with_node
 from .progress import read_durable_progress, read_recovery_backlog
 from .snapshot_readiness import defaults as snapshot_defaults, validate_requested_profile as validate_snapshot_profile
 
-__all__ = ["LAUNCHD_LABELS", "SYSTEMD_UNITS", "SYSTEM_UNIT_DIR", "WINDOWS_TASKS", "cmd_sync", "is_node_process",
+__all__ = ["LAUNCHD_LABELS", "SYSTEMD_UNITS", "SYSTEM_UNIT_DIR", "WAIT_CEILING_SECONDS", "WINDOWS_TASKS", "cmd_sync", "is_node_process",
            "node_starting", "progress", "read_durable_progress", "read_recovery_backlog", "snapshot_defaults",
-           "state", "store_damage", "validate_snapshot_profile", "write_node_profile"]
+           "state", "store_damage", "unfinished_reason", "validate_snapshot_profile", "write_node_profile"]
 
 
 def node_starting(cfg) -> bool:
@@ -41,6 +42,12 @@ def node_starting(cfg) -> bool:
     from .node_process import node_starting as _starting
 
     return _starting(cfg, node_ready_wait_seconds())
+
+
+def unfinished_reason(cfg) -> str:
+    """Why the last verified-graph sync stopped before the graph was complete ("" = it did not):
+    health's "sync did not finish" item (``state.unfinished_reason``)."""
+    return state.unfinished_reason(getattr(cfg, "context_graph_id", "") or "")
 
 
 def store_damage(cfg) -> str:

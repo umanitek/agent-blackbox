@@ -31,7 +31,7 @@ import os
 from .. import constants
 # Imported under these names to match inputs.py, where HealthInputs has fields called community_authority
 # and manifest_watch.
-from . import admission, community_authority as community_alarms, config_read, manifest_watch as manifest_watcher
+from . import admission, community_authority as community_alarms, config_read, graph_sync, manifest_watch as manifest_watcher
 from ..config_values import saved_entry
 from .manifest_watch import key_fingerprint
 from .days import days_between, today_utc, utc_day, utc_day_or
@@ -87,7 +87,7 @@ def operator_health(inputs: HealthInputs) -> list[HealthItem]:
     """The operator's alarms for *inputs*, ACTION and SECURITY first."""
     items: list[HealthItem] = []
     items += _node_and_ruleset(inputs)
-    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem))
+    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem)) + _wrap(graph_sync.alarms(inputs.graph_sync_problem, first_sync=inputs.first_sync))
     if inputs.community_configured:
         items += _community(inputs)
         items += _trust(inputs)
@@ -329,7 +329,7 @@ def node_installed(cfg: Any, node_reachable: bool) -> bool:
 
 def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked_by_identifier: Mapping[str, int],
            now: float, *, pending_shares: int = 0, shares_given_up: int = 0, sharing_consent_problem: str = "",
-           verified_lookup_problem: str = "", first_sync: str = "", admission: str = "", node_starting: bool = False, sharing_since: Optional[float] = None,
+           verified_lookup_problem: str = "", first_sync: str = "", admission: str = "", node_starting: bool = False, sharing_since: Optional[float] = None, graph_sync_problem: str = "",
            store_damage: str = "", watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
     """Build :class:`HealthInputs` from a config, a compiled ruleset, node reachability, the last community
     read (or None), how many actions each threat blocked here (``audit.blocked_counts_by_identifier()``), the
@@ -356,7 +356,7 @@ def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked
         pending_shares=int(pending_shares),
         sharing_consent_problem=sharing_consent_problem if getattr(cfg, "community_enabled", False) else "",
         verified_lookup_problem=verified_lookup_problem,
-        first_sync=first_sync, node_starting=node_starting, store_damage=store_damage, config_problem=saved_entry.problem(),
+        first_sync=first_sync, node_starting=node_starting, store_damage=store_damage, config_problem=saved_entry.problem(), graph_sync_problem=graph_sync_problem,
         admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)), sharing_age_s=None if sharing_since is None else now - sharing_since,
         shares_given_up=int(shares_given_up),
         curators_last_day=(view.last_statement_day if view is not None else ""),

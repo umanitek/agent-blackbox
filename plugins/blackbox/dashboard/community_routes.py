@@ -281,7 +281,7 @@ def health_payload(community_read: CommunityReadSource, node_reachable: Callable
                            sharing_consent_problem=community.consent.why_not(),
                            verified_lookup_problem=ruleset.live.HEALTH.read().problem(),
                            first_sync=sync_meter.first_sync_state(),
-                           admission=_admission_value(cfg), sharing_since=community.consent.in_force_since())
+                           admission=_admission_value(cfg), sharing_since=community.consent.in_force_since(), graph_sync_problem=sync.unfinished_reason(cfg))
     items = health.operator_health(inputs)
     return {"items": [{**item.as_dict(), "red": health.red(item)} for item in items],
             "ruleset_age": health.ruleset_age_text(inputs.ruleset_age_s), "community_paused": inputs.community_paused}

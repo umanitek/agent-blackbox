@@ -231,7 +231,8 @@ def _print_health(cfg: Any, rs: Any, client: DkgClient, reachable: bool) -> None
                                                  sharing_consent_problem=community.consent.why_not(),
                                                  verified_lookup_problem=ruleset.live.HEALTH.read().problem(),
                                                  node_starting=not reachable and sync.node_starting(cfg),
-                                                 store_damage="" if reachable else sync.store_damage(cfg)))
+                                                 store_damage="" if reachable else sync.store_damage(cfg),
+                                                 graph_sync_problem=sync.unfinished_reason(cfg)))
     items += status_health_items(time.time())   # a curator node's own alarms: self-test suspension, halted quorum
     if cfg.context_graph_id:   # who curates, who is trusted, what is confirmed (the dashboard's trust panel shows the same)
         for line in community.trust_status_lines(community.trust_panel(read)):

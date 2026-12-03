@@ -30,7 +30,7 @@ from ..kernel import constants, sparql_text, threat_ids
 from ..kernel.browser_boundary import LOOPBACK_HOSTS, BrowserBoundary
 from ..kernel.host_command import hermes_argv
 from .. import attach, shields
-from ..sync import read_durable_progress
+from ..sync import WAIT_CEILING_SECONDS, read_durable_progress
 from . import (agent_coverage_routes, agent_hooks_routes, approval_routes, community_routes, direct_reads, docs_routes, frame_guard, graph_pages, guard_routes, lifecycle, model_connect_routes,
                notify_routes, playground_routes, protection_routes, security_routes, shields_routes, sync_meter, sync_timing)
 from .assistant import runner as assistant_runner
@@ -145,7 +145,7 @@ def _network_sync_once(
             _network_sync_argv(timeout),
             stdin=subprocess.DEVNULL, capture_output=True,
             text=True,
-            timeout=max(30, int(timeout) + 30),
+            timeout=max(30, int(timeout), int(WAIT_CEILING_SECONDS)) + 60,   # the sync watches a moving load past --timeout
             check=False,
         )
         output = "\n".join(
