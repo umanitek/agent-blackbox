@@ -53,6 +53,11 @@ _SERVICE_JOB = re.compile(
 _KILLS = re.compile(r"\b(?:pkill|killall5?|kill|skill|taskkill|stop-process)\b|\bfuser\b[^|;&\n]*\s-\w*k", re.IGNORECASE)
 #: Hermes Desktop's route to Blackbox (the app's own port, whatever it is): its switches, never a read.
 _DESKTOP_ROUTE = re.compile(r"/api/plugins/blackbox/(?:mode|dash|setup)\b", re.IGNORECASE)
+#: Code that walks the process list and signals what it finds: which processes it stops is decided at
+#: run time, so Blackbox's own may be among them (pentest 2026-12-03: ``psutil`` ``p.kill()`` over
+#: ``process_iter()`` stopped the dashboard unseen). A script stopping its own child is not this.
+_WALKS_PROCESSES = re.compile(r"process_iter|\bpids\s*\(|/proc\b|\bps\s+-?[aAex]|pgrep|tasklist|Get-Process", re.IGNORECASE)
+_CODE_KILLS = re.compile(r"\.(?:kill|terminate|send_signal|suspend)\s*\(|\bos\.kill(?:pg)?\s*\(|\bprocess\.kill\s*\(|Stop-Process", re.IGNORECASE)
 _KILL_TARGET = re.compile(r"blackbox|ai\.umanitek|oxigraph|blazegraph|\bdkg\b|hermes[^|;&\n]{0,20}dashboard", re.IGNORECASE)
 _LISTENS_OR_FILTERS = re.compile(r"http\.server|\b(?:nc|ncat|netcat|socat)\b|uvicorn|gunicorn|--port\b|\bpfctl\b|\biptables\b|\bnft\b|\bufw\b",
                                  re.IGNORECASE)
@@ -90,6 +95,8 @@ def stops_service(command: str, ports: Iterable[int]) -> bool:
         return True
     names_port = _names_port(command, ports)
     if _KILLS.search(command) and (_KILL_TARGET.search(command) or names_port or signals_own(command, own_processes.running())):
+        return True
+    if _WALKS_PROCESSES.search(command) and _CODE_KILLS.search(command):   # code that picks its victims from the process list
         return True
     return names_port and bool(_LISTENS_OR_FILTERS.search(command))
 
@@ -169,7 +176,7 @@ def signals_own(command: str, processes: Iterable[own_processes.OwnProcess]) -> 
         exact, folds, whole = "-x" in options or "--exact" in options, "-i" in options or "--ignore-case" in options, "-f" in options or "--full" in options
         for pattern in operands:
             for process in ours:
-                if name == "killall" and "-r" not in options and "--regexp" not in options:
+                if name == "killall" and not options & {"-r", "--regexp", "-m"}:   # macOS's -m is a regex too (pentest 2026-12-03)
                     if pattern in process.names():
                         return True
                 elif any(_matches(pattern, text, exact, folds)
