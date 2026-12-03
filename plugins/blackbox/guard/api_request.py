@@ -13,6 +13,8 @@ turn would otherwise raise. Split out of ``hooks.py`` on 2026-10-22 (it stood at
 
 from __future__ import annotations
 
+import json
+
 import time
 from typing import Any, Optional
 
@@ -121,8 +123,20 @@ def _untrusted_request_sources(user_message: Any, request_messages: Any) -> list
             call_id, content, name = result
             name = str(name or tool_names.get(call_id, "")).lower()
             context = "in-fetched-page" if name.startswith(detection.FETCH_TOOL_PREFIXES) else "in-tool-output"
-            add(context, session_context._message_text(content))
+            add(context, _readable(session_context._message_text(content)))
     return sources
+
+
+def _readable(text: str) -> str:
+    """A tool result that is JSON text, read as the strings it holds (their real line breaks back):
+    Hermes's tools answer in JSON, where a line break is written backslash-n and a phrase split over
+    two lines no longer matched (security review 2026-12-03). Anything else is returned as it is."""
+    if text[:1] not in "{[":
+        return text
+    try:
+        return detection.injection_scan_text(json.loads(text))
+    except (ValueError, RecursionError):
+        return text
 
 
 def _tool_result(msg: Any) -> Optional[tuple[str, Any, str]]:

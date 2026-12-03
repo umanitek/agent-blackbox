@@ -5218,7 +5218,9 @@ helper_asset_name() {
 }
 
 # "<field> <asset>" lookups in the manifest: `version 0.1.0` and `<sha256>  <asset>` lines.
-helper_manifest_version() { awk '$1 == "version" { print $2; exit }' "$1"; }
+# Only a plain version (digits, letters, dots, dashes): it becomes part of the download address, and a
+# manifest someone changed could otherwise point the download elsewhere on the host (`../`).
+helper_manifest_version() { awk '$1 == "version" && $2 ~ /^[0-9A-Za-z][0-9A-Za-z.-]*$/ && length($2) <= 40 { print $2; exit }' "$1"; }
 helper_manifest_sha256() {
     awk -v asset="$2" '$2 == asset && $1 ~ /^[0-9a-f]{64}$/ { print $1; exit }' "$1"
 }

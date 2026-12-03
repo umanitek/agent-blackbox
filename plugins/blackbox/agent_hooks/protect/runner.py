@@ -161,16 +161,14 @@ def patch_files(patch: str) -> list[str]:
     return [(match.group(1) or match.group(2)).strip() for match in PATCH_FILE.finditer(patch or "")][:200]
 
 
-def _text(value: object) -> str:
-    """Any value as text for the injection check (a dict or list as compact JSON), bounded."""
-    if value is None:
-        return ""
-    if not isinstance(value, str):
-        try:
-            value = json.dumps(value, ensure_ascii=False)
-        except (TypeError, ValueError):
-            value = str(value)
-    return value[:MAX_TEXT_CHARS]
+def _text(value: object, depth: int = 0) -> str:
+    """Any value as text for the injection check, bounded: a dict's or list's strings one per line, their
+    own line breaks kept. WHY not ``json.dumps`` (security review 2026-12-03): it writes a line break as
+    the two characters backslash-n, so a phrase split over two lines of a tool's output passed unseen."""
+    if isinstance(value, (dict, list, tuple)):
+        items = (value.values() if isinstance(value, dict) else value) if depth < 8 else ()
+        value = "\n".join(_text(item, depth + 1) for item in items)
+    return ("" if value is None else str(value))[:MAX_TEXT_CHARS]
 
 
 def prompt_text(agent: str, payload: dict) -> str:
