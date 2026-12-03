@@ -206,3 +206,51 @@ def without_message_heredocs(text: str) -> str:
     """*text* with the body of each heredoc that is a git commit or tag message taken out (its
     command line stays and is judged as usual): the message is git's text, not command lines."""
     return _MESSAGE_HEREDOC.sub(lambda found: found.group("head"), text) if "<<" in text else text
+
+
+#: ssh's options that take a value (``-p 22`` or ``-p22``).
+SSH_VALUE_OPTIONS = frozenset("BbcDEeFIiJLlmOopQRSWw")
+#: ``-o`` settings (and ``-F``, another config) under which ssh runs a command on THIS machine.
+_SSH_LOCAL_RUNS = re.compile(r"^(?:proxycommand|localcommand|permitlocalcommand|knownhostscommand)\b", re.IGNORECASE)
+
+
+#: A redirection word: the shell applies it HERE, whatever program the command runs (``>``, ``2>>f``, ``&>f``, ``<f``).
+_REDIRECTION = re.compile(r"^(?:\d*|&)(?:>>?|<<?<?|>&|<&)")
+
+
+def local_redirections(words: list[str]) -> list[str]:
+    """The redirection words among *words* with their targets (``> f`` or ``>f``): what the shell
+    does on THIS machine for a command whose other words run elsewhere (``ssh host 'cmd' > f``)."""
+    kept: list[str] = []
+    for index, word in enumerate(words):
+        if _REDIRECTION.match(word):
+            kept.append(word)
+            bare = _REDIRECTION.sub("", word, count=1) == ""
+            if bare and index + 1 < len(words):
+                kept.append(words[index + 1])
+    return kept
+
+
+def ssh_destination(rest: list[str]) -> tuple[str, int]:
+    """``(destination, index of the first remote-command word)`` for ssh's words *rest*; ``("", -1)``
+    when there is no remote command, or ssh is told to run something here (``-o ProxyCommand=…``,
+    ``-o LocalCommand=…``, ``-F`` another config) — such a command is judged as local (FIX-0622)."""
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        if word == "--":
+            index += 1
+            break
+        if not word.startswith("-") or word == "-":
+            break
+        option = word[1:2]
+        if option == "F":
+            return "", -1
+        value = word[2:] if option in SSH_VALUE_OPTIONS and len(word) > 2 else (rest[index + 1] if option in SSH_VALUE_OPTIONS and index + 1 < len(rest) else "")
+        if option == "o" and _SSH_LOCAL_RUNS.match(value.strip()):
+            return "", -1
+        index += 2 if option in SSH_VALUE_OPTIONS and len(word) == 2 else 1
+    if index + 1 >= len(rest):
+        return "", -1
+    return rest[index], index + 1
+
