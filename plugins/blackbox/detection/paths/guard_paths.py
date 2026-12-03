@@ -199,8 +199,30 @@ def _signature_only_reads(name: str, rest: list[str]) -> bool:
                                   for word in rest)
 
 
+#: Readers on :data:`READ_ONLY` that WRITE a file when given one of these options (``sort -o f``,
+#: ``tree -o f``, ``base64 -o f``, ``less -o f``), and readers whose SECOND file name is an output
+#: (``uniq in out``, ``xxd [-r] in out``) — pentest 2026-12-03: they rewrote Blackbox's settings,
+#: hook configs and startup files while judged as reads.
+_OUTPUT_OPTIONS = {"sort": ("-o", "--output"), "tree": ("-o",), "base64": ("-o", "--output"),
+                   "less": ("-o", "-O", "--log-file", "--LOG-FILE")}
+_SECOND_FILE_WRITES = frozenset({"uniq", "xxd"})
+
+
+def _reader_writes(name: str, rest: list[str]) -> bool:
+    """True when reader *name* is given an option or a second file name that makes it write."""
+    options = _OUTPUT_OPTIONS.get(name, ())
+    for word in rest:
+        if word.split("=", 1)[0] in options:
+            return True
+        if any(len(option) == 2 and word.startswith(option) and len(word) > 2 for option in options):   # -ofile
+            return True
+    return name in _SECOND_FILE_WRITES and len([word for word in rest if not word.startswith("-") or word == "-"]) >= 2
+
+
 def _only_reads(name: str, rest: list[str]) -> bool:
     """True when command *name* with words *rest* cannot change the files it is given."""
+    if name in READ_ONLY and _reader_writes(name, rest):
+        return False
     if name in _WRITES_WITH:
         return _signature_only_reads(name, rest)
     if name == "find":
