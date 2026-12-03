@@ -127,14 +127,18 @@ def _hooked(proc: Running, sessions: Iterable[Instance]) -> bool:
                for item in sessions if item.pid)
 
 
+#: The launch kind of an agent's own setup command (``observe._MAINTENANCE``): no session, no hook event.
+MAINTENANCE = "maintenance"
+
+
 def _unprotected(running: Iterable[Running], sessions: Iterable[Instance]) -> list[dict[str, Any]]:
     sessions = list(sessions)
     now = time.time()
     out = []
     for proc in running:
         grace = LAUNCHED_GRACE_SECONDS if proc.launched else GRACE_SECONDS
-        if _hooked(proc, sessions) or (not proc.hooks_skipped and now - proc.started < grace):
-            continue
+        if _hooked(proc, sessions) or (not proc.hooks_skipped and (now - proc.started < grace or proc.launch == MAINTENANCE)):
+            continue   # a setup command (``claude install``) starts no session: never a run without Blackbox (BB-001)
         host = BY_ID.get(proc.agent)
         out.append({"pid": proc.pid, "agent": proc.agent, "name": host.name if host else proc.agent, "launch": proc.launch,
                     "profile": proc.profile, "started": proc.started, "status": "unprotected", "folder": proc.folder,

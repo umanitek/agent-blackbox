@@ -40,6 +40,8 @@ that the two version fields agree.
 
 ### Fixed
 
+- Installing or updating Claude Code (`claude install`, `claude update`, `claude doctor` …) is no longer
+  reported as "Claude Code is running without Blackbox": those commands start no session (FIX-0613).
 - Cline's Blackbox plugin now waits for Blackbox's answer as long as the hook may take: it gave up
   after 2.5 s, so on a busy machine a refusal that came later let the tool run (FIX-0612).
 - When Blackbox installs a package for a sandboxed agent, it now finds an npm that lives only under

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 #: How an instance was started.
-LAUNCHES = ("interactive", "headless", "sdk", "ide", "background", "sub-agent", "unknown")
+LAUNCHES = ("interactive", "headless", "sdk", "ide", "background", "maintenance", "sub-agent", "unknown")
 #: ``live`` (events or its process seen lately), ``waiting`` (live, and the agent SAID it is
 #: waiting for its person — see :data:`WAITING`), ``ended`` (it said so, its process left, or it
 #: went quiet), ``unprotected`` (a running agent process Blackbox has no hook in).
