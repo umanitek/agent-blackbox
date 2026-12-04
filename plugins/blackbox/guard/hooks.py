@@ -15,7 +15,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, TypedDict
 from .. import audit, detection, killlist, overrides, shields, watch
-from ..kernel import action_context, agent_hosts, config as config_mod, constants
+from ..kernel import action_context, agent_hosts, config as config_mod, constants, scan_windows
 from ..kernel.config import BlackboxConfig
 from . import api_request, background, graph_rules
 from . import injection_sites
@@ -131,6 +131,7 @@ def _raw_findings(cfg: BlackboxConfig, rs: Any, tool_name: str, args: Any,
     notes = [] if notes is None else notes
     isolated = detection.run_isolated   # each check on its own: one that raises costs only its findings
     raw = detection.detect_all(tool_name, args, rs, discover=cfg.discover)
+    notes += scan_windows.unread_note(detection.injection_scan_text(args))   # a text too long to read in full says so
     raw += isolated("detect_custom_fileaccess",
                     lambda: detection.detect_custom_fileaccess(tool_name, args, cfg.protected_paths))
     raw += shields.check(tool_name, args, active)

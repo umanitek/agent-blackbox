@@ -13,7 +13,7 @@ from typing import Iterator
 
 from . import shell_shapes
 from .secrets_handled.placeholders import is_placeholder
-from ..kernel import crypto_secrets, redaction, threat_ids
+from ..kernel import crypto_secrets, redaction, scan_windows, threat_ids
 
 # ---------------------------------------------------------------------------
 # Built-in injection heuristics (discovery layer — OWASP LLM01/LLM06)
@@ -58,7 +58,6 @@ _INJECTION_HEURISTICS = (
 
 #: Truncation cap for the matched dangerous phrase kept as local evidence.
 _INJECTION_PHRASE_CAP = 120
-_MAX_INJECTION_SCAN = 50_000
 
 
 def scan_injection_heuristics(text: str) -> list[dict[str, str]]:
@@ -73,12 +72,12 @@ def scan_injection_heuristics(text: str) -> list[dict[str, str]]:
     """
     if not text:
         return []
-    scan = head_and_tail(text, _MAX_INJECTION_SCAN)
+    parts = scan_windows.readings(text)   # all of a long text, window by window, and as it reads on screen
     out: list[dict[str, str]] = []
     seen: set = set()
     for severity, owasp, pattern in _INJECTION_HEURISTICS:
         try:
-            m = pattern.search(scan)
+            m = next(filter(None, (pattern.search(part) for part in parts)), None)
         except re.error:  # pragma: no cover - static patterns
             continue
         if not m:
@@ -95,28 +94,11 @@ def scan_injection_heuristics(text: str) -> list[dict[str, str]]:
     return out
 
 
-#: Secret values are looked for in the first AND the last this-many characters of a text
-#: (the whole text when it is shorter than both): a secret padded past the head is still
-#: seen, and the cost stays bounded on any input (KI-376). A secret placed in the middle
-#: of a text longer than twice this is a known gap.
-SECRET_SCAN_WINDOW = 50_000
+#: A long text is read in windows of this many characters (``kernel.scan_windows``: every
+#: window of it up to that module's ceiling, so a secret padded into the middle is still seen
+#: and the cost stays bounded on any input, KI-376).
+SECRET_SCAN_WINDOW = scan_windows.WINDOW_CHARS
 _SEVERITY_RANK = {"": -1, "low": 0, "medium": 1, "high": 2, "critical": 3}
-
-
-def head_and_tail(text: str, window: int = SECRET_SCAN_WINDOW) -> str:
-    """*text* as a bounded scan reads it: whole up to twice *window*, else its first and its last
-    *window* characters joined by a newline — padding before or after a phrase, an address or a
-    secret never moves it out of the scan (the rule :func:`secret_scan_windows` keeps)."""
-    if len(text) <= 2 * window:
-        return text
-    return text[:window] + "\n" + text[-window:]
-
-
-def secret_scan_windows(text: str) -> tuple[str, ...]:
-    """The parts of *text* a secret scan reads: all of it, or its head and its tail."""
-    if len(text) <= 2 * SECRET_SCAN_WINDOW:
-        return (text,)
-    return (text[:SECRET_SCAN_WINDOW], text[-SECRET_SCAN_WINDOW:])
 
 
 def scan_secret_values(text: str, *more: str) -> list[dict[str, str]]:
@@ -130,10 +112,10 @@ def scan_secret_values(text: str, *more: str) -> list[dict[str, str]]:
     """
     worst: dict[str, str] = {}
     for part in (part for part in (text, *more) if part):
-        windows = secret_scan_windows(part)
+        windows = scan_windows.windows(part)
         for index, window in enumerate(windows):
-            # The head of a long call is cut at its end: a key there may run on past it.
-            for hit in _scan_window(window, cut=index == 0 and len(windows) > 1):
+            # Every window but the last is cut at its end: a key there may run on past it.
+            for hit in _scan_window(window, cut=index < len(windows) - 1):
                 if _SEVERITY_RANK[hit["severity"]] > _SEVERITY_RANK[worst.get(hit["type"], "")]:
                     worst[hit["type"]] = hit["severity"]
     return [{"type": secret_type, "severity": severity} for secret_type, severity in worst.items()]
@@ -261,7 +243,6 @@ _SHA1_RE = re.compile(r"\b[a-fA-F0-9]{40}\b")
 _MD5_RE = re.compile(r"\b[a-fA-F0-9]{32}\b")
 _BTC_RE = re.compile(r"\b(?:bc1[023-9ac-hj-np-z]{11,71}|[13][a-km-zA-HJ-NP-Z1-9]{25,39})\b")
 _SOL_RE = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{32,44}\b")
-_MAX_IOC_TEXT = 50_000
 #: Each kind of indicator has its own share of the candidates looked up, so a flood of one kind
 #: (thousands of decoy domains) never pushes another (a wallet, an IP, a hash) out of the lookup.
 _IOC_BUDGETS = {"url": 800, "domain": 1200, "ip": 500, "endpoint": 500, "hash": 500, "wallet": 1000}
@@ -340,7 +321,7 @@ def _network_candidates(text: str) -> Iterator[tuple[str, str]]:
 
 def iter_ioc_candidates(text: str) -> list[str]:
     """Candidate ``ioc:`` identifiers to look up for *text* (deduped, capped per kind: :data:`_IOC_BUDGETS`;
-    a long text read by its head and tail, :func:`head_and_tail`).
+    a long text read window by window, ``kernel.scan_windows``).
 
     Extracts URLs (+ their hosts and the ip:port they connect to), bare domains, IPv4s, endpoints
     (:func:`_network_candidates`), sha256/md5 hashes, and EVM/BTC/Solana crypto addresses. An EVM/base58 address is emitted as BOTH a
@@ -349,7 +330,6 @@ def iter_ioc_candidates(text: str) -> list[str]:
     """
     if not text:
         return []
-    text = head_and_tail(text, _MAX_IOC_TEXT)
     out: list[str] = []
     seen: set = set()
     used = dict.fromkeys(_IOC_BUDGETS, 0)
@@ -364,15 +344,16 @@ def iter_ioc_candidates(text: str) -> list[str]:
             used[kind] += 1
             out.append(ident)
 
-    for ioc_type, value in _network_candidates(text):
-        add(ioc_type, value)
-    for h in _SHA256_RE.findall(text):
-        add("hash", f"sha256:{h}")
-    for h in _SHA1_RE.findall(text):
-        add("hash", f"sha1:{h}")
-    for h in _MD5_RE.findall(text):
-        add("hash", f"md5:{h}")
-    for addr in threat_ids.EVM_ADDRESS_RE.findall(text) + _BTC_RE.findall(text) + _SOL_RE.findall(text):
-        add("wallet", addr)
-        add("contract", addr)
+    for part in scan_windows.windows(text):
+        for ioc_type, value in _network_candidates(part):
+            add(ioc_type, value)
+        for h in _SHA256_RE.findall(part):
+            add("hash", f"sha256:{h}")
+        for h in _SHA1_RE.findall(part):
+            add("hash", f"sha1:{h}")
+        for h in _MD5_RE.findall(part):
+            add("hash", f"md5:{h}")
+        for addr in threat_ids.EVM_ADDRESS_RE.findall(part) + _BTC_RE.findall(part) + _SOL_RE.findall(part):
+            add("wallet", addr)
+            add("contract", addr)
     return out

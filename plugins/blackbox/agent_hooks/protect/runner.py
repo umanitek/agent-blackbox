@@ -61,8 +61,9 @@ else:
 #: about to read, can be in the payload); the person picks 4, 16 or 64 MiB (``hook_payload_limit_mb``,
 #: :func:`payload_limit_bytes`). A pre-tool payload larger than the limit is refused (:data:`NOT_READ`).
 MAX_INPUT_BYTES = 16 * 1024 * 1024
-#: The most text (a prompt, a tool's output, a file about to be read) sent for the injection check.
-MAX_TEXT_CHARS = 256 * 1024
+#: The most text (a prompt, a tool's output, a file about to be read) sent for the injection check,
+#: and how much of a longer text's end is kept in it.
+MAX_TEXT_CHARS, TAIL_CHARS = 256 * 1024, 64 * 1024
 #: Events whose TEXT is checked for prompt injection.
 TEXT_EVENTS = frozenset({"prompt", "post_tool"})
 #: Shell tools, PowerShell too (Copilot CLI's ``powershell``, Claude Code's ``PowerShell``: they once skipped every shell check).
@@ -168,7 +169,8 @@ def _text(value: object, depth: int = 0) -> str:
     if isinstance(value, (dict, list, tuple)):
         items = (value.values() if isinstance(value, dict) else value) if depth < 8 else ()
         value = "\n".join(_text(item, depth + 1) for item in items)
-    return ("" if value is None else str(value))[:MAX_TEXT_CHARS]
+    text = "" if value is None else str(value)   # a longer one: its head and tail (the guard notes the unread middle)
+    return text if len(text) <= MAX_TEXT_CHARS else text[:MAX_TEXT_CHARS - TAIL_CHARS - 1] + "\n" + text[-TAIL_CHARS:]
 
 
 def prompt_text(agent: str, payload: dict) -> str:
