@@ -130,3 +130,42 @@ def test_the_kernel_write_takes_bytes_as_they_are(tmp_path, data):
     atomic_write(tmp_path / "out", data)
 
     assert (tmp_path / "out").read_bytes() == (data if isinstance(data, bytes) else data.encode("utf-8"))
+
+
+def _finding_row(number: int, severity: str, pad: int = 0) -> dict:
+    return {"ts": number, "event": "pre_tool_call", "finding": {"identifier": f"rule:{number}", "severity": severity},
+            "detail": {"tool_call_id": f"call-{number}", "tool_name": "Bash", "context": {"messages": ["x" * pad]}, "args": "y" * pad}}
+
+
+def test_a_flood_of_flagged_calls_does_not_roll_a_serious_finding_out_of_the_log(tmp_path, monkeypatch):
+    """Security review 2026-12-03 (S7): the trim kept the newest half whatever it held, so a few
+    hundred flagged calls with long context pushed an earlier critical finding out of findings.jsonl.
+    The serious findings of the dropped part are carried over in a short form; the rest still goes."""
+    monkeypatch.setattr(log_store, "_LOG_MAX_BYTES", 40_000)
+    monkeypatch.setattr(log_store, "_LOG_KEEP_BYTES", 20_000)
+    log = tmp_path / "findings.claude-code.jsonl"
+    log_store._append_jsonl(log, _finding_row(0, "critical", pad=3_000))
+    log_store._append_jsonl(log, _finding_row(1, "high"))
+    for number in range(2, 200):
+        log_store._append_jsonl(log, _finding_row(number, "low", pad=2_000))
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    first, second = rows[0], rows[1]
+    assert (first["finding"]["identifier"], second["finding"]["identifier"]) == ("rule:0", "rule:1"), "kept, oldest first"
+    assert first["carried_over"] and first["detail"] == {"tool_call_id": "call-0", "tool_name": "Bash"}, "short: no context, no long text"
+    assert [row["ts"] for row in rows] == sorted(row["ts"] for row in rows) and len(rows) < 60, "the low ones are still trimmed"
+    assert log.stat().st_size <= 40_000 + 5_000
+
+
+def test_what_is_carried_over_is_bounded_and_other_logs_are_trimmed_as_before(tmp_path, monkeypatch):
+    monkeypatch.setattr(log_store, "_LOG_MAX_BYTES", 40_000)
+    monkeypatch.setattr(log_store, "_LOG_KEEP_BYTES", 20_000)
+    monkeypatch.setattr(log_store, "_CARRIED_OVER_BYTES", 4_000)
+    log, audit = tmp_path / "findings.jsonl", tmp_path / "audit.jsonl"
+    for number in range(600):
+        log_store._append_jsonl(log, _finding_row(number, "critical", pad=300))
+        log_store._append_jsonl(audit, _finding_row(number, "critical", pad=300))
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    carried = [row for row in rows if row.get("carried_over")]
+    assert carried and sum(len(json.dumps(row)) for row in carried) <= 4_000 + 200, "a flood of serious ones is bounded too"
+    assert rows[-1]["ts"] == 599 and log.stat().st_size <= 40_000 + 5_000
+    assert not any("carried_over" in line for line in audit.read_text(encoding="utf-8").splitlines()), "only findings logs carry over"
