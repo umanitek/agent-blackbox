@@ -50,8 +50,10 @@ impl Client {
         }
     }
 
-    pub fn post(&mut self, body: &Value) {
-        let _ = self.link.post(REPORT_PATH, body, TIMEOUT);
+    /// True when the plugin took the report; false means its events must be sent again
+    /// ([`keep_undelivered`]).
+    pub fn post(&mut self, body: &Value) -> bool {
+        self.link.post(REPORT_PATH, body, TIMEOUT)
     }
 }
 
@@ -81,9 +83,32 @@ pub fn cap_events(events: &mut Vec<Value>) -> Vec<Value> {
     rest
 }
 
+/// Puts the events of a report the plugin did NOT take back in front of *kept* (the events waiting
+/// for the next report), oldest first, bounded to two reports' worth. WHY: the watchers' baselines
+/// had already moved on, so a report lost while the dashboard restarted lost its events for good —
+/// a startup item written in that window was never told (security review 2026-12-03).
+pub fn keep_undelivered(kept: &mut Vec<Value>, body: &Value) {
+    let mut events: Vec<Value> = body["events"].as_array().cloned().unwrap_or_default();
+    events.append(kept);
+    events.truncate(2 * MAX_EVENTS_PER_REPORT);
+    *kept = events;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_events_of_a_report_that_was_not_taken_are_sent_again_first() {
+        let mut kept = vec![Value::from(3)];
+        keep_undelivered(&mut kept, &serde_json::json!({"events": [1, 2]}));
+        assert_eq!(kept, vec![Value::from(1), Value::from(2), Value::from(3)]);
+        let flood: Vec<Value> = (0..MAX_EVENTS_PER_REPORT * 3).map(|n| Value::from(n as u64)).collect();
+        keep_undelivered(&mut kept, &serde_json::json!({"events": flood}));
+        assert_eq!((kept.len(), kept[0].clone()), (2 * MAX_EVENTS_PER_REPORT, Value::from(0)));
+        keep_undelivered(&mut kept, &serde_json::json!({"watching": true}));
+        assert_eq!(kept.len(), 2 * MAX_EVENTS_PER_REPORT, "a report without events changes nothing");
+    }
 
     #[test]
     fn an_empty_or_older_plan_means_off() {

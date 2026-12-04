@@ -121,31 +121,46 @@ fn folders(path: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-/// Every sandboxed agent's scope under *root* (`/sys/fs/cgroup`), at most [`MAX_SCOPES`] (see
-/// the module doc: anywhere below each user manager, within [`MAX_DEPTH`] and [`MAX_FOLDERS`]).
-pub fn scopes(root: &Path) -> Vec<Scope> {
-    let mut found = Vec::new();
-    let mut budget = MAX_FOLDERS;
-    for (user_slice, user_path) in folders(&root.join("user.slice")).into_iter().filter(|(name, _)| name.starts_with("user-")) {
-        for (manager, manager_path) in folders(&user_path).into_iter().filter(|(name, _)| name.starts_with("user@")) {
-            let mut pending = vec![(manager_path, format!("user.slice/{user_slice}/{manager}"), 0)];
-            while let Some((path, relative, depth)) = pending.pop() {
-                if budget == 0 || found.len() >= MAX_SCOPES {
-                    break;
-                }
-                budget -= 1;
-                for (name, child) in folders(&path) {
-                    let below = format!("{relative}/{name}");
-                    if scope::digest_of_unit(&name).is_some() {
-                        found.push(Scope { unit: name, path: below });
-                    } else if depth + 1 < MAX_DEPTH {
-                        pending.push((child, below, depth + 1));
-                    }
-                }
+/// The scopes below one user manager, the sandbox's own slice read FIRST, within *budget* folders.
+fn manager_scopes(manager_path: PathBuf, relative: String, budget: usize) -> Vec<Scope> {
+    let (mut found, mut left) = (Vec::new(), budget);
+    let mut pending = vec![(manager_path, relative, 0)];
+    while let Some((path, relative, depth)) = pending.pop() {
+        if left == 0 || found.len() >= MAX_SCOPES {
+            break;
+        }
+        left -= 1;
+        let mut children = folders(&path);
+        // The stack reads its LAST entry next: the sandbox's own slice goes there.
+        children.sort_by_key(|(name, _)| name.starts_with("blackbox"));
+        for (name, child) in children {
+            let below = format!("{relative}/{name}");
+            if scope::digest_of_unit(&name).is_some() {
+                found.push(Scope { unit: name, path: below });
+            } else if depth + 1 < MAX_DEPTH {
+                pending.push((child, below, depth + 1));
             }
         }
     }
-    found.sort();
+    found
+}
+
+/// Every sandboxed agent's scope under *root* (`/sys/fs/cgroup`), at most [`MAX_SCOPES`] (see
+/// the module doc: anywhere below each user manager, within [`MAX_DEPTH`] and [`MAX_FOLDERS`]).
+/// WHY the order (security review 2026-12-03): the folder budget was one for the whole machine and
+/// the scopes were cut by name, so a pile of folders — or of folders named like scopes — made
+/// elsewhere in a person's cgroup tree pushed the real scopes out, and their agents got no chain.
+/// Now each user manager has its own budget, the sandbox's own slice is read before anything
+/// else, and the scopes found IN that slice are kept before any found elsewhere.
+pub fn scopes(root: &Path) -> Vec<Scope> {
+    let own_slice = format!("/{}/", scope::slice_cgroup_path(scope::SLICE));
+    let mut found = Vec::new();
+    for (user_slice, user_path) in folders(&root.join("user.slice")).into_iter().filter(|(name, _)| name.starts_with("user-")) {
+        for (manager, manager_path) in folders(&user_path).into_iter().filter(|(name, _)| name.starts_with("user@")) {
+            found.extend(manager_scopes(manager_path, format!("user.slice/{user_slice}/{manager}"), MAX_FOLDERS));
+        }
+    }
+    found.sort_by(|a, b| (!a.path.contains(&own_slice), a).cmp(&(!b.path.contains(&own_slice), b)));
     found.truncate(MAX_SCOPES);
     found
 }
@@ -396,6 +411,27 @@ mod tests {
         let _ = child.wait();
         assert!(own.ends_with(&unit), "the scope never started: {own}");
         assert!(found.contains(&Scope { unit: unit.clone(), path: own.clone() }), "{own} not in {found:?}");
+    }
+
+    /// Security review 2026-12-03: folders piled up elsewhere in the person's cgroup tree (more than
+    /// the folder budget, and more scope-named ones than the table holds) do not push the real scope out.
+    #[test]
+    fn a_pile_of_other_folders_does_not_push_the_sandboxs_own_scopes_out() {
+        let root = scratch("pile");
+        let manager = root.join("user.slice/user-1000.slice/user@1000.service");
+        let own = manager.join(scope::slice_cgroup_path(scope::SLICE));
+        fs::create_dir_all(own.join(UNIT)).unwrap();
+        for n in 0..MAX_SCOPES + 8 {
+            fs::create_dir_all(manager.join(format!("app.slice/blackbox-agent-000000000000-{n}.scope"))).unwrap();
+        }
+        for n in 0..40 {
+            fs::create_dir_all(manager.join(format!("zz.slice/d{n}"))).unwrap();
+        }
+        let found = scopes(&root);
+        assert_eq!((found.len(), found[0].unit.as_str()), (MAX_SCOPES, UNIT), "the real scope is first and kept");
+        let reached = manager_scopes(manager, "m".into(), 3);   // the manager, blackbox.slice, blackbox-agents.slice
+        assert_eq!(reached.iter().filter(|s| s.unit == UNIT).count(), 1, "the own slice is read before a budget runs out");
+        let _ = fs::remove_dir_all(root);
     }
 
     /// Pentest 2026-12-03: a cgroup folder an agent names with a quote or a newline is never walked

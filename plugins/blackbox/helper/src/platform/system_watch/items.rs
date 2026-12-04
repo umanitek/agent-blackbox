@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -15,8 +16,15 @@ use sha2::{Digest, Sha256};
 /// The most items one kind of look keeps.
 pub const MAX_ITEMS: usize = 1000;
 const MAX_PENDING: usize = 200;
-/// The most bytes read of one item (a bigger one is marked by size and time alone).
+/// The most bytes of one item held in memory (a unit file read for what it runs).
 pub const MAX_READ: u64 = 1024 * 1024;
+/// The most bytes of one item hashed for its mark, streamed (a bigger one is marked by size and
+/// time alone). WHY 16 MiB and not [`MAX_READ`]: a shell startup file padded past 1 MiB was marked
+/// by size and time only, so a same-size rewrite with its time put back was not a change.
+pub const MAX_HASHED: u64 = 16 * 1024 * 1024;
+/// How many bytes of the SHA-256 a mark keeps. WHY 16 and not 4: with 32 bits a second file of the
+/// same size and the same mark is found by trying a few billion variants — minutes of work.
+const MARK_HASH_BYTES: usize = 16;
 const FIELD: usize = 512;
 /// The most entries read from one program folder (Homebrew's `bin` holds about a thousand links).
 pub const MAX_PER_FOLDER: usize = 4000;
@@ -62,15 +70,16 @@ pub fn user_homes(users: &Path) -> Vec<String> {
 
 pub fn mark_of(path: &Path) -> Option<String> {
     // As root in folders the person can write: the link itself, never what it points to (safe_read).
-    let meta = fs::symlink_metadata(path).ok().filter(|m| m.file_type().is_file())?;
-    let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    // Size, time and bytes all come from the ONE open file, so they describe the same file.
+    let (file, size) = crate::safe_read::open_regular(path)?;
+    let mtime = file.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs()).unwrap_or(0);
     let mut hasher = Sha256::new();
-    if meta.len() <= MAX_READ {
-        let bytes = crate::safe_read::read_regular(path, MAX_READ)?;
-        hasher.update(&bytes);
+    if size <= MAX_HASHED {
+        std::io::copy(&mut file.take(MAX_HASHED), &mut hasher).ok()?;
     }
-    let sha: String = hasher.finalize().iter().take(4).map(|b| format!("{b:02x}")).collect();
-    Some(format!("{}:{}:{}", meta.len(), mtime, sha))
+    let sha: String = hasher.finalize().iter().take(MARK_HASH_BYTES).map(|b| format!("{b:02x}")).collect();
+    Some(format!("{size}:{mtime}:{sha}"))
 }
 
 /// True when two marks say the entry holds what it held: a file's `size:mtime:sha` compared by size
@@ -80,7 +89,7 @@ fn same_content(old: &str, new: &str) -> bool {
     let content = |mark: &str| -> Option<(String, String)> {
         let parts: Vec<&str> = mark.split(':').collect();
         match parts.as_slice() {
-            [size, mtime, sha] if mtime.parse::<u64>().is_ok() && size.parse::<u64>().is_ok_and(|n| n <= MAX_READ) =>
+            [size, mtime, sha] if mtime.parse::<u64>().is_ok() && size.parse::<u64>().is_ok_and(|n| n <= MAX_HASHED) =>
                 Some((size.to_string(), sha.to_string())),
             _ => None,
         }
@@ -183,11 +192,18 @@ pub fn program_items(folder: &str, items: &mut Vec<Item>) {
     }
 }
 
-/// File *path* as an item of *kind*, when it is a regular file.
+/// File *path* as an item of *kind*: a regular file by its content mark; a LINK by where it points
+/// (never followed or read — its mark changes when it is re-pointed, and `program` names the
+/// target). WHY the link: a startup file replaced by a link to a file elsewhere was not an item
+/// at all, so writing it raised nothing (security review 2026-12-03).
 pub fn file_item(kind: &'static str, path: &str, items: &mut Vec<Item>) {
-    if let Some(mark) = mark_of(Path::new(path)) {
-        let label = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let place = Path::new(path);
+    let label = place.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(mark) = mark_of(place) {
         items.push(Item { kind, id: path.to_string(), label, program: String::new(), mark });
+    } else if let Ok(target) = fs::read_link(place) {
+        let Some(mark) = entry_mark(place) else { return };
+        items.push(Item { kind, id: path.to_string(), label, program: target.display().to_string(), mark });
     }
 }
 
@@ -221,6 +237,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Security review 2026-12-03: a file over 1 MiB was marked by size and time alone, a mark kept
+    /// 4 bytes of the hash, and a startup file that is a link was no item at all.
+    #[test]
+    fn a_big_file_is_marked_by_its_bytes_and_a_link_by_where_it_points() {
+        let dir = fifo_dir();
+        let big = dir.join("big");
+        let size = (MAX_READ + 4096) as usize;
+        std::fs::write(&big, vec![b'a'; size]).unwrap();
+        let before = mark_of(&big).unwrap();
+        std::fs::write(&big, vec![b'b'; size]).unwrap();
+        let after = mark_of(&big).unwrap();
+        assert!(!same_content(&before, &after), "same size, other bytes: a change ({before} / {after})");
+        assert_eq!(before.rsplit(':').next().unwrap().len(), 2 * MARK_HASH_BYTES);
+        let (link, mut items) = (dir.join(".bashrc"), Vec::new());
+        std::os::unix::fs::symlink(&big, &link).unwrap();
+        file_item("shell-startup", link.to_str().unwrap(), &mut items);
+        assert_eq!((items.len(), items[0].program.as_str()), (1, big.to_str().unwrap()));
+        let first = items[0].mark.clone();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), &link).unwrap();
+        file_item("shell-startup", link.to_str().unwrap(), &mut items);
+        assert_ne!(items[1].mark, first, "re-pointed: a change");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_new_job_after_the_baseline_is_an_event_and_a_failed_source_keeps_its_items() {
         let job = |id: &str, mark: &str| Item { kind: "user-agent", id: id.into(), label: "x".into(), program: "/tmp/x".into(), mark: mark.into() };
@@ -247,7 +288,7 @@ mod tests {
         assert!(!watch.update(&["ssh-login"], vec![key("120:1795462830:ab12cd34")], 2), "same bytes, new write time");
         assert!(watch.update(&["ssh-login"], vec![key("161:1795462841:ffee0011")], 3));
         assert_eq!(watch.take_events()[0]["kind"], "persistence-changed");
-        let big = MAX_READ + 1;
+        let big = MAX_HASHED + 1;
         assert!(watch.update(&["ssh-login"], vec![key(&format!("{big}:5:e3b0c442"))], 4));
         watch.take_events();
         assert!(watch.update(&["ssh-login"], vec![key(&format!("{big}:6:e3b0c442"))], 5), "a file too big to hash: its write time is all there is");
