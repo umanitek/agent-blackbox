@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:3eded6ace31576c6af98f10407a9c1b1c657835cd4d7d71528f1ea9a9771b355 */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:5fabc388280b9aca1122239e7bff7de50e5b0193a26012910fec9be067a8ff43 */
 
 // src/consent.ts
 import { readFileSync } from "node:fs";
@@ -3235,12 +3235,14 @@ function redactBitcoinKeys(text) {
 var SECRET_VALUE_RULES = [
   // The WHOLE private-key block — through its END line, or to the end of the
   // text when the block was cut off — so the key material goes, not just the
-  // header line (KI-178).
-  ["private-key", /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g],
-  ["aws-access-key", /\bAKIA[0-9A-Z]{16}\b/g],
+  // header line (KI-178). Any armour label counts (ENCRYPTED, PGP's "PRIVATE KEY BLOCK").
+  ["private-key", /-----BEGIN (?:[A-Z0-9]{1,16} ){0,3}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,64}PRIVATE KEY(?: BLOCK)?-----|$)/g],
+  ["aws-access-key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
   ["anthropic-api-key", /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
   ["openai-api-key", /\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{20,}/g],
   ["github-token", /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}/g],
+  ["gitlab-token", /\bgl(?:pat|dt|rt|ptt)-[A-Za-z0-9_-]{20,}/g],
+  ["huggingface-token", /\bhf_[A-Za-z0-9]{30,}\b/g],
   ["slack-token", /\bxox[baprs]-[A-Za-z0-9-]{10,}/g],
   ["google-api-key", /\bAIza[0-9A-Za-z_-]{35}\b/g],
   ["stripe-key", /\b(?:sk|rk)_live_[0-9a-zA-Z]{20,}/g],
@@ -3248,7 +3250,7 @@ var SECRET_VALUE_RULES = [
   ["jwt", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g],
   // A raw wallet key only right after a key label or inside a key-taking call (it is shaped like a tx hash).
   // Names around the keyword are bounded (64 each side) so the rule runs in linear time (KI-382).
-  ["wallet-private-key", /(?:\b(?:[A-Za-z0-9_]{0,64}?(?:private[ _-]?key|priv[_-]?key|secret[ _-]?key|signer[ _-]?key|signing[ _-]?key|wallet[ _-]?key|eth[_-]?key|evm[_-]?key|account[_-]?key)[A-Za-z0-9_]{0,64}|pk|(?<!public )(?<!public_)(?<!public-)key)["']?[ \t]*(?:[:=]|\bis\b)[ \t]*["']?|\b(?:from_key|from_private_key|fromPrivateKey|privateKeyToAccount|Wallet|Account)[ \t]*\([ \t]*["'`]?)(?:0x)?[0-9a-f]{64}[0-9a-f]*/gi],
+  ["wallet-private-key", /(?:\b(?:[A-Za-z0-9_]{0,64}?(?:private[ _-]?key|priv[_-]?key|secret[ _-]?key|signer[ _-]?key|signing[ _-]?key|wallet[ _-]?key|eth[_-]?key|evm[_-]?key|account[_-]?key)[A-Za-z0-9_]{0,64}|pk|(?<!public )(?<!public_)(?<!public-)key)(?:\\?["'])?[ \t]*(?:[:=]|\bis\b)[ \t]*(?:\\?["'])?|\b(?:from_key|from_private_key|fromPrivateKey|privateKeyToAccount|Wallet|Account)[ \t]*\([ \t]*["'`]?)(?:0x)?[0-9a-f]{64}[0-9a-f]*/gi],
   // A labelled Solana seed half (43-44 base58 characters, no self-check of its own).
   ["wallet-private-key", /\b[A-Za-z0-9_]{0,32}?(?:sol(?:ana)?|phantom|keypair)[_ -]?(?:private|secret)?[_ -]?(?:key|seed)[A-Za-z0-9_]{0,32}["']?[ \t]*[:=][ \t]*["']?[1-9A-HJ-NP-Za-km-z]{43,44}(?![1-9A-HJ-NP-Za-km-z])/gi]
 ];
@@ -3259,23 +3261,27 @@ var REDACTION_ONLY_RULES = [
 var BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
 var SECRET_NAMES = "api[_-]?key|token|secret|password|passwd|credential|authorization|private[_-]?key|access[_-]?key";
 var SECRET_ASSIGNMENT_RE = new RegExp(
-  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${SECRET_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>["']?)(?<sep>\s*[:=]\s*["']?)(?<value>[^\s"'[\],;]{8,})`,
+  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${SECRET_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>(?:\\?["'])?)(?<sep>\s*[:=]\s*(?:\\?["'])?)(?<value>(?!\\["'])[^\s"'[\],;]{8,})`,
   "gi"
 );
 var STRONG_NAMES = "password|passwd|passphrase|secret|credential";
 var SHORT_SECRET_RE = new RegExp(
-  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${STRONG_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>["']?)(?<sep>\s*[:=]\s*["']?)(?<value>[^\s"'[\],;]{1,7})(?![^\s"'[\],;])`,
+  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${STRONG_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>(?:\\?["'])?)(?<sep>\s*[:=]\s*(?:\\?["'])?)(?<value>(?!\\["'])[^\s"'[\],;]{1,7})(?![^\s"'[\],;])`,
   "gi"
 );
 var QUOTED_SECRET_RE = new RegExp(
-  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${SECRET_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>["']?)(?<sep>[ \t]*[:=][ \t]*)(?<quote>["'])(?<value>[^"'\r\n]{1,512})\k<quote>`,
+  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${SECRET_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>(?:\\?["'])?)(?<sep>[ \t]*[:=][ \t]*)(?<quote>\\?["'])(?<value>[^"'\r\n]{1,512})\k<quote>`,
   "gi"
 );
-var AUTH_HEADER_RE = /(?<head>\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?)(?<rest>[^\r\n"',;]{1,1024})/gi;
+var AUTH_HEADER_RE = /(?<head>\b(?:proxy-)?authorization(?:\\?["'])?[ \t]*[:=][ \t]*(?:\\?["'])?)(?<rest>[^\r\n"',;]{1,1024})/gi;
 var SCHEME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 var BASIC_RE = /\bBasic[ \t]+(?<value>[A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/gi;
 var USER_OPTION_RE = /(?<opt>(?<![^\s"'])(?:-u|-U|--user|--proxy-user)(?:[ \t]+|=)["']?)(?<user>[^\s"':]{1,128}):(?<pw>[^\s"']{1,256})/g;
 var URL_PASSWORD_RE = /(?<pre>\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/?#@:'"<>]{1,128}):(?<pw>[^\s/?#@'"<>]{1,256})@/gi;
+var COOKIE_HEADER_RE = /(?<head>\b(?:set-)?cookie(?:\\?["'])?[ \t]*:[ \t]*(?:\\?["'])?)(?!\[REDACTED)(?<rest>[^\s"'\\][^\r\n"']{0,4095})/gi;
+var SECRET_OPTION_RE = /(?<opt>(?<![^\s"'])--(?:[a-z0-9]{1,24}-){0,4}(?:password|passwd|passphrase|secret|token|api-?key|cookie)[ \t]+["']?)(?!\[REDACTED)(?<pw>[^\s"'-][^\s"']{0,255})/gi;
+var DB_PASSWORD_RE = /(?<pre>\b(?:mysql|mysqldump|mysqladmin|mysqlsh|mariadb|mariadb-dump|mariadb-admin)\b[^\r\n|;&]{0,200}?(?<=[ \t])-p)(?!\[REDACTED)(?<pw>[^\s"'|;&]{1,256})/g;
+var SSHPASS_RE = /(?<pre>\bsshpass[ \t]+-p[ \t]*["']?)(?!\[REDACTED)(?<pw>[^\s"']{1,256})/g;
 var REDACTED = "[REDACTED]";
 var DIGITS = /^[0-9]+$/;
 function headerValue(whole, head, rest) {
@@ -3294,6 +3300,9 @@ function redactCredentials(text) {
   out = out.replace(BASIC_RE, (whole, value) => basicValue(whole, value));
   out = out.replace(USER_OPTION_RE, (whole, opt, user, pw) => DIGITS.test(user) && DIGITS.test(pw) ? whole : `${opt}${user}:${REDACTED}`);
   out = out.replace(URL_PASSWORD_RE, (_whole, pre) => `${pre}:${REDACTED}@`);
+  for (const kept of [COOKIE_HEADER_RE, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
+    out = out.replace(kept, (_whole, first) => first + REDACTED);
+  }
   out = out.replace(QUOTED_SECRET_RE, "$<key>$<sep>$<quote>" + REDACTED + "$<quote>");
   return out.replace(SHORT_SECRET_RE, "$<key>$<sep>" + REDACTED);
 }
