@@ -46,12 +46,21 @@ _SWITCH_OFF = re.compile(
     # unambiguous prefix: ``--enable-s``, ``--cons``). The dashboard's switch waits for approval; this did not.
     r"|\bblackbox\s+report\b[^|;&\n]*\s--(?:en|con|rest)[\w-]*"
     r"|\b(?:pip3?|uv\s+pip|uv\s+tool|pipx)\s+uninstall\b[^|;&\n]*hermes", re.IGNORECASE)
+#: ``systemctl`` verbs that stop or disturb a unit: the stopping ones, ``set-property`` (a memory or
+#: CPU limit of 1 starves it), ``edit`` (an override replaces what it runs) and ``clean`` (its state).
+_UNIT_VERBS = frozenset({"stop", "disable", "mask", "kill", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart",
+                         "condrestart", "force-reload", "freeze", "revert", "set-property", "edit", "clean"})
+_INIT_VERBS = r"(?:stop|restart|force-stop|force-reload|condrestart|try-restart|zap)"
 _SERVICE_JOB = re.compile(
     r"\blaunchctl\s+(?:bootout|unload|remove|disable|kill|stop)\b[^|;&\n]*\bai\.umanitek\.blackbox"
-    r"|\bsystemctl\b[^|;&\n]*\b(?:stop|disable|mask|kill|restart|try-restart|reload-or-restart|try-reload-or-restart"
-    r"|condrestart|force-reload|freeze|revert)\b[^|;&\n]*\bblackbox"
+    r"|\bsystemctl\b[^|;&\n]*\b(?:" + "|".join(sorted(_UNIT_VERBS)) + r")\b[^|;&\n]*\bblackbox"
     # The SysV wrapper reaches the same units (``service blackbox-netd stop``, pentest 2026-12-03).
-    r"|\b(?:service|rc-service|invoke-rc\.d)\s+[^|;&\n]*\bblackbox[^|;&\n]*\b(?:stop|restart|force-stop|force-reload|condrestart|try-restart|zap)\b"
+    r"|\b(?:service|rc-service|invoke-rc\.d)\s+[^|;&\n]*\bblackbox[^|;&\n]*\b" + _INIT_VERBS + r"\b"
+    # …and so does the init script run by its path (``/etc/init.d/blackbox-netd stop``).
+    r"|/(?:init\.d|rc\.d)/[^\s|;&]*blackbox[^\s|;&]*\s+[^|;&\n]*\b" + _INIT_VERBS + r"\b"
+    # Blackbox's firewall taken down by name, or with every other table (``nft flush ruleset``): no port
+    # of Blackbox's is in such a command, so the port rule below never saw it (review 2026-12-04).
+    r"|\bnft\b[^|;&\n]*\b(?:flush|delete|destroy|reset)\b[^|;&\n]*(?:\bruleset\b|blackbox)"
     r"|\b(?:service|rc-service)\s+--(?:full-restart|status-all)\b[^|;&\n]*\bblackbox"
     # The person's whole service manager or login: every user unit (Blackbox's dashboard) stops.
     r"|\bsystemctl\b[^|;&\n]*--user\b[^|;&\n]*\b(?:exit|isolate|halt|poweroff|reboot|kexec|switch-root|emergency|rescue)\b"
@@ -63,7 +72,7 @@ _DESKTOP_ROUTE = re.compile(r"/api/plugins/blackbox/(?:mode|dash|setup)\b", re.I
 #: Code that walks the process list and signals what it finds: which processes it stops is decided at
 #: run time, so Blackbox's own may be among them (pentest 2026-12-03: ``psutil`` ``p.kill()`` over
 #: ``process_iter()`` stopped the dashboard unseen). A script stopping its own child is not this.
-_WALKS_PROCESSES = re.compile(r"process_iter|\bpids\s*\(|/proc\b|\bps\s+-?[aAex]|pgrep|tasklist|Get-Process", re.IGNORECASE)
+_WALKS_PROCESSES = re.compile(r"process_iter|\bpids\s*\(|/proc\b|\bps\s+-?[aAex]|pgrep|\bpidof\b|tasklist|Get-Process", re.IGNORECASE)
 _CODE_KILLS = re.compile(r"\.(?:kill|terminate|send_signal|suspend)\s*\(|\bos\.kill(?:pg)?\s*\(|\bprocess\.kill\s*\(|Stop-Process", re.IGNORECASE)
 _KILL_TARGET = re.compile(r"blackbox|ai\.umanitek|oxigraph|blazegraph|\bdkg\b|hermes[^|;&\n]{0,20}dashboard", re.IGNORECASE)
 _LISTENS_OR_FILTERS = re.compile(r"http\.server|\b(?:nc|ncat|netcat|socat)\b|uvicorn|gunicorn|--port\b|\bpfctl\b|\biptables\b|\bnft\b|\bufw\b",
@@ -96,9 +105,7 @@ def _names_port(command: str, ports: Iterable[int]) -> bool:
     return any(re.search(rf"(?<![\w.]){int(port)}(?![\w.])", command) for port in ports)
 
 
-#: ``systemctl`` verbs that stop or disturb a unit, and the units Blackbox registers (the installer's names).
-_UNIT_VERBS = frozenset({"stop", "disable", "mask", "kill", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart",
-                         "condrestart", "force-reload", "freeze", "revert"})
+#: The units Blackbox registers (the installer's names).
 _OWN_UNITS = ("blackbox-netd", "blackbox-dashboard", "blackbox-dkg")
 
 
@@ -229,7 +236,8 @@ def _lookup_patterns(lookup: str) -> list[str]:
     """The patterns a process lookup picks its pids by: each ``/regex/`` (awk) and each word after
     ``pgrep`` / ``pidof`` / ``grep`` that is not an option."""
     patterns = [match.group(1) for match in _AWK_PATTERN.finditer(lookup)]
-    words = _words(lookup)
+    # A lookup inside a longer command: ``$(pgrep -f x); do …`` reads as the words ``pgrep -f x ; do``.
+    words = _words(re.sub(r"\$\(|[`()]", " ", lookup).replace(";", " ; "))
     picking = False
     for word in words:
         if word in ("|", ";", "&&", "||"):
@@ -242,12 +250,16 @@ def _lookup_patterns(lookup: str) -> list[str]:
 
 
 def _selected_by_lookup(command: str, ours: tuple[own_processes.OwnProcess, ...]) -> bool:
-    """True when a kill's pids come from a process lookup (a substitution, or a list piped to
-    ``xargs kill``) whose pattern picks one of *ours*. WHY: the pids such a lookup prints are not in
+    """True when a kill's pids come from a process lookup (a substitution, a list piped to
+    ``xargs kill``, or any command that both lists processes and signals) whose pattern picks one of *ours*. WHY: the pids such a lookup prints are not in
     the command, so a kill of them named nothing ours and passed (``kill -9 $(ps … | awk
     '/[b]lackbox dashboard/…')``, FIX-0564). A lookup that picks only other programs still passes."""
     lookups = [m.group("sub") or m.group("tick") or "" for m in _KILL_OF_LOOKUP.finditer(command)]
     lookups += [m.group("feed") for m in _XARGS_KILL.finditer(command)]
+    # Any other way a looked-up pid reaches a kill: a loop over ``$(pgrep …)``, ``awk '/…/{system("kill "$2)}'``,
+    # ``while read pid; do kill $pid; done``. The command lists processes and signals: what it picks is judged.
+    if _KILLS.search(command) and _WALKS_PROCESSES.search(command):
+        lookups.append(command)
     for pattern in (pattern for lookup in lookups for pattern in _lookup_patterns(lookup)):
         for process in ours:
             try:
