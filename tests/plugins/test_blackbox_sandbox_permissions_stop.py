@@ -124,3 +124,15 @@ def test_a_real_child_is_stopped_when_allowed(setting):
     finally:
         if child.poll() is None:
             child.kill()
+
+
+@pytest.mark.parametrize("path,args,agent", [
+    ("/usr/bin/node", "node /usr/local/bin/gemini --yolo", True), ("/usr/bin/python3.12", "python3 /home/me/.local/bin/hermes chat", True),
+    ("/usr/bin/node", "node --max-old-space-size=4096 /usr/lib/node_modules/codex/bin/codex.js", True),
+    ("/usr/bin/node", "node server.js --port 3000", False), ("/usr/bin/python3", "python3 -m http.server 8000", False)])
+def test_an_agent_run_through_an_interpreter_is_still_another_agent(monkeypatch, path, args, agent):
+    """Security review 2026-12-04 (H5): only the program and the first word of its command line were
+    compared with the agents' commands, so ``node /usr/local/bin/gemini`` was stopped for a rival agent."""
+    monkeypatch.setattr(sandbox_platform, "is_system", lambda program: False)
+    monkeypatch.setattr(sandbox_platform, "describe", lambda pid: sandbox_platform.ProcessFacts(os.getuid(), path, args))
+    assert (stop.never(4242) == "it is another AI agent") is agent

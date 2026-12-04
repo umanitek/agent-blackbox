@@ -47,6 +47,8 @@ _PLUGIN = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..", "
 logger = logging.getLogger(__name__)
 #: The processes open stop requests name, as they were when asked: pid -> (program, start time).
 MAX_REMEMBERED = 256
+#: How many words of a command line are read for an agent's name (past the interpreter and its options).
+AGENT_NAME_WORDS = 4
 _asked: dict[int, tuple[str, str]] = {}
 _asked_lock = threading.Lock()
 
@@ -82,8 +84,10 @@ def never(pid: int) -> str:
     if any(place in facts.args or facts.path.startswith(place) for place in own) or "blackbox" in os.path.basename(facts.path).lower():
         return "it is part of Blackbox"
     commands = {command for each in CLI_AGENTS.values() for command in each} | {"hermes"}
-    words = facts.args.split()
-    if os.path.basename(facts.path) in commands or (words and os.path.basename(words[0]) in commands):
+    # An agent run through an interpreter is named by a later word (``node /usr/bin/gemini``,
+    # ``python3 …/bin/hermes``): the first few are read, not only the first.
+    words = [os.path.basename(word) for word in facts.args.split()[:AGENT_NAME_WORDS]]
+    if os.path.basename(facts.path) in commands or any(word in commands or os.path.splitext(word)[0] in commands for word in words):
         return "it is another AI agent"
     return ""
 

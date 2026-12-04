@@ -20,9 +20,12 @@ import os
 from typing import Any, Mapping
 
 from ..... import audit
+from .....kernel.bounded_files import read_small_text
 from ....shield_api import ShieldApiError, ShieldContext
-from .. import platform
+from ... import mode as mode_module
+from .. import permissions, platform
 from .asking import Asking, Planned, decide
+from .open_apps import checked_file
 
 PERMISSION = "applescript"
 MAX_SCRIPT_CHARS = 16 * 1024
@@ -36,13 +39,13 @@ def parse(argv: Any, folder: str) -> str:
             raise ShieldApiError(400, "Blackbox runs osascript -e '<line>' … or one AppleScript file, nothing else")
         script = "\n".join(words[1::2])
     elif len(words) == 1:
-        path = os.path.realpath(os.path.join(folder or "/", os.path.expanduser(words[0])))
-        try:
-            with open(path, "rb") as handle:   # windows-footgun: ok (bytes, decoded below)
-                raw = handle.read(MAX_SCRIPT_CHARS + 1)
-            script = raw.decode("utf-8")
-        except (OSError, UnicodeDecodeError):
-            raise ShieldApiError(400, f"{words[0]} is not a readable AppleScript text file (a compiled .scpt is not run)") from None
+        # The file is the agent's to name, and it is read OUTSIDE the sandbox: never a protected item
+        # or Blackbox's own, and only a regular file (a FIFO opened plainly never returned and held
+        # a dashboard worker; security review 2026-12-04).
+        path = checked_file(words[0], folder, mode_module.protected(mode_module.current()))
+        script = read_small_text(path, 4 * MAX_SCRIPT_CHARS)   # bytes: a character is at most four
+        if script is None or "\ufffd" in script:   # unreadable, not a regular file, too long, or not text
+            raise ShieldApiError(400, f"{words[0]} is not a readable AppleScript text file (a compiled .scpt is not run)")
     else:
         raise ShieldApiError(400, "Blackbox runs osascript -e '<line>' … or one AppleScript file, nothing else")
     if not script.strip() or len(script) > MAX_SCRIPT_CHARS or "\x00" in script:
@@ -56,6 +59,8 @@ def run(context: ShieldContext, body: Mapping[str, Any]) -> Planned:
     if set(body) - {"argv", "pid", "cwd"}:
         raise ShieldApiError(400, "a request carries the script only")
     asked = Asking.of(context, body)
+    if permissions.decide(PERMISSION, asked.agent, asked.folder) is permissions.Mode.BLOCK:
+        decide(PERMISSION, asked, "osascript")   # refused naming the permission, before any file the agent names is touched
     script = parse(body.get("argv"), asked.folder)
     decide(PERMISSION, asked, script, show_whole=True)
 

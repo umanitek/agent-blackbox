@@ -227,3 +227,21 @@ def test_the_linux_openers_hand_a_folder_to_the_broker_and_still_refuse_anything
         assert ran.returncode == 0 and ran.stdout.strip() == f"BROKER --action open-app {folder}", (program, ran.stdout, ran.stderr)
         refused = subprocess.run(argv[:-1] + [str(tmp_path / "missing")], capture_output=True, text=True, timeout=30, check=False)
         assert refused.returncode == 126
+
+
+def test_a_file_swapped_for_a_link_after_the_check_is_not_opened(setting, monkeypatch):
+    """Security review 2026-12-04 (H4): the file was judged at the door and opened by its path later, in
+    the job — swapped for a link to a kept file in between, the kept file was opened outside the sandbox."""
+    _, opened, home = setting
+    monkeypatch.setattr(files_mode, "protected", lambda current: (str(home / "Vault"),))
+    monkeypatch.setattr(open_apps, "decide", lambda *a, **k: None)   # allowed: this contract is about the job
+    plain = home / "shop" / "a.pdf"
+    planned = open_apps.open_app(_context(), {"argv": ["-a", "Preview", str(plain)], "cwd": str(home / "shop")})
+    plain.unlink()
+    plain.symlink_to(home / "Vault" / "s.pdf")
+    code, words = planned.work()
+    assert code == 1 and "changed" in words and opened == []
+    plain.unlink()
+    plain.write_text("pdf", encoding="utf-8")
+    assert open_apps.open_app(_context(), {"argv": ["-a", "Preview", str(plain)], "cwd": str(home / "shop")}).work()[0] == 0
+    assert opened == [("Preview.app", [str(plain)])]
