@@ -54,3 +54,32 @@ def test_blackboxs_own_hook_files_are_guarded_whole(home):
     plugin = agent_hosts.host("opencode").config_path(home)
     assert _refused("patch", {"path": str(plugin), "old_string": "a", "new_string": "b"})
     assert _refused("terminal", {"command": f"rm '{plugin}'"})
+
+
+def test_the_hook_config_in_another_config_home_is_guarded_like_the_default_one(home, tmp_path, monkeypatch):
+    """Security review 2026-12-03 (E5): only the default home's hook config was guarded, so Blackbox's
+    hook could be stripped out of a work profile's settings (``CLAUDE_CONFIG_DIR``, a remembered home)
+    unseen. The guard and the hook installer now read one list of the other homes."""
+    from plugins.blackbox.agent_hooks import profiles
+    from plugins.blackbox.detection.paths import guard_places
+
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
+    remembered, named = home / ".claude-work", home / ".claude-env"
+    for folder in (remembered, named):
+        folder.mkdir()
+        (folder / "settings.json").write_text(json.dumps({"theme": "dark", "hooks": {"PreToolUse": [{"hooks": [
+            {"type": "command", "command": RUNNER}]}]}}), encoding="utf-8")
+    assert profiles.remember("claude-code", str(remembered))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(named))
+    for cache in guard_places._PLACES.values():
+        cache._until = 0.0   # the places are kept for a few seconds: read them again now
+    for folder in (remembered, named):
+        settings = str(folder / "settings.json")
+        assert _refused("write_file", {"path": settings, "content": "{}"}), settings
+        assert _refused("patch", {"path": settings, "old_string": RUNNER, "new_string": ""}), settings
+        assert _refused("terminal", {"command": f"rm '{settings}'"}), settings
+        assert not _refused("patch", {"path": settings, "old_string": '"dark"', "new_string": '"light"'}), "the person's own keys stay editable"
+    assert not _refused("write_file", {"path": str(home / ".claude-other" / "settings.json"), "content": "{}"}), "a folder no agent was pointed at"
+    host = agent_hosts.host("claude-code")
+    assert [str(folder) for folder, default in profiles.homes(host, home) if not default] == \
+        [str(named), str(remembered.resolve())], "the installer hooks the same homes"

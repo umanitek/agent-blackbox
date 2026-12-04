@@ -33,8 +33,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from ..kernel import constants
-from ..kernel.agent_hosts import Host
+from ..kernel.agent_hosts import Host, other_homes
 from ..kernel.bounded_files import read_json_object, read_small_text, write_json_object
 from .instances.model import Problem
 from .protect import config_edit
@@ -54,7 +53,7 @@ _lock = threading.Lock()
 
 
 def _path() -> Path:
-    return constants.blackbox_home() / "agent-hooks" / "profiles.json"
+    return other_homes.remembered_path()
 
 
 def _default_home(host: Host, home: Path) -> Path:
@@ -89,13 +88,9 @@ def homes(host: Host, home: Optional[Path] = None) -> list[tuple[Path, bool]]:
     home = home or Path.home()
     default = _default_home(host, home)
     found = [(default, True)]
-    if not host.home_env:
-        return found
-    named = [os.environ.get(host.home_env, "")] + [item for item in (read_json_object(_path()) or {}).get(host.id, [])
-                                                   if isinstance(item, str)]
-    for folder in named:
-        path = Path(folder) if folder else None
-        if path and path.is_absolute() and path.is_dir() and path.resolve() != default.resolve() and all(path != seen for seen, _ in found):
+    for folder in other_homes.named(host):   # the one list the self-protection guard reads too
+        path = Path(folder)
+        if path.is_dir() and path.resolve() != default.resolve() and all(path != seen for seen, _ in found):
             found.append((path, False))
     return found
 

@@ -312,6 +312,7 @@ HOSTS: tuple[Host, ...] = (
 
 BY_ID = {host.id: host for host in HOSTS}
 
+from . import other_homes  # an agent's other config homes
 from . import hook_switches  # last: it reads HOSTS: the one list of hooks-off switch files (LES-137)
 
 
@@ -320,4 +321,4 @@ def host(agent_id: str) -> Optional[Host]:
 
 
 __all__ = ["BY_ID", "DECISION_TOO_LATE", "EVENTS", "HERMES_ID", "HERMES_NAME", "HOOK_WAIT_FLOOR_SECONDS", "HOOK_WAIT_SECONDS", "HOSTS", "PROTECTION_HOOKS", "PROTECTION_SANDBOXED", "PROTECTION_SHELLS",
-           "TOOL_KINDS", "USER_BIN_DIRS", "HookTimeout", "Host", "hook_switches", "host", "product_name"]
+           "TOOL_KINDS", "USER_BIN_DIRS", "HookTimeout", "Host", "hook_switches", "host", "other_homes", "product_name"]
