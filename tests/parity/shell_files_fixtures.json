@@ -592,6 +592,189 @@
       ]
     },
     {
+      "command": "tar --create --file=/tmp/a.tar ~/.ssh",
+      "words": [
+        "tar",
+        "--create",
+        "--file=/tmp/a.tar",
+        "~/.ssh"
+      ],
+      "args": [
+        {
+          "path": "~/.ssh",
+          "command": "tar",
+          "recursive": true,
+          "destination": false
+        },
+        {
+          "path": "/tmp/a.tar",
+          "command": "tar",
+          "recursive": true,
+          "destination": true
+        }
+      ]
+    },
+    {
+      "command": "tar --fil /tmp/a.tar -c ~/.aws",
+      "words": [
+        "tar",
+        "--fil",
+        "/tmp/a.tar",
+        "-c",
+        "~/.aws"
+      ],
+      "args": [
+        {
+          "path": "/tmp/a.tar",
+          "command": "tar",
+          "recursive": true,
+          "destination": true
+        },
+        {
+          "path": "~/.aws",
+          "command": "tar",
+          "recursive": true,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "tar -cf/tmp/a.tar ~/.gnupg",
+      "words": [
+        "tar",
+        "-cf/tmp/a.tar",
+        "~/.gnupg"
+      ],
+      "args": []
+    },
+    {
+      "command": "tar cbf 20 /tmp/a.tar ~/.ssh",
+      "words": [
+        "tar",
+        "cbf",
+        "20",
+        "/tmp/a.tar",
+        "~/.ssh"
+      ],
+      "args": [
+        {
+          "path": "20",
+          "command": "tar",
+          "recursive": true,
+          "destination": false
+        },
+        {
+          "path": "/tmp/a.tar",
+          "command": "tar",
+          "recursive": true,
+          "destination": true
+        },
+        {
+          "path": "~/.ssh",
+          "command": "tar",
+          "recursive": true,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "tar --list --file=in.tar",
+      "words": [
+        "tar",
+        "--list",
+        "--file=in.tar"
+      ],
+      "args": []
+    },
+    {
+      "command": "gtar czf /tmp/a.tgz ~/.ssh",
+      "words": [
+        "gtar",
+        "czf",
+        "/tmp/a.tgz",
+        "~/.ssh"
+      ],
+      "args": [
+        {
+          "path": "/tmp/a.tgz",
+          "command": "tar",
+          "recursive": true,
+          "destination": true
+        },
+        {
+          "path": "~/.ssh",
+          "command": "tar",
+          "recursive": true,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "git show HEAD:.env",
+      "words": [
+        "git",
+        "show",
+        "HEAD:.env"
+      ],
+      "args": [
+        {
+          "path": ".env",
+          "command": "git",
+          "recursive": false,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "git -C /srv/app cat-file -p origin/main:config/.env",
+      "words": [
+        "git",
+        "-C",
+        "/srv/app",
+        "cat-file",
+        "-p",
+        "origin/main:config/.env"
+      ],
+      "args": [
+        {
+          "path": "config/.env",
+          "command": "git",
+          "recursive": false,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "git show :0:.env && git push origin HEAD:refs/heads/main",
+      "words": [
+        "git",
+        "show",
+        ":0:.env",
+        "&&",
+        "git",
+        "push",
+        "origin",
+        "HEAD:refs/heads/main"
+      ],
+      "args": [
+        {
+          "path": ".env",
+          "command": "git",
+          "recursive": false,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "git clone git@github.com:acme/app.git",
+      "words": [
+        "git",
+        "clone",
+        "git@github.com:acme/app.git"
+      ],
+      "args": []
+    },
+    {
       "command": "tar -tf archive.tar",
       "words": [
         "tar",

@@ -440,6 +440,58 @@ function trimTrailingSlashes(path: string): string {
 }
 
 /** The path arguments `name` writes to rather than reads (see the Python `_destinations`). */
+const TAR_NAMES = new Set(["tar", "gtar", "bsdtar"]);
+const TAR_VALUED_LETTERS = "fbCTXLNHVgKFI";
+const TAR_READ_WORDS = ["--extract", "--get", "--list", "--diff", "--compare"];
+
+/**
+ * `[the archive tar's args name, whether tar WRITES it]`; `["", …]` when it names none (stdin /
+ * stdout or the default device). Port of command_line/tar_words.py `archive_of`: `--file=X`,
+ * `--file X`, any unambiguous prefix (`--fil=X`), a glued `-fX`, and old-style letters whose
+ * values come in order (`tar cbf 20 X`).
+ */
+function tarArchiveOf(args: string[]): [string, boolean] {
+  const clusters: Array<[number, string, boolean]> = [];
+  args.forEach((word, position) => {
+    if ((word.startsWith("-") && !word.startsWith("--") && word.length > 1) || (position === 0 && isAlpha(word))) {
+      clusters.push([position, word.replace(/^-+/, ""), !word.startsWith("-")]);
+    }
+  });
+  const reads = clusters.some(([, letters]) => /[xtd]/.test(letters)) || args.some((word) => {
+    if (!word.startsWith("--")) return false;
+    const option = word.split("=", 1)[0]!;
+    return option !== "--" && option.length >= 4 && TAR_READ_WORDS.some((full) => full.startsWith(option));
+  });
+  for (let position = 0; position < args.length; position += 1) {
+    const word = args[position]!;
+    const cut = word.indexOf("=");
+    const option = cut === -1 ? word : word.slice(0, cut);
+    if (option.startsWith("--f") && "--file".startsWith(option) && option.length >= 3) {
+      return [cut === -1 ? (args[position + 1] ?? "") : word.slice(cut + 1), !reads];
+    }
+  }
+  for (const [position, letters, oldStyle] of clusters) {
+    const at = letters.indexOf("f");
+    if (at === -1) continue;
+    if (!oldStyle && at < letters.length - 1) return [letters.slice(at + 1), !reads];
+    const taken = oldStyle ? [...letters.slice(0, at)].filter((letter) => TAR_VALUED_LETTERS.includes(letter)).length : 0;
+    return [args[position + 1 + taken] ?? "", !reads];
+  }
+  return ["", !reads];
+}
+
+const GIT_REV_PATH = /^(?![-+])(?![A-Za-z][A-Za-z0-9+.-]*:\/\/)(?:[^\s:@]|@\{)*:(?:[0-3]:)?([^:/\s][^:\s]*)$/;
+const GIT_PRINTS = new Set(["show", "cat-file", "diff", "difftool", "grep", "archive", "blame", "annotate", "log"]);
+const GIT_VALUED_BEFORE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
+
+/** The paths `git` + args reads out of a revision (`show HEAD:.env`). Port of command_line/git_reads.py. */
+function gitHistoryPaths(args: string[]): string[] {
+  let at = 0;
+  while (at < args.length && args[at]!.startsWith("-")) at += GIT_VALUED_BEFORE.has(args[at]!) ? 2 : 1;
+  if (at >= args.length || !GIT_PRINTS.has(args[at]!)) return [];
+  return args.slice(at + 1).map((word) => GIT_REV_PATH.exec(word)?.[1]).filter((path): path is string => Boolean(path));
+}
+
 function destinations(name: string, args: string[], paths: string[]): Set<string> {
   if (COPY_COMMANDS.has(name)) {
     for (let i = 0; i + 1 < args.length; i += 1) {
@@ -450,18 +502,8 @@ function destinations(name: string, args: string[], paths: string[]): Set<string
     return paths.length >= 2 ? new Set([paths[paths.length - 1]!]) : new Set();
   }
   if (name === "tar") {
-    const clusters = args
-      .filter((word, position) => (word.startsWith("-") && !word.startsWith("--")) || (position === 0 && isAlpha(word)))
-      .map((word) => word.replace(/^-+/, ""));
-    if (clusters.some((cluster) => /[xt]/.test(cluster)) || args.some((word) => ["--extract", "--list", "--get"].includes(word))) {
-      return new Set();
-    }
-    for (let i = 0; i + 1 < args.length; i += 1) {
-      const flag = args[i]!;
-      const letters = flag.replace(/^-+/, "");
-      if (!flag.startsWith("--") && letters.includes("f") && isAlpha(letters)) return new Set([args[i + 1]!]);
-    }
-    return new Set();
+    const [archive, writes] = tarArchiveOf(args);   // every spelling of the archive
+    return writes && archive !== "" && archive !== "-" ? new Set([archive]) : new Set();
   }
   if (ARCHIVE_FIRST.has(name)) {
     if (paths.length === 0) return new Set();
@@ -532,6 +574,11 @@ function uploadArgs(name: string, args: string[]): ShellFileArg[] {
 }
 
 function commandArgs(name: string, words: string[], index: number, inKnownFolder = false): [ShellFileArg[], number] {
+  if (TAR_NAMES.has(name)) name = "tar";   // gtar, bsdtar: read as tar
+  if (name === "git") {
+    const stop = segmentEnd(words, index + 1);
+    return [gitHistoryPaths(words.slice(index + 1, stop)).map((path) => ({ path, command: "git", recursive: false, destination: false })), stop];
+  }
   if (UPLOAD_COMMANDS.has(name)) {
     const stop = segmentEnd(words, index + 1);
     return [uploadArgs(name, words.slice(index + 1, stop)), stop];
@@ -555,7 +602,8 @@ function commandArgs(name: string, words: string[], index: number, inKnownFolder
     !word.startsWith("-") && !(oldStyleTarFlags && position === 0) &&
     (looksLikePath(word) || ((RECURSIVE_COMMANDS.has(name) || inKnownFolder) && word !== "{}")));
   const written = destinations(name, args, paths);
-  const operands = name === "tar" ? tarOperands(args, paths, written) : paths;
+  // tar's archive named inside a word (--file=X, -fX) is no path word of its own: add it.
+  const operands = name === "tar" ? tarOperands(args, [...paths, ...[...written].filter((word) => !paths.includes(word))], written) : paths;
   return [operands.map((word) => ({ path: word, command: name, recursive, destination: written.has(word) })), end];
 }
 
@@ -576,20 +624,8 @@ function tarOperands(args: string[], paths: string[], written: Set<string>): str
   const long = args.find((word) => word.startsWith("--directory="));
   if (long) folder = long.split("=", 2)[1] ?? folder;
   const operands = paths.filter((word) => !skip.has(word));
-  const clusters = args
-    .filter((word, position) => (word.startsWith("-") && !word.startsWith("--")) || (position === 0 && isAlpha(word)))
-    .map((word) => word.replace(/^-+/, ""));
-  if (clusters.some((cluster) => /[xt]/.test(cluster)) || args.some((word) => ["--extract", "--list", "--get"].includes(word))) {
-    let archive = "";
-    for (let i = 0; i + 1 < args.length; i++) {
-      const flag = args[i]!.replace(/^-+/, "");
-      if (!args[i]!.startsWith("--") && flag.includes("f") && isAlpha(flag)) {
-        archive = args[i + 1]!;
-        break;
-      }
-    }
-    return operands.includes(archive) ? [archive] : [];
-  }
+  const [archive, writes] = tarArchiveOf(args);
+  if (!writes) return operands.includes(archive) ? [archive] : [];
   if (!folder) return operands;
   return operands.map((word) => (written.has(word) || isAnchored(word) ? word : folder.replace(/\/+$/, "") + "/" + word));
 }
