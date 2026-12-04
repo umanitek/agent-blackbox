@@ -8,6 +8,8 @@ target. Callers use this surface:
   the dashboard's discovery, the opt-in ``auto_attach`` sweep).
 * :func:`attach_hermes` / :func:`detach_hermes`, :func:`attach_openclaw` /
   :func:`detach_openclaw` — one target.
+* :func:`refresh_hermes` — bring an attached home's plugin copy in line with the source, by
+  content, and say whether it now matches (``blackbox attach --refresh``: what an updater calls).
 * :func:`is_declined` — whether the operator switched a target off (automatic sweeps skip it).
 * :func:`discovered_target` — the discovered agent folder a caller-named target is, or None (a
   route acts only on agents this machine has).
@@ -26,7 +28,7 @@ target. Callers use this surface:
 * :data:`ATTACH_LOCK` — the one lock every writer above holds (:mod:`.serial`); a caller that
   decides and attaches as one step (the dashboard's rescan) holds it around the whole step.
 
-Internals: :mod:`.plugin_copy` · :mod:`.hermes_homes` · :mod:`.openclaw_discovery`
+Internals: :mod:`.plugin_copy` · :mod:`.copy_fingerprint` · :mod:`.hermes_homes` · :mod:`.openclaw_discovery`
 · :mod:`.openclaw_bridge` · :mod:`.openclaw_json5` · :mod:`.sweep` · :mod:`.coverage` · :mod:`.serial`.
 
 Usage::
@@ -48,6 +50,7 @@ from .hermes_homes import (
     discover_hermes_homes,
     enabled_list_has,
     is_managed_blackbox_chat_profile,
+    refresh_hermes,
 )
 from .openclaw_bridge import attach_openclaw, detach_openclaw
 from .openclaw_discovery import discover_openclaw_workspaces
@@ -91,6 +94,7 @@ __all__ = [
     "print_hermes_attach_row",
     "print_openclaw_attach_row",
     "protect_automatically",
+    "refresh_hermes",
     "repo_root",
     "set_protection",
 ]

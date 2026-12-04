@@ -4,7 +4,9 @@
 copy points back to its source via ``.blackbox-source-root``);
 :func:`copy_plugin_tree` copies it (minus caches/tests) and bundles the OpenClaw
 JS plugin under ``_openclaw/``; :func:`_needs_copy` decides when an installed
-copy is stale (version change or any newer shipped file).
+copy is stale: its recorded content fingerprint (:mod:`.copy_fingerprint`) differs from the
+source's. :func:`source_fingerprint` and :func:`installed_fingerprint` are the two values an
+explicit refresh compares (``blackbox attach --refresh``).
 """
 
 from __future__ import annotations
@@ -18,13 +20,14 @@ import time
 import uuid
 from pathlib import Path
 from typing import Optional
-from ..kernel import constants, os_layout
-from . import serial
+from ..kernel import os_layout
+from . import copy_fingerprint, serial
 
 logger = logging.getLogger(__name__)
 
 _SOURCE_ROOT_MARKER = ".blackbox-source-root"
-_INSTALL_STAMP_MARKER = ".blackbox-install-stamp"
+#: Written by copies made before content fingerprints; never part of a copy's content.
+_OLD_INSTALL_STAMP = ".blackbox-install-stamp"
 
 
 # Files/dirs never copied into a target home's plugins/blackbox/ — build
@@ -79,62 +82,55 @@ def repo_root() -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Plugin file copy (dedup, version-aware)
+# Plugin file copy (dedup, by content)
 # ---------------------------------------------------------------------------
 
 
-def _installed_plugin_version(dest: Path) -> Optional[str]:
-    """Read ``__version__`` from an installed copy's ``kernel/constants.py`` (cheap parse).
+def _bundle_ignore(folder: str, names: list[str]) -> list[str]:
+    """What neither route into ``_openclaw/`` ships: the bundle is copied with the plugin's rule
+    (from a source that already holds it) or with the OpenClaw one (from a checkout)."""
+    return list(dict.fromkeys(_copy_ignore(folder, names) + _openclaw_ignore(folder, names)))
 
-    An install made before the kernel/ layout has no such file, so it reads as
-    ``None`` — a version mismatch — and is replaced by a fresh copy.
-    """
-    const_path = dest / "kernel" / "constants.py"
-    if not const_path.exists():
-        return None
-    try:
-        for line in const_path.read_text(encoding="utf-8-sig").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("__version__"):
-                _, _, rhs = stripped.partition("=")
-                return rhs.strip().strip("'\"")
-    except Exception:
-        return None
-    return None
+
+#: Top-level names a fingerprint leaves out of the plugin's own part: the copy's marker files
+#: and the bundle, which is its own part.
+_NOT_PLUGIN_CONTENT = frozenset({_SOURCE_ROOT_MARKER, _OLD_INSTALL_STAMP, copy_fingerprint.MARKER,
+                                 _BUNDLED_OPENCLAW_DIRNAME})
+
+
+def _tree_parts(plugin: Path, bundle: Optional[Path]) -> list[copy_fingerprint.Part]:
+    parts = [copy_fingerprint.Part(plugin, _copy_ignore, skip_top=_NOT_PLUGIN_CONTENT)]
+    if bundle is not None and bundle.is_dir():
+        parts.append(copy_fingerprint.Part(bundle, _bundle_ignore, prefix=_BUNDLED_OPENCLAW_DIRNAME + "/"))
+    return parts
+
+
+def source_fingerprint(src: Path, *, certain: bool = False) -> str:
+    """The content fingerprint a copy of *src* made now would have (the plugin tree and the
+    OpenClaw bundle :func:`copy_plugin_tree` would put in it). *certain* reads every file;
+    otherwise the last read is reused while no file's name, size or change time moved.
+    Raises ``OSError`` when the source can not be read."""
+    parts = _tree_parts(src, _openclaw_bundle_source(src))
+    return copy_fingerprint.content(parts) if certain else copy_fingerprint.remembered(parts)
+
+
+def installed_fingerprint(dest: Path) -> str:
+    """The content fingerprint of the copy at *dest* as it is on disk now (every file read)."""
+    return copy_fingerprint.content(_tree_parts(dest, dest / _BUNDLED_OPENCLAW_DIRNAME))
 
 
 def _needs_copy(dest: Path) -> bool:
-    """True when the plugin should be (re)copied: missing, version bump, or a
-    same-version in-place source edit (so dev iteration propagates without a
-    manual version bump)."""
-    init = dest / "__init__.py"
-    if not init.exists():
-        return True
-    if _installed_plugin_version(dest) != constants.__version__:
+    """True when the plugin should be (re)copied: missing, or made from other content than the
+    source holds now (a new version, a code-only update, an edited file, a copy made before
+    fingerprints). File dates say nothing: see :mod:`.copy_fingerprint`."""
+    if not (dest / "__init__.py").exists():
         return True
     try:
-        src_dir = _plugin_source_dir()
-        if not _is_openclaw_plugin_dir(dest / _BUNDLED_OPENCLAW_DIRNAME):
-            checkout = _source_checkout_root(src_dir)
-            candidates = [src_dir / _BUNDLED_OPENCLAW_DIRNAME]
-            if checkout is not None:
-                candidates.append(checkout / "integrations" / "openclaw")
-            if any(_is_openclaw_plugin_dir(candidate) for candidate in candidates):
-                return True
-        stamp = dest / _INSTALL_STAMP_MARKER
-        installed_at = stamp.stat().st_mtime if stamp.exists() else init.stat().st_mtime
-        # Every file the copy ships counts, not just *.py: a dashboard-only
-        # change (static/index.html) must refresh the installed copy too, or
-        # existing installs keep serving the old page indefinitely.
-        newest_src = max(
-            p.stat().st_mtime
-            for p in src_dir.rglob("*")
-            if p.is_file()
-            and not _COPY_EXCLUDE_DIRS.intersection(p.relative_to(src_dir).parts)
-            and not p.name.endswith(_COPY_EXCLUDE_SUFFIXES)
-        )
-        return newest_src > installed_at
-    except Exception:  # pragma: no cover - best effort
+        return copy_fingerprint.recorded(dest) != source_fingerprint(_plugin_source_dir())
+    except OSError as exc:
+        # Could not read the source: nothing better to copy from. Said aloud, because a silent
+        # "current" here is how a home keeps old code.
+        logger.warning("blackbox.attach: could not tell whether %s is current: %s", dest, exc)
         return False
 
 
@@ -171,7 +167,9 @@ def copy_plugin_tree(src: Path, dest: Path) -> None:
     try:
         shutil.copytree(src, staged, ignore=_copy_ignore)
         _bundle_openclaw_plugin(src, staged)
-        (staged / _INSTALL_STAMP_MARKER).write_text(constants.__version__, encoding="utf-8")
+        # The fingerprint of what was BUILT, not of the source: a copy whose bundle could not be
+        # added, or whose source changed mid-copy, reads as stale next time.
+        copy_fingerprint.record(staged, installed_fingerprint(staged))
         source_root = _source_checkout_root(src)
         if source_root is not None:
             try:
@@ -246,32 +244,37 @@ def _source_checkout_root(src: Path) -> Optional[Path]:
     return None
 
 
-def _bundle_openclaw_plugin(src: Path, dest: Path) -> None:
-    """Ensure the OpenClaw JS plugin lives at ``dest/_openclaw``.
+def _openclaw_bundle_source(src: Path) -> Optional[Path]:
+    """Where a copy of *src* gets its ``_openclaw`` bundle: the source's own bundle (a re-copy
+    from another installed copy), else the repo checkout's ``integrations/openclaw`` (the first
+    copy) — the first that is a whole OpenClaw plugin. With none, the source's own ``_openclaw``
+    folder if it has one (copied as it is), else None."""
+    checkout = _source_checkout_root(src)
+    own = src / _BUNDLED_OPENCLAW_DIRNAME
+    candidates = (own, checkout / "integrations" / "openclaw" if checkout is not None else None, _repo_openclaw_dir())
+    for candidate in candidates:
+        if candidate is not None and _is_openclaw_plugin_dir(candidate):
+            return candidate
+    return own if own.is_dir() else None
 
-    Sourced from the source copy's own bundle (a re-copy from another installed
-    copy) or the repo checkout (the first copy from ``integrations/openclaw``).
+
+def _bundle_openclaw_plugin(src: Path, dest: Path) -> None:
+    """Ensure the OpenClaw JS plugin lives at ``dest/_openclaw`` (from :func:`_openclaw_bundle_source`).
+
     Best-effort: bundling must never break the Hermes/Python attach, so any
     failure is logged and swallowed — OpenClaw attach then reports itself
     unprotected via ``_openclaw_load_paths_entry`` rather than crashing.
     """
     dest_bundle = dest / _BUNDLED_OPENCLAW_DIRNAME
-    if _is_openclaw_plugin_dir(dest_bundle):
-        return  # copytree already carried a valid bundle over from *src*
-    checkout = _source_checkout_root(src)
-    checkout_integration = checkout / "integrations" / "openclaw" if checkout is not None else None
-    for candidate in (src / _BUNDLED_OPENCLAW_DIRNAME, checkout_integration, _repo_openclaw_dir()):
-        if candidate is None:
-            continue
-        if not _is_openclaw_plugin_dir(candidate):
-            continue
-        try:
-            if dest_bundle.exists():
-                shutil.rmtree(dest_bundle)
-            shutil.copytree(candidate, dest_bundle, ignore=_openclaw_ignore)
-        except Exception as exc:  # pragma: no cover - best effort
-            logger.debug("blackbox.attach: bundling OpenClaw plugin failed: %s", exc)
-        return
+    candidate = _openclaw_bundle_source(src)
+    if candidate is None or candidate == src / _BUNDLED_OPENCLAW_DIRNAME:
+        return  # nothing to add, or copytree already carried the source's own bundle over
+    try:
+        if dest_bundle.exists():
+            shutil.rmtree(dest_bundle)
+        shutil.copytree(candidate, dest_bundle, ignore=_openclaw_ignore)
+    except Exception as exc:  # pragma: no cover - best effort
+        logger.debug("blackbox.attach: bundling OpenClaw plugin failed: %s", exc)
 
 
 def _openclaw_ignore(_dir: str, names: list[str]) -> list[str]:

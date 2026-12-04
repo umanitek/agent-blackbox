@@ -19,7 +19,8 @@ class AttachReport(TypedDict, total=False):
     operation finished; False with ``error`` when it failed open), ``already`` (nothing to do),
     ``dry_run``. Attach: ``protected`` (Blackbox loads there now), ``changed`` (anything was
     written — what auto-attach audits; every kind sets it). Hermes attach: ``copied`` (the plugin
-    files), ``enabled`` (``plugins.enabled``). Hermes detach: ``disabled``, ``removed`` (files
+    files), ``enabled`` (``plugins.enabled``). Hermes refresh: ``source`` (the folder copied
+    from), ``copied``, ``matches`` (the copy on disk equals the source). Hermes detach: ``disabled``, ``removed`` (files
     deleted). OpenClaw: ``config_path`` (the config file), ``backed_up`` (a copy of it was kept), ``version`` /
     ``unsupported`` (the OpenClaw found), ``note`` (said to the operator, e.g. comments not kept).
     """
@@ -33,6 +34,8 @@ class AttachReport(TypedDict, total=False):
     protected: bool
     changed: bool
     copied: bool
+    source: str
+    matches: bool
     enabled: bool
     disabled: bool
     removed: bool

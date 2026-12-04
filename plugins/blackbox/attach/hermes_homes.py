@@ -151,8 +151,8 @@ def _enable_in(data: dict[str, Any]) -> None:
 def attach_hermes(home: Path, *, dry_run: bool = False) -> AttachReport:
     """Enable Blackbox in a single Hermes *home*.
 
-    Copies the plugin into ``<home>/plugins/blackbox/`` (only when missing or a
-    version mismatch) and adds ``blackbox`` to ``plugins.enabled`` in
+    Copies the plugin into ``<home>/plugins/blackbox/`` (only when missing or made from
+    other content than the source holds now) and adds ``blackbox`` to ``plugins.enabled`` in
     ``<home>/config.yaml`` idempotently, preserving every other key. Returns a
     per-target report dict; fails open (``ok=False`` + ``error`` on failure).
     """
@@ -195,6 +195,47 @@ def attach_hermes(home: Path, *, dry_run: bool = False) -> AttachReport:
         report["ok"] = True
     except Exception as exc:  # fail open per target
         logger.debug("blackbox.attach: attach_hermes(%s) failed: %s", home, exc)
+        report["error"] = str(exc)
+    return report
+
+
+#: What a refresh says of a home that has no copy: refreshing never adds Blackbox to an agent.
+NOT_INSTALLED_THERE = "Blackbox is not installed in this Hermes home (use: blackbox attach <home>)"
+#: What a refresh says when the copy still differs from the source after the swap.
+COPY_DOES_NOT_MATCH = "the plugin copy does not match the source after the refresh"
+
+
+@serial.serialized
+def refresh_hermes(home: Path) -> AttachReport:
+    """Bring the plugin copy an attached Hermes *home* already has in line with the source this
+    code runs from — what an updater calls after it replaced the engine, so the agent's home never
+    keeps the old code. Both trees are READ (content, never file dates); the copy is replaced by
+    the same build-aside-and-swap as an attach when they differ, then read again.
+
+    The report: ``source`` (the folder copied from), ``copied`` (the copy was replaced),
+    ``matches`` (the copy on disk now equals the source) and ``ok`` = ``matches``; otherwise
+    ``error``. A home without a copy is an error and stays without one; ``plugins.enabled`` is
+    never touched."""
+    home = home.expanduser()
+    report: AttachReport = {"target": str(home), "kind": "hermes", "ok": False, "copied": False, "matches": False}
+    try:
+        src = plugin_copy._plugin_source_dir()
+        dest = home / "plugins" / "blackbox"
+        report["source"] = str(src)
+        if not (dest / "__init__.py").exists():
+            report["error"] = NOT_INSTALLED_THERE
+            return report
+        if dest.resolve() != src:   # a home that runs the source itself has nothing to refresh
+            wanted = plugin_copy.source_fingerprint(src, certain=True)
+            if plugin_copy.installed_fingerprint(dest) != wanted:
+                plugin_copy.copy_plugin_tree(src, dest)
+                report["copied"] = True
+                if plugin_copy.installed_fingerprint(dest) != wanted:
+                    report["error"] = COPY_DOES_NOT_MATCH
+                    return report
+        report["matches"] = report["ok"] = True
+    except OSError as exc:   # a tree that could not be read or swapped: the caller reads the report and retries
+        logger.warning("blackbox.attach: refresh_hermes(%s) failed: %s", home, exc, exc_info=True)
         report["error"] = str(exc)
     return report
 

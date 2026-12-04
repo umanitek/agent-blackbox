@@ -511,7 +511,7 @@ def test_copy_plugin_tree_bundles_from_explicit_checkout_source(tmp_path, monkey
     attach_plugin_copy.copy_plugin_tree(src, dest)
 
     assert (dest / "_openclaw" / "openclaw.plugin.json").is_file()
-    assert (dest / ".blackbox-install-stamp").is_file()
+    assert (dest / ".blackbox-content-fingerprint").read_text(encoding="utf-8")
 
 
 def test_openclaw_load_path_resolves_from_installed_copy(tmp_path, monkeypatch):
@@ -623,25 +623,18 @@ def test_auto_attach_env_override(monkeypatch):
 
 @pytest.fixture
 def installed_copy(tmp_path, monkeypatch):
-    """A source plugin tree and an installed copy stamped at t=1000."""
-    import os
-
+    """A source plugin tree and the copy `copy_plugin_tree` made from it."""
     src = tmp_path / "src"
     (src / "dashboard" / "static").mkdir(parents=True)
+    (src / "kernel").mkdir()
     (src / "__init__.py").write_text("", encoding="utf-8")
+    (src / "kernel" / "constants.py").write_text(f'__version__ = "{constants.__version__}"\n', encoding="utf-8")
     (src / "dashboard" / "static" / "index.html").write_text("<html>", encoding="utf-8")
     (src / "__pycache__").mkdir()
     (src / "__pycache__" / "x.pyc").write_bytes(b"")
-    dest = tmp_path / "dest"
-    dest.mkdir()
-    (dest / "__init__.py").write_text("", encoding="utf-8")
-    (dest / ".blackbox-install-stamp").write_text("v", encoding="utf-8")
-    for path in [*src.rglob("*"), *dest.rglob("*")]:
-        if path.is_file():
-            os.utime(path, (1000, 1000))
     monkeypatch.setattr(attach_plugin_copy, "_plugin_source_dir", lambda: src)
-    monkeypatch.setattr(attach_plugin_copy, "_installed_plugin_version", lambda _dest: constants.__version__)
-    monkeypatch.setattr(attach_plugin_copy, "_is_openclaw_plugin_dir", lambda _path: True)
+    dest = tmp_path / "home" / "plugins" / "blackbox"
+    attach_plugin_copy.copy_plugin_tree(src, dest)
     return src, dest
 
 
@@ -652,21 +645,17 @@ def test_installed_copy_is_current_when_nothing_changed(installed_copy):
 
 
 def test_dashboard_only_change_refreshes_installed_copy(installed_copy):
-    """Regression: only *.py mtimes were compared, so an index.html-only fix
+    """Regression: only *.py files were compared, so an index.html-only fix
     never reached existing installs (the served dashboard stayed stale)."""
-    import os
-
     src, dest = installed_copy
-    os.utime(src / "dashboard" / "static" / "index.html", (2000, 2000))
+    (src / "dashboard" / "static" / "index.html").write_text("<html>new", encoding="utf-8")
 
     assert attach_plugin_copy._needs_copy(dest) is True
 
 
 def test_excluded_build_artifacts_do_not_trigger_refresh(installed_copy):
-    import os
-
     src, dest = installed_copy
-    os.utime(src / "__pycache__" / "x.pyc", (2000, 2000))
+    (src / "__pycache__" / "x.pyc").write_bytes(b"compiled again")
 
     assert attach_plugin_copy._needs_copy(dest) is False
 
