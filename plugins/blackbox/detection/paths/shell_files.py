@@ -59,7 +59,7 @@ import re
 from dataclasses import replace
 
 # The words of a command (shell_words) and the paths in script code (shell_scripts) live in their own files.
-from ..command_line import tar_words
+from ..command_line import git_reads, tar_words
 from .shell_scripts import _HEREDOC, _INTERPRETERS, _paths_in_code, _script_args
 from .shell_words import (ShellFileArg, _SEPARATORS, _home_as_tilde, _is_anchored, _looks_like_path,
                           _segment_end, _split, _with_variables, _words)
@@ -196,10 +196,11 @@ def _command_args(name: str, words: list[str], index: int, *, in_known_folder: b
     if name in _UPLOAD_COMMANDS:
         end = _segment_end(words, index + 1)
         return _upload_args(name, words[index + 1:end]), end
-    if name == "dd":
+    if name in ("dd", "git"):   # dd if=FILE; git printing a file out of the history (git_reads)
         end = _segment_end(words, index + 1)
-        return [ShellFileArg(path=word[3:], command="dd", recursive=False)
-                for word in words[index + 1:end] if word.startswith("if=") and len(word) > 3], end
+        named = git_reads.history_paths(words[index + 1:end]) if name == "git" else [
+            word[3:] for word in words[index + 1:end] if word.startswith("if=") and len(word) > 3]
+        return [ShellFileArg(path=path, command=name, recursive=False) for path in named], end
     reads = name in _READ_COMMANDS
     recursive = name in _RECURSIVE_COMMANDS
     flags = _RECURSIVE_WITH_FLAG.get(name)

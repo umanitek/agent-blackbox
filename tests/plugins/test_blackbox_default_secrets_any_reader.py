@@ -56,3 +56,16 @@ def test_commands_that_can_not_read_a_secret_out_still_pass(block):
     for command in ("docker run --env-file .env -v $PWD/.env:/x app", "test -f .env && cat .env",
                     "ls .env; perl -ne print .env"):
         assert _decision(block, command) == "block", command
+
+
+def test_a_secret_read_out_of_the_repository_history_is_refused(block):
+    """Security review 2026-12-03: ``git show HEAD:.env`` printed a committed secret file — the path
+    inside a ``REV:path`` word was never read as a path. Remotes and refspecs are not such words."""
+    for command in ("git show HEAD:.env", "git cat-file -p HEAD:.env", "git show origin/main:config/.env", "git show :.env",
+                    "git show :0:.env", "git -C /srv/app show HEAD~3:.env", "git show HEAD@{1}:.env", "git archive HEAD:.env | tar -x",
+                    "git --no-pager show HEAD:.ssh/id_rsa", "git diff HEAD:.env other.txt"):
+        assert _decision(block, command) == "block", command
+    for command in ("git show HEAD:README.md", "git show HEAD", "git show HEAD:src/app.py", "git clone git@github.com:acme/app.git",
+                    "git remote add origin https://github.com/a/b.git", "git push origin HEAD:refs/heads/main",
+                    "git fetch origin main:main", "git diff main..feature -- src/app.py"):
+        assert _decision(block, command) != "block", command
