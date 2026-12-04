@@ -238,7 +238,7 @@ def tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agen
     """
     try:
         judged = _judge(tool_name, args, cwd, agent)
-    except Exception as exc:   # the caller falls back to its own checks — unless the every-mode rules refuse it
+    except Exception as exc:   # health: allow BLE001 -- raised again by verdict_after_failure unless the every-mode rules refuse the call (logged there)
         return ToolCallVerdict(**reporting.verdict_after_failure(exc, tool_name, args))
     decision = _decision(judged.cfg, judged.findings, judged.blocking, judged.overridden) if judged.findings else ""
     return ToolCallVerdict(findings=[finding.to_dict() for finding in judged.findings],

@@ -263,6 +263,7 @@ def verdict_after_failure(exc: BaseException, tool_name: str, args: Any) -> dict
     core = core_refusals(tool_name, args)
     if not core:
         raise exc
+    logger.warning("blackbox: the full check of a %s call failed; the core rules refused it", tool_name, exc_info=exc)
     return {"findings": [finding.to_dict() for finding in core], "blocked": [finding.identifier for finding in core],
             "decision": "block", "message": blackbox_block_message(core),
             "notes": ["Blackbox's full check failed; its core rules refused this"]}
