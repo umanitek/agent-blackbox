@@ -17,7 +17,7 @@
 
 use std::fs;
 
-use crate::platform::system_watch::items::{file_item, program_items, Item, MAX_PER_FOLDER};
+use crate::platform::system_watch::items::{file_item, newest_entries, program_items, Item, MAX_PER_FOLDER};
 
 /// The shell startup files of a user, under their home (as macOS's).
 pub const SHELL_FILES: &[&str] = &[".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".bash_profile", ".bash_login",
@@ -51,10 +51,9 @@ pub fn items(homes: &[String]) -> Vec<Item> {
     }
     for folder in PROGRAM_FOLDERS { program_items(folder, &mut items); }
     for folder in AT_JOBS {
-        let Ok(entries) = fs::read_dir(folder) else { continue };
         // `at`'s own bookkeeping (`.SEQ`, `.lockfile`) is not a job (KI-615).
-        for entry in entries.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).take(MAX_PER_FOLDER) {
-            file_item("at-job", &entry.path().display().to_string(), &mut items);
+        for path in newest_entries(folder, MAX_PER_FOLDER, false) {
+            file_item("at-job", &path.display().to_string(), &mut items);
         }
     }
     items

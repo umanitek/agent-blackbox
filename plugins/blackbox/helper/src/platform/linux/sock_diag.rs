@@ -54,6 +54,9 @@ pub struct Answer {
 }
 
 /// nettop's names for the kernel's TCP states (linux/tcp_states.h), so every OS reads alike.
+/// The kernel's number for a listening TCP socket.
+pub const TCP_LISTEN: u8 = 10;
+
 pub fn tcp_state_name(state: u8) -> &'static str {
     match state {
         1 => "Established", 2 => "SynSent", 3 => "SynReceived", 4 => "FinWait1", 5 => "FinWait2", 6 => "TimeWait",

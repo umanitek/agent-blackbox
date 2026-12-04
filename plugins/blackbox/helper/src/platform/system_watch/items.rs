@@ -179,13 +179,33 @@ pub fn entry_mark(path: &Path) -> Option<String> {
     Some(format!("{}:{}:{:o}:{}", meta.len(), meta.mtime(), meta.mode(), target))
 }
 
+/// The most names read from one folder before the newest are picked ([`newest_entries`]).
+pub const MAX_NAMES_READ: usize = 50_000;
+
+/// At most *keep* entries of *folder* (dot entries left out unless *with_dot*): all of them when
+/// they fit, else the most recently changed ones. WHY not the first *keep* the folder lists
+/// (security review 2026-12-03): the listing order is the filesystem's, so an agent that filled a
+/// startup folder with junk and then dropped its real entry had a fair chance the real one was
+/// never read — and the kept set changed from look to look. The newest are what a watch is for.
+pub fn newest_entries(folder: &str, keep: usize, with_dot: bool) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
+    let mut paths: Vec<std::path::PathBuf> = entries.flatten()
+        .filter(|entry| with_dot || !entry.file_name().to_string_lossy().starts_with('.'))
+        .take(MAX_NAMES_READ).map(|entry| entry.path()).collect();
+    if paths.len() > keep {
+        // Changed last (the entry itself, never what a link points to), newest first; then by name.
+        paths.sort_by_cached_key(|path| (std::cmp::Reverse(fs::symlink_metadata(path).map(|m| (m.ctime(), m.ctime_nsec())).unwrap_or((0, 0))),
+                                         path.clone()));
+        paths.truncate(keep);
+    }
+    paths
+}
+
 /// Every entry of program folder *folder* as a `path-program` item (marked, never followed).
 pub fn program_items(folder: &str, items: &mut Vec<Item>) {
-    let Ok(entries) = fs::read_dir(folder) else { return };
-    for entry in entries.flatten().take(MAX_PER_FOLDER) {
-        let path = entry.path();
+    for path in newest_entries(folder, MAX_PER_FOLDER, true) {
         let Some(mark) = entry_mark(&path) else { continue };
-        let label = entry.file_name().to_string_lossy().into_owned();
+        let label = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let program = fs::read_link(&path).map(|t| path.parent().unwrap_or(Path::new("/")).join(t).display().to_string())
             .unwrap_or_else(|_| path.display().to_string());
         items.push(Item { kind: "path-program", id: path.display().to_string(), label, program, mark });
@@ -234,6 +254,27 @@ mod tests {
         std::os::unix::fs::symlink(&secret, &link).unwrap();
         assert!(mark_of(&link).is_none(), "a link is not followed");
         assert!(mark_of(&secret).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Security review 2026-12-03 (B4): junk piled into a watched folder does not push the entry
+    /// dropped after it out of the look, and the kept set is the same from look to look.
+    #[test]
+    fn a_folder_filled_past_the_cap_still_shows_the_entry_added_last() {
+        let dir = fifo_dir();
+        for n in 0..40 {
+            std::fs::write(dir.join(format!("junk-{n:02}")), b"x").unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("zz-the-real-one"), b"x").unwrap();
+        std::fs::write(dir.join(".hidden"), b"x").unwrap();
+        let folder = dir.to_str().unwrap();
+        let kept = newest_entries(folder, 10, false);
+        assert_eq!(kept.len(), 10);
+        assert_eq!(kept[0].file_name().unwrap(), "zz-the-real-one", "the newest is kept first");
+        assert_eq!(newest_entries(folder, 10, false), kept, "the same set on the next look");
+        assert_eq!(newest_entries(folder, 100, false).len(), 41, "all of them when they fit; no dot entry");
+        assert_eq!(newest_entries(folder, 100, true).len(), 42);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

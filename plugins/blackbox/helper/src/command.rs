@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 /// The default bound for a system tool the helper runs.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
+/// Where a named system tool is looked for on Linux (see [`output_with_input`]).
+#[cfg(target_os = "linux")]
+pub const SYSTEM_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
 /// The most output kept from one command (bytes, each stream).
 const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
 
@@ -31,6 +34,11 @@ pub fn output(command: &mut Command, timeout: Duration) -> std::io::Result<Outpu
 /// [`output`] with *input* written to the child's stdin (then closed).
 pub fn output_with_input(command: &mut Command, input: Option<&[u8]>, timeout: Duration) -> std::io::Result<Output> {
     let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    // On Linux the system tools are named, not given by path (their folder differs by distribution),
+    // so they are looked for in the system's own folders only — never in the PATH of whoever ran
+    // `sudo … install`, where a planted `systemctl` would run as root (security review 2026-12-04).
+    #[cfg(target_os = "linux")]
+    command.env("PATH", SYSTEM_PATH);
     let mut child = command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     if let (Some(input), Some(mut pipe)) = (input.map(<[u8]>::to_vec), child.stdin.take()) {
         thread::Builder::new().name("blackbox-netd-cmd-in".into()).spawn(move || {

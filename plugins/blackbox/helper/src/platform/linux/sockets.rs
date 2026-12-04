@@ -17,10 +17,12 @@ use super::sock_diag::{self, DiagSocket};
 
 /// The most sockets read per pass (bounded work, as on macOS).
 const MAX_SOCKETS: usize = 8192;
+/// The most records taken from one table's dump before the listeners are picked out of them.
+const MAX_DUMPED: usize = 4 * MAX_SOCKETS;
 /// One receive (the kernel fills up to this; a dump spans several).
 const RECEIVE: usize = 32 * 1024;
 /// The most receives one dump may take (8192 sockets at 72+ bytes each fit in far fewer).
-const MAX_RECEIVES: usize = 256;
+const MAX_RECEIVES: usize = 1024;
 
 /// Reads the socket table; holds nothing between passes.
 #[derive(Debug, Default)]
@@ -32,10 +34,9 @@ impl Reader {
         let mut found = Vec::new();
         for (family, protocol) in [(sock_diag::AF_INET, sock_diag::IPPROTO_TCP), (sock_diag::AF_INET6, sock_diag::IPPROTO_TCP),
                                    (sock_diag::AF_INET, sock_diag::IPPROTO_UDP), (sock_diag::AF_INET6, sock_diag::IPPROTO_UDP)] {
-            found.extend(dump(family, protocol).unwrap_or_default());
-            if found.len() >= MAX_SOCKETS { break; }
+            // Each table has its own share: one filled table never keeps the next from being asked.
+            found.extend(listeners_first(dump(family, protocol).unwrap_or_default(), MAX_SOCKETS / 4));
         }
-        found.truncate(MAX_SOCKETS);
         let owners = owners(Path::new(procfs::PROC));
         found.iter().map(|raw| socket_of(raw, owners.get(&raw.inode).copied().unwrap_or(0))).collect()
     }
@@ -44,6 +45,18 @@ impl Reader {
     pub fn ifaces(&mut self) -> Vec<Iface> {
         procfs::ifaces(Path::new(procfs::PROC), Path::new(procfs::SYS_NET))
     }
+}
+
+/// At most *keep* of one table's *sockets*, the listening ones first (the kernel's order within
+/// each group kept). WHY (security review 2026-12-04): the four tables shared one cap in a fixed
+/// order, so a process holding thousands of IPv4 TCP sockets kept the IPv6 and UDP tables from
+/// being read at all, and a listener after the cut was never seen by the exposure watch.
+pub fn listeners_first(mut sockets: Vec<DiagSocket>, keep: usize) -> Vec<DiagSocket> {
+    if sockets.len() > keep {
+        sockets.sort_by_key(|socket| !(socket.tcp && socket.state == sock_diag::TCP_LISTEN));   // stable: false first
+        sockets.truncate(keep);
+    }
+    sockets
 }
 
 /// One kernel record as the OS-neutral socket, in nettop's spelling.
@@ -110,7 +123,7 @@ fn exchange(fd: i32, family: u8, protocol: u8) -> Option<Vec<DiagSocket>> {
             return None;
         }
         sockets.extend(answer.sockets);
-        if answer.done || sockets.len() >= MAX_SOCKETS {
+        if answer.done || sockets.len() >= MAX_DUMPED {
             return Some(sockets);
         }
     }
@@ -130,6 +143,17 @@ mod tests {
         assert!(socket.listening() && !socket.connected());
         let udp = socket_of(&DiagSocket { tcp: false, family: 6, state: 7, ..raw }, 0);
         assert_eq!((udp.protocol.as_str(), udp.state), ("udp6", ""));
+    }
+
+    #[test]
+    fn a_table_filled_past_its_share_keeps_its_listeners() {
+        let raw = |state: u8, port: u16| DiagSocket { family: 4, tcp: true, state, local_ip: "127.0.0.1".parse().unwrap(), local_port: port,
+                                                      remote_ip: "127.0.0.1".parse().unwrap(), remote_port: 1, uid: 1000, inode: port as u64 };
+        let mut table: Vec<DiagSocket> = (0..5000).map(|n| raw(1, n)).collect();
+        table.push(raw(sock_diag::TCP_LISTEN, 6000));
+        let kept = listeners_first(table, 2048);
+        assert_eq!((kept.len(), kept[0].local_port, kept[1].local_port), (2048, 6000, 0), "the listener first, then the kernel's order");
+        assert_eq!(listeners_first(vec![raw(1, 1), raw(1, 2)], 2048).len(), 2);
     }
 
     /// The real kernel, unprivileged: this test's own listening socket is in the table with its pid.

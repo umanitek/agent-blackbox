@@ -71,7 +71,7 @@ impl Enforcer for LinuxEnforcer {
     }
 
     fn dns_in_effect(&self) -> Option<bool> {
-        Some(!dns::drifted(&dns::read_view()))
+        dns::in_effect(&dns::read_view())
     }
 
     fn end_session(&self, _pid: u32, _with: &[(u32, u64)]) -> Result<(), String> { Err(NOT_YET.into()) }
