@@ -57,7 +57,8 @@ class LiveAnswering:
         therefore beats community by construction. A lookup that could not tell
         keeps that outcome even when the dict filled a hit. A verified graph that is
         configured (``context_graph_id``) but no refresh has built a scope for yet (a fresh
-        install, a start) could not tell (:data:`NOT_LOADED`); a scope that can not run live
+        install, a start) could not tell (:data:`NOT_LOADED`), except the rules of an action-scoped
+        graph read that came back whole (``read_whole_for_action``); a scope that can not run live
         lookups, or no graph configured, leaves the compiled dict standing alone, as before."""
         lookup = self.live_lookup()
         if lookup is not None:
@@ -65,7 +66,9 @@ class LiveAnswering:
             if answer.known and first_load.still_loading(self.context_graph_id):
                 # No row in a copy still arriving is not "clean" (BB-012); the hits found stand.
                 answer = LookupAnswer(answer.rules, COULD_NOT_TELL, first_load.STILL_LOADING)
-        elif self.context_graph_id and self.verified_scope is None:   # no refresh has built a scope yet
+        elif self.context_graph_id and self.verified_scope is None and not getattr(self, "read_whole_for_action", False):
+            # A verified graph is configured and no refresh has built a scope yet. An action-scoped
+            # read that came back whole has answered for its packages, and stays "clean".
             answer = LookupAnswer({}, COULD_NOT_TELL, NOT_LOADED)
         else:
             answer = LookupAnswer({}, CLEAN)

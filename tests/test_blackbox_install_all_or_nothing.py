@@ -531,6 +531,8 @@ ok() {{ echo "ok: $1"; }}
 err() {{ echo "err: $1"; }}
 warn() {{ echo "warn: $1"; }}
 heading() {{ :; }}
+BLACKBOX_DKG_ANSWER_WAIT_SECONDS=4
+{_function("blackbox_answers_within")}
 {_function("verify_install")}
 {node}
 HERMES_BIN={shlex.quote(str(hermes))}

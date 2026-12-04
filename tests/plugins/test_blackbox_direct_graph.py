@@ -252,6 +252,24 @@ def test_a_bb_package_record_covers_the_versions_it_lists(command, kind, found):
     assert bool(hooks._would_block(replace(cfg, mode="block"), findings)) is (found and kind == "malware")
 
 
+def test_a_whole_read_answers_clean_and_a_failed_read_still_says_not_checked():
+    """CI on PR #73 (1.8.0): the unchecked-package hold (FIX-0619) took every ruleset with a graph
+    configured and no lookup scope for "still loading" — including the rules of an action-scoped
+    read that had just come back whole, so a package the graph does not list was "not checked" and
+    held in Block mode. A read that came back whole answers for its packages; one that failed has
+    not, and still holds the install."""
+    command = "npm install left-pad@1.3.0"
+    cfg = config.BlackboxConfig(detection_backend="dkg", context_graph_id=CG, report=False, auto_attach=False, osv_lookup=False)
+    whole = graph_read.read_for_action(cfg, "terminal", {"command": command}, client=GraphNode())
+    assert whole.state == "available"
+    assert not detection.detect_all("terminal", {"command": command}, whole.rules, discover=False)
+    failing = GraphNode()
+    failing.failure_code = "QUERY_DEADLINE_EXCEEDED"
+    failed = graph_read.read_for_action(cfg, "terminal", {"command": command}, client=failing)
+    assert failed.state == "unavailable"
+    assert [f.matched for f in detection.detect_all("terminal", {"command": command}, failed.rules, discover=False)] == ["package-unchecked"]
+
+
 def test_the_live_package_query_finds_bb_and_july_package_records():
     """The live store lookup's own package query, run on a real SPARQL store: a bb package record
     (bb:packageName + bb:ecosystem) comes back beside a July one (d:package + d:ecosystem)."""

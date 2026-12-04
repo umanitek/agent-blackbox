@@ -24,6 +24,9 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(real))
     monkeypatch.setenv("BLACKBOX_HOME", str(real / "bb"))
     (real / "Documents" / "Vault").mkdir(parents=True)
+    # A machine that can sandbox agents writes the profile this test proves against; a CI runner
+    # has no Linux sandbox launcher installed, so it would write none and nothing could be proven.
+    monkeypatch.setattr(sandbox.platform, "unavailable", lambda: None)
     changes.reset()
     mode = files_mode.build(enabled=True, protected=("~/Documents/Vault",), sandboxed=("codex",))
     sandbox.sync(mode)

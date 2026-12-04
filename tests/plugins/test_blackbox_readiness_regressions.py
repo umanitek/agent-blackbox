@@ -28,6 +28,9 @@ def test_complete_snapshot_waits_for_fresh_read_and_preserves_read_failure(tmp_p
 
     monkeypatch.setattr(core.ruleset, "ready_sample", sample)
     monkeypatch.setattr(core, "POLL_SECONDS", .01)
+    # Past --timeout the wait goes on while the job last moved within STALL_SECONDS (FIX-0603); the
+    # job moves once here (running -> complete), so a real 10-minute window would outlast the run.
+    monkeypatch.setattr(core, "STALL_SECONDS", .3)
     result = core.run(core.SnapshotSyncClient(configured), configured,
                       argparse.Namespace(wait=True, require_rules=True, timeout=.15))
     recorded = core.state.read_for_graph(configured.context_graph_id)

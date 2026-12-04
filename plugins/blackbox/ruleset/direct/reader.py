@@ -50,6 +50,8 @@ def read_for_action(cfg, tool: str, args, *, client=None) -> DetectionRead:
         from .community import attach
         result.community_state = "last-good" if attach(result.rules, cfg) else "unavailable"
         result.state, result.code = "available", ""
+        # Only now: a read that failed part-way stays "could not tell" for packages (FIX-0619).
+        result.rules.read_whole_for_action = True
         result.query_id, result.observed_at = reply["queryId"], reply["observedAt"]
     except GraphReadUnavailable as exc:
         result.code = exc.code

@@ -263,12 +263,13 @@ def run_closes(profile_ref: str, item: str) -> bool:
 
 
 def stop_run(run: RunningAgent) -> bool:
-    """Stops a sandboxed agent the person chose to restart (its own process, checked first: a live
-    process of this user, not macOS's)."""
-    facts = platform.describe(run.pid) if run.pid > 1 else None
-    if facts is None or facts.uid != getattr(os, "getuid", lambda: -1)() or platform.is_system(facts.path):
-        return False
-    return platform.terminate(run.pid)
+    """Stops a sandboxed agent the person chose to restart: only a live process of this user that
+    is not the system's own, judged by ``platform.terminate`` once it holds the process (H6)."""
+    def may() -> bool:
+        facts = platform.describe(run.pid) if run.pid > 1 else None
+        return facts is not None and facts.uid == getattr(os, "getuid", lambda: -1)() and not platform.is_system(facts.path)
+
+    return platform.terminate(run.pid, may)
 
 
 #: Whether this machine's helper reports the sandbox's refusals itself (macOS: its denial log; KI-693).
