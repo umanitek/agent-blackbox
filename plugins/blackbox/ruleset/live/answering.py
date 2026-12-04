@@ -19,7 +19,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 from ...kernel import threat_ids
 from ...kernel.store import StoreClient
-from . import browse, fallback_index
+from . import browse, fallback_index, first_load
 from .lookup import CLEAN, COULD_NOT_TELL, HIT, LookupAnswer, VerifiedLookup
 from .scope import VerifiedScope
 
@@ -62,6 +62,9 @@ class LiveAnswering:
         lookup = self.live_lookup()
         if lookup is not None:
             answer = lookup.dependencies(candidates)
+            if answer.known and first_load.still_loading(self.context_graph_id):
+                # No row in a copy still arriving is not "clean" (BB-012); the hits found stand.
+                answer = LookupAnswer(answer.rules, COULD_NOT_TELL, first_load.STILL_LOADING)
         elif self.context_graph_id and self.verified_scope is None:   # no refresh has built a scope yet
             answer = LookupAnswer({}, COULD_NOT_TELL, NOT_LOADED)
         else:
