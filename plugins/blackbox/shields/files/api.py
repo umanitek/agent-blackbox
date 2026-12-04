@@ -47,7 +47,7 @@ from ...kernel.config import load_blackbox_config
 from ...kernel.settings import write_settings
 from .. import helper_link
 from ..shield_api import ShieldApi, ShieldApiError, ShieldContext
-from . import alerts, changes, events, mode as mode_module, sandbox
+from . import alerts, changes, events, mode as mode_module, sandbox, status
 from .sandbox import brokered, packages, permissions
 from .protect import is_folder
 
@@ -87,7 +87,8 @@ def protected_view(_context: Any, _params: Mapping[str, str] | None = None) -> d
     person's own first, then the ones Blackbox protects from install (``built_in``: the engine's
     ``protected_paths``, enforced whatever File Shield's switch says; not removable here). WHY
     (BBD-018): a fresh install read "Nothing protected yet" while ``~/.ssh``, ``.env`` and key files
-    were already refused to every agent."""
+    were already protected. A built-in row carries ``enforced`` (:data:`.status.DEFAULTS_ENFORCED`):
+    unlike the person's own items it is flagged, not refused, in Audit mode."""
     counts: dict[str, int] = {}
     for hit in events.hits(limit=MAX_HITS):
         counts[hit["item"]] = counts.get(hit["item"], 0) + 1
@@ -101,7 +102,7 @@ def protected_view(_context: Any, _params: Mapping[str, str] | None = None) -> d
 def built_in_items() -> list[dict[str, Any]]:
     """One row per path the engine protects from install (a name pattern such as ``*.pem`` is ``pattern``)."""
     return [{"item": item, "kind": "pattern" if any(mark in item for mark in "*?[") else "folder" if is_folder(item) else "file",
-             "exists": True, "hits": 0, "built_in": True} for item in load_blackbox_config().protected_paths]
+             "exists": True, "hits": 0, "built_in": True, "enforced": status.DEFAULTS_ENFORCED} for item in load_blackbox_config().protected_paths]
 
 
 def protect(_context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:

@@ -68,7 +68,8 @@
 <main>
   <div><div class="mono muted" id="version">File Shield</div><h1>File Shield</h1>
     <p class="muted">Choose files and folders no AI agent may touch. Every agent is refused, by any route its tools take,
-      in Audit mode too — and every attempt is shown here.</p></div>
+      in Audit mode too — and every attempt is shown here. Paths protected by default are refused in Block mode and
+      flagged in Audit mode; add one here to have it refused in both.</p></div>
   <section class="card">
     <h2>Protected from every AI agent</h2>
     <div id="items" class="muted">Switch File Shield on in Settings to protect files and folders.</div>
@@ -138,7 +139,7 @@
       rows.forEach(function (row) {
         var line = el("div", "row"), left = el("div");
         left.appendChild(el("div", "item", String(row.item)));
-        if (row.built_in) { left.appendChild(el("div", "muted", "Protected by default")); line.appendChild(left); host.appendChild(line); return; }
+        if (row.built_in) { left.appendChild(el("div", "muted", "Protected by default · " + String(row.enforced || ""))); line.appendChild(left); host.appendChild(line); return; }
         left.appendChild(el("div", "muted", (row.kind === "folder" ? "Folder" : "File") + (row.exists ? "" : " · not there yet") +
           " · " + (row.hits ? row.hits + " refused" : "no agent has tried")));
         var remove = el("button", null, "Stop protecting");

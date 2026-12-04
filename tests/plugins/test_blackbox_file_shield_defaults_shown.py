@@ -28,6 +28,8 @@ def test_a_fresh_install_lists_the_default_protected_paths_as_built_in():
     built_in = {row["item"]: row for row in view["items"] if row.get("built_in")}
     assert {"~/.ssh/*", ".env", "*.pem", "~/.aws/credentials"} <= set(built_in)
     assert built_in["*.pem"]["kind"] == "pattern"
+    # Says what is enforced: a default path is flagged, not refused, in Audit mode.
+    assert "flagged in Audit" in built_in["*.pem"]["enforced"]
     with pytest.raises(ShieldApiError) as refused:   # not File Shield's to remove
         api.unprotect(None, {"path": "~/.aws/credentials"})
     assert refused.value.status == 400 and "by default" in str(refused.value)
@@ -38,4 +40,5 @@ def test_the_status_card_never_says_nothing_is_protected_while_the_defaults_are(
     card = status.build(replace(files_mode.current(), enabled=True))
     texts = [row.text for section in card.sections for row in section.rows]
     assert "Nothing protected yet" not in texts and "~/.ssh/*" in texts
-    assert any(section.title == "Protected by default" for section in card.sections)
+    defaults = next(section for section in card.sections if section.title == "Protected by default")
+    assert "flagged in Audit" in defaults.help and "closed to every" not in defaults.help

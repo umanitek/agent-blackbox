@@ -37,13 +37,20 @@ def _items_section(mode: ShieldMode) -> StatusSection:
                          "Refused in Audit and Block mode, by any route an agent's tools take.", rows)
 
 
+#: How a path protected by default is enforced — the words every page shows beside one. WHY not
+#: "refused to every agent" (found on a packaged install, 2026-12-04): these are the engine's
+#: ``protected_paths`` (``user-protected``), which Audit mode flags and lets through; only File
+#: Shield's own list is refused in every mode. A page never says more than is enforced.
+DEFAULTS_ENFORCED = "Refused in Block mode, flagged in Audit mode"
+
+
 def _defaults_section() -> StatusSection:
     """What Blackbox protects from install, whatever is on File Shield's own list."""
     defaults = load_blackbox_config().protected_paths
-    rows = tuple(StatusRow(icon="file", state="on", text=item, sub="Protected by default") for item in defaults[:MAX_ROWS])
+    rows = tuple(StatusRow(icon="file", state="on", text=item, sub=DEFAULTS_ENFORCED) for item in defaults[:MAX_ROWS])
     if len(defaults) > MAX_ROWS:
         rows += (StatusRow(icon="more", state="on", text=f"and {len(defaults) - MAX_ROWS} more"),)
-    return StatusSection("Protected by default", "Credential stores and Blackbox's own files, closed to every AI agent from install.", rows)
+    return StatusSection("Protected by default", f"Credential stores and Blackbox's own files, from install. {DEFAULTS_ENFORCED}.", rows)
 
 
 def _watch_section(mode: ShieldMode) -> StatusSection:
