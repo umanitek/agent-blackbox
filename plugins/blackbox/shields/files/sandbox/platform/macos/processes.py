@@ -3,7 +3,7 @@
 Usage::
 
     describe(8240)      # ProcessFacts(uid=501, path="/opt/homebrew/bin/node", args="node server.js", started="Thu Nov 26 …")
-    terminate(8240)     # True when the signal was sent
+    terminate(8240, still_the_one)     # True when the signal was sent
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import os
 import signal
 import subprocess
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 PS = "/bin/ps"
 TIMEOUT_SECONDS = 5
@@ -56,8 +56,11 @@ def is_system(path: str) -> bool:
     return path.startswith(SYSTEM_PREFIXES)
 
 
-def terminate(pid: int) -> bool:
-    """Asks *pid* to stop (SIGTERM); True when the signal was sent."""
+def terminate(pid: int, confirm: Callable[[], bool]) -> bool:
+    """Asks *pid* to stop (SIGTERM) when *confirm* says yes; True when the signal was sent.
+    macOS has no handle that pins a process, so the check runs immediately before the signal."""
+    if not confirm():
+        return False
     try:
         os.kill(pid, signal.SIGTERM)   # windows-footgun: ok (macOS module)
     except OSError:

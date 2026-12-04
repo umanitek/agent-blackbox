@@ -133,7 +133,7 @@ def is_system(_path: str) -> bool:
     return True
 
 
-def terminate(_pid: int) -> bool:
+def terminate(_pid: int, _confirm: object = None) -> bool:
     return False
 
 

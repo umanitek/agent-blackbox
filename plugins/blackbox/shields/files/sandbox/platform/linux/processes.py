@@ -1,11 +1,15 @@
 """What a process is, and stopping one, for the ``stop-processes`` broker (outside the sandbox), read
 from ``/proc``. Stopping goes through a pidfd (``pidfd_open`` + ``pidfd_send_signal``): once the
 descriptor is open the signal reaches THAT process, never a later one that got its number.
+The caller's checks (*confirm*) run AFTER the descriptor is open: a check made before it would
+describe one process and the descriptor could then open another that got the number in between
+(security review 2026-12-04). While the descriptor is held, what ``/proc/<pid>`` shows is either
+that process or, once it has ended, nothing the signal can reach.
 
 Usage::
 
     describe(8240)      # ProcessFacts(uid=1000, path="/usr/bin/node", args="node server.js")
-    terminate(8240)     # True when the signal was sent
+    terminate(8240, still_the_one)     # True when the signal was sent
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ from __future__ import annotations
 import os
 import signal
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 PROC = "/proc"
 #: How a sentence names this operating system ("it is part of Linux").
@@ -72,13 +76,16 @@ def is_system(path: str) -> bool:
     return path.startswith(SYSTEM_PREFIXES)
 
 
-def terminate(pid: int) -> bool:
-    """Asks *pid* to stop (SIGTERM) through a pidfd; True when the signal was sent."""
+def terminate(pid: int, confirm: Callable[[], bool]) -> bool:
+    """Asks *pid* to stop (SIGTERM) through a pidfd, when *confirm* (asked once the descriptor
+    is open) still says yes; True when the signal was sent."""
     try:
         handle = os.pidfd_open(pid)
     except (OSError, AttributeError):
         return False
     try:
+        if not confirm():
+            return False
         signal.pidfd_send_signal(handle, signal.SIGTERM)
     except OSError:
         return False

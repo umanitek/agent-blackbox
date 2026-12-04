@@ -39,7 +39,7 @@ def test_a_process_whose_number_was_reused_is_never_stopped(monkeypatch):
     now = {"facts": sandbox_platform.ProcessFacts(os.getuid(), "/opt/homebrew/bin/node", "node server.js", "Thu Nov 26 09:00:00 2026")}
     monkeypatch.setattr(sandbox_platform, "describe", lambda pid: now["facts"])
     stopped: list = []
-    monkeypatch.setattr(sandbox_platform, "terminate", lambda pid: stopped.append(pid) or True)
+    monkeypatch.setattr(sandbox_platform, "terminate", lambda pid, confirm: confirm() and (stopped.append(pid) or True))
     assert stop.on_refused(4242, "claude-code", "s-1", "/tmp") == "asked"
     [request] = requests.pending()
     now["facts"] = sandbox_platform.ProcessFacts(os.getuid(), "/usr/local/bin/editor", "editor notes.md", "Thu Nov 26 09:05:00 2026")

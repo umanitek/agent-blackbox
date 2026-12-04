@@ -51,7 +51,7 @@ def _facts(monkeypatch, uid=None, path="/opt/homebrew/bin/node", args="node serv
     facts = sandbox_platform.ProcessFacts(os.getuid() if uid is None else uid, path, args)
     monkeypatch.setattr(sandbox_platform, "describe", lambda pid: facts)
     stopped: list = []
-    monkeypatch.setattr(sandbox_platform, "terminate", lambda pid: stopped.append(pid) or True)
+    monkeypatch.setattr(sandbox_platform, "terminate", lambda pid, confirm: confirm() and (stopped.append(pid) or True))
     return stopped
 
 
@@ -136,3 +136,31 @@ def test_an_agent_run_through_an_interpreter_is_still_another_agent(monkeypatch,
     monkeypatch.setattr(sandbox_platform, "is_system", lambda program: False)
     monkeypatch.setattr(sandbox_platform, "describe", lambda pid: sandbox_platform.ProcessFacts(os.getuid(), path, args))
     assert (stop.never(4242) == "it is another AI agent") is agent
+
+
+def test_the_process_is_judged_after_it_is_held_not_before(monkeypatch, setting):
+    """Security review 2026-12-04 (H6): the broker judged the process, THEN the platform opened its
+    handle, so a number that went to another program in between (here: to another AI agent) was
+    signalled on the strength of the first program's facts. The platform now asks once it holds it."""
+    stopped = _facts(monkeypatch)
+    setting["agent_sandbox"] = {"permissions": [{"permission": "stop-processes", "mode": "allow"}]}
+
+    def the_number_is_reused_before_the_handle_opens(pid, confirm):
+        reused = sandbox_platform.ProcessFacts(os.getuid(), "/usr/local/bin/codex", "codex")
+        monkeypatch.setattr(sandbox_platform, "describe", lambda _pid: reused)
+        return confirm() and (stopped.append(pid) or True)
+
+    monkeypatch.setattr(sandbox_platform, "terminate", the_number_is_reused_before_the_handle_opens)
+    assert stop.on_refused(4250, "claude-code", "s-1", "/tmp") == "refused" and stopped == []
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a pidfd is Linux's handle on a process")
+def test_linux_signals_nothing_when_the_check_made_on_the_held_process_says_no():
+    processes = importlib.import_module("plugins.blackbox.shields.files.sandbox.platform.linux.processes")
+    child = subprocess.Popen(["/bin/sleep", "60"])
+    try:
+        assert processes.terminate(child.pid, lambda: False) is False and child.poll() is None
+        assert processes.terminate(child.pid, lambda: True) is True and child.wait(timeout=10) != 0
+    finally:
+        if child.poll() is None:
+            child.kill()
