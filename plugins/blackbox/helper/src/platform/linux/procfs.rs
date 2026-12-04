@@ -21,8 +21,6 @@ const IFF_LOOPBACK: u32 = 0x8;
 const SMALL: u64 = 64 * 1024;
 /// `cmdline`: arguments are bounded by the kernel's ARG_MAX; more than this is never needed.
 const CMDLINE: u64 = 256 * 1024;
-/// The most descriptors looked at per process (bounded work for a process with thousands).
-pub const MAX_FDS: usize = 4096;
 /// `stat`'s fields after `(comm)`: index 0 is field 3 (state), so field N is at N - 3.
 const PPID_AT: usize = 4 - 3;
 const STARTTIME_AT: usize = 22 - 3;
@@ -150,13 +148,22 @@ pub fn cgroup(root: &Path, pid: u32) -> String {
     text(&of(root, pid, "cgroup"), SMALL).unwrap_or_default()
 }
 
-/// The inodes of *pid*'s sockets (its `fd/*` links that read `socket:[N]`), at most [`MAX_FDS`].
-pub fn socket_inodes(root: &Path, pid: u32) -> Vec<u64> {
-    let Ok(entries) = fs::read_dir(of(root, pid, "fd")) else { return Vec::new() };
-    entries.flatten().take(MAX_FDS).filter_map(|entry| {
-        let target = fs::read_link(entry.path()).ok()?;
-        target.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
-    }).collect()
+/// The inodes of *pid*'s sockets (its `fd/*` links that read `socket:[N]`), and whether every
+/// descriptor was looked at. Each link read takes one from *budget* (the caller's allowance for
+/// its whole pass over every process); at 0 the reading stops and the answer is "not all".
+pub fn socket_inodes(root: &Path, pid: u32, budget: &mut usize) -> (Vec<u64>, bool) {
+    let Ok(entries) = fs::read_dir(of(root, pid, "fd")) else { return (Vec::new(), true) };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        if *budget == 0 {
+            return (found, false);
+        }
+        *budget -= 1;
+        let inode: Option<u64> = fs::read_link(entry.path()).ok()
+            .and_then(|target| target.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok());
+        found.extend(inode);
+    }
+    (found, true)
 }
 
 /// When this machine booted (unix seconds; 0 when unreadable).
@@ -226,7 +233,11 @@ mod tests {
         assert_eq!(stat(&root, 700).unwrap().start_ticks, 99);
         assert_eq!(cmdline(&root, 700), vec!["sshd: amos [priv]"]);
         assert_eq!(exe(&root, 700), "/usr/sbin/sshd");
-        assert_eq!(socket_inodes(&root, 700), vec![123456]);
+        let mut budget = 10;
+        assert_eq!(socket_inodes(&root, 700, &mut budget), (vec![123456], true));
+        assert_eq!(budget, 8, "one taken per descriptor link read");
+        let mut spent = 1;
+        assert!(!socket_inodes(&root, 700, &mut spent).1, "stopped before the last descriptor: not all were read");
         assert!(stat(&root, 701).is_none() && cmdline(&root, 701).is_empty());
         let _ = fs::remove_dir_all(&root);
     }
