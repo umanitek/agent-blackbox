@@ -38,8 +38,80 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-04
+
+### Security
+
+Fixes from an independent security review of the engine (2026-12-03 and 2026-12-04) and from the
+test rounds before it. Each one closes a way an agent could get past a protection.
+
+- **Protected files.** A protected file is now refused when it is reached through a recursive
+  search or a glob over a folder that holds it, an `awk` program that names it, a reader given an
+  output option, a `tar` archive however its archive is written, an upload option glued to its
+  file name, or the repository's history (`git show`, `git log -p`). Every shell spelling of the
+  home folder is read as the home folder, and any command that names a default protected secret
+  counts as reading it.
+- **Commands hidden in values.** A command placed in a variable's or an option's value, or in a
+  nearby spelling of one, is judged like the command itself. An `ssh` command that may act on this
+  machine is judged as local; one that runs only on another machine is not judged as a change here.
+- **Stopping Blackbox.** More ways of stopping Blackbox are refused: the service wrapper, a bare
+  unit name or a unit glob, `killall -m`, code that kills from the process list, and an agent
+  started with its hooks switched off. A write to Blackbox's control API or to the node's rule
+  store is seen however the client's flags are written.
+- **Hooks.** Blackbox's hook is guarded in every config home an agent was pointed at, not only the
+  default one.
+- **Package installs.** Every way an agent names an install reaches the threat-graph check:
+  pipenv, pdm, rye, bun's alias, a workspace add, packages named by `--with`, and an option placed
+  before the subcommand. An "allow once" for an unchecked install covers exactly the command you
+  saw. A host written as a number is looked up whichever program connects to it, and a listed IP
+  address reached through another spelling of the address matches its rule.
+- **Text scans.** A payload in the middle of a very long text is now read (before, only the start
+  and the end were), and a text too long to read in full says so instead of reading as clean. A
+  phrase split over two lines of a tool's JSON result, and tool output carried inside a user turn,
+  are scanned for prompt injection. More secret shapes are scrubbed from logs and reports.
+- **Fail-safe checks.** A failure inside the pre-tool check never lets through what is refused in
+  every mode, and the approval gate refuses a body it cannot judge instead of passing it on.
+- **Sharing.** An agent can no longer give your consent to share through the report command. A
+  stored report is sent only to this node's graph and only in a report's shape.
+- **Agent sandbox.** Every agent sandbox closes SSH private keys under any name (public keys stay
+  open) and AWS credentials. On Linux the sandbox launcher keeps no way around the closed places,
+  a terminal behind a wrapper is not opened, and a mark that cannot be read is not reported as
+  "enforced". Three sandbox brokers no longer act on what an agent names before or after the check,
+  and a program is judged for stopping only once Blackbox holds it, so a reused process number
+  cannot get another program stopped.
+- **System protection helper.** Root runs only the helper it checked itself, through the system's
+  own `sudo`, and forgets the password. A cgroup folder named to break the firewall script never
+  reaches it, and local UDP is closed too. The helper's watches keep what matters when a list is
+  cut, say when they could not tell, and look up listener owners within one budget per pass.
+- **Logs.** A flood of flagged calls no longer rolls a serious finding out of the findings log,
+  the protection log is checked under the append's lock, and one bad stored kill-list entry is
+  dropped while the rest of the list stays in force.
+
+### Changed
+
+- **A package the threat graph could not answer for is asked about, never passed as clean.** While
+  the graph's first download is unfinished, a package with no entry is "not checked": in Block
+  mode you are asked before the install runs. "Not checked" is shown only for installs the lookup
+  found nothing for.
+- **An agent home's copy of the plugin is refreshed when its content differs from the engine's.**
+  Before, the check compared file dates and the version, so a code-only update could leave an
+  agent running the old engine.
+- File Shield's pages say what happens to the paths protected by default: refused in Block mode,
+  flagged in Audit mode. Files and folders you add yourself are refused in both.
+- The community count says "machines", which is what it counts.
+
 ### Fixed
 
+- The installer's final check waits up to two minutes for a DKG node that is restarting instead of
+  rolling the whole install back.
+- The installer warns when a machine has less memory than the threat-graph node needs.
+- Health no longer says the sync failed when the whole graph is compiled into rules.
+- The graph search finds an exact name or value at once.
+- A record holding a line separator or a lone surrogate character is written and read back.
+- An agent is found by its home, not by a dot-folder in the folder it runs in.
+- A proven-sandboxed session may sweep a folder above a protected item; the item itself is skipped.
+- File Shield shows the paths Blackbox protects from install.
+- A failed full check that the core rules still refuse leaves its traceback in the log.
 - **Linux: the installer wrote a broken PATH into Blackbox's services when Node came from nvm.** The
   DKG node's service read `/.nvm/...` instead of your home's `.nvm`, failed to start, stopped the
   node the installer had started, and the threat rules were never compiled. Paths are now written
@@ -215,6 +287,12 @@ that the two version fields agree.
 
 ### Added
 
+- `blackbox attach --refresh [HOME ...]` checks each agent home's copy of the plugin against the
+  engine and refreshes any that differ. It exits non-zero when a copy still does not match.
+- Blackbox flags an agent that saves your secrets in its own state files.
+- The threat-graph node is paused before it fills the disk and resumes once there is room.
+- Stop really stops Blackbox, once you confirm it: protection is off everywhere until you press
+  Start, and health shows "Blackbox is stopped" the whole time. An agent cannot confirm it for you.
 - On Linux a sandboxed agent can open a folder (`xdg-open <folder>`, `gio open <folder>`): Blackbox
   shows it in your file manager, as macOS does in Finder, under the same "Open apps" permission
   (FIX-0616).
@@ -1210,7 +1288,8 @@ The first version in the Hermes plugin catalog (commit `7d697683`, added by Herm
 in NousResearch/hermes-agent#140529). Its `plugin.yaml` said 1.0.0 while Blackbox's own code and
 dashboard reported 1.1.0; 1.1.0 is therefore skipped, so no two different builds share a number.
 
-[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.3...main
+[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.8.0...main
+[1.8.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.3...blackbox-v1.8.0
 [1.7.3]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.2...blackbox-v1.7.3
 [1.7.2]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.1...blackbox-v1.7.2
 [1.7.1]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.0...blackbox-v1.7.1
