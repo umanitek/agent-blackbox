@@ -128,7 +128,7 @@ def test_no_consent_in_force_stops_keep_alive_retries_and_digests(real_consent, 
     withdrawal, nothing leaves on any beat, even with `report: true`; the opt-in starts them."""
     cfg = BlackboxConfig(report=True, context_graph_id=GRAPH)
     store = keep_alive.LiveReportStore(tmp_path / "live.json", clock=lambda: 1_800_000_000.0)
-    store.remember(graph=GRAPH, name="report-a", identifier=THREAT, subject="s", severity="high", quads=[{"a": "b"}], epoch=keep_alive.Epoch(1))
+    store.remember(graph=GRAPH, name="report-a", identifier=THREAT, subject="s", severity="high", quads=[{"subject": "a", "predicate": "b", "object": "c"}], epoch=keep_alive.Epoch(1))
     queue = share_retry.ShareRetryQueue(tmp_path / "q.json", clock=lambda: 1_800_000_000.0 + 100)
     queue.add(share_retry.PendingShare(name="r", graph=GRAPH, identifier=THREAT, category="dependency", severity="high", subject="s",
                                        quads=(), attempts=1, first_failed=1_800_000_000.0, next_due=0))

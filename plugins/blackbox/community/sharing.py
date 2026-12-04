@@ -159,6 +159,29 @@ class ShareOutcome(Enum):
 ALREADY_SEALED_REPLY = dkg_client.ALREADY_SEALED_REPLY
 
 
+#: The most a report holds: a weekly digest is the largest thing sent here (one small quad per
+#: entry); a signed statement is the longest term.
+MAX_REPORT_QUADS = 5_000
+MAX_QUAD_TERM_CHARS = 64 * 1024
+_QUAD_KEYS = frozenset({"subject", "predicate", "object", "graph"})
+
+
+def _not_sendable(cfg: Any, graph: str, quads: list[dict[str, str]]) -> str:
+    """Why *quads* for *graph* are not sent, "" when they may be. WHY (security review 2026-12-03):
+    the retry queue and the keep-alive store replay a graph name and quads from files in the
+    Blackbox home exactly as stored, so whoever could write those files chose where this node's
+    reports went and what they held. A report goes only to the graph this node is configured for,
+    and only in a report's shape."""
+    own = str(getattr(cfg, "context_graph_id", "") or "")
+    if not own or graph != own:
+        return "the report names another graph than the one this node shares to"
+    if len(quads) > MAX_REPORT_QUADS or not all(
+            isinstance(quad, dict) and set(quad) <= _QUAD_KEYS
+            and all(isinstance(term, str) and len(term) <= MAX_QUAD_TERM_CHARS for term in quad.values()) for quad in quads):
+        return "the stored report does not have a report's shape"
+    return ""
+
+
 def send_report(client: DkgClient, graph: str, name: str, quads: list[dict[str, str]],
                 lane: str = constants.COMMUNITY_SUB_GRAPH, *, cfg: Any,
                 reduces: bool = False) -> tuple[ShareOutcome, str]:
@@ -172,6 +195,9 @@ def send_report(client: DkgClient, graph: str, name: str, quads: list[dict[str, 
     enforcement, so it goes through whatever the switch says (LES-016). *cfg* has no
     default on purpose: every caller hands the gate its config.
 
+    Only the graph *cfg* names is sent to, and only quads in a report's shape (:func:`_not_sendable`):
+    anything else is FAILED before the node is asked.
+
     A report this node already got onto the network (its ledger says so) is
     not re-sent; neither is one the daemon reports as already sealed. Both
     come back as REJECTED_SAME_VERSION — before KI-180 the first was logged
@@ -181,6 +207,9 @@ def send_report(client: DkgClient, graph: str, name: str, quads: list[dict[str, 
         return ShareOutcome.NOT_ALLOWED, consent.why_not() or "community sharing is off"
     if audit.previously_accepted(name):
         return ShareOutcome.REJECTED_SAME_VERSION, "already shared earlier; a same-version re-share is refused by peers"
+    refused = _not_sendable(cfg, graph, quads)
+    if refused:
+        return ShareOutcome.FAILED, refused
     try:
         membership.ensure_report_lane(client, graph)   # registers the lanes on the graph owner's node only
         result = client.share_knowledge_asset(graph, name, quads, sub_graph=lane)

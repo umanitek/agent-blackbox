@@ -480,3 +480,20 @@ def test_the_rate_state_is_replaced_whole_never_rewritten_in_place(monkeypatch, 
     assert share_ledger.allow_report(5)
     assert written == ["report_rate.json", "report_rate.json"]
     assert share_ledger.recently_reported("dep:npm:evil-pkg@1.0.0")
+
+
+def test_a_replayed_share_goes_only_to_this_nodes_graph_and_only_in_a_reports_shape(bb_home):
+    """Security review 2026-12-03 (C3): the retry queue and the keep-alive store replayed the graph
+    name and the quads from their files as stored. The one send gate refuses another graph and
+    anything that is not a list of small quads, before the node is asked."""
+    cfg = SHARING_ON
+    quad = {"subject": "urn:x", "predicate": "urn:p", "object": '"v"', "graph": ""}
+    for graph, quads in (("someone-elses-graph", [quad]), (DEV_GRAPH, [{**quad, "extra": "x"}]), (DEV_GRAPH, [["not", "a", "quad"]]),
+                         (DEV_GRAPH, [{**quad, "object": 7}]), (DEV_GRAPH, [{**quad, "object": "x" * (community_sharing.MAX_QUAD_TERM_CHARS + 1)}]),
+                         (DEV_GRAPH, [quad] * (community_sharing.MAX_REPORT_QUADS + 1))):
+        client = _SendClient()
+        outcome, why = community_sharing.send_report(client, graph, "report-replayed", quads, cfg=cfg)
+        assert outcome is community_sharing.ShareOutcome.FAILED and why and client.calls == 0, (graph, str(quads)[:60])
+    client = _SendClient()
+    assert community_sharing.send_report(client, DEV_GRAPH, "report-own", [quad], cfg=cfg)[0] is community_sharing.ShareOutcome.ACCEPTED
+    assert client.calls == 1

@@ -57,7 +57,7 @@ def _quads(reporter: Reporter, identifier: str = THREAT):
 
 def _remember(store: LiveReportStore, name: str, identifier: str = THREAT, epoch: int = 1):
     return store.remember(graph=GRAPH, name=name, identifier=identifier, subject=f"urn:guardian:report:x:{name}",
-                          severity="high", quads=[{"s": "a", "p": "b", "o": "c"}], epoch=keep_alive.Epoch(epoch))
+                          severity="high", quads=[{"subject": "a", "predicate": "b", "object": "c"}], epoch=keep_alive.Epoch(epoch))
 
 
 class _Node:
