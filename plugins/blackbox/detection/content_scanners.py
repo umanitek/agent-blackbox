@@ -250,6 +250,12 @@ _IOC_BUDGETS = {"url": 800, "domain": 1200, "ip": 500, "endpoint": 500, "hash": 
 #: address and port given as two words (``nc 1.2.3.4 443``). Endpoints are IP addresses only.
 _ENDPOINT_RE = re.compile(rf"(?<![\w.])((?:{_IPV4_RE.pattern[2:-2]})|\[[0-9A-Fa-f:.]{{2,45}}\]):(\d{{1,5}})\b")
 _CONNECT_RE = re.compile(rf"\b(?:nc|ncat|netcat|telnet)\s{{1,4}}(?:-[A-Za-z]{{1,8}}\s{{1,4}}){{0,6}}((?:{_IPV4_RE.pattern[2:-2]}))\s{{1,4}}(\d{{1,5}})\b")
+#: A program that connects, given its host as a number, in hex or in short dotted form (``nc 3405803783
+#: 443``, ``ssh root@0xcb007107``): the address it is gets looked up. Only after such a program — a
+#: bare number anywhere else is a count or a time, not a host.
+_WRITTEN_HOST_RE = re.compile(
+    r"\b(?:nc|ncat|netcat|telnet|ssh|scp|sftp|ftp|socat|ping6?|nmap|curl|wget|rsync)\b[^|;&\n]{0,200}?(?<![\w.:/=@-])(?:[\w.-]{1,64}@)?"
+    r"(?:tcp6?:|udp:)?(0x[0-9a-fA-F]{1,8}(?:\.[0-9a-fA-Fx.]{1,30})?|\d{8,10}|\d{1,10}(?:\.(?:0x[0-9a-fA-F]{1,8}|\d{1,10})){1,3})(?![\w.])")
 #: The port a URL connects to when it names none.
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
 _MAX_IOC_CANDIDATES = sum(_IOC_BUDGETS.values())
@@ -317,6 +323,10 @@ def _network_candidates(text: str) -> Iterator[tuple[str, str]]:
         yield "ip", ip
     for found in (*_ENDPOINT_RE.finditer(text), *_CONNECT_RE.finditer(text)):
         yield "endpoint", f"{found.group(1)}:{found.group(2)}"
+    for found in _WRITTEN_HOST_RE.finditer(text):
+        address = threat_ids.written_address(found.group(1))
+        if address:
+            yield "ip", address
 
 
 def iter_ioc_candidates(text: str) -> list[str]:

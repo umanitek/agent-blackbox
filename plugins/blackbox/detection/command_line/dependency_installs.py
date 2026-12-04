@@ -34,7 +34,7 @@ from typing import Optional
 from ..paths import shell_words
 
 #: The cheap gate, read with quotes and backslashes taken out: no manager word, no parse.
-_MANAGER_WORD = re.compile(r"\b(?:pip|pipenv|pdm|uv|uvx|pipx|npm|pnpm|pnpx|yarn|bun|bunx|npx|cargo|gem|brew|deno|volta|poetry|go)", re.IGNORECASE)
+_MANAGER_WORD = re.compile(r"\b(?:pip|pipenv|pdm|rye|uv|uvx|pipx|npm|pnpm|pnpx|yarn|bun|bunx|npx|cargo|gem|brew|deno|volta|poetry|go)", re.IGNORECASE)
 _PIP = re.compile(r"^pip(?:\d+(?:\.\d+)*)?$")
 _PYTHON = re.compile(r"^python(?:\d+(?:\.\d+)*)?$")
 #: manager → {subcommand (or "" for none): (ecosystem, how many more words before the packages)}.
@@ -42,6 +42,7 @@ _MANAGERS: dict[str, dict[str, str]] = {
     "pip": {"install": "pypi"},
     "pipenv": {"install": "pypi", "update": "pypi", "upgrade": "pypi"},
     "pdm": {"add": "pypi"},
+    "rye": {"add": "pypi", "install": "pypi"},
     # ``uv run --with X cmd``: only the packages ``--with`` names; the first plain word is the command it runs.
     "uv": {"add": "pypi", "run": "pypi"},
     "uvx": {"": "pypi"},
@@ -65,7 +66,7 @@ _MANAGERS: dict[str, dict[str, str]] = {
     "brew": {"install": "homebrew"},
 }
 #: Two-word subcommands: ``uv pip install``, ``uv tool install|run``, ``yarn global add``.
-_DEEPER = {("uv", "pip"): ("install",), ("uv", "tool"): ("install", "run"), ("yarn", "global"): ("add",)}
+_DEEPER = {("uv", "pip"): ("install",), ("uv", "tool"): ("install", "run"), ("rye", "tools"): ("install",), ("yarn", "global"): ("add",)}
 #: ``yarn workspace <name> add x``: the workspace's name sits between the manager and its subcommand.
 _NAMED_SCOPE = {("yarn", "workspace")}
 #: Subcommands that run the first package they name; every later word is its own argument.
@@ -145,7 +146,7 @@ def _manager_at(words: list[str], index: int) -> tuple[str, str, int]:
     deeper = _DEEPER.get((name, sub))
     if deeper:
         third = words[index + 2].lower() if index + 2 < len(words) else ""
-        return ("pypi" if name == "uv" else "npm", "run" if third == "run" else third, index + 3) if third in deeper else ("", "", -1)
+        return ("npm" if name == "yarn" else "pypi", "run" if third == "run" else third, index + 3) if third in deeper else ("", "", -1)
     return (table[sub], sub, index + 2) if sub in table else ("", "", -1)
 
 

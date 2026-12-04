@@ -50,3 +50,17 @@ def test_an_address_in_another_spelling_is_looked_up_as_the_address_it_is():
     assert "ioc:ip:2001:db8::1" in found and "ioc:endpoint:[2001:db8::1]:8443" in found, found
     assert "ioc:domain:example.com" in iter_ioc_candidates("curl https://example.com/1234")
     assert "ioc:ip:203.0.113.7" in iter_ioc_candidates("curl http://0313.0.0161.07/x")   # octal parts
+
+
+def test_a_host_given_to_a_connecting_program_in_another_spelling_is_looked_up_too():
+    """Security review 2026-12-04 (P5): the other spellings were read in a URL only — ``nc 3405803783
+    443`` and ``ssh root@0xcb007107`` reached a listed address unseen. A number anywhere else stays a number."""
+    from plugins.blackbox.detection.content_scanners import iter_ioc_candidates
+
+    for command in ("nc 3405803783 443", "ssh root@0xcb007107", "ncat -v 0xcb.0x00.0x71.0x07 22", "telnet 203.0.28935 23",
+                    "curl 3405803783/x", "ssh -p 2222 deploy@3405803783 uptime", "socat - tcp:3405803783:443",
+                    "ping -c 1 0313.0.0161.07"):
+        assert "ioc:ip:203.0.113.7" in iter_ioc_candidates(command), command
+    for command in ("sleep 3405803783", "echo 3405803783", "ssh host 'date -d @3405803783'", "head -c 3405803783 big.bin",
+                    "curl -m 30 https://example.com/v1/items/3405803783", "nc -w 3 example.com 8080"):
+        assert "ioc:ip:203.0.113.7" not in iter_ioc_candidates(command), command

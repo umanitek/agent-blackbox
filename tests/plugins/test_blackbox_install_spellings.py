@@ -52,6 +52,9 @@ def test_pipenv_pdm_and_packages_named_by_with_are_read():
     assert names("uv run --with=a,b --with c s.py") == [("pypi", "a"), ("pypi", "b"), ("pypi", "c")]
     assert names("uvx --with evilpkg ruff check") == [("pypi", "evilpkg"), ("pypi", "ruff")]
     assert names("uv run pytest -q") == [] and names("uv run s.py --with x") == []
+    # Security review 2026-12-04 (P4): rye, another PyPI manager, was not read.
+    assert names("rye add evilpkg") == [("pypi", "evilpkg")] and names("rye install evilpkg") == [("pypi", "evilpkg")]
+    assert names("rye tools install evilpkg") == [("pypi", "evilpkg")] and names("rye sync") == [] and names("rye run pytest") == []
 
 
 def test_a_valued_option_before_the_subcommand_and_scoped_adds_are_read():
