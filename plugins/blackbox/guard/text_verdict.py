@@ -21,12 +21,14 @@ from __future__ import annotations
 from typing import Sequence
 
 from .. import shields
-from ..kernel import constants
+from ..kernel import constants, scan_windows
 from . import api_request, graph_rules, hooks, reporting
 from .hooks import ToolCallVerdict
 from .reporting import blackbox_block_message
 
-#: The most text one check reads per source (a tool's whole output can be large).
+#: The most text one check reads per source (a tool's whole output can be large). The agent
+#: hooks send a longer text as its head and its tail, this long together; a text this long
+#: therefore says so in the verdict's notes.
 MAX_TEXT_CHARS = 256 * 1024
 
 
@@ -38,6 +40,7 @@ def text_verdict(texts: Sequence[tuple[str, str]]) -> ToolCallVerdict:
                for context, text in texts if text]
     if not sources:
         return ToolCallVerdict(findings=[], blocked=[], decision="", message="", notes=[])
+    notes = list(dict.fromkeys(note for _context, text in sources for note in scan_windows.unread_note(text, MAX_TEXT_CHARS)))
     cfg = hooks._config()   # through the module: one config source with the tool-call hook
     rules, _evidence = graph_rules.detection_rules(cfg, "", {})
     findings = api_request._injection_by_source(sources, rules, cfg.discover)
@@ -50,4 +53,4 @@ def text_verdict(texts: Sequence[tuple[str, str]]) -> ToolCallVerdict:
     return ToolCallVerdict(findings=[finding.to_dict() for finding in findings],
                            blocked=[finding.identifier for finding in blocking], decision=decision,
                            message=blackbox_block_message(blocking, sources[0][0] if len({c for c, _ in sources}) == 1 else "text")
-                           if blocking else "", notes=[])
+                           if blocking else "", notes=notes)

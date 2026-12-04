@@ -48,16 +48,24 @@ class LastGoodStore:
             self._save(KillList(version=decision.version, day=day, entries=decision.applied, held=decision.deferred))
 
     def _load(self) -> Optional[KillList]:
+        """The stored list, read entry by entry: a bad entry is dropped and reported, the rest stay
+        in force. WHY (LES-72c44c; pentest 2026-12-03, E9): one malformed entry returned None, so the
+        whole list stopped being enforced while the protection still read "on"."""
         try:
             data: dict[str, Any] = json.loads(self._path.read_text(encoding="utf-8-sig"))
-            entries = [KillEntry.from_json(item) for item in data.get("entries", []) if isinstance(item, dict)]
-            held = [KillEntry.from_json(item) for item in data.get("held", []) if isinstance(item, dict)]
-            if any(e is None for e in entries + held):
-                return None
-            return KillList(version=int(data.get("version", 0)), day=str(data.get("day") or ""),
-                            entries=tuple(e for e in entries if e is not None), held=tuple(e for e in held if e is not None))
+            entries, held = self._entries(data.get("entries")), self._entries(data.get("held"))
+            return KillList(version=int(data.get("version", 0)), day=str(data.get("day") or ""), entries=entries, held=held)
         except (OSError, ValueError, TypeError, AttributeError):
             return None
+
+    def _entries(self, items: Any) -> tuple[KillEntry, ...]:
+        """The valid entries of one stored list; each bad one is dropped with a warning."""
+        read = [KillEntry.from_json(item) if isinstance(item, dict) else None for item in (items if isinstance(items, list) else [])]
+        bad = sum(1 for entry in read if entry is None)
+        if bad:
+            logger.warning("blackbox: %d unreadable kill list entr%s in %s dropped; the other %d stay in force",
+                           bad, "y" if bad == 1 else "ies", self._path.name, len(read) - bad)
+        return tuple(entry for entry in read if entry is not None)
 
     def _save(self, kill_list: KillList) -> None:
         try:

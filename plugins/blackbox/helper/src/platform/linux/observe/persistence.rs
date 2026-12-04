@@ -23,7 +23,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::unit_files;
-use crate::platform::system_watch::items::{entry_mark, mark_of, user_homes, Item, MAX_ITEMS, MAX_READ};
+use crate::platform::system_watch::items::{entry_mark, mark_of, newest_entries, user_homes, Item, MAX_ITEMS, MAX_READ};
 
 pub const FOLDERS_EVERY: Duration = Duration::from_secs(5);
 /// Where the users' homes are (and root's own).
@@ -86,10 +86,9 @@ fn entry_item(kind: &'static str, path: &Path, known: &BTreeMap<String, Item>) -
 }
 
 fn folder_items(kind: &'static str, folder: &str, known: &BTreeMap<String, Item>, items: &mut Vec<Item>) {
-    let Ok(entries) = fs::read_dir(folder) else { return };
-    // A dot entry is a tool's own bookkeeping (an editor's swap file), never what runs.
-    items.extend(entries.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).take(MAX_ITEMS)
-        .filter_map(|entry| entry_item(kind, &entry.path(), known)));
+    // A dot entry is a tool's own bookkeeping (an editor's swap file), never what runs. Past the cap
+    // the newest entries are the ones read (`newest_entries`), never whichever the folder lists first.
+    items.extend(newest_entries(folder, MAX_ITEMS, false).iter().filter_map(|path| entry_item(kind, path, known)));
 }
 
 /// Every item now, for the users at *homes*. *known* holds the last look's items by id (an

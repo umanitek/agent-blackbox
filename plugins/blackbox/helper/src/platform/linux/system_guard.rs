@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use super::enforce::dns;
 use super::observe::{exposure, persistence, posture, run_later, tamper};
 use super::sockets::Reader;
-use crate::platform::system_watch::plan::{cap_events, dns_active, due, now, Client, SystemPlan, PLAN_EVERY, REPORT_EVERY, RUN_LATER_CAP, TICK};
+use crate::platform::system_watch::plan::{cap_events, keep_undelivered, dns_active, due, now, Client, SystemPlan, PLAN_EVERY, REPORT_EVERY, RUN_LATER_CAP, TICK};
 pub use crate::platform::system_watch::plan::STACK_BYTES;
 
 /// Everything the loop remembers between ticks.
@@ -118,7 +118,9 @@ pub fn run() {
         if happened || due(last_report, REPORT_EVERY) {
             last_report = Some(Instant::now());
             let body = watchers.report();
-            client.post(&body);
+            if !client.post(&body) {
+                keep_undelivered(&mut watchers.events, &body);
+            }
         }
         thread::sleep(TICK);
     }

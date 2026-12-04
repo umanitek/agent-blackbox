@@ -1,0 +1,148 @@
+"""Version ranges an install names, and whether a listed version is one the range could install.
+
+``npm install easy-day-js@~1.11.21`` installs 1.11.21 or a later 1.11 release. The graph lists
+the bad release (``dep:npm:easy-day-js@1.11.21``), but a lookup by key asked only for
+``@~1.11.21`` and ``@*``, so the install passed in Block while ``@1.11.21`` was refused
+(FIX-0568). The install is judged by every listed version its range admits.
+
+npm's semver range grammar (``node-semver``): comparators ``=`` ``>`` ``>=`` ``<`` ``<=``, ``~``
+(patch updates), ``^`` (updates that keep the left-most non-zero part), x-ranges (``1.x``,
+``1.2.*``, a partial ``1.2``), hyphen ranges (``1.2.3 - 2.3``), a space-separated set (all must
+hold) and ``||`` (any set). Pre-release tags are compared as lower than their release and are
+not excluded (the protective reading: a range never hides a listed pre-release). A dist-tag
+(``latest``) is not a range: what it installs is not known here.
+
+Usage::
+
+    is_range("npm", "~1.11.21")                  # True
+    admits("npm", "~1.11.21", "1.11.21")         # True
+    admits("npm", "^1.2.3", "2.0.0")             # False
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+#: The ecosystems whose ranges are judged here; every other one is matched by exact version.
+RANGE_ECOSYSTEMS = frozenset({"npm"})
+_EXACT = re.compile(r"=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+_PART = r"(?:\d+|[xX*])"
+_PARTIAL = re.compile(rf"v?(?P<major>{_PART})(?:\.(?P<minor>{_PART})(?:\.(?P<patch>{_PART})(?:-(?P<pre>[0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?)?)?")
+_COMPARATOR = re.compile(r"\s*(?P<op><=|>=|<|>|=|~|\^)?\s*(?P<version>[^\s<>=~^]\S*)")
+#: (release, pre-release): a release sorts above its pre-releases; "" = a release.
+Version = tuple[tuple[int, int, int], str]
+_INF = (10**9, 0, 0)
+
+
+def _key(release: tuple[int, int, int], pre: str = "") -> tuple:
+    return (release, 0 if pre else 1, tuple(int(p) if p.isdigit() else p for p in pre.split(".")) if pre else ())
+
+
+def parse(version: str) -> Optional[Version]:
+    """An exact version (``1.11.21``, ``v1.2.3-beta.1``), or None."""
+    text = version.strip()
+    if not _EXACT.fullmatch(text):
+        return None
+    match = _PARTIAL.fullmatch(text.lstrip("="))
+    return ((int(match["major"]), int(match["minor"]), int(match["patch"])), match["pre"] or "")
+
+
+def _parts(text: str) -> Optional[tuple[list[int], str]]:
+    match = _PARTIAL.fullmatch(text.strip().lstrip("="))
+    if match is None:
+        return None
+    parts = []
+    for name in ("major", "minor", "patch"):
+        if match[name] is None or match[name] in "xX*":
+            break
+        parts.append(int(match[name]))
+    return parts, match["pre"] or ""
+
+
+def _comparator(op: str, text: str) -> Optional[list[tuple[tuple, bool, tuple, bool]]]:
+    """One comparator as intervals ``(low, low inclusive, high, high inclusive)``."""
+    parsed = _parts(text)
+    if parsed is None:
+        return None
+    parts, pre = parsed
+    full = tuple(parts + [0] * (3 - len(parts)))
+    low = _key(full, pre)
+    top = _key(_INF)
+
+    def bump(index: int) -> tuple:
+        raised = list(full[:index + 1])
+        raised[index] += 1
+        return _key(tuple(raised + [0] * (2 - index)))
+    if op in ("", "=") and len(parts) == 3:
+        return [(low, True, low, True)]
+    if op in ("", "="):
+        return [(low, True, bump(len(parts) - 1) if parts else top, False)]
+    if op == "~":
+        return [(low, True, bump(1) if len(parts) >= 2 else bump(0) if parts else top, False)]
+    if op == "^":
+        first = next((i for i, part in enumerate(full[:len(parts)]) if part), None)
+        cut = first if first is not None else max(len(parts) - 1, 0)
+        return [(low, True, bump(cut) if parts else top, False)]
+    if op == ">=":
+        return [(low, True, top, False)]
+    if op == ">":
+        return [(low if len(parts) == 3 else bump(len(parts) - 1), len(parts) != 3, top, False)] if parts else []
+    if op == "<":
+        return [(_key((0, 0, 0), "0"), True, low, False)]
+    if op == "<=":
+        return [(_key((0, 0, 0), "0"), True, low if len(parts) == 3 else bump(len(parts) - 1), len(parts) == 3)]
+    return None
+
+
+def _set(text: str) -> Optional[list[tuple[tuple, bool, tuple, bool]]]:
+    """One space-separated set (or a hyphen range) as the ONE interval all its comparators share."""
+    hyphen = re.fullmatch(r"(\S+)\s+-\s+(\S+)", text.strip())
+    pieces = [(">=", hyphen[1]), ("<=", hyphen[2])] if hyphen else [
+        (m["op"] or "", m["version"]) for m in _COMPARATOR.finditer(text.strip())]
+    low, low_in, high, high_in = _key((0, 0, 0), "0"), True, _key(_INF), False
+    for op, version in pieces or [("", "*")]:
+        intervals = _comparator(op, version)
+        if intervals is None:
+            return None
+        if not intervals:
+            return []
+        c_low, c_low_in, c_high, c_high_in = intervals[0]
+        low, above = max((low, not low_in), (c_low, not c_low_in))   # the higher bound; exclusive wins a tie
+        low_in = not above
+        high, high_in = min((high, high_in), (c_high, c_high_in))     # the lower bound; exclusive wins a tie
+    return [(low, low_in, high, high_in)]
+
+
+def _intervals(spec: str) -> Optional[list[tuple[tuple, bool, tuple, bool]]]:
+    intervals = []
+    for part in spec.split("||"):
+        one = _set(part)
+        if one is None:
+            return None
+        intervals += one
+    return intervals
+
+
+def is_range(ecosystem: str, spec: str) -> bool:
+    """Whether *spec* is a version range (not one exact version, not a dist-tag) in *ecosystem*."""
+    text = spec.strip()
+    if ecosystem.strip().lower() not in RANGE_ECOSYSTEMS or not text or text == "*" or parse(text) is not None:
+        return False
+    return _intervals(text) is not None
+
+
+def admits(ecosystem: str, spec: str, version: str) -> bool:
+    """Whether range *spec* could install the exact *version* (False when either can not be read)."""
+    if not is_range(ecosystem, spec):
+        return False
+    exact = parse(version)
+    intervals = _intervals(spec.strip())
+    if exact is None or intervals is None:
+        return False
+    at = _key(*exact)
+    return any((low < at or (low_in and low == at)) and (at < high or (high_in and at == high))
+               for low, low_in, high, high_in in intervals)
+
+
+__all__ = ["RANGE_ECOSYSTEMS", "admits", "is_range", "parse"]

@@ -162,7 +162,8 @@ def test_every_place_the_helpers_linux_watch_reads_is_in_the_one_list():
     assert len(watched_folders) > 20 and len(watched_files) > 15, "the scan read the helper's lists"
     assert [f for f in watched_folders if not _inside(f, folders)] == []
     assert [f for f in watched_files if f not in files] == []
-    tools = ["{home}/" + name for name in _rust_list("USER_PROGRAM_FOLDERS", "run_later.rs")]
+    tools = ["{home}/" + name for name in _rust_list("USER_PROGRAM_FOLDERS", "run_later.rs") + _rust_list("VERSIONED_PROGRAM_FOLDERS", "run_later.rs")]
+    assert "{home}/.nvm/versions/node" in tools, "nvm's Node versions are watched (KI-710)"
     assert [f for f in tools if not _inside(f, places.USER_TOOL_FOLDERS)] == []
     shells = _rust_list("SHELL_FILES", "run_later.rs")
     assert set(places.shell_path.STARTUP_FILES) <= set(shells)

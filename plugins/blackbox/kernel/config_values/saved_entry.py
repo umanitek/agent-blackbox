@@ -26,7 +26,9 @@ from . import entry_snapshot
 
 logger = logging.getLogger(__name__)
 
-_last: dict[str, Optional[dict[str, Any]]] = {"entry": None}
+_last: dict[str, Any] = {"entry": None, "problem": ""}
+#: The most of a read error kept for health (its first line: the parser names the line there).
+_PROBLEM_CHARS = 200
 
 
 class UnreadEntry(dict):
@@ -46,14 +48,21 @@ def _hermes_config() -> Any:
     return reader()
 
 
+def _failed(error: object) -> None:
+    """Remember why the config could not be read, for health (FIX-0586): the last good settings
+    stand in, and the person is told their edit is not applied."""
+    _last["problem"] = " ".join(str(error).split())[:_PROBLEM_CHARS] or "unknown error"
+
+
 def _read_now() -> Optional[dict[str, Any]]:
-    """The entry as saved now, or None when the config cannot be read."""
+    """The entry as saved now, or None when the config cannot be read (why: :func:`problem`)."""
     root = constants.hermes_root()
     if root != constants.hermes_home():
         try:
             return yaml_files.blackbox_entry(yaml_files.load_for_edit(root / "config.yaml"))
         except yaml_files.UnreadableYaml as exc:
             logger.debug("blackbox: %s", exc)
+            _failed(exc)
             return None
     config_path = root / "config.yaml"
     kept = entry_snapshot.read(config_path)   # a hook's own process: Hermes's merge, without its import (L8)
@@ -64,12 +73,14 @@ def _read_now() -> Optional[dict[str, Any]]:
         cfg = _hermes_config()
     except Exception as exc:  # health: allow BLE001 -- an unreadable config is answered below, never raised
         logger.debug("blackbox: config load failed (%s)", exc)
+        _failed(exc)
         return None
     # Only Blackbox's own entry is copied: the read-only config is Hermes's cached object.
     entry = copy.deepcopy(yaml_files.blackbox_entry(cfg))
     # Hermes' stand-in for an unreadable file: its last-known-good copy (it holds the entry: the
     # person's settings, read before) or its defaults (no entry: nothing was read).
     if type(cfg).__name__ == "FailedConfigRead":
+        _failed(getattr(cfg, "read_error", ""))
         return entry or None
     entry_snapshot.keep(key, config_path, entry)
     return entry
@@ -78,12 +89,19 @@ def _read_now() -> Optional[dict[str, Any]]:
 def read() -> dict[str, Any]:
     """The saved Blackbox entry; the last good one when it cannot be read now; an
     :class:`UnreadEntry` when it never could be in this process."""
+    _last["problem"] = ""   # set again by this read when it fails, even when Hermes hands back the last good copy
     entry = _read_now()
     if entry is None:
         last = _last["entry"]
         return dict(last) if last is not None else UnreadEntry()
     _last["entry"] = dict(entry)
     return entry
+
+
+def problem() -> str:
+    """Why the saved settings could not be read at the last read ("" when it succeeded): the last
+    good settings stand in meanwhile, and health says so (:mod:`..health.config_read`)."""
+    return str(_last["problem"])
 
 
 def known(entry: dict[str, Any]) -> bool:
@@ -93,4 +111,4 @@ def known(entry: dict[str, Any]) -> bool:
 
 def forget() -> None:
     """Tests: no read has happened in this process."""
-    _last["entry"] = None
+    _last["entry"], _last["problem"] = None, ""

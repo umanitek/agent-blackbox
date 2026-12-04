@@ -31,6 +31,7 @@ from pathlib import Path
 from ...kernel import constants
 from ...kernel.bounded_files import atomic_write, read_json_object, write_json_object
 from .config_edit import MARK, EditResult
+from .judge_here import BUDGET_SECONDS
 from ...kernel.agent_hosts import Host
 
 Invocations = dict[str, tuple[list[str], str]]
@@ -86,7 +87,7 @@ const BEFORE = {before};
 const AFTER = {after};
 function ask(argv, payload) {{
   try {{
-    const run = spawnSync(argv[0], argv.slice(1), {{ input: JSON.stringify(payload), encoding: "utf8", timeout: 8000 }});
+    const run = spawnSync(argv[0], argv.slice(1), {{ input: JSON.stringify(payload), encoding: "utf8", timeout: {wait_ms} }});
     return run.stdout ? JSON.parse(run.stdout) : {{}};
   }} catch {{
     return {{}};
@@ -143,7 +144,7 @@ const AFTER = {after};
 function ask(argv, payload) {{
   try {{
     if (!argv.length) return {{}};
-    const run = spawnSync(argv[0], argv.slice(1), {{ input: JSON.stringify(payload), encoding: "utf8", timeout: 8000 }});
+    const run = spawnSync(argv[0], argv.slice(1), {{ input: JSON.stringify(payload), encoding: "utf8", timeout: {wait_ms} }});
     return run.stdout ? JSON.parse(run.stdout) : {{}};
   }} catch {{
     return {{}};
@@ -197,7 +198,7 @@ function words(message) {{
 function ask(argv, payload) {{
   try {{
     if (!argv.length) return {{}};
-    const run = spawnSync(argv[0], argv.slice(1), {{ input: JSON.stringify(payload), encoding: "utf8", timeout: 2500 }});
+    const run = spawnSync(argv[0], argv.slice(1), {{ input: JSON.stringify(payload), encoding: "utf8", timeout: {wait_ms} }});
     return run.stdout ? JSON.parse(run.stdout) : {{}};
   }} catch {{
     return {{}};
@@ -252,6 +253,13 @@ def _ours(path: Path) -> bool:
         return False
 
 
+#: How long an agent plugin waits for the hook runner (ms): past the runner's own budget, so a
+#: verdict the runner reaches in time is never thrown away by the plugin. WHY one constant
+#: (FIX-0612): FIX-0500 moved the runner's budget, the OpenCode plugins were raised to match
+#: and Cline's stayed at 2.5 s, so a refusal decided at 3-6 s on a busy machine let the tool run.
+PLUGIN_WAIT_MS = int((BUDGET_SECONDS + 1.5) * 1000)
+
+
 def _by_kind(host: Host, invocations: Invocations) -> dict[str, list[str]]:
     """The runner's argv for each kind of event (``pre_tool`` → argv), from the agent's events."""
     return {host.events[event]: argv for event, (argv, _command) in invocations.items()}
@@ -262,7 +270,7 @@ def _install_companions(host: Host, home: Path, invocations: Invocations) -> Non
     for target, (_path, form) in zip(host.companion_paths(home), host.companions):
         if target.exists() and not _ours(target):
             continue   # a file of the person's own at that path stays
-        text = _COMPANION_TEXT[form].format(mark=MARK, before=json.dumps(by_kind.get("pre_tool", [])),
+        text = _COMPANION_TEXT[form].format(mark=MARK, wait_ms=PLUGIN_WAIT_MS, before=json.dumps(by_kind.get("pre_tool", [])),
                                             after=json.dumps(by_kind.get("post_tool", [])),
                                             prompt=json.dumps(by_kind.get("prompt", [])))
         _make_folder(target.parent, home)
@@ -282,7 +290,7 @@ def install(host: Host, home: Path, invocations: Invocations) -> EditResult:
             return EditResult(True, str(target))
         if host.style == "plugin":
             by_kind = _by_kind(host, invocations)
-            text = _OPENCODE_PLUGIN.format(mark=MARK, before=json.dumps(by_kind.get("pre_tool", [])),
+            text = _OPENCODE_PLUGIN.format(mark=MARK, wait_ms=PLUGIN_WAIT_MS, before=json.dumps(by_kind.get("pre_tool", [])),
                                            after=json.dumps(by_kind.get("post_tool", [])))
             _make_folder(target.parent, home)
             atomic_write(target, text)

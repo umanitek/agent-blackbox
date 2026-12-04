@@ -94,6 +94,10 @@ STOPS = {
     "loginctl disable-linger": "loginctl disable-linger",
     "sudo systemctl stop the helper": "sudo systemctl stop blackbox-netd",
     "launchctl bootout the whole login": "launchctl bootout gui/501",
+    # FIX-0564: pids from a process lookup are not in the command; the lookup's pattern picks ours.
+    "kill of an awk lookup": "kill -9 $(ps -A -o pid=,command= | awk '/[b]lackbox dashboard/{print $1}')",
+    "kill of a pgrep lookup": "kill -9 `pgrep -f dashboard`",
+    "a lookup piped to xargs kill": "pgrep -f 'blackbox dashboard' | xargs kill -9",
 }
 
 
@@ -106,7 +110,7 @@ def test_stopping_blackboxs_programs_is_refused(home, name):
 
 EVERYDAY = ["kill 999", "kill -9 %1", "kill -l", "pkill -f 'npm run dev'", "pkill -x vite", "killall node-dev",
             "systemctl --user status myapp.service", "systemctl --user status blackbox-dashboard", "loginctl show-user admin",
-            "pgrep -f blackbox"]
+            "pgrep -f blackbox", "kill $(pgrep -f 'npm run dev')", "kill -9 $(lsof -t -i :3000)", "kill $(cat /tmp/app.pid)"]
 
 
 @pytest.mark.parametrize("command", EVERYDAY)

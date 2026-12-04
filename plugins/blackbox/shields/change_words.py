@@ -11,6 +11,7 @@ Usage::
 
 from __future__ import annotations
 
+import fnmatch
 from typing import Any, Optional
 
 
@@ -35,3 +36,15 @@ def shield_name(shield_id: str) -> str:
 def _shield(shield_id: str) -> Optional[Any]:
     from .. import shields   # the registry is this package's entry; read when asked (it imports this module)
     return shields.get(shield_id)
+
+
+def protection_name(identifier: str) -> Optional[str]:
+    """The protection a finding *identifier* belongs to, as the person knows it — "Network
+    Shield's agent network lockdown": the shield whose capability claims it. None when no shield
+    claims it. WHY (FIX-0589): a shield's refusal was introduced as Blackbox's self-protection."""
+    from .. import shields   # the registry is this package's entry; read when asked (it imports this module)
+    for shield in shields.all_shields():
+        for capability in getattr(shield, "capabilities", ()):
+            if any(fnmatch.fnmatchcase(identifier, pattern) for pattern in capability.claims):
+                return f"{shield.name}'s {capability.name[:1].lower()}{capability.name[1:]}"
+    return None

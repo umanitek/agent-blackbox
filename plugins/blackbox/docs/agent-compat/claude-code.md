@@ -15,7 +15,7 @@
 | `Stop` / `SessionEnd` | turn_end / stop | session | record |
 
 ## Tool mapping (self-protection)
-`Bash.command` becomes `terminal`. `Write`/`Edit` become `write_file` (`file_path`, plus `content` or `old_string` / `new_string`); `MultiEdit` becomes `write_file` with its `edits[]`, each judged like one edit. `NotebookEdit` becomes `write_file` (`notebook_path`, `new_source`); before 2026-11-21 it was allowed on Blackbox's files. `Read` becomes `read_file`.
+`Bash.command` becomes `terminal`. `Write`/`Edit` become `write_file` (`file_path`, plus `content` or `old_string` / `new_string`); `MultiEdit` becomes `write_file` with its `edits[]`, each judged like one edit; an edit of `settings.json` is judged on the file it leaves, and refused when it changes or drops a Blackbox hook command. `NotebookEdit` becomes `write_file` (`notebook_path`, `new_source`); before 2026-11-21 it was allowed on Blackbox's files. `Read` becomes `read_file`.
 
 ## Gaps
 - PostToolUse cannot remove the output unless `updatedToolOutput` is used. Blackbox puts its reason beside the output instead (the decision is recorded).

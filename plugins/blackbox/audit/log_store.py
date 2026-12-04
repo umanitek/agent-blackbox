@@ -56,6 +56,14 @@ def in_sandbox_run() -> bool:
 
 _LOG_MAX_BYTES = 8 * 1024 * 1024  # trim each log at 8 MB
 _LOG_KEEP_BYTES = 4 * 1024 * 1024  # keep the most recent ~4 MB after trimming
+#: When a FINDINGS log is trimmed, the high and critical findings in the part being dropped are
+#: carried over in a short form, this much at most (newest first). WHY: a trim kept the newest
+#: half whatever it held, so an agent that made a few hundred flagged calls with long context
+#: rolled an earlier critical finding out of the log (security review 2026-12-03).
+_CARRIED_OVER_BYTES = 1024 * 1024
+_CARRIED_SEVERITIES = ("high", "critical")
+#: The longest text value a carried-over row keeps in its detail (ids, tool name, a path).
+_CARRIED_FIELD_CHARS = 300
 _lock = threading.Lock()
 #: One lock file per log folder, shared by every agent process that writes there.
 _LOGS_LOCK_FILE = ".logs.lock"
@@ -133,7 +141,9 @@ def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
     WHY not append without the lock (review 2026-11-26): the holder may be trimming — it read
     the tail and is about to rename the kept tail over the log — and a record appended to the
     old file in that moment was lost with it."""
-    line = json.dumps(record, ensure_ascii=False)
+    # U+2028 / U+2029 written as their JSON escapes: raw, a line-splitting reader broke the record there
+    # and skipped it, so an agent could make its own finding vanish (round 3 review, 2026-12-03).
+    line = json.dumps(record, ensure_ascii=False).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     with _lock, _logs_lock(path) as locked:
         if locked is None:   # this process cannot use the lock at all: nobody trims through it either
             append_line(path, line)
@@ -176,7 +186,7 @@ def _merge_pending(path: Path) -> None:
     for entry in entries[:_PENDING_MERGE_MAX]:
         try:
             text = Path(entry.path).read_text(encoding="utf-8-sig")
-            for line in text.splitlines():
+            for line in text.split("\n"):
                 if line.strip():
                     append_line(path, line)
             os.unlink(entry.path)
@@ -185,20 +195,47 @@ def _merge_pending(path: Path) -> None:
             return
 
 
+def _carried_over(dropped: bytes) -> bytes:
+    """The high and critical findings among the *dropped* lines of a findings log, each in a short
+    form (its finding, ids and small detail values — never the conversation context), oldest
+    first, the newest :data:`_CARRIED_OVER_BYTES` of them."""
+    kept: list[bytes] = []
+    size = 0
+    for line in reversed(dropped.split(b"\n")):
+        if not any(b'"' + severity.encode() + b'"' in line for severity in _CARRIED_SEVERITIES):
+            continue   # the cheap look first: most lines are never parsed
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        finding = row.get("finding") if isinstance(row, dict) else None
+        if not isinstance(finding, dict) or str(finding.get("severity") or "").lower() not in _CARRIED_SEVERITIES:
+            continue
+        detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+        row["detail"] = {key: value for key, value in detail.items()
+                         if isinstance(value, (int, float, bool)) or (isinstance(value, str) and len(value) <= _CARRIED_FIELD_CHARS)}
+        row["carried_over"] = True
+        short = json.dumps(row, ensure_ascii=True).encode("utf-8") + b"\n"
+        if size + len(short) > _CARRIED_OVER_BYTES:
+            break
+        kept.append(short)
+        size += len(short)
+    return b"".join(reversed(kept))
+
+
 def _trim_if_needed(path: Path) -> None:
-    """Keep the tail of *path* when it grows past the cap (whole lines only). The caller
-    holds the logs lock; the kept tail replaces the log in one rename."""
+    """Keep the tail of *path* when it grows past the cap (whole lines only), and — for a findings
+    log — the serious findings of the part dropped (:func:`_carried_over`). The caller holds the
+    logs lock; what is kept replaces the log in one rename."""
     try:
         if path.stat().st_size <= _LOG_MAX_BYTES:
             return
         with path.open("rb") as fh:
-            fh.seek(-_LOG_KEEP_BYTES, os.SEEK_END)
-            tail = fh.read()
-        # Drop a possibly-partial first line.
-        nl = tail.find(b"\n")
-        if nl != -1:
-            tail = tail[nl + 1 :]
-        atomic_write(path, tail)
+            whole = fh.read()
+        # The tail starts on a whole line: the part before it is what the trim drops.
+        cut = whole.find(b"\n", max(0, len(whole) - _LOG_KEEP_BYTES)) + 1
+        head, tail = (whole[:cut], whole[cut:]) if cut else (b"", whole[-_LOG_KEEP_BYTES:])
+        atomic_write(path, (_carried_over(head) if path.name.startswith("findings") else b"") + tail)
     except OSError as exc:
         logger.warning("blackbox: could not trim %s (%s); it keeps growing until a trim succeeds", path.name, exc)
 

@@ -58,6 +58,10 @@ BUS_SOCKETS = ("{runtime}/bus", "/run/dbus/system_bus_socket", "/var/run/dbus/sy
 #: reads and drives every window), snapd's session agent (starts snap user services) and
 #: PackageKit's debconf socket. No agent's work needs any of them.
 USER_MANAGER_FOLDERS = ("{runtime}/systemd", "{runtime}/at-spi")
+#: Blackbox's own folder in the runtime folder: the launcher's marks for starts without their
+#: network rules (``probe.UNBOUND_FOLDER``), written BEFORE the sandbox is entered. Read-only
+#: inside: an agent that could delete a mark turned the status page's warning off.
+OWN_RUNTIME_FOLDER = "{runtime}/blackbox"
 SESSION_SERVICE_SOCKETS = ("{runtime}/snapd-session-agent.socket", "{runtime}/pk-debconf-socket")
 #: The cgroup tree, read-only: every cgroup of the person's own systemd is theirs to write, so an
 #: agent could move itself out of its scope (``echo $$ > …/app.slice/x.scope/cgroup.procs``, proven
@@ -145,6 +149,7 @@ def _never(places: Places, home: str, runtime: str) -> list[str]:
     lines.append("bus refuse")
     lines += _places("hide-socket", BUS_SOCKETS + SESSION_SERVICE_SOCKETS, home, runtime)
     lines += _places("hide-dir", USER_MANAGER_FOLDERS, home, runtime)
+    lines += _places("ro", (OWN_RUNTIME_FOLDER,), home, runtime)
     lines.append(_line("ro", CGROUP_TREE))
     return lines
 

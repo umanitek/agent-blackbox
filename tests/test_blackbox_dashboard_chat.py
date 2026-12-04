@@ -77,7 +77,7 @@ def test_dashboard_public_graph_uses_vm_verified_ruleset_rows(monkeypatch):
     assert status["sync_progress"]["public"] == {
         "count": 2,
         "state": "ready",
-        "label": "VM synced",
+        "label": "Up to date",
     }
 
     public = client.get("/api/graph?tier=public&limit=1&offset=1").json()
@@ -147,7 +147,7 @@ def test_dashboard_keeps_partial_vm_count_loading_during_curator_transfer(monkey
     assert status["sync_progress"]["public"] == {
         "count": 460,
         "state": "syncing",
-        "label": "VM syncing",
+        "label": "Downloading",
     }
     assert status["sync_progress"]["catchup"] == {
         "status": "running",
@@ -262,7 +262,10 @@ def test_dashboard_automatic_sync_runs_canonical_verified_cli(monkeypatch):
         "123",
         "--require-rules",
     ]
-    assert calls[0][1]["timeout"] == 153
+    # The outer subprocess kill follows the 6 h ceiling (plus a 60 s grace), not the soft --timeout
+    # (123 s, below the ceiling): a sync still making progress past --timeout is not cut off
+    # (dfc8ad76b3 — server._network_sync_once).
+    assert calls[0][1]["timeout"] == int(server.WAIT_CEILING_SECONDS) + 60
 
 
 def test_dashboard_lists_more_than_five_thousand_vm_threats_with_exact_totals(monkeypatch):

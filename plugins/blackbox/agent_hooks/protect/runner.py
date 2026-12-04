@@ -49,20 +49,21 @@ from pathlib import Path
 if __package__:
     from .answers import allow_output, deny_output, note_output, post_output, prompt_output
     from .judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, keep, payload_limit_bytes, process_age
-    from .identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, transcript_model, workspace
+    from .identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, protection_stopped, transcript_model, workspace
     from .tool_shapes import READ_MANY_NAMES, cline_tool, many_read, parsed_json
 else:
     from answers import allow_output, deny_output, note_output, post_output, prompt_output
     from judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, keep, payload_limit_bytes, process_age
-    from identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, transcript_model, workspace
+    from identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, protection_stopped, transcript_model, workspace
     from tool_shapes import READ_MANY_NAMES, cline_tool, many_read, parsed_json
 
 #: The most of stdin read by default (a write tool's whole file, or the file Cursor's beforeReadFile is
 #: about to read, can be in the payload); the person picks 4, 16 or 64 MiB (``hook_payload_limit_mb``,
 #: :func:`payload_limit_bytes`). A pre-tool payload larger than the limit is refused (:data:`NOT_READ`).
 MAX_INPUT_BYTES = 16 * 1024 * 1024
-#: The most text (a prompt, a tool's output, a file about to be read) sent for the injection check.
-MAX_TEXT_CHARS = 256 * 1024
+#: The most text (a prompt, a tool's output, a file about to be read) sent for the injection check,
+#: and how much of a longer text's end is kept in it.
+MAX_TEXT_CHARS, TAIL_CHARS = 256 * 1024, 64 * 1024
 #: Events whose TEXT is checked for prompt injection.
 TEXT_EVENTS = frozenset({"prompt", "post_tool"})
 #: Shell tools, PowerShell too (Copilot CLI's ``powershell``, Claude Code's ``PowerShell``: they once skipped every shell check).
@@ -161,16 +162,15 @@ def patch_files(patch: str) -> list[str]:
     return [(match.group(1) or match.group(2)).strip() for match in PATCH_FILE.finditer(patch or "")][:200]
 
 
-def _text(value: object) -> str:
-    """Any value as text for the injection check (a dict or list as compact JSON), bounded."""
-    if value is None:
-        return ""
-    if not isinstance(value, str):
-        try:
-            value = json.dumps(value, ensure_ascii=False)
-        except (TypeError, ValueError):
-            value = str(value)
-    return value[:MAX_TEXT_CHARS]
+def _text(value: object, depth: int = 0) -> str:
+    """Any value as text for the injection check, bounded: a dict's or list's strings one per line, their
+    own line breaks kept. WHY not ``json.dumps`` (security review 2026-12-03): it writes a line break as
+    the two characters backslash-n, so a phrase split over two lines of a tool's output passed unseen."""
+    if isinstance(value, (dict, list, tuple)):
+        items = (value.values() if isinstance(value, dict) else value) if depth < 8 else ()
+        value = "\n".join(_text(item, depth + 1) for item in items)
+    text = "" if value is None else str(value)   # a longer one: its head and tail (the guard notes the unread middle)
+    return text if len(text) <= MAX_TEXT_CHARS else text[:MAX_TEXT_CHARS - TAIL_CHARS - 1] + "\n" + text[-TAIL_CHARS:]
 
 
 def prompt_text(agent: str, payload: dict) -> str:
@@ -282,6 +282,8 @@ def _session(payload: dict) -> str:
 #: source tree. Files below it are created at run time, never shipped as package data.
 INSTALLED_HOME = Path(__file__).resolve().parent.parent
 
+#: The person's confirmed Stop (``kernel.protection_stop.MARK_NAME``): while it is there nothing is judged (FIX-0617).
+STOPPED_MARK = INSTALLED_HOME / "protection-stopped.json"
 #: The launcher's record of the profile an agent started in (``<file>#<sha256 prefix>``).
 SANDBOX_PROFILE_ENV = "BLACKBOX_SANDBOX_PROFILE"
 MAX_PROFILE_CHARS = 600
@@ -339,13 +341,15 @@ def main(argv: list, detach: bool = False) -> int:
     agent, event, url = effective_agent(argv[1]), argv[2], argv[3].rstrip("/")
     if not agent:
         return 0   # Devin's own hook reports this action
-    payload, unread = {}, False
+    payload, unread, stopped = {}, False, protection_stopped(STOPPED_MARK)
     try:
-        read = _payload()
+        read = _payload()   # read even when stopped, so the agent's write never meets a closed pipe
         unread, payload = read is None, read or {}
-        body = summary(agent, event, payload)
+        body = {} if stopped else summary(agent, event, payload)
     except Exception:   # health: allow BLE001 -- fail open: the agent continues without Blackbox's answer
         body = {}
+    if stopped:   # "off is off": the call passes, nothing is recorded
+        return _respond(agent, event, payload, {})
     if unread and event == "pre_tool" and body:   # not read whole: refused and kept, as a call not checked in time
         body, verdict = {**body, "tool_name": "unread", "args": {}}, Verdict({"decision": "block", "message": NOT_READ}, unrecorded=True)
     else:   # any other event not read whole fails open (it can only flag)

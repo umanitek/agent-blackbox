@@ -24,7 +24,7 @@ INSTALL_SH = REPO_ROOT / "scripts" / "blackbox-install.sh"
 PLUGIN_COPY = REPO_ROOT / "plugins" / "blackbox" / "setup" / "blackbox-install.sh"
 FUNCTIONS = (
     "helper_manifest_file", "helper_asset_name", "helper_manifest_version", "helper_manifest_sha256",
-    "sha256_of", "want_system_protection", "fetch_helper_binary", "sudo_with_tty",
+    "sha256_of", "want_system_protection", "fetch_helper_binary", "sudo_with_tty", "helper_as_root_script",
     "install_system_protection", "offer_system_protection", "helper_installed_sha", "helper_expected_sha",
     "upgrade_system_protection", "forget_sudo", "helper_release_exists", "sandbox_default_after_helper",
 )
@@ -42,14 +42,21 @@ def _function(name: str) -> str:
 
 def _run(tmp_path: Path, *, choice: str, helper: bytes | None = None, sha: str = "", os_name: str = "macos",
          manifest: str | None = None, installed_sha: str | None = None, root_fails: bool = False,
-         ) -> tuple[str, list[str]]:
+         sudo_runs: str = "") -> tuple[str, list[str]]:
     """*installed_sha*: a helper is installed (its LaunchDaemon exists) with this receipt ("" = an
     installed helper from before receipts). *root_fails*: every command run as root fails."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "sudo-calls"
     sudo = bin_dir / "sudo"
-    sudo.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\nexit {1 if root_fails else 0}\n', encoding="utf-8")
+    # The fake logs its words without the script root is handed (`sh -c SCRIPT …`: many lines). With
+    # *sudo_runs* (shell text run first — e.g. an agent swapping the file while sudo waits) it then
+    # RUNS the command, as this user, so what root would do is exercised for real.
+    record = ('out=""; skip=0\nfor word in "$@"; do\n  if [ "$skip" = 1 ]; then skip=0; continue; fi\n'
+              '  if [ "$word" = "-c" ]; then skip=1; fi\n  out="$out $word"\ndone\n'
+              f'printf "%s\\n" "${{out# }}" >> "{calls}"\n')
+    runs = f'{sudo_runs}\n[ "$1" = "-n" ] && shift\n[ "$1" = "-k" ] && exit 0\nPATH=/usr/bin:/bin exec "$@"\n' if sudo_runs else ""
+    sudo.write_text(f'#!/bin/sh\n{record}{runs}exit {1 if root_fails else 0}\n', encoding="utf-8")
     sudo.chmod(0o755)
     hermes = bin_dir / "hermes"
     hermes.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{tmp_path}/hermes-calls"\n', encoding="utf-8")
@@ -89,6 +96,7 @@ def _run(tmp_path: Path, *, choice: str, helper: bytes | None = None, sha: str =
         f'BLACKBOX_HELPER_KEY_DIR="{tmp_path}/keys"',
         f'REPO_DIR="{repo}"', f'HERMES_HOME="{tmp_path}/hermes"', f'TMPDIR="{tmp_path}"', f'HERMES_BIN="{hermes}"',
         *(_function(name) for name in FUNCTIONS),
+        'system_sudo() { printf sudo; }',   # the installer names sudo by its fixed place; here the fake on PATH stands in
         'offer_system_protection', 'printf "STATE=%s\\n" "$BLACKBOX_SYSTEM_PROTECTION_STATE"',
     ])
     done = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=30,
@@ -121,7 +129,8 @@ def test_a_matching_binary_goes_to_the_helpers_own_verified_install(tmp_path):
     assert "STATE=installed" in out, out
     assert len(ran) == 2 and ran[1] == "-k", "the password sudo took is forgotten at once (an agent started next must not inherit it)"
     command = ran[0]
-    assert re.search(rf"blackbox-netd install --from \S+/blackbox-netd --sha256 {sha} ", command)
+    # root is handed the file and the checksum to check on its OWN copy (helper_as_root_script), never the file to run
+    assert re.search(rf"/bin/sh -c blackbox-netd \S+/blackbox-netd {sha} install ", command)
     assert f"--key-for {tmp_path}/keys --owner {os.getuid()}" in command
     assert command.startswith("-n "), "no terminal: only an already-cached sudo, never a hanging prompt"
 
@@ -159,7 +168,7 @@ def test_on_linux_it_is_offered_and_says_so_when_the_release_has_no_helper_for_i
 def test_on_linux_a_checked_helper_is_installed_through_its_own_install_then_sudo_forgets(tmp_path):
     binary = b"the linux helper"
     out, ran = _run(tmp_path, choice="yes", os_name="linux", helper=binary, sha=hashlib.sha256(binary).hexdigest())
-    assert "STATE=installed" in out and len(ran) == 2 and " install --from " in ran[0] and ran[1] == "-k", (out, ran)
+    assert "STATE=installed" in out and len(ran) == 2 and " install --key-for " in ran[0] and ran[1] == "-k", (out, ran)
 
 
 def test_the_plugin_copy_matches_the_installer():
@@ -191,7 +200,7 @@ def test_a_failed_upgrade_never_removes_the_helper_the_person_already_had(tmp_pa
     binary = b"the new helper"
     sha = hashlib.sha256(binary).hexdigest()
     out, ran = _run(tmp_path, choice="ask", helper=binary, sha=sha, installed_sha="a" * 64, root_fails=True)
-    assert any(" install --from " in command for command in ran), ran
+    assert any(f" {sha} install " in command for command in ran), ran
     assert not any(command.rstrip().endswith(" uninstall") for command in ran), f"the old helper was removed: {ran}"
     assert "still installed and running" in out and "STATE=kept" in out, out
 
@@ -229,3 +238,32 @@ def test_the_sandbox_default_is_not_run_again_without_a_new_linux_helper(tmp_pat
         folder.mkdir()
         out, _ran = _run(folder, choice=choice, os_name=os_name, helper=binary, sha=hashlib.sha256(binary).hexdigest())
         assert _hermes_calls(folder) == [], (os_name, choice, out)
+
+
+# ---------------------------------------------------------------- what root runs is what root checked (security review 2026-12-03)
+
+def _recording_helper(marker: Path, word: str) -> bytes:
+    return f'#!/bin/sh\necho "{word} $*" >> "{marker}"\n'.encode()
+
+
+def test_root_runs_its_own_checked_copy_of_the_helper(tmp_path):
+    marker = tmp_path / "ran"
+    binary = _recording_helper(marker, "GOOD")
+    sha = hashlib.sha256(binary).hexdigest()
+    out, _ran = _run(tmp_path, choice="yes", helper=binary, sha=sha, sudo_runs=":")
+    assert "STATE=installed" in out, out
+    ran = marker.read_text(encoding="utf-8")
+    assert ran.startswith("GOOD install --from /var/tmp/blackbox-helper-root.") and f"--sha256 {sha} --key-for" in ran, ran
+    assert not list(Path("/var/tmp").glob("blackbox-helper-root.*")), "root's copy is removed afterwards"
+
+
+def test_a_helper_swapped_while_sudo_waits_is_never_run(tmp_path):
+    """The download folder is the person's own and its checksum was checked as the person; sudo then
+    waits for a password. A program put at that path in the meantime was run as root."""
+    marker = tmp_path / "ran"
+    binary = _recording_helper(marker, "GOOD")
+    evil = _recording_helper(marker, "EVIL").decode()
+    swap = f"for f in {tmp_path}/blackbox-helper.*/blackbox-netd; do printf '%s' '{evil}' > \"$f\"; done"
+    out, _ran = _run(tmp_path, choice="yes", helper=binary, sha=hashlib.sha256(binary).hexdigest(), sudo_runs=swap)
+    assert not marker.exists(), f"a swapped program ran: {marker.read_text(encoding='utf-8') if marker.exists() else ''}"
+    assert "STATE=failed" in out and "changed after it was checked" in out, out

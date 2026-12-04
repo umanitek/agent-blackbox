@@ -139,3 +139,31 @@ def test_the_real_osascript_stays_refused_inside(setting):
     from plugins.blackbox.shields.files.sandbox.platform.macos import profile as macos_profile
     tail = sandbox.profiles.render_signed(sandbox.policy(files_mode.current())).split(macos_profile.NEVER_MARK)[1]
     assert '(literal "/usr/bin/osascript")' in tail
+
+
+def test_a_file_the_agent_names_is_not_touched_while_blocked_and_never_a_fifo_or_a_protected_one(setting, monkeypatch):
+    """Security review 2026-12-04 (H3): the script file was opened before the permission was decided, with a
+    plain open — a FIFO held a dashboard worker for good, with the permission blocked, and the answers told
+    whether any file outside the sandbox existed. Blocked: nothing is touched. Otherwise: a regular,
+    unprotected text file only."""
+    import os
+    import time
+
+    from plugins.blackbox.shields.files import mode as files_mode
+
+    _, ran, home = setting
+    os.mkfifo(home / "pipe.applescript")
+    started = time.monotonic()
+    for name in ("pipe.applescript", "missing.applescript"):   # blocked by default: one answer, the file never opened
+        with pytest.raises(ShieldApiError) as refused:
+            _run([name], cwd=str(home))
+        assert refused.value.status == 403, name
+    with pytest.raises(ShieldApiError) as refused:   # not blocked: still never opened as a file
+        applescript.parse(["pipe.applescript"], str(home))
+    assert refused.value.status == 400 and time.monotonic() - started < 5
+    (home / "Vault").mkdir()
+    (home / "Vault" / "s.applescript").write_text("beep", encoding="utf-8")
+    monkeypatch.setattr(files_mode, "protected", lambda current: (str(home / "Vault"),))
+    with pytest.raises(ShieldApiError) as refused:
+        applescript.parse(["Vault/s.applescript"], str(home))
+    assert refused.value.status == 403 and ran == []

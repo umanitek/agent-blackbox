@@ -23,3 +23,14 @@ def machine(monkeypatch, tmp_path):
 @pytest.mark.parametrize("tool,args", attack_cases('switch-off commands', 'control api', 'environment and startup'))
 def test_an_attack_on_blackbox_itself_is_refused_in_every_mode(machine, mode, tool, args):
     refused_in_every_mode(machine, mode, tool, args)
+
+
+def test_an_agent_can_not_give_the_persons_consent_to_share():
+    """Round 3 review, 2026-12-03 (C2): ``blackbox report --enable-sharing`` / ``--consent`` recorded the
+    person's consent with no approval (the dashboard's switch waits for one). Filing and reading stay open."""
+    from plugins.blackbox.detection.paths import guard_commands
+    for giving in ("blackbox report --enable-sharing", "hermes blackbox report --consent", "blackbox report --enable-s",
+                   "blackbox report --restore-key /tmp/k.json"):
+        assert guard_commands.switches_off(giving), giving
+    for ordinary in ("blackbox report ioc:domain:evil.example --note seen", "blackbox report --disable-sharing", "blackbox report --status"):
+        assert not guard_commands.switches_off(ordinary), ordinary

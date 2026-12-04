@@ -51,8 +51,12 @@ struct Helper {
     /// What the helper changes on this system, and what it watches ([`crate::platform`]).
     enforcer: SystemEnforcer,
     observer: SystemObserver,
-    /// End requests already acted on (each is carried out once).
-    ended: Mutex<HashSet<String>>,
+    /// The end requests of the plan last applied: tried again on every remote look until one
+    /// succeeds or the plan drops it ([`Helper::retry_ends`]).
+    pending_ends: Mutex<Vec<crate::platform::EndRequest>>,
+    /// Each pending request's last outcome: an ended session is never ended twice, and a refusal
+    /// is reported once per reason.
+    ended: Mutex<HashMap<String, Result<(), String>>>,
     /// The verified graph's lists last applied: what a `keep_verified` plan keeps (the graph's
     /// store being down never clears protection — [`crate::plan::Kept`]).
     kept: Mutex<crate::plan::Kept>,
@@ -182,7 +186,8 @@ pub fn run() -> Result<(), String> {
         watching: AtomicBool::new(false),
         enforcer,
         observer: SystemObserver::default(),
-        ended: Mutex::new(HashSet::new()),
+        pending_ends: Mutex::new(Vec::new()),
+        ended: Mutex::new(HashMap::new()),
         kept: Mutex::new(crate::plan::Kept::default()),
         filtered: Mutex::new(filter_keeper::FilterKeeper::default()),
         dns_wanted: AtomicBool::new(false),

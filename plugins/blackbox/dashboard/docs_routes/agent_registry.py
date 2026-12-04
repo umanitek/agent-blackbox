@@ -31,6 +31,10 @@ from typing import Any, Mapping
 PATH = Path(__file__).with_name("agent_registry.json")
 LAYERS = ("hooks", "sandbox", "os")
 STATUS_WORDS = {"tested": "Tested", "covered-untested": "Built, not yet run in the product", "not-covered": "Not covered"}
+#: What a TESTED row is called by its result (KI-554: a partial run read as plain "Tested").
+RESULT_WORDS = {"pass": "Tested", "partial": "Partly tested", "fail": "Tested — did not pass"}
+#: Best first: what a layer's summary shows is the best any of its rows reached.
+_SHOWN_ORDER = ("pass", "partial", "fail", "covered-untested", "not-covered")
 
 
 MATRIX = PATH.parents[2] / "docs" / "agent-compat" / "coverage-matrix.md"
@@ -108,26 +112,45 @@ def version_notice(agent: Mapping[str, Any], installed_version: str) -> str:
 
 
 def docs_section() -> dict[str, Any]:
-    """The registry with, per agent, what is installed here and the version notice."""
+    """The registry with, per agent, what is installed here and the version notice, and
+    ``engine_version``, the Blackbox running here. WHY both versions (FIX-0579): the registry's own
+    ``blackbox`` is the version its last test was recorded with (:func:`record_test`), not this
+    engine's; shown as the engine's, a 1.7 engine read "How Blackbox 1.5.0 protects…"."""
     from ...agent_hooks import prompt_text, versions
+    from ...kernel import constants
 
     registry = load()
+    registry["engine_version"] = constants.__version__
     registry["prompt_text"] = prompt_text.status().statement   # "Prompt text: not recorded." unless the person turned it on
     found = versions.installed()
     for agent in registry["agents"]:
         here = found.get(agent["id"])
         agent["installed"] = {"path": here.path, "version": here.version} if here else None
         agent["version_notice"] = version_notice(agent, here.version) if here else ""
+        for row in agent["coverage"]:
+            row["status_label"] = status_label(row)   # the page shows these words, never its own
     return registry
 
 
+def _shown(row: Mapping[str, Any]) -> str:
+    """A row's status as shown: a tested row by its result (pass / partial / fail), else its status."""
+    return str(row.get("result") or "pass") if row["status"] == "tested" else row["status"]
+
+
+def status_label(row: Mapping[str, Any]) -> str:
+    """The words for a coverage row: a tested row says how its run came out (FIX-0610)."""
+    shown = _shown(row)
+    return RESULT_WORDS.get(shown) or STATUS_WORDS[shown]
+
+
 def _levels(agent: Mapping[str, Any]) -> dict[str, str]:
-    """The best status each layer reached for *agent* (tested > covered-untested > not-covered)."""
-    order = ("tested", "covered-untested", "not-covered")
+    """The words for the best each layer reached for *agent* (a passed run > a partial one > a failed
+    one > built, not yet run > not covered)."""
     best = {}
     for layer in LAYERS:
-        statuses = [row["status"] for row in agent["coverage"] if row["layer"] == layer]
-        best[layer] = min(statuses, key=order.index) if statuses else "not-covered"
+        shown = [_shown(row) for row in agent["coverage"] if row["layer"] == layer]
+        top = min(shown, key=_SHOWN_ORDER.index) if shown else "not-covered"
+        best[layer] = RESULT_WORDS.get(top) or STATUS_WORDS[top]
     return best
 
 
@@ -146,7 +169,7 @@ def _agent_markdown(agent: Mapping[str, Any]) -> list[str]:
         detail = (f"{row['date']}, Blackbox {row['blackbox']}" + (f", agent {row['agent_version']}" if row.get("agent_version") else ", agent version not recorded")
                   + (f", {row['os_version']}" if row.get("os_version") else "")
                   + f": {row['how']} — {row['result']}") if row["status"] == "tested" else row.get("why", "")
-        lines.append(f"| {row['os']} | {row['launch']} | {row['layer']} | {STATUS_WORDS[row['status']]} | {detail} |")
+        lines.append(f"| {row['os']} | {row['launch']} | {row['layer']} | {status_label(row)} | {detail} |")
     lines += ["", "**Not covered:**"] + [f"- {item}" for item in agent["not_covered"]]
     lines += ["", "Sources: " + ", ".join(f"<{source['url']}> (read {source['read']})" for source in agent["sources"]), ""]
     return lines
@@ -157,14 +180,14 @@ def render_markdown() -> str:
     registry = load()
     lines = ["# What Blackbox protects, per coding agent", "",
              "Generated from `dashboard/docs_routes/agent_registry.json` — edit that file, never this one "
-             f"(a test holds them equal). Last updated {registry['updated']} for Blackbox {registry['blackbox']}.", "",
+             f"(a test holds them equal). Last test recorded {registry['updated']} with Blackbox {registry['blackbox']}.", "",
              "Three layers:", ""]
     lines += [f"- **{layer}** — {registry['layers'][layer]}" for layer in LAYERS]
     lines += ["", "Statuses:", ""] + [f"- **{STATUS_WORDS[key]}** — {text}" for key, text in registry["statuses"].items()]
     lines += ["", "| Agent | Hooks | Sandbox | OS-level |", "|---|---|---|---|"]
     for agent in registry["agents"]:
         levels = _levels(agent)
-        lines.append(f"| {agent['name']} | " + " | ".join(STATUS_WORDS[levels[layer]] for layer in LAYERS) + " |")
+        lines.append(f"| {agent['name']} | " + " | ".join(levels[layer] for layer in LAYERS) + " |")
     lines.append("")
     for agent in registry["agents"]:
         lines += _agent_markdown(agent)

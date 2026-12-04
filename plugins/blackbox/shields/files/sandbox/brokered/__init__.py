@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from .....kernel import engine_link
 from .....kernel.bounded_files import atomic_write, read_small_text
 from .....kernel.config import load_blackbox_config
 from ....shield_api import ShieldContext
@@ -57,7 +58,7 @@ API_READS = {"action-job": job_read}
 def install_shims(tools: Path, dashboard_url: str = "") -> None:
     """The brokered actions' stand-ins in the sandbox's tools folder (first on the sandboxed PATH only)."""
     url = dashboard_url or f"http://127.0.0.1:{load_blackbox_config().dashboard_port}"
-    for name, shim in platform.broker_shims(str(tools), sys.executable, url).items():
+    for name, shim in platform.broker_shims(str(tools), engine_link.stable(sys.executable), url).items():
         path = tools / name
         if shim and tools.is_dir() and (read_small_text(str(path), 256 * 1024) != shim or not os.access(path, os.X_OK)):
             atomic_write(path, shim, mode=0o755)

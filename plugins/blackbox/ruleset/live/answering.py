@@ -19,16 +19,22 @@ from typing import Any, Iterable, Optional, Sequence
 
 from ...kernel import threat_ids
 from ...kernel.store import StoreClient
-from . import browse, fallback_index
-from .lookup import CLEAN, HIT, LookupAnswer, VerifiedLookup
+from . import browse, fallback_index, first_load
+from .lookup import CLEAN, COULD_NOT_TELL, HIT, LookupAnswer, VerifiedLookup
 from .scope import VerifiedScope
 
 
+#: Why a package lookup could not tell while a verified graph is configured but its rules are not
+#: loaded yet (a fresh install, a start or a restart: FIX-0619) — never "clean".
+NOT_LOADED = "the verified threat rules are still loading"
+
+
 class LiveAnswering:
-    """Mixed into :class:`~..compiler.Ruleset`; expects ``verified_scope``,
+    """Mixed into :class:`~..compiler.Ruleset`; expects ``verified_scope``, ``context_graph_id``,
     ``dependency``, ``ioc`` and ``iter_rules()`` on ``self``."""
 
     verified_scope: Optional[VerifiedScope]
+    context_graph_id: str
     dependency: dict[str, dict[str, Any]]
     ioc: dict[str, dict[str, Any]]
 
@@ -49,10 +55,26 @@ class LiveAnswering:
         generation has one; the compiled ``dependency`` dict fills the keys it did
         not answer (community-materialised rules, or a fully compiled tier). Public
         therefore beats community by construction. A lookup that could not tell
-        keeps that outcome even when the dict filled a hit."""
+        keeps that outcome even when the dict filled a hit. A verified graph that is
+        configured (``context_graph_id``) but no refresh has built a scope for yet (a fresh
+        install, a start) could not tell (:data:`NOT_LOADED`), except the rules of an action-scoped
+        graph read that came back whole (``read_whole_for_action``); a scope that can not run live
+        lookups, or no graph configured, leaves the compiled dict standing alone, as before."""
         lookup = self.live_lookup()
-        answer = lookup.dependencies(candidates) if lookup else LookupAnswer({}, CLEAN)
+        if lookup is not None:
+            answer = lookup.dependencies(candidates)
+            if answer.known and first_load.still_loading(self.context_graph_id):
+                # No row in a copy still arriving is not "clean" (BB-012); the hits found stand.
+                answer = LookupAnswer(answer.rules, COULD_NOT_TELL, first_load.STILL_LOADING)
+        elif self.context_graph_id and self.verified_scope is None and not getattr(self, "read_whole_for_action", False):
+            # A verified graph is configured and no refresh has built a scope yet. An action-scoped
+            # read that came back whole has answered for its packages, and stays "clean".
+            answer = LookupAnswer({}, COULD_NOT_TELL, NOT_LOADED)
+        else:
+            answer = LookupAnswer({}, CLEAN)
         keys = [threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates]
+        ranges = threat_ids.version_ranges(candidates)   # a range admits every compiled version it could install
+        keys += [key for key in (self.dependency if ranges else ()) if threat_ids.in_version_range(key, ranges)]
         return _fill_from_dict(answer, keys, self.dependency)
 
     def ioc_rules(self, identifiers: Sequence[str]) -> LookupAnswer:

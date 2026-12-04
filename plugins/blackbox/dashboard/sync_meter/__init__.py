@@ -258,6 +258,8 @@ def read_sync_meter(cfg: Any, *, node_reachable: bool, verified_rules: int,
         # Only a fresh count anchors: a stale one would pin the size below what the node holds.
         # Keyed by graph too: a config switch to another graph must not reuse this one's count.
         at_pass = anchor.downloaded_at_pass(f"{graph_id}@{backlog.logged_at}", downloaded.assets)
+    if downloaded is not None and count.fresh:   # what this watcher saw, for the lookup (BB-012)
+        ruleset.live.first_load.note(graph_id, pending=pending, held=downloaded.assets)
     meter = build_sync_meter(
         downloaded=downloaded,
         pending=pending,

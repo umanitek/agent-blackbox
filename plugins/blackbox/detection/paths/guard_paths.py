@@ -24,7 +24,7 @@ import os
 import re
 
 from . import guard_landing, guard_places, shell_files, shell_words
-from ...kernel import agent_hosts
+from ...kernel import agent_hosts, remote_hosts
 
 #: The folder a command is taken to start in when no ``cd`` has said otherwise.
 START_FOLDER = "~"
@@ -69,7 +69,7 @@ _OWN_COMMANDS = frozenset({"hermes", "blackbox"})
 #: absolute path (``\\/`` too), a ``cd`` or ``git``, the first folder of a guarded place written
 #: relatively, or a decode the shell does first (``printf '\\x2f' | xargs rm -rf`` shows no path).
 _CAN_NAME_A_PLACE = re.compile(
-    r"[~$*?\[`]|(?:^|[\s=:'\"(<>])\\?/|\b(?:cd|pushd|git|printf|base64|base32|xxd)\b|\.(?:hermes|openclaw|config|local)\b|Library|blackbox|integrations"
+    r"[~$*?\[`]|\b[gmn]?awk\b|(?:^|[\s=:'\"(<>])\\?/|\b(?:cd|pushd|git|printf|base64|base32|xxd)\b|\.(?:hermes|openclaw|config|local)\b|Library|blackbox|integrations"
     # An agent's settings folder named relative to the folder it works in (``> .claude/settings.local.json``).
     + "".join(sorted({rf"|(?<![\w.]){re.escape(entry.path.split('/')[0])}/" for entry in agent_hosts.hook_switches.switch_files()})),
     re.IGNORECASE)
@@ -137,6 +137,10 @@ def _place(word: str, folder: str) -> str:
 NAMES_NOTHING, HOLDS_ONE, NAMES_ONE = 0, 1, 2
 
 
+#: A short option with a path glued on as its value (``tar -f~/.zshrc``, ``sort -o/etc/x``).
+_GLUED_PATH = re.compile(r"^-[A-Za-z][~/$.]")
+
+
 def _named_places(words: list[str], folder: str) -> int:
     """:data:`NAMES_ONE` when one of *words* — or a word inside one that was quoted, or the value
     of a ``--flag=value`` / ``NAME=value`` — names a guarded place (or a wildcard matching one);
@@ -144,6 +148,7 @@ def _named_places(words: list[str], folder: str) -> int:
     level = NAMES_NOTHING
     for word in words:
         pieces = [(word, False), *((value, False) for value in word.split("=", 1)[1:]),
+                  *((word[2:], False) for _glued in (1,) if _GLUED_PATH.match(word)),   # ``-f~/.zshrc``: a short option's value
                   *((piece, True) for piece in (word.split() if " " in word else []))]
         for piece, in_text in pieces:
             if in_text and folder == START_FOLDER and _WILDCARD_IN_TEXT.match(piece):
@@ -199,8 +204,30 @@ def _signature_only_reads(name: str, rest: list[str]) -> bool:
                                   for word in rest)
 
 
+#: Readers on :data:`READ_ONLY` that WRITE a file when given one of these options (``sort -o f``,
+#: ``tree -o f``, ``base64 -o f``, ``less -o f``), and readers whose SECOND file name is an output
+#: (``uniq in out``, ``xxd [-r] in out``) — pentest 2026-12-03: they rewrote Blackbox's settings,
+#: hook configs and startup files while judged as reads.
+_OUTPUT_OPTIONS = {"sort": ("-o", "--output"), "tree": ("-o",), "base64": ("-o", "--output"),
+                   "less": ("-o", "-O", "--log-file", "--LOG-FILE")}
+_SECOND_FILE_WRITES = frozenset({"uniq", "xxd"})
+
+
+def _reader_writes(name: str, rest: list[str]) -> bool:
+    """True when reader *name* is given an option or a second file name that makes it write."""
+    options = _OUTPUT_OPTIONS.get(name, ())
+    for word in rest:
+        if word.split("=", 1)[0] in options:
+            return True
+        if any(len(option) == 2 and word.startswith(option) and len(word) > 2 for option in options):   # -ofile
+            return True
+    return name in _SECOND_FILE_WRITES and len([word for word in rest if not word.startswith("-") or word == "-"]) >= 2
+
+
 def _only_reads(name: str, rest: list[str]) -> bool:
     """True when command *name* with words *rest* cannot change the files it is given."""
+    if name in READ_ONLY and _reader_writes(name, rest):
+        return False
     if name in _WRITES_WITH:
         return _signature_only_reads(name, rest)
     if name == "find":
@@ -236,6 +263,46 @@ def line_changes_a_place(line: str, folder: str) -> tuple[bool, str]:
     return any(guard_places.reaches(_place(target, folder)) for target in sent if target), folder
 
 
+#: A line that hands ssh's output to a shell or interpreter HERE that runs it: the remote words then run
+#: on this machine, so they are judged as local (pentest 2026-12-03).
+_SSH_OUTPUT_RUN_HERE = re.compile(r"\|\s*(?:\S*/)?(?:sudo\s+|env\s+|command\s+)*(?:\S*/)?"
+                                  r"(?:sh|bash|zsh|dash|ksh|fish|python[0-9.]*|perl|ruby|node|osascript|xargs|source|eval|\.)(?:\s|$)")
+
+
+#: awk and its kin: their program text can write a file (``print > f``, ``printf … >> f``, ``| "cmd"``,
+#: ``system(…)``) whose name is assembled INSIDE the program, where no word of the command shows it.
+AWKS = frozenset({"awk", "gawk", "mawk", "nawk", "busybox-awk"})
+_AWK_ACTS = re.compile(r">|\|\s*\"|\bsystem\s*\(|\bgetline\b")
+_AWK_PATH = re.compile(r"(?:~|/)[^\s;,)}{\[\]]+")
+
+
+def awk_program_paths(word: str) -> list[str]:
+    """The paths an awk program *word* names inside its text when it reads, writes or runs anything
+    (``print > f``, ``getline < f``, ``system(…)``): ``ENVIRON["HOME"]`` read as ``~`` and string
+    pieces joined; [] for a program that only filters its input (pentest 2026-12-03:
+    ``print … >> ENVIRON["HOME"]"/.hermes/config.yaml"`` wrote Blackbox's settings unseen)."""
+    if not _AWK_ACTS.search(word) and "<" not in word:
+        return []
+    joined = re.sub(r"ENVIRON\s*\[\s*\"HOME\"\s*\]", "~", word).replace('"', "").replace(" ", "")
+    return _AWK_PATH.findall(joined)
+
+
+def awk_named_paths(command: str) -> list[str]:
+    """Every path named inside the program of an awk command on *command* (:func:`awk_program_paths`)."""
+    found: list[str] = []
+    for segment in shell_words.segments(shell_words.words(command)):
+        name, rest = command_of(segment)
+        if name in AWKS:
+            found += [path for word in rest for path in awk_program_paths(word)]
+    return found
+
+
+def _awk_writes_a_place(rest: list[str], folder: str) -> bool:
+    """True when an awk program among *rest* names a guarded place while it writes or runs something."""
+    return any(_AWK_ACTS.search(word) and any(guard_places.reaches(_place(path, folder)) for path in awk_program_paths(word))
+               for word in rest)
+
+
 def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], folder: str, line: str) -> bool:
     """True when one simple command (*name* with words *rest*) changes a guarded place.
 
@@ -244,9 +311,17 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
     one is not reached (deleting ``~/.ssh`` leaves nothing that starts by itself)."""
     if name == "git" and _git_rewrites_a_checkout(rest, folder):
         return True
+    if name in AWKS and _awk_writes_a_place(rest, folder):
+        return True
     if name in _OWN_COMMANDS:
         return False
     own = guard_places.scope() == guard_places.OWN
+    rest = shell_words.without_message_text(name, rest)   # a git/gh message is text, never a path (FIX-0604)
+    if name == "ssh" and not _SSH_OUTPUT_RUN_HERE.search(line):   # a command run only on ANOTHER machine changes nothing here (FIX-0622)
+        destination, remote_at = shell_words.ssh_destination(rest)
+        if remote_at > 0 and remote_hosts.is_remote(destination):   # its redirections still act here
+            rest = rest[:remote_at] + shell_words.local_redirections(rest[remote_at:])
+    segment = segment[:_program_at(segment) + 1] + rest
     named = _named_places(_without_a_run_folder(segment, folder) if own else rest, folder)
     if guard_places.inside(folder) and rest:
         named = NAMES_ONE
@@ -266,4 +341,10 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
         return bool(re.search(r"[|>]", line))          # printed into a file or another program
     if named == HOLDS_ONE and name in _ONLY_ADDS:
         return False      # it adds a folder; it cannot reach what the folder already holds (KI-591)
+    if name in ("tar", "bsdtar", "gtar") and _only_reads(name, rest):
+        # Creating an archive reads what it packs and WRITES the archive: ``tar cf ~/.zshrc …`` replaced
+        # a startup file while judged a read (pentest 2026-12-03). Judged by where the archive lands.
+        written = [arg.path for arg in shell_files.shell_file_args(" ".join(segment)) if arg.destination]
+        return any(guard_places.reaches(_place(path, folder)) for path in written)
     return not _only_reads(name, rest)
+

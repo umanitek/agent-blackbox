@@ -15,12 +15,13 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, TypedDict
 from .. import audit, detection, killlist, overrides, shields, watch
-from ..kernel import action_context, agent_hosts, config as config_mod, constants
+from ..kernel import action_context, agent_hosts, config as config_mod, constants, scan_windows
 from ..kernel.config import BlackboxConfig
 from . import api_request, background, graph_rules
 from . import injection_sites
 from . import reporting
 from .reporting import blackbox_block_message
+from .graph_rules import ALLOWED_BY_PERMISSION, held as _held_unchecked
 from . import dependency_files, host_process, session_context
 from .activity import record_activity as _record_activity
 
@@ -86,10 +87,6 @@ def _blocking(cfg: BlackboxConfig, findings: list[detection.Finding]) -> list[de
     return _split(cfg, findings)[0]
 
 
-#: ``Finding.fields`` key: the person's permission that let a finding through (its audit row shows it).
-ALLOWED_BY_PERMISSION = "allowed_by_permission"
-
-
 def _permitted(findings: list[detection.Finding], permissions: shields.HookPermissions) -> list[detection.Finding]:
     """*findings* less those a HOOK-route permission the person ALLOWED lets through (each marked)."""
     for finding in findings:
@@ -124,7 +121,7 @@ def _would_block(cfg: BlackboxConfig, findings: list[detection.Finding],
         f for f in findings
         if (f.confirmed or f.source in ("custom", "secret")) and getattr(f, "kind", None) not in flag_kinds
         and f.category != "ioc" and cfg.meets_block_threshold(f.severity) and f not in always
-    ]
+    ] + _held_unchecked(findings, permissions, action_context.acting_agent(), action_context.working_folder())   # FIX-0619
 
 
 def _raw_findings(cfg: BlackboxConfig, rs: Any, tool_name: str, args: Any,
@@ -134,6 +131,7 @@ def _raw_findings(cfg: BlackboxConfig, rs: Any, tool_name: str, args: Any,
     notes = [] if notes is None else notes
     isolated = detection.run_isolated   # each check on its own: one that raises costs only its findings
     raw = detection.detect_all(tool_name, args, rs, discover=cfg.discover)
+    notes += scan_windows.unread_note(detection.injection_scan_text(args))   # a text too long to read in full says so
     raw += isolated("detect_custom_fileaccess",
                     lambda: detection.detect_custom_fileaccess(tool_name, args, cfg.protected_paths))
     raw += shields.check(tool_name, args, active)
@@ -238,7 +236,10 @@ def tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agen
     by a relative path is the right file (``kernel.action_context``). *agent*: the asking agent's
     catalogue id (``claude-code``), so a folder rule the person scoped to it applies.
     """
-    judged = _judge(tool_name, args, cwd, agent)
+    try:
+        judged = _judge(tool_name, args, cwd, agent)
+    except Exception as exc:   # health: allow BLE001 -- raised again by verdict_after_failure unless the every-mode rules refuse the call (logged there)
+        return ToolCallVerdict(**reporting.verdict_after_failure(exc, tool_name, args))
     decision = _decision(judged.cfg, judged.findings, judged.blocking, judged.overridden) if judged.findings else ""
     return ToolCallVerdict(findings=[finding.to_dict() for finding in judged.findings],
                            blocked=[finding.identifier for finding in judged.blocking], decision=decision,
@@ -272,6 +273,7 @@ def on_pre_tool_call(
 
     Only CONFIRMED graph findings can block; discovery candidates only alert.
     """
+    blocking: Optional[list[detection.Finding]] = None   # None until the judgement is made
     try:
         judged = _judge(tool_name, args, host_process.facts()["cwd"], agent_hosts.HERMES_ID)   # this Hermes process's folder
         cfg, findings, blocking = judged.cfg, judged.findings, judged.blocking
@@ -295,9 +297,8 @@ def on_pre_tool_call(
         if blocking:
             return {"action": "block", "message": blackbox_block_message(blocking)}
         return None
-    except Exception as exc:  # pragma: no cover - fail open, said out loud (FIX-0160)
-        reporting.hook_failed("pre_tool_call", exc, tool_name=tool_name, consequence="the action passed unchecked")
-        return None
+    except Exception as exc:  # fail open, said out loud (FIX-0160) — but never past what is refused in every mode
+        return reporting.after_pre_tool_failure(exc, tool_name, args, blocking)
 
 
 def _is_blackbox_assistant() -> bool:

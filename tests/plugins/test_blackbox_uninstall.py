@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from plugins.blackbox.setup import uninstall
+from plugins.blackbox.setup import uninstall_outside
 from plugins.blackbox.setup.platform import linux as platform_linux, macos as platform_macos, windows as platform_windows
 
 CONFIG = """\
@@ -348,7 +349,10 @@ def test_uninstall_removes_the_system_protection_helper_first(machine, tmp_path)
     plan = dataclasses.replace(_plan(machine), system_helper=helper)
     assert "remove the system protection helper" in "\n".join(uninstall.describe(plan))
     calls, report = _execute(plan)
-    assert calls[0] == ["ADMIN", "sudo", str(helper), "uninstall"], "DNS goes back before anything else stops"
+    sudo = uninstall_outside.system_sudo()   # the system's own, by its fixed place: never one found on PATH
+    assert calls[0] == ["ADMIN", sudo, str(helper), "uninstall"], "DNS goes back before anything else stops"
+    assert calls[1] == ["ADMIN", sudo, "-k"], "the password sudo took is forgotten at once (security review 2026-12-03)"
+    assert sudo in uninstall_outside.SUDO_PLACES or sudo == "sudo"
     assert report[0].startswith("removed the system protection helper")
 
 
@@ -369,7 +373,7 @@ def test_a_helper_the_person_cannot_see_is_still_removed_by_its_own_uninstall(ma
     Uninstall must still run the helper's own uninstall (which puts DNS and the firewall back)."""
     unseen = tmp_path / "root-only" / "blackbox-netd"          # does not exist as the person sees it
     calls, report = _execute(dataclasses.replace(_plan(machine), system_helper=unseen))
-    assert calls[0] == ["ADMIN", "sudo", str(unseen), "uninstall"]
+    assert calls[0] == ["ADMIN", uninstall_outside.system_sudo(), str(unseen), "uninstall"]
     assert report[0].startswith("removed the system protection helper")
 
 

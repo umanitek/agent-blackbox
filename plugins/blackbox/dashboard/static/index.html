@@ -2254,6 +2254,7 @@
 
   /* toggle switch */
   .set-toggle { position: relative; display: inline-block; width: 38px; height: 22px; flex: 0 0 auto; }
+  .set-num { width: 72px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; text-align: right; }
   .set-toggle input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
   .set-track {
     position: absolute; inset: 0; border-radius: 6px;
@@ -3173,7 +3174,7 @@
             <div class="graph-controls" id="graph-controls" style="display:none;">
               <label class="graph-search" id="graph-search-wrap">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-                <input type="search" id="graph-search" autocomplete="off" spellcheck="false" placeholder="Find any threat" aria-label="Find a threat in the graph">
+                <input type="search" id="graph-search" autocomplete="off" spellcheck="false" placeholder="Exact package name or value" aria-label="Find a threat in the graph by its exact package name or value">
               </label>
               <div class="graph-detail" role="group" aria-label="Graph mode">
                 <button type="button" id="graph-detail-compact" data-detail="compact">Compact</button>
@@ -4319,7 +4320,7 @@
     var connected = !s.join_state || s.join_state === "joined";
     var tile = $("stat-community-meta");
     tile.textContent = connected
-      ? (s.graph ? s.graph + " \u00b7 " : "") + num(s.contributing_agents || 0) + " agent" +
+      ? (s.graph ? s.graph + " \u00b7 " : "") + num(s.contributing_agents || 0) + " machine" +
         (s.contributing_agents === 1 ? "" : "s") + " \u00b7 " + num(s.corroborated_2plus || 0) + " with 2+ reporters"
       : (s.join_text || "connecting to the community graph");
     tile.title = (s.graph_id ? "Community graph " + s.graph_id + ". " : "") +
@@ -7868,6 +7869,9 @@
       discover: true, osv_lookup: true,
       // Not a default to reset: whether new agents are protected was the operator's own choice.
       auto_attach: !!(setState && setState.auto_attach),
+      // Not reset either: how long agent history is kept, and whether prompt text is, are the person's.
+      activity: (setState && setState.activity) ? Object.assign({}, setState.activity) : null,
+      activity_initial: (setState && setState.activity_initial) ? Object.assign({}, setState.activity_initial) : null,
       // The plugin's own default list (served as default_protected_paths): a reset that sent []
       // would be kept as given and strip ~/.ssh/*, .env, *.pem … from the protected files.
       protected_paths: (setState && Array.isArray(setState.default_protected_paths)) ? setState.default_protected_paths.slice() : [],
@@ -7897,6 +7901,10 @@
     // KI-582: never defaulted to off — a page that did not copy it posted "auto_attach": false on
     // every save and asked the person to approve a weakening they never made.
     out.auto_attach = data.auto_attach === true;
+    // FIX-0614 (KI-546): the agent-activity settings (history days, prompt text), posted only when changed.
+    var activity = (data.agent_activity && typeof data.agent_activity === "object") ? data.agent_activity : null;
+    out.activity = activity ? { history_days: Number(activity.history_days) || 30, record_prompt_text: activity.record_prompt_text === true } : null;
+    out.activity_initial = out.activity ? Object.assign({}, out.activity) : null;
     out.protected_paths = Array.isArray(data.protected_paths)
       ? data.protected_paths.map(function (p) { return String(p == null ? "" : p); })
                             .filter(function (p) { return p.trim() !== ""; })
@@ -7956,6 +7964,10 @@
     $("set-discover").checked = !!setState.discover;
     $("set-osv").checked = !!setState.osv_lookup;
     if ($("set-auto-attach")) $("set-auto-attach").checked = !!setState.auto_attach;
+    var activityRows = $("set-activity-rows");
+    if (activityRows) activityRows.hidden = !setState.activity;   // shown only when the server served them
+    if (setState.activity && $("set-prompt-text")) $("set-prompt-text").checked = !!setState.activity.record_prompt_text;
+    if (setState.activity && $("set-history-days")) $("set-history-days").value = String(setState.activity.history_days);
     if ($("set-report")) $("set-report").checked = !!setState.report;
     if ($("set-sandbox")) $("set-sandbox").checked = !!setState.community_sandbox;
   }
@@ -7990,6 +8002,10 @@
       protected_paths: setState.protected_paths.slice(0, 100),
       shields: shieldsUI.settings.payload()   // only the shields the settings view carried
     };
+    var activity = setState.activity, was = setState.activity_initial;
+    if (activity && was && (activity.history_days !== was.history_days || activity.record_prompt_text !== was.record_prompt_text)) {
+      payload.agent_activity = { history_days: activity.history_days, record_prompt_text: activity.record_prompt_text };   // turning prompt text on waits for your approval
+    }
     return onlyServedOrChanged(payload);
   }
 
@@ -8200,6 +8216,14 @@
     });
     $("set-osv").addEventListener("change", function () {
       if (!setState) return; setState.osv_lookup = this.checked; markDirty();
+    });
+    if ($("set-prompt-text")) $("set-prompt-text").addEventListener("change", function () {
+      if (!setState || !setState.activity) return; setState.activity.record_prompt_text = this.checked; markDirty();
+    });
+    if ($("set-history-days")) $("set-history-days").addEventListener("change", function () {
+      if (!setState || !setState.activity) return;
+      var days = Math.max(1, Math.min(365, parseInt(this.value, 10) || setState.activity.history_days));
+      this.value = String(days); setState.activity.history_days = days; markDirty();
     });
     if ($("set-auto-attach")) $("set-auto-attach").addEventListener("change", function () {
       if (!setState) return; setState.auto_attach = this.checked; markDirty();
@@ -8670,6 +8694,26 @@
           </div>
           <div class="set-rc">
             <label class="set-toggle"><input type="checkbox" id="set-auto-attach" /><span class="set-track"></span></label>
+          </div>
+        </div>
+        <div id="set-activity-rows" hidden>
+          <div class="set-row">
+            <div class="set-rl">
+              <div class="set-rt">Keep the text of your prompts</div>
+              <div class="set-rh">Off by default. On: the prompts you send to AI agents are kept on this machine only, with secrets removed, so an agent's history shows what was asked. Turning it on asks for your approval.</div>
+            </div>
+            <div class="set-rc">
+              <label class="set-toggle"><input type="checkbox" id="set-prompt-text" /><span class="set-track"></span></label>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="set-rl">
+              <div class="set-rt">Keep agent history for</div>
+              <div class="set-rh">Days (1–365) the sessions, actions and refusals of each agent are kept, then removed.</div>
+            </div>
+            <div class="set-rc">
+              <input type="number" id="set-history-days" min="1" max="365" step="1" class="set-num" aria-label="Days agent history is kept" />
+            </div>
           </div>
         </div>
       </div>

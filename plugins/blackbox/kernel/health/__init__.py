@@ -28,11 +28,11 @@ from __future__ import annotations
 
 import os
 
-from .. import constants
+from .. import constants, node_pause, protection_stop
 # Imported under these names to match inputs.py, where HealthInputs has fields called community_authority
 # and manifest_watch.
-from . import community_authority as community_alarms
-from . import manifest_watch as manifest_watcher
+from . import admission, community_authority as community_alarms, config_read, graph_sync, manifest_watch as manifest_watcher
+from ..config_values import saved_entry
 from .manifest_watch import key_fingerprint
 from .days import days_between, today_utc, utc_day, utc_day_or
 from .inputs import HealthInputs   # the facts the rules read; its own module (this file is at its size limit)
@@ -76,6 +76,7 @@ HEARTBEAT_SILENCE_DAYS = 2
 NODE_INSTALL_HINT = ("finish the install: hermes blackbox setup — until then the built-in rules "
                      "(protected paths, secrets, Trader Shield) still protect")
 NODE_STARTING_HINT = "nothing to do — it answers within a few minutes of a restart; the last rules keep protecting"
+STORE_DAMAGED_HINT = "run `blackbox sync --rebuild-store` (the damaged copy is set aside, the graph downloads again: hours)"
 
 _CURATOR = "curator"
 
@@ -86,7 +87,7 @@ def operator_health(inputs: HealthInputs) -> list[HealthItem]:
     """The operator's alarms for *inputs*, ACTION and SECURITY first."""
     items: list[HealthItem] = []
     items += _node_and_ruleset(inputs)
-    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch))
+    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem)) + _wrap(graph_sync.alarms(inputs.graph_sync_problem, first_sync=inputs.first_sync)) + _wrap(protection_stop.alarms(inputs.protection_stopped)) + _wrap(node_pause.alarms(inputs.node_paused))
     if inputs.community_configured:
         items += _community(inputs)
         items += _trust(inputs)
@@ -151,13 +152,15 @@ def _node_and_ruleset(inputs: HealthInputs) -> list[HealthItem]:
         return [HealthItem(_OPERATOR, HealthClass.ACTION, "Blackbox setup has not run: no DKG node, so the verified "
                            "threat graph is not loaded", NODE_INSTALL_HINT)]
     items = []
-    stale = inputs.ruleset_age_s is None or inputs.ruleset_age_s > STALE_INTERVALS * max(1.0, inputs.sync_interval_s)
-    if inputs.node_starting and not inputs.node_reachable and not stale:   # LES-011: starting is not stale
+    stale = inputs.rule_count > 0 if inputs.ruleset_age_s is None else inputs.ruleset_age_s > STALE_INTERVALS * max(1.0, inputs.sync_interval_s)  # never built is not old: the empty-ruleset item says it (FIX-0593)
+    if inputs.store_damage and not inputs.node_reachable:   # it never starts by itself: not "starting", not Stop/Start
+        items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"the threat graph's local store is damaged and will not open "
+                                f"({inputs.store_damage}): package checks against the graph are off", STORE_DAMAGED_HINT, key="store-damaged"))
+    elif inputs.node_starting and not inputs.node_reachable and not stale:   # LES-011: starting is not stale
         items.append(HealthItem(_OPERATOR, HealthClass.INFO, "the DKG node is starting", NODE_STARTING_HINT, key="node-starting"))
     elif not inputs.node_reachable or stale:
         why = "the DKG node is unreachable" if not inputs.node_reachable else "the local ruleset is old"
-        items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"my node is stale: {why}",
-                                "run `blackbox sync --wait`; check the DKG node is running"))
+        items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"my node is stale: {why}", "run `blackbox sync --wait`; check the DKG node is running"))
     if inputs.rule_count == 0:
         items.append(_empty_ruleset_item(inputs.first_sync))
     if inputs.verified_lookup_problem:
@@ -177,7 +180,7 @@ def _empty_ruleset_item(first_sync: str) -> HealthItem:
     alarm: INFO, saying what happens and how long it takes (founder, 2026-10-22: a red
     "run blackbox sync --wait" over a sync already running read as broken). A stalled
     sync, or one nobody is watching, stays the ACTION alarm."""
-    if first_sync == "running":
+    if first_sync in ("running", "starting"):   # "starting": before the sync shows numbers (FIX-0584)
         return HealthItem(_OPERATOR, HealthClass.INFO,
                           "Setting up: Umanitek's verified threat graph is loading for the first time "
                           "(about 30 minutes on a new machine)",
@@ -192,12 +195,12 @@ def _empty_ruleset_item(first_sync: str) -> HealthItem:
                       "run `blackbox sync --wait` to load the threat graph")
 
 
-def _not_admitted_item(sharing_enabled: bool) -> HealthItem:
-    """The graph's owner has not admitted this node yet — or approved it but the approval has
-    not reached the node (bench 2026-10-22: approved 13 times, the allowlist never arrived, every
-    share refused). Founder: the dashboard must SAY so, not leave a silent "share failed"."""
-    message = ("not admitted to the community graph yet: the graph owner's approval has not reached "
-               "this node")
+def _not_admitted_item(sharing_enabled: bool, sharing_age_s: Optional[float] = None) -> HealthItem:
+    """Not admitted yet, or approved but the approval has not reached the node (bench 2026-10-22: approved 13 times, every
+    share refused); the dashboard must SAY so. Just after opting in it is the normal wait, a note (:mod:`.admission`)."""
+    if sharing_enabled and admission.just_opted_in(sharing_age_s):
+        return HealthItem(_OPERATOR, HealthClass.INFO, admission.WAITING_MESSAGE, admission.WAITING_TODO, key=admission.WAITING_KEY)
+    message = "not admitted to the community graph yet: the graph owner's approval has not reached this node"
     if sharing_enabled:
         return HealthItem(_OPERATOR, HealthClass.ACTION, message,
                           "anything this node shares is refused until it arrives; it keeps asking by itself — "
@@ -210,7 +213,7 @@ def _not_admitted_item(sharing_enabled: bool) -> HealthItem:
 def _community(inputs: HealthInputs) -> list[HealthItem]:
     items = []
     if inputs.admission == "waiting":
-        items.append(_not_admitted_item(inputs.sharing_enabled))
+        items.append(_not_admitted_item(inputs.sharing_enabled, inputs.sharing_age_s))
     if inputs.read_unavailable_reason:
         items.append(HealthItem(_OPERATOR, HealthClass.INFO, f"community graph could not be read: {inputs.read_unavailable_reason}",
                                 "nothing to do — the last good community tier is kept; verified rules still enforce"))
@@ -326,11 +329,11 @@ def node_installed(cfg: Any, node_reachable: bool) -> bool:
 
 def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked_by_identifier: Mapping[str, int],
            now: float, *, pending_shares: int = 0, shares_given_up: int = 0, sharing_consent_problem: str = "",
-           verified_lookup_problem: str = "", first_sync: str = "", admission: str = "", node_starting: bool = False,
-           watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
+           verified_lookup_problem: str = "", first_sync: str = "", admission: str = "", node_starting: bool = False, sharing_since: Optional[float] = None, graph_sync_problem: str = "",
+           store_damage: str = "", watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
     """Build :class:`HealthInputs` from a config, a compiled ruleset, node reachability, the last community
     read (or None), how many actions each threat blocked here (``audit.blocked_counts_by_identifier()``), the
-    share-retry counts (``community.share_retry_stats()``) and this node's ``admission`` to the graph;
+    share-retry counts (``community.share_retry_stats()``), this node's ``admission`` and ``sharing_since`` (``consent.in_force_since()``);
     *watch* is the manifest watcher's facts (``manifest_watch.watch_inputs``), None = not watched."""
     view = getattr(read, "curator", None)
     revoked = {ident: int(blocked_by_identifier.get(ident, 0)) for ident in (view.revoked if view is not None else ())}
@@ -353,8 +356,8 @@ def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked
         pending_shares=int(pending_shares),
         sharing_consent_problem=sharing_consent_problem if getattr(cfg, "community_enabled", False) else "",
         verified_lookup_problem=verified_lookup_problem,
-        first_sync=first_sync, node_starting=node_starting,
-        admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)),
+        first_sync=first_sync, node_starting=node_starting, store_damage=store_damage, config_problem=saved_entry.problem(), graph_sync_problem=graph_sync_problem, protection_stopped=protection_stop.stopped(), node_paused=node_pause.reason(),
+        admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)), sharing_age_s=None if sharing_since is None else now - sharing_since,
         shares_given_up=int(shares_given_up),
         curators_last_day=(view.last_statement_day if view is not None else ""),
         today=today,

@@ -39,7 +39,7 @@ def test_a_process_whose_number_was_reused_is_never_stopped(monkeypatch):
     now = {"facts": sandbox_platform.ProcessFacts(os.getuid(), "/opt/homebrew/bin/node", "node server.js", "Thu Nov 26 09:00:00 2026")}
     monkeypatch.setattr(sandbox_platform, "describe", lambda pid: now["facts"])
     stopped: list = []
-    monkeypatch.setattr(sandbox_platform, "terminate", lambda pid: stopped.append(pid) or True)
+    monkeypatch.setattr(sandbox_platform, "terminate", lambda pid, confirm: confirm() and (stopped.append(pid) or True))
     assert stop.on_refused(4242, "claude-code", "s-1", "/tmp") == "asked"
     [request] = requests.pending()
     now["facts"] = sandbox_platform.ProcessFacts(os.getuid(), "/usr/local/bin/editor", "editor notes.md", "Thu Nov 26 09:05:00 2026")
@@ -68,3 +68,19 @@ def test_loading_a_block_list_builds_the_plan_once(monkeypatch):
     enforcement.plan(mode, None)
     enforcement.plan(mode, None)
     assert len(builds) == 1
+
+
+# The operating system's own folders, however spelled, are never protected (FIX-0565): a protected
+# /etc (reached as ~/../../etc, which the check did not resolve against a system list) cut every
+# sandboxed agent off from TLS.
+@pytest.mark.parametrize("place", ["/etc", "~/../../etc", "/etc/passwd", "/usr", "/usr/local/bin", "/bin", "/sbin",
+                                   "/System", "/Library", "/Applications", "/opt"])
+def test_the_systems_own_folders_are_never_protected_however_spelled(place):
+    assert files_mode.canonical_item(place) is None
+
+
+@pytest.mark.parametrize("place, stored", [("/Applications/Vault.app", "/Applications/Vault.app"),
+                                           ("/opt/vault/keys", "/opt/vault/keys"),
+                                           ("/Volumes/Vault/keys.txt", "/Volumes/Vault/keys.txt")])
+def test_one_item_outside_the_systems_folders_is_still_protectable(place, stored):
+    assert files_mode.canonical_item(place) == stored

@@ -126,9 +126,11 @@ class ShieldContext:
     #: ``finding_owners()`` — which agent instance each audit finding row belongs to (the agent
     #: tracker's answer, KI-588); None where it cannot be asked.
     finding_owners: Optional[FindingOwners] = None
-    #: ``tool_call_verdict(tool, args) -> {"decision", "findings", …}`` — the guard's one judgement of
-    #: an action (File Shield's Homebrew broker asks it for each package); None where it can not be asked.
-    tool_call_verdict: Optional[Callable[[str, Mapping[str, Any]], Mapping[str, Any]]] = None
+    #: ``tool_call_verdict(tool, args, agent="") -> {"decision", "findings", …}`` — the guard's one
+    #: judgement of an action as *agent* asked it (File Shield's install brokers ask it for each
+    #: package, naming the agent the job is for: a watch rule's hit counts for that agent, FIX-0609);
+    #: None where it can not be asked.
+    tool_call_verdict: Optional[Callable[..., Mapping[str, Any]]] = None
     #: ``owner_of_pid(pid) -> InstanceRef | None`` — the live agent instance a process belongs to
     #: by its ancestry (the agent tracker's ``owners.of_pid``, never guessed); None where it can not be asked.
     owner_of_pid: Optional[Callable[[int], Optional[InstanceRef]]] = None

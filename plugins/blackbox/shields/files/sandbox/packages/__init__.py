@@ -56,7 +56,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..... import audit
-from .....kernel import agent_hosts, constants, persistence_places, settings as kernel_settings
+from .....kernel import agent_hosts, constants, engine_link, persistence_places, settings as kernel_settings
 from .....kernel.bounded_files import atomic_write, read_small_text
 from .....kernel.config import load_blackbox_config, shield_entry
 from ....shield_api import ShieldApiError, ShieldContext
@@ -149,33 +149,53 @@ def _decide(context: ShieldContext, body: Mapping[str, Any], request: jobs.Reque
 WATCH_CATEGORY, FLAG_ONLY = "watch", "flag-only"
 
 
-def _listed(context: ShieldContext, request: jobs.Request) -> list[str]:
-    """The names a threat rule — or a blocking rule — matches as a package action; every name when
-    it can not be asked."""
+def _listed(context: ShieldContext, request: jobs.Request, agent: str = "") -> list[str]:
+    """The names a threat rule — or a blocking rule — matches as a package action, judged as *agent*
+    (the one the job is for) asked it; every name when it can not be asked."""
+    listed, unchecked = _refusals(context, request, agent)
+    return listed + unchecked
+
+
+def _refusals(context: ShieldContext, request: jobs.Request, agent: str = "") -> tuple[list[str], list[str]]:
+    """``(names a threat or blocking rule matches, names refused only because the threat graph could
+    not be asked about them)``. A ``package-unchecked`` finding is no threat rule: it refuses only
+    when the verdict itself does (Block mode, the person's ``unchecked-packages`` permission; FIX-0619)."""
     if request.verb == "uninstall":
-        return []
+        return [], []
     judge = context.tool_call_verdict
     if judge is None:
-        return list(request.names) or ["(the threat graph can not be asked)"]
-    listed = []
+        return list(request.names) or ["(the threat graph can not be asked)"], []
+    listed: list[str] = []
+    unchecked: list[str] = []
     for name in request.names:
         try:
-            verdict = judge("terminal", {"command": request.check_command(name)})
+            verdict = judge("terminal", {"command": request.check_command(name)}, agent=agent)
         except Exception:   # health: allow BLE001 -- the verdict could not be asked: fail closed
             listed.append(name)
             continue
-        rules = [found for found in verdict.get("findings") or [] if found.get("source") != HEURISTIC
+        rules = [found for found in verdict.get("findings") or [] if found.get("source") not in (HEURISTIC, constants.UNCHECKED_PACKAGE)
                  and found.get("category") != WATCH_CATEGORY and found.get("kind") != FLAG_ONLY]
-        if verdict.get("decision") == "block" or rules:
+        blocked, blocking = verdict.get("decision") == "block", set(verdict.get("blocked") or [])
+        only_unchecked = blocked and {str(found.get("matched") or "") for found in verdict.get("findings") or []
+                                      if found.get("identifier") in blocking} == {constants.UNCHECKED_PACKAGE}
+        if rules or (blocked and not only_unchecked):
             listed.append(name)
-    return listed
+        elif only_unchecked:
+            unchecked.append(name)
+    return listed, unchecked
 
 
-def _threat_check(context: ShieldContext, request: jobs.Request) -> jobs.Check:
-    """The job's check (:func:`jobs.start`): the refusal when a threat rule lists a name, else ""."""
+def _threat_check(context: ShieldContext, request: jobs.Request, owner: Any = None) -> jobs.Check:
+    """The job's check (:func:`jobs.start`): the refusal when a threat rule lists a name, else "";
+    judged for *owner*'s agent (the asker), so a watch rule's hit names it, never the host (FIX-0609, KI-708)."""
+    agent = str(getattr(owner, "agent", "") or "")
+
     def check() -> str:
-        listed = _listed(context, request)
-        return f"{', '.join(listed)}: a threat rule lists this package, so Blackbox will not install it" if listed else ""
+        listed, unchecked = _refusals(context, request, agent)
+        if listed:
+            return f"{', '.join(listed)}: a threat rule lists this package, so Blackbox will not install it"
+        return (f"{', '.join(unchecked)}: Blackbox could not check this package against the threat graph yet; "
+                "allow it once from Blackbox or try again once the check is back") if unchecked else ""
     return check
 
 
@@ -188,7 +208,7 @@ def _brew(context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:
     brew = jobs.brew_path()
     if not brew:
         raise ShieldApiError(404, "Homebrew is not installed on this Mac.")
-    job = jobs.start(request, brew, done=_record, owner=owner, check=_threat_check(context, request))
+    job = jobs.start(request, brew, done=_record, owner=owner, check=_threat_check(context, request, owner))
     return {"job": job.id, "command": request.shown()}
 
 
@@ -217,10 +237,35 @@ def manager_path(program: str) -> str:
     shims live there) nor in a Homebrew keg (:func:`_in_a_keg`)."""
     own = os.path.realpath(str(constants.blackbox_home()))
     home = os.path.expanduser("~")
-    folders = [place.replace("{home}", home) for place in MANAGER_PATHS]
+    folders = [place.replace("{home}", home) for place in MANAGER_PATHS] + nvm_folders(home)
     folders += [part for part in os.environ.get("PATH", "").split(os.pathsep) if part.startswith("/")]
     safe = [folder for folder in dict.fromkeys(folders) if not os.path.realpath(folder).startswith(own) and not _in_a_keg(folder)]
     return shutil.which(program, path=os.pathsep.join(safe)) or ""
+
+
+#: Where nvm keeps the Node versions it installed, and the alias the person's shell starts with.
+NVM_VERSIONS, NVM_DEFAULT = ".nvm/versions/node", ".nvm/alias/default"
+
+
+def _version_key(name: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", name)[:3])
+
+
+def nvm_folders(home: str) -> list[str]:
+    """The ``bin`` of the Node version the person's shell gets from nvm ([] without nvm): the one
+    nvm's ``default`` alias names (``22``, ``v22.23.5``), else the newest installed. WHY (BB-LINUX-004,
+    FIX-0611): on Linux most people's npm lives only there, so the broker found none."""
+    root = os.path.join(home, NVM_VERSIONS)
+    try:
+        versions = sorted((name for name in os.listdir(root) if os.path.isdir(os.path.join(root, name, "bin"))),
+                          key=_version_key, reverse=True)
+    except OSError:
+        return []
+    alias = (read_small_text(os.path.join(home, NVM_DEFAULT), 256) or "").strip().lstrip("v")
+    wanted = alias if re.fullmatch(r"\d+(?:\.\d+){0,2}", alias) else ""
+    chosen = next((name for name in versions if wanted and (name.lstrip("v") == wanted
+                                                          or name.lstrip("v").startswith(wanted + "."))), "")
+    return [os.path.join(root, chosen or versions[0], "bin")] if versions else []
 
 
 #: An npmrc line that sets the global prefix.
@@ -256,7 +301,7 @@ def _install(context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:
     if npm_prefix(program):
         env["npm_config_prefix"] = npm_prefix(program)
     job = jobs.start(request, program, done=_record, owner=owner, env=env,
-                     check=_threat_check(context, request))
+                     check=_threat_check(context, request, owner))
     return {"job": job.id, "command": request.shown()}
 
 
@@ -342,11 +387,11 @@ def install_shim(tools: Path, dashboard_url: str = "") -> None:
     only), talking to this Blackbox's dashboard (*dashboard_url*, by default its configured port);
     nothing when this OS has no shim (``platform.brew_shim`` answers "")."""
     url = dashboard_url or f"http://127.0.0.1:{load_blackbox_config().dashboard_port}"
-    shim = platform.brew_shim(str(tools), sys.executable, url)
+    shim = platform.brew_shim(str(tools), engine_link.stable(sys.executable), url)
     if not shim or not tools.is_dir():
         return
     client = read_small_text(str(_CLIENT), 256 * 1024) or ""
-    managed = platform.manager_shims(str(tools), sys.executable, url)   # global installs (sandbox permission global-installs)
+    managed = platform.manager_shims(str(tools), engine_link.stable(sys.executable), url)   # global installs (sandbox permission global-installs)
     for path, text in ((tools / CLIENT_NAME, client), (tools / "brew", shim), *((tools / name, text) for name, text in managed.items())):
         if read_small_text(str(path), 256 * 1024) != text or not os.access(path, os.X_OK):
             atomic_write(path, text, mode=0o755)

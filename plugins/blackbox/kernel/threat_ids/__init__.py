@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Optional
+from typing import Iterable, Mapping, Optional
 
 # IOC identifiers (network + crypto indicators) live in :mod:`.ioc`; re-exported here so
 # ``threat_ids.ioc_identifier`` and the other names keep working for every caller.
+from . import versions  # version ranges: versions.is_range / versions.admits (FIX-0568)
+from .address_spellings import bracketed_url_hosts, written_address  # an address written another way (E12)
 from .ioc import (  # re-exported: listed in __all__
     ADDRESS_TYPES,
     IOC_TYPES,
@@ -37,6 +39,7 @@ __all__ = [
     "IOC_TYPES",
     "MAX_IOC_VALUE_CHARS",
     "SELF_PROTECTION",
+    "bracketed_url_hosts",
     "canonical_package_name",
     "category_for",
     "dependency_identifier",
@@ -45,6 +48,7 @@ __all__ = [
     "entity_iri",
     "escalation_identifier",
     "fileaccess_identifier",
+    "in_version_range",
     "injection_identifier",
     "ioc_identifier",
     "ioc_value_is_well_formed",
@@ -65,7 +69,10 @@ __all__ = [
     "slug",
     "stable_hash",
     "threat_uri",
+    "version_ranges",
     "version_spellings",
+    "versions",
+    "written_address",
 ]
 
 # ---------------------------------------------------------------------------
@@ -199,6 +206,23 @@ def version_spellings(ecosystem: str, version: str) -> list[str]:
     rest = match.group(2)
     spellings = [given] + [".".join(parts + ["0"] * pad) + rest for pad in range(4 - min(len(parts), 3))]
     return list(dict.fromkeys(spellings))
+
+
+def version_ranges(candidates: Iterable[tuple[str, str, str]]) -> dict[str, list[str]]:
+    """``{"<ecosystem>:<canonical name>": [range, …]}`` for the ``(ecosystem, name, version)`` lookup
+    candidates whose version is a range (``versions.is_range``): a lookup keeps every key
+    :func:`in_version_range` admits — the listed versions the range could install (FIX-0568)."""
+    out: dict[str, list[str]] = {}
+    for ecosystem, name, version in candidates:
+        if versions.is_range(ecosystem, version):
+            out.setdefault(dependency_key(ecosystem, name, "").rstrip("@"), []).append(version)
+    return out
+
+
+def in_version_range(key: str, ranges: Mapping[str, list[str]]) -> bool:
+    """Whether dependency lookup *key* (``eco:name@version``) names a version one of *ranges* admits."""
+    package, _, version = key.rpartition("@")
+    return any(versions.admits(package.split(":", 1)[0], spec, version) for spec in ranges.get(package, ()))
 
 
 def dependency_identifier(ecosystem: str, name: str, version: str) -> str:

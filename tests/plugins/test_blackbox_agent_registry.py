@@ -71,6 +71,17 @@ def test_a_newer_installed_version_than_tested_is_said_so():
     assert versions.parse("codex-cli 0.171.0") == "0.171.0" and versions.parse("2.1.330 (Claude Code)") == "2.1.330"
 
 
+def test_the_page_names_this_engine_and_the_version_the_last_test_ran_with(monkeypatch):
+    """FIX-0579: the registry's version is its last recorded test's; shown as the engine's, a 1.7
+    engine read "How Blackbox 1.5.0 protects each coding agent"."""
+    from plugins.blackbox.kernel import constants
+    monkeypatch.setattr(versions, "installed", lambda home=None: {})
+    served = TestClient(server.create_app(), base_url="http://127.0.0.1").get("/api/docs/agents").json()
+    assert served["engine_version"] == constants.__version__
+    assert served["blackbox"] == agent_registry.load()["blackbox"]          # the recorded test's, kept
+    assert f"Last test recorded {served['updated']} with Blackbox {served['blackbox']}." in agent_registry.render_markdown()
+
+
 def test_the_docs_page_serves_what_blackbox_protects(monkeypatch):
     monkeypatch.setattr(versions, "installed", lambda home=None: {"claude-code": versions.Installed("/usr/local/bin/claude", "9.9.9")})
     client = TestClient(server.create_app(), base_url="http://127.0.0.1")
@@ -226,3 +237,17 @@ def test_a_program_that_is_not_verified_is_said_so_and_only_real_doubt_is_a_risk
     assert sentence in detail.signature
     program_risks = [item for item in detail.risks if "/usr/local/bin/claude" in item]
     assert ([risk in item for item in program_risks] == [True]) if risk else program_risks == []
+
+
+def test_a_partial_or_failed_run_is_never_shown_as_plain_tested():
+    """FIX-0610 (KI-554): a run recorded with result partial showed as plain "Tested" in its row
+    and flipped the agent's summary cell from "Built, not yet run" to "Tested"."""
+    agent = {"coverage": [{"os": "macos", "launch": "interactive", "layer": "hooks", "status": "tested", "result": "partial"},
+                          {"os": "linux", "launch": "interactive", "layer": "sandbox", "status": "tested", "result": "fail"},
+                          {"os": "macos", "launch": "interactive", "layer": "os", "status": "covered-untested"}]}
+    assert agent_registry._levels(agent) == {"hooks": "Partly tested", "sandbox": "Tested — did not pass",
+                                             "os": "Built, not yet run in the product"}
+    assert [agent_registry.status_label(row) for row in agent["coverage"]] == [
+        "Partly tested", "Tested — did not pass", "Built, not yet run in the product"]
+    agent["coverage"].append({"os": "linux", "launch": "interactive", "layer": "hooks", "status": "tested", "result": "pass"})
+    assert agent_registry._levels(agent)["hooks"] == "Tested"            # a passed run is the best a layer shows

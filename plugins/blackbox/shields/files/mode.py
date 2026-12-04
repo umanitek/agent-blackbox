@@ -26,8 +26,10 @@ is never picked again.
 An item is stored in ONE canonical spelling (LES-105): written from the home folder (``~/…``)
 when it is inside it, absolute otherwise, with ``..`` folded away and an existing link resolved —
 so ``$HOME/Docs/../Taxes`` and ``~/Taxes`` are the same item and cannot be added twice or removed
-by a different spelling. The whole disk, the home folder itself and the folders that hold every
-user (``/Users``) are refused: protecting them would stop every agent from working at all.
+by a different spelling. The whole disk, the home folder itself, the folders that hold every
+user (``/Users``) and the operating system's own folders (``/etc``, ``/usr``, ``/System``… and
+anything inside them) are refused, judged on the resolved path: protecting them would stop every
+agent from working at all.
 
 Usage::
 
@@ -67,7 +69,13 @@ FOLDER_PATTERN = r"^~/[^\x00]{1,200}$"
 #: Places too broad to protect: protecting them would stop every agent working at all.
 #: Checked on the RESOLVED path, so macOS's /tmp and /var are named as they resolve too (/private/…).
 # no-tmp: ok — a place too broad to protect (it names the system's temp folder), never scratch space
-_TOO_BROAD = frozenset({"/", "/Users", "/home", "/Volumes", "/private", "/System", "/var", "/tmp", "/private/tmp", "/private/var"})
+_TOO_BROAD = frozenset({"/", "/Users", "/home", "/Volumes", "/private", "/System", "/var", "/tmp", "/private/tmp", "/private/var",
+                        "/Applications", "/opt", "/srv", "/mnt", "/media"})
+#: The operating system's own folders: neither they nor anything inside them may be protected (a
+#: protected /etc cut every sandboxed agent off from TLS — its certificates live there). Checked on
+#: the RESOLVED path, so ``~/../../etc`` and ``/etc`` are both /private/etc on macOS (FIX-0565).
+_SYSTEM_ROOTS = ("/System", "/Library", "/usr", "/bin", "/sbin", "/etc", "/private/etc", "/private/var", "/var",
+                 "/dev", "/cores", "/boot", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/sys", "/run", "/root")
 
 ENGAGE_HELP = ("Protect the files and folders you choose from every AI agent — Hermes, Blackbox's assistant, "
                "Claude Code, Codex, Cursor, Gemini, Copilot, Windsurf, Cline, OpenCode, OpenClaw and their MCP "
@@ -95,6 +103,8 @@ def canonical_item(value: Any) -> Optional[str]:
     home = _home()
     if real in _TOO_BROAD or real == home or home.startswith(real.rstrip("/") + "/"):
         return None
+    if any(real == root or real.startswith(root + "/") for root in _SYSTEM_ROOTS) and not real.startswith(home + "/"):
+        return None   # the system's own folders, however spelled (a home under /var/… stays the person's)
     return "~" + real[len(home):] if real.startswith(home + "/") else real
 
 

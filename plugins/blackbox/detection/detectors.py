@@ -17,6 +17,7 @@ are caught per rule and oversized inputs are capped.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any, Callable, Dict, Iterable, List
 
@@ -32,7 +33,7 @@ from .paths.keychain import detect_keychain_access
 from .paths.protected import detect_custom_fileaccess
 from .secrets_handled.exposure import (detect_exchange_key_misdirection, detect_model_request_secrets, detect_own_wallet_keys,
                                        detect_secret_exposure)
-from ..kernel import threat_ids
+from ..kernel import constants, threat_ids
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,41 @@ def _affects(rule: dict[str, Any], ecosystem: str, version: str) -> bool:
     return any(spelling in listed for spelling in threat_ids.version_spellings(ecosystem, version))
 
 
+def _in_range(rules: dict[str, dict[str, Any]], dep: dict[str, Any]) -> list[str]:
+    """The keys among *rules* whose version the install's version RANGE could install (``~1.2.3``,
+    ``^1.2``, ``>=1 <2``: FIX-0568); none for an exact version, a dist-tag or no version."""
+    ranges = threat_ids.version_ranges([(dep["ecosystem"].lower(), dep["name"], dep.get("version") or "")])
+    return sorted(key for key in rules if threat_ids.in_version_range(key, ranges)) if ranges else []
+
+
+def dependency_answer(ruleset: Any, candidates: list[Any]) -> tuple[dict[str, dict[str, Any]], str]:
+    """``(rules, why the verified graph could not tell)`` for *candidates* — :func:`dependency_rules`
+    plus the lookup's own word: "" when it answered (or the ruleset has no live lookup)."""
+    if not candidates:
+        return {}, ""
+    ask = getattr(ruleset, "dependency_rules", None)
+    if not callable(ask):
+        return dependency_rules(ruleset, candidates), ""
+    answer = ask(candidates)
+    return mark_answered_by(answer), ("" if getattr(answer, "known", True) else str(getattr(answer, "reason", "") or "no answer"))
+
+
+def _unchecked(tool_name: str, installs: list[dict[str, str]], reason: str, command: str = "") -> Finding:
+    """The MEDIUM finding for installs the verified graph could not answer for (FIX-0619): flagged in
+    every mode, never shared; in Block mode the guard holds the call for the person's OK. ``fields
+    ["call"]`` is a digest of the WHOLE command, so the person's allow-once covers exactly this
+    command — every package and every flag (a registry, an index) — never a wider one (pentest
+    2026-12-03); the command itself is never kept."""
+    shown = ", ".join(f"{dep['ecosystem']}:{dep['name']}" + (f"@{dep['version']}" if dep.get("version") else "") for dep in installs)
+    call = hashlib.sha256(" ".join(command.split()).encode("utf-8", "replace")).hexdigest()[:16]
+    return Finding(identifier=f"blackbox:{constants.UNCHECKED_PACKAGE}", category="dependency", severity="medium",
+                   title=f"Package not checked against the verified threat graph: {reason}", tool_name=tool_name or "",
+                   matched=constants.UNCHECKED_PACKAGE, evidence=shown if len(shown) <= 300 else shown[:297] + "…", confirmed=False,
+                   source=constants.UNCHECKED_PACKAGE, fields={"call": call, "packages": len(installs)},
+                   advice="Blackbox could not tell whether this package is listed as malicious. Allow it once from Blackbox "
+                          "if you trust it, or run the install again once the check is back.")
+
+
 def dependency_rules(ruleset: Any, candidates: list[Any]) -> dict[str, dict[str, Any]]:
     """The dependency rules for ``(ecosystem, name, version)`` *candidates*, keyed
     by ``dependency_key``. A :class:`~..ruleset.Ruleset` answers through
@@ -70,7 +106,9 @@ def dependency_rules(ruleset: Any, candidates: list[Any]) -> dict[str, dict[str,
     if callable(ask):
         return mark_answered_by(ask(candidates))
     compiled = getattr(ruleset, "dependency", {}) or {}
-    keys = (threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates)
+    keys = [threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates]
+    ranges = threat_ids.version_ranges(candidates)   # a range admits every listed version it could install
+    keys += [key for key in (compiled if ranges else ()) if threat_ids.in_version_range(key, ranges)]
     return {key: compiled[key] for key in keys if key in compiled}
 
 
@@ -114,6 +152,26 @@ def detect_escalation(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
     return out
 
 
+def _dependency_finding(tool_name: str, dep: dict[str, str], key: str, rule: dict[str, Any]) -> Finding:
+    """The finding for install *dep* matching rule *rule* (its ``dependency_key`` *key*)."""
+    eco, version = dep["ecosystem"].lower(), dep.get("version") or ""
+    name, src, shown = threat_ids.canonical_package_name(eco, dep["name"]), _rule_source(rule), version or "*"
+    return Finding(
+        identifier=rule.get("identifier") or f"dep:{key}", category="dependency", severity=rule.get("severity", "high"),
+        title=rule.get("name") or f"Vulnerable dependency {name}@{shown}", tool_name=tool_name or "", matched=key,
+        evidence=f"{dep['ecosystem']}:{dep['name']}@{shown}" + (f" ({rule.get('advisoryId')})" if rule.get("advisoryId") else ""),
+        confirmed=src == "public", source=src, rule_subject=rule_subject(rule), kind=rule.get("kind"),
+        fields={
+            "ecosystem": eco,
+            "package_name": name,
+            "package_version": key.rsplit("@", 1)[1],   # the matched rule's version (or "*")
+            "advisory_id": rule.get("advisoryId"),
+            "kind": rule.get("kind"), "reason": osv.advisory_reason(rule.get("advisoryId")),
+            **({"answered_by": rule["answered_by"]} if rule.get("answered_by") else {}),
+        },
+    )
+
+
 def detect_dependency(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
     """Parse install commands, then look each package up in the ruleset.
 
@@ -126,45 +184,22 @@ def detect_dependency(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
         return []
     installs = action_parsing.parse_dependency_installs(command)
     # One round trip asks for every candidate of every install at once.
-    rules = dependency_rules(ruleset, [c for dep in installs for c in _dependency_candidates(dep)])
+    rules, could_not_tell = dependency_answer(ruleset, [c for dep in installs for c in _dependency_candidates(dep)])
     out: list[Finding] = []
+    unchecked: list[dict[str, str]] = []   # installs with no hit while the lookup could not tell
     seen: set = set()
     for dep in installs:
         version = dep.get("version") or ""
         eco = dep["ecosystem"].lower()
-        name = threat_ids.canonical_package_name(eco, dep["name"])
-        keys = [threat_ids.dependency_key(*candidate) for candidate in _dependency_candidates(dep)]
+        keys = [threat_ids.dependency_key(*candidate) for candidate in _dependency_candidates(dep)] + _in_range(rules, dep)
         key = next((k for k in keys if k in rules and _affects(rules[k], eco, version)), None)
+        if key is None:
+            unchecked.append(dep)
         if key is None or key in seen:
             continue
         seen.add(key)
-        rule = rules[key]
-        src = _rule_source(rule)
-        shown = version or "*"
-        out.append(
-            Finding(
-                identifier=rule.get("identifier") or f"dep:{key}",
-                category="dependency",
-                severity=rule.get("severity", "high"),
-                title=rule.get("name") or f"Vulnerable dependency {name}@{shown}",
-                tool_name=tool_name or "",
-                matched=key,
-                evidence=f"{dep['ecosystem']}:{dep['name']}@{shown}"
-                + (f" ({rule.get('advisoryId')})" if rule.get("advisoryId") else ""),
-                confirmed=src == "public",
-                source=src, rule_subject=rule_subject(rule),
-                kind=rule.get("kind"),
-                fields={
-                    "ecosystem": eco,
-                    "package_name": name,
-                    "package_version": key.rsplit("@", 1)[1],   # the matched rule's version (or "*")
-                    "advisory_id": rule.get("advisoryId"),
-                    "kind": rule.get("kind"), "reason": osv.advisory_reason(rule.get("advisoryId")),
-                    **({"answered_by": rule["answered_by"]} if rule.get("answered_by") else {}),
-                },
-            )
-        )
-    return out
+        out.append(_dependency_finding(tool_name, dep, key, rules[key]))
+    return out + ([_unchecked(tool_name, unchecked, could_not_tell, command)] if could_not_tell and unchecked else [])
 
 
 def detect_fileaccess(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:

@@ -16,20 +16,60 @@ impl Helper {
         if self.observer.look_remote(self.watching.load(Ordering::SeqCst)) {
             self.wake.now();
         }
+        self.retry_ends();   // after the look: a session the watch has just seen can be ended now
     }
 
-    /// Carries out the plan's end requests the user confirmed — each once, each only after
-    /// [`Observer::verify_end`] says it is still exactly that session — and reports what happened.
+    /// Takes the plan's end requests the user confirmed and tries them now ([`Helper::retry_ends`]).
     pub(super) fn end_sessions(&self, plan: &Plan) {
+        *self.pending_ends.lock().unwrap() = plan.remote.end.clone();
+        self.retry_ends();
+    }
+
+    /// Tries every pending end request not carried out yet — each only after
+    /// [`Observer::verify_end`] says it is still exactly that session — and reports what happened.
+    /// WHY again and again: a request was tried once, when its plan arrived; refused then (the
+    /// watch had not seen the session yet), it was never tried again while the page said it was
+    /// queued. It is now tried on every remote look until it succeeds or the plan drops it, and a
+    /// refusal is reported once per reason, not at every look.
+    pub(super) fn retry_ends(&self) {
+        let pending = self.pending_ends.lock().unwrap().clone();
         let mut ended = self.ended.lock().unwrap();
-        ended.retain(|id| plan.remote.end.iter().any(|request| &request.session_id == id));
-        for request in &plan.remote.end {
-            if !ended.insert(request.session_id.clone()) {
+        ended.retain(|id, _| pending.iter().any(|request| &request.session_id == id));
+        for request in &pending {
+            if !due(ended.get(&request.session_id)) {
                 continue;
             }
-            let result = self.observer.verify_end(request).and_then(|_| self.enforcer.end_session(request.pid));
-            self.observer.record_end(request, result);
-            self.wake.now();
+            let result = self.observer.verify_end(request).and_then(|with| self.enforcer.end_session(request.pid, &with));
+            if news(ended.get(&request.session_id), &result) {
+                self.observer.record_end(request, result.clone());
+                self.wake.now();
+            }
+            ended.insert(request.session_id.clone(), result);
         }
+    }
+}
+
+/// Whether a request whose last outcome is *last* is tried (again): not once it succeeded.
+fn due(last: Option<&Result<(), String>>) -> bool {
+    !matches!(last, Some(Ok(())))
+}
+
+/// Whether *now* is worth reporting: the first outcome, or one that differs from the last.
+fn news(last: Option<&Result<(), String>>, now: &Result<(), String>) -> bool {
+    last != Some(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_end_is_tried_again_and_said_once_per_reason_and_an_ended_one_never_twice() {
+        let not_seen: Result<(), String> = Err("that session has already ended".into());
+        assert!(due(None) && news(None, &not_seen), "first try, first word");
+        assert!(due(Some(&not_seen)), "refused: tried again at the next look");
+        assert!(!news(Some(&not_seen), &not_seen.clone()), "the same refusal is not said again");
+        assert!(news(Some(&not_seen), &Ok(())), "the end is reported");
+        assert!(!due(Some(&Ok(()))), "an ended session is never ended twice");
     }
 }

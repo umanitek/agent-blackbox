@@ -48,7 +48,7 @@ def setting(monkeypatch, tmp_path):
 
 def _context(agent="claude-code"):
     return ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None,
-                         tool_call_verdict=lambda tool, args: {"decision": "", "findings": []},
+                         tool_call_verdict=lambda tool, args, agent="": {"decision": "", "findings": []},
                          owner_of_pid=lambda pid: InstanceRef(agent, f"{agent}:s1", "", "shop") if pid == 4242 else None, peer=PEER)
 
 

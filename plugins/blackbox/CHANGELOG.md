@@ -38,6 +38,278 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-04
+
+### Security
+
+Fixes from an independent security review of the engine (2026-12-03 and 2026-12-04) and from the
+test rounds before it. Each one closes a way an agent could get past a protection.
+
+- **Protected files.** A protected file is now refused when it is reached through a recursive
+  search or a glob over a folder that holds it, an `awk` program that names it, a reader given an
+  output option, a `tar` archive however its archive is written, an upload option glued to its
+  file name, or the repository's history (`git show`, `git log -p`). Every shell spelling of the
+  home folder is read as the home folder, and any command that names a default protected secret
+  counts as reading it.
+- **Commands hidden in values.** A command placed in a variable's or an option's value, or in a
+  nearby spelling of one, is judged like the command itself. An `ssh` command that may act on this
+  machine is judged as local; one that runs only on another machine is not judged as a change here.
+- **Stopping Blackbox.** More ways of stopping Blackbox are refused: the service wrapper, a bare
+  unit name or a unit glob, `killall -m`, code that kills from the process list, and an agent
+  started with its hooks switched off. A write to Blackbox's control API or to the node's rule
+  store is seen however the client's flags are written.
+- **Hooks.** Blackbox's hook is guarded in every config home an agent was pointed at, not only the
+  default one.
+- **Package installs.** Every way an agent names an install reaches the threat-graph check:
+  pipenv, pdm, rye, bun's alias, a workspace add, packages named by `--with`, and an option placed
+  before the subcommand. An "allow once" for an unchecked install covers exactly the command you
+  saw. A host written as a number is looked up whichever program connects to it, and a listed IP
+  address reached through another spelling of the address matches its rule.
+- **Text scans.** A payload in the middle of a very long text is now read (before, only the start
+  and the end were), and a text too long to read in full says so instead of reading as clean. A
+  phrase split over two lines of a tool's JSON result, and tool output carried inside a user turn,
+  are scanned for prompt injection. More secret shapes are scrubbed from logs and reports.
+- **Fail-safe checks.** A failure inside the pre-tool check never lets through what is refused in
+  every mode, and the approval gate refuses a body it cannot judge instead of passing it on.
+- **Sharing.** An agent can no longer give your consent to share through the report command. A
+  stored report is sent only to this node's graph and only in a report's shape.
+- **Agent sandbox.** Every agent sandbox closes SSH private keys under any name (public keys stay
+  open) and AWS credentials. On Linux the sandbox launcher keeps no way around the closed places,
+  a terminal behind a wrapper is not opened, and a mark that cannot be read is not reported as
+  "enforced". Three sandbox brokers no longer act on what an agent names before or after the check,
+  and a program is judged for stopping only once Blackbox holds it, so a reused process number
+  cannot get another program stopped.
+- **System protection helper.** Root runs only the helper it checked itself, through the system's
+  own `sudo`, and forgets the password. A cgroup folder named to break the firewall script never
+  reaches it, and local UDP is closed too. The helper's watches keep what matters when a list is
+  cut, say when they could not tell, and look up listener owners within one budget per pass.
+- **Logs.** A flood of flagged calls no longer rolls a serious finding out of the findings log,
+  the protection log is checked under the append's lock, and one bad stored kill-list entry is
+  dropped while the rest of the list stays in force.
+
+### Changed
+
+- **A package the threat graph could not answer for is asked about, never passed as clean.** While
+  the graph's first download is unfinished, a package with no entry is "not checked": in Block
+  mode you are asked before the install runs. "Not checked" is shown only for installs the lookup
+  found nothing for.
+- **An agent home's copy of the plugin is refreshed when its content differs from the engine's.**
+  Before, the check compared file dates and the version, so a code-only update could leave an
+  agent running the old engine.
+- File Shield's pages say what happens to the paths protected by default: refused in Block mode,
+  flagged in Audit mode. Files and folders you add yourself are refused in both.
+- The community count says "machines", which is what it counts.
+
+### Fixed
+
+- The installer's final check waits up to two minutes for a DKG node that is restarting instead of
+  rolling the whole install back.
+- The installer warns when a machine has less memory than the threat-graph node needs.
+- Health no longer says the sync failed when the whole graph is compiled into rules.
+- The graph search finds an exact name or value at once.
+- A record holding a line separator or a lone surrogate character is written and read back.
+- An agent is found by its home, not by a dot-folder in the folder it runs in.
+- A proven-sandboxed session may sweep a folder above a protected item; the item itself is skipped.
+- File Shield shows the paths Blackbox protects from install.
+- A failed full check that the core rules still refuse leaves its traceback in the log.
+- **Linux: the installer wrote a broken PATH into Blackbox's services when Node came from nvm.** The
+  DKG node's service read `/.nvm/...` instead of your home's `.nvm`, failed to start, stopped the
+  node the installer had started, and the threat rules were never compiled. Paths are now written
+  as found (FIX-0615).
+- Installing or updating Claude Code (`claude install`, `claude update`, `claude doctor` …) is no longer
+  reported as "Claude Code is running without Blackbox": those commands start no session (FIX-0613).
+- Cline's Blackbox plugin now waits for Blackbox's answer as long as the hook may take: it gave up
+  after 2.5 s, so on a busy machine a refusal that came later let the tool run (FIX-0612).
+- When Blackbox installs a package for a sandboxed agent, it now finds an npm that lives only under
+  nvm, at the Node version the person's shell uses (FIX-0611).
+- The agent coverage page shows a partial test run as "Partly tested" and a failed one as "Tested —
+  did not pass", instead of plain "Tested" (FIX-0610).
+- A watch-list hit counted when Blackbox installs a package for a sandboxed agent now names that
+  agent, not "hermes" (FIX-0609).
+- After a wrong sudo password, `blackbox approve` can be run again at once for the same waiting
+  change, instead of saying "nothing to confirm" until it expires (FIX-0608).
+- A change waiting for the person's approval now says whether it is a privacy choice (keeping
+  prompt text, sharing reports) or a loosening of protection (`kind`), so a companion app no longer
+  tells them apart by the wording (FIX-0607).
+- On Linux the system protection helper now watches the program folder of every Node version
+  nvm installed, so a program an agent's `npm install -g` leaves there is reported and named
+  (FIX-0606).
+- Network Shield no longer names a login item "(null)" when macOS reports it without a name or a
+  program: it reads as an unnamed item, or by its program (FIX-0605).
+- A `git commit` (or `git tag`, `gh pr create`) whose message mentions a shell startup file or
+  a LaunchAgent is no longer refused as a write to it; a real write on the same line still is
+  (FIX-0604).
+- A verified-graph sync that is still loading is no longer cut off after a fixed hour: past its
+  wait it goes on while the graph still arrives (up to 6 hours). A sync that stops before the graph
+  is complete now shows in `blackbox status` and the dashboard as needing attention, instead of
+  "ok" (FIX-0603).
+- `blackbox uninstall` now names the agent sessions still running in the agent sandbox and says
+  to close and start them again: a running program keeps its sandbox until it exits (FIX-0602).
+- Seed-phrase detection now stays on in a Windows checkout, where git writes its word list with
+  Windows line endings; a changed word still switches it off (FIX-0601).
+- Right after you turn community sharing on, the wait to be admitted to the community graph is now
+  a calm note for the first 30 minutes, not a red "needs attention"; it turns red only if the
+  admission has still not arrived after that (FIX-0600).
+- On an engine that runs a bare Python with its libraries supplied from outside it (a bundled
+  engine), the coding-agent hooks' launcher now runs the engine's own Python, which can read your
+  config. Before, it named only the bare one: while the dashboard was down, the hooks' local check
+  could not read your settings, so calls Block mode refuses (reading an SSH key, editing the
+  agent's hooks) passed.
+- An edit of Blackbox's hook command inside a coding agent's hooks file (Claude Code's
+  `settings.json` and the like), as an edit or a multi-edit, is refused like a rewrite of the file.
+  Before, only an edit that named Blackbox was refused, so changing the command's runner let the
+  hook stop working. An edit of the agent's own settings in that file is still the person's.
+- On a machine without `lsof` (a plain Linux install), the dashboard's login service now takes
+  its port over from the copy setup started. Before, it could not tell what held the port and
+  failed "address already in use" every 10 seconds for good. Blackbox still stops only its own
+  dashboard on that port, never another program.
+- When a coding agent's hook finds no Python to run with, the agent still goes on, as before, but
+  it no longer happens silently: the next look at the hooks records a HIGH finding ("An AI
+  agent's actions went unchecked") with the time, and Blackbox rewrites the hook launcher with
+  the Pythons there are now.
+- "End session" in Network Shield's remote access (macOS, system protection helper) now ends the
+  programs the session started as well, not only its connection: a shell or a miner an intruder
+  left running no longer survives it. A request the helper could not carry out at once is tried
+  again every few seconds until the session ends, instead of only once. This needs the next
+  helper release.
+- When the node's local copy of the threat graph is damaged and will not open (for example after
+  the disk filled up), Blackbox now says so plainly, in `blackbox status` and on the dashboard,
+  instead of "the DKG node is starting" or advice to stop and start it, which never helped.
+- Self-protection now refuses a `kill` whose targets come from a process lookup that picks
+  Blackbox's own programs (`kill -9 $(ps … | awk '/blackbox dashboard/…')`, `` kill `pgrep -f
+  dashboard` ``). Before, those process numbers were not in the command, so the kill passed. A
+  lookup that picks only other programs (`kill $(pgrep -f 'npm run dev')`) is still allowed.
+- File Shield no longer accepts the operating system's own folders or anything inside them
+  (`/etc`, `/usr`, `/System`, `/Library`, `/bin`…), however the path is written: `~/../../etc` was
+  accepted as `/private/etc` and cut every sandboxed agent off from secure web connections. The
+  folders `/Applications` and `/opt` are refused as a whole; one item inside them can still be
+  protected. An item like this already on the list is dropped when the list is read.
+- Network Shield's overview no longer says DNS Shield, the firewall or the system protection
+  helper are on after you switched them off or removed the helper. A protection shows as on only
+  while your settings want it and a fresh report from an installed helper says it is in effect.
+- A protected path with an accented letter (`~/Café`, `~/Résumés`) is now refused however a tool
+  call writes the accent. macOS opens the same file whether é is one character or e plus a
+  combining accent, but the check compared the bytes, so the other spelling passed.
+- An npm install by version range (`npm install pkg@~1.2.3`, `^1.2.0`, `">=1.2 <2"`, `1.2.x`) is
+  now checked against every listed malicious version the range could install. Before, only the
+  exact version and whole-package entries were looked up, so the range passed. A dist-tag such
+  as `latest` is still not resolved.
+- Network Shield's Exposure rates a service the network can reach that a script interpreter or
+  shell serves (Python, Perl, Node, `sh`, `nc`…) as "check it", and its new-listener alert to
+  match. Before, `python3 -m http.server` with the system Python read "low — part of macOS",
+  because the interpreter is signed by Apple. A local-only server keeps its rating.
+- Only one Blackbox install runs at a time. A second run, from another window or the terminal,
+  stops before changing anything and says another install is running. A lock left by an install
+  that crashed is taken over.
+- A failed install now really puts the machine back. Before, it said "nothing was left behind"
+  while it kept the agent sandbox's PATH lines in a `~/.zshenv` it had created, and everything it
+  had added inside an agent folder that existed before the attempt (an environment and package
+  cache, about 1.9 GB). Every shell startup file the sandbox writes to is now saved before the
+  attempt and restored, and new entries in the agent folder are removed.
+- The protected files Blackbox starts with name Blackbox's own folders where this install keeps
+  them. An engine whose home is not `~/.hermes` showed `~/.hermes/blackbox/*` (a folder that did
+  not exist), and an agent's read of its real settings and records was not refused. A list you
+  set yourself is unchanged.
+- On a machine without git (a fresh Ubuntu install has none), the installer now says "git not found"
+  and how to install it, instead of telling you to check your internet connection.
+- The end of a successful install no longer tells everyone "one step left: connect your agent to
+  an AI model". When Hermes is only Blackbox's own runtime it says nothing about a model and
+  calls it Blackbox's runtime, not "your Hermes". When Hermes is your agent, it says Hermes has
+  no model yet and that coding agents Blackbox protects use their own.
+- While the dashboard is down, the hooks' own judgement now loads add-ons the way the dashboard
+  does. An add-on that imports the plugin through its package entry failed to load there, so the
+  places and checks it adds were not enforced while Blackbox was stopped.
+- A kill by process name that reaches Blackbox's own programs (`killall python3`, `killall node`,
+  `pkill -x python3`) is now refused by the hooks, not only by the agent sandbox. Blackbox's
+  processes are known by every name the system matches, and the node's helpers count as its own.
+- When the engine is run through a stable link and keeps `hermes` in its own `bin` folder, the
+  services' launcher now names `hermes` through the link, not the copy an update replaces.
+- The install check no longer says the DKG node "answers but runs outside its service" right after
+  reporting that the node does not answer; which service runs it is said only of a node that answers.
+- The Docs page on what Blackbox protects in each coding agent now names the running engine's
+  version. The registry's own version is shown as what it is: the Blackbox version its last
+  recorded test ran with. Before, a newer engine read as "Blackbox 1.5.0".
+- A Hermes that is only Blackbox's own runtime (the engine run through a stable link, or from
+  inside an app bundle) is no longer listed among the person's agents in the sandbox's agent list,
+  nor picked by the sandbox default. A Hermes the person runs is listed as before.
+- An agent's hooks and its sandbox are two switches, and Blackbox now says so. The agent list
+  shows whether the sandbox still starts each agent. Stopping an agent's protection says, before
+  you confirm, that only its hooks stop and its sandbox stays on.
+- Uninstall now takes back `~/.cache/blackbox` (the hooks' spool folder) once it is empty. It also
+  removes a shell startup file (`~/.zshrc`, `~/.zshenv`) that Blackbox created for its PATH block
+  when nothing but that block was left in it. A file you had, even an empty one, stays.
+- The protected-agents list (`/api/agents`) no longer shows a coding agent (Claude Code, Codex, …)
+  beside Hermes and OpenClaw. Coding agents are listed with their hooks (`/api/agent-hooks`).
+- The first seconds after a fresh install now read as "Setting up: the verified threat graph is
+  loading for the first time", not "UNPROTECTED: the threat ruleset is empty — run `blackbox sync
+  --wait`". A first sync that never shows progress still raises the alarm after 20 minutes.
+- A glob tool (Claude Code's Glob, Gemini's and OpenCode's glob, Cursor's glob_file_search) that
+  lists a protected folder such as `~/.ssh` is now judged like a search over it. A glob that
+  cannot name a protected file (`**/*.py` under your home) is still left alone.
+- A `config.yaml` that cannot be read now raises a health item naming the error and its line:
+  "config.yaml could not be read (…): Blackbox keeps the last good settings". Before, the last good
+  settings were kept silently, and a broken edit looked applied.
+- The questions that confirm a weakening change now use the names on screen, such as "Stop
+  protecting Claude Code" and "Turn off Sensitive file access detection", not internal ids.
+- The installer no longer warns that enabling the plugin failed when the plugin is enabled. It
+  judges the step by whether the plugin ends up enabled. When it really is not, the warning now
+  shows what the command said.
+- A refusal by a shield is now introduced by that shield's protection, for example "refused by
+  Network Shield's agent network lockdown". Before, it said "refused by Blackbox's
+  self-protection".
+- The verified threat graph's sync label is now in plain words ("Downloading", "Up to date",
+  "Offline: the node is not answering"), not "VM syncing", the DKG's internal tier name.
+- The finding that an agent's hook found no Python now says whether checking has resumed. While it
+  has not, the fix it names is one every install has (reinstall Blackbox, or the app that installed
+  it), not `blackbox setup`.
+- Blackbox's own Python processes (setup, the dashboard and curator services) keep their bytecode in
+  Blackbox's home, which uninstall deletes. They no longer write Hermes's shared
+  `~/.cache/hermes-pycache`, which uninstall could not take back.
+- Right after a fresh install, health no longer raises "my node is stale: the local ruleset is old".
+  A ruleset that was never built is not old: the "Setting up" item says what is happening.
+- A network listener served by macOS's own Python is now rated at least "check" on a real Mac too.
+  The program macOS reports is the framework's `Python.app/…/Python` (capital P), which the
+  interpreter match missed.
+- `killall node` and `pkill node` are now refused on an install whose node lives where the installer
+  recorded it. Blackbox's own-process list looked for the node's pid file in the fallback folder,
+  so the node was not on it.
+- The sandbox picker no longer offers Blackbox's own runtime as "Hermes agent — supported". When
+  the only Hermes is the engine's runtime, it reads "not installed on this machine yet", like any
+  agent you have not installed.
+- The installer judges the plugin-enable step after your agents are protected, which also enables
+  the plugin. It warns only when the plugin is still not enabled at that point.
+- A failed `blackbox setup` in an agent home that held nothing of yours yet now removes everything
+  the attempt left there: Hermes's start-up folders, its default `SOUL.md`, its logs and
+  Blackbox's engine-link record. It no longer says nothing was left behind while they stay.
+- An agent can no longer switch Blackbox off by editing where its hook is registered in the
+  agent's hooks file: renaming the hook event or the `hooks` key, narrowing the matcher, or leaving
+  the file unreadable. These are now refused like an edit of the hook command itself.
+
+### Added
+
+- `blackbox attach --refresh [HOME ...]` checks each agent home's copy of the plugin against the
+  engine and refreshes any that differ. It exits non-zero when a copy still does not match.
+- Blackbox flags an agent that saves your secrets in its own state files.
+- The threat-graph node is paused before it fills the disk and resumes once there is room.
+- Stop really stops Blackbox, once you confirm it: protection is off everywhere until you press
+  Start, and health shows "Blackbox is stopped" the whole time. An agent cannot confirm it for you.
+- On Linux a sandboxed agent can open a folder (`xdg-open <folder>`, `gio open <folder>`): Blackbox
+  shows it in your file manager, as macOS does in Finder, under the same "Open apps" permission
+  (FIX-0616).
+- The dashboard's Settings now has "Keep the text of your prompts" and "Keep agent history for" under
+  Agents; turning prompt text on asks for your approval (FIX-0614).
+- `blackbox sync --rebuild-store` rebuilds a damaged local threat-graph store: it sets the damaged
+  copy aside (never deleted; the message says where and how big), starts the node with an empty
+  store, and the graph downloads again (this takes hours). It refuses a store that is not damaged.
+  Nothing is rebuilt by itself.
+
+- A program that ships this engine and runs it through a link that stays put while the engine
+  behind it is replaced can name that link in `BLACKBOX_ENGINE_LINK` when it runs
+  `blackbox setup`. Setup records it, and everything Blackbox writes for later names the link,
+  never the copy an update replaces: the login services, the coding-agent hook launcher and the
+  agent sandbox's tools. Before, replacing that copy left the hooks with no Python, so every
+  agent call passed even in Block mode.
+
 ## [1.7.3] - 2026-11-30
 
 ### Added
@@ -1016,7 +1288,8 @@ The first version in the Hermes plugin catalog (commit `7d697683`, added by Herm
 in NousResearch/hermes-agent#140529). Its `plugin.yaml` said 1.0.0 while Blackbox's own code and
 dashboard reported 1.1.0; 1.1.0 is therefore skipped, so no two different builds share a number.
 
-[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.3...main
+[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.8.0...main
+[1.8.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.3...blackbox-v1.8.0
 [1.7.3]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.2...blackbox-v1.7.3
 [1.7.2]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.1...blackbox-v1.7.2
 [1.7.1]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.0...blackbox-v1.7.1

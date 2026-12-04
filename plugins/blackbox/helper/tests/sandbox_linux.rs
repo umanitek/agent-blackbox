@@ -172,6 +172,27 @@ fn a_hidden_folder_and_file_can_not_be_read_linked_or_moved_and_a_neighbour_can(
     assert!(root.join("keys/id").exists() && root.join("Docs/Taxes/2025.pdf").exists());
 }
 
+/// Security review 2026-12-04: the launcher is started from INSIDE a folder its policy binds (an
+/// agent is started in a project under the home folder, and the folders above a closed place are
+/// pinned). The working directory it inherited stood on the mount from before the binds, so a
+/// relative path met no mask and no read-only bind. Every other test here `cd`s by absolute path,
+/// which looks the folder up again and hid this.
+#[test]
+fn a_relative_path_from_the_folder_it_was_started_in_meets_the_closed_places() {
+    if !namespaces_work() {
+        return;
+    }
+    let root = scratch("cwd", &["home/proj/a.txt", "home/keys/id", "home/own/settings.yaml"]);
+    let policy = policy(&root, "pin {root}/home\nhide-file {root}/home/keys/id\nro {root}/home/own\n");
+    let out = Command::new(SANDBOX).arg("run").arg("--policy").arg(&policy).arg("--")
+        .args(["/bin/sh", "-c", "cat ../keys/id; echo A=$?; echo x > ../own/new; echo B=$?; cat a.txt; echo C=$?; pwd"])
+        .current_dir(root.join("home/proj")).output().unwrap();
+    let all = text(&out);
+    assert!(!all.contains("A=0"), "the hidden key is read by a relative path: {all}");
+    assert!(!all.contains("B=0") && !root.join("home/own/new").exists(), "the read-only folder is written by a relative path: {all}");
+    assert!(all.contains("C=0") && all.contains(root.join("home/proj").to_str().unwrap()), "the agent still works in its folder: {all}");
+}
+
 #[test]
 fn a_read_only_place_is_readable_and_never_changed() {
     if !namespaces_work() {

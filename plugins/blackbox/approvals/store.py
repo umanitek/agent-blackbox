@@ -56,6 +56,29 @@ def sign(key: bytes, message: str) -> str:
     return hmac.new(key, message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+class PrivacyReason(str):
+    """A reason that is a privacy choice (keeping prompt text, sharing reports), not a loosening of
+    protection — so a companion app can word its dialog as one without matching the text (FIX-0607, KI-550).
+    A plain ``str`` everywhere else."""
+
+
+#: What a held change is: a loosening of protection, or a privacy choice the person makes.
+PROTECTION, PRIVACY = "protection", "privacy"
+
+
+def kind_of(reasons: tuple[str, ...] | list[str]) -> str:
+    """:data:`PRIVACY` when every one of *reasons* is a :class:`PrivacyReason`, else
+    :data:`PROTECTION` (a mixed change is worded the stricter way)."""
+    return PRIVACY if reasons and all(isinstance(reason, PrivacyReason) for reason in reasons) else PROTECTION
+
+
+def privacy(judge):
+    """*judge* (a section judge) with every reason it gives marked a :class:`PrivacyReason`."""
+    def judged(value):
+        return [PrivacyReason(reason) for reason in judge(value)]
+    return judged
+
+
 @dataclass
 class Held:
     """One change waiting for the person: what it is (``reasons``, shown in the dialog) and the
@@ -67,10 +90,13 @@ class Held:
     reasons: tuple[str, ...]
     created: float
     approved_at: Optional[float] = None
+    #: :data:`PROTECTION` or :data:`PRIVACY` (:func:`kind_of` its reasons when it was held).
+    kind: str = PROTECTION
 
     def as_json(self) -> dict[str, object]:
-        return {"id": self.id, "route": self.route, "body_sha256": self.body_sha256,
-                "reasons": list(self.reasons), "created": self.created, "approved": self.approved_at is not None}
+        return {"id": self.id, "route": self.route, "body_sha256": self.body_sha256, "kind": self.kind,
+                "reasons": [str(reason) for reason in self.reasons], "created": self.created,
+                "approved": self.approved_at is not None}
 
 
 def answer_message(verb: str, held: Held) -> str:
@@ -91,6 +117,7 @@ class Approvals:
         self._key: Optional[bytes] = None
         self._held: OrderedDict[str, Held] = OrderedDict()
         self._prompted: set[str] = set()   # requests that already raised the system prompt
+        self._terminal_claims: set[str] = set()   # requests whose one claim was a terminal challenge
         self._challenges: dict[str, str] = {}   # request id -> its terminal challenge (``challenge``)
 
     # ------------------------------------------------------------------ pairing
@@ -129,7 +156,7 @@ class Approvals:
             for held in self._held.values():
                 if held.route == route and held.body_sha256 == digest and held.approved_at is None:
                     return held
-            held = Held(secrets.token_hex(12), route, digest, tuple(reasons), self._clock())
+            held = Held(secrets.token_hex(12), route, digest, tuple(reasons), self._clock(), kind=kind_of(reasons))
             self._held[held.id] = held
             while len(self._held) > MAX_HELD:
                 self._held.popitem(last=False)
@@ -186,11 +213,21 @@ class Approvals:
         """A one-time challenge for confirming *request_id* from the person's own terminal
         (:mod:`.terminal`): claims its one prompt, like :meth:`mark_prompted`. None when it was
         already asked, or is unknown."""
-        if not self.mark_prompted(request_id):
+        with self._lock:
+            # A retry at the person's terminal after a wrong sudo password (FIX-0608, KI-709): the earlier
+            # challenge was never proved, and a new one still needs root to write it — so it is
+            # issued again instead of locking the person out until the request expires. The ONE
+            # prompt rule stays for the system's password dialog (mark_prompted from elsewhere).
+            again = str(request_id) in self._terminal_claims and str(request_id) in self._held
+        if not again and not self.mark_prompted(request_id):
             return None
         with self._lock:
+            self._expire()
+            if str(request_id) not in self._held or self._held[str(request_id)].approved_at is not None:
+                return None
             nonce = secrets.token_hex(16)
             self._challenges[str(request_id)] = nonce
+            self._terminal_claims.add(str(request_id))
             return nonce
 
     def confirm_from_terminal(self, request_id: str, proved: Callable[[str, str], bool]) -> bool:
@@ -226,3 +263,4 @@ class Approvals:
             if now > limit:
                 del self._held[held.id]
         self._prompted &= set(self._held)
+        self._terminal_claims &= set(self._held)

@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 
 use super::enforce::{posture::Fixes, restore};
 use super::observe::{exposure, persistence, posture, run_later, tamper};
-use crate::platform::system_watch::plan::{cap_events, dns_active, due, now, Client, SystemPlan, PLAN_EVERY, REPORT_EVERY, RUN_LATER_CAP, TICK};
+use crate::platform::system_watch::plan::{cap_events, keep_undelivered, dns_active, due, now, Client, SystemPlan, PLAN_EVERY, REPORT_EVERY, RUN_LATER_CAP, TICK};
 pub use crate::platform::system_watch::plan::STACK_BYTES;
 
 use crate::platform::macos::sockets::Reader;
@@ -136,7 +136,9 @@ pub fn run() {
         if happened || due(last_report, REPORT_EVERY) {
             last_report = Some(Instant::now());
             let body = watchers.report(fix_events);
-            client.post(&body);
+            if !client.post(&body) {
+                keep_undelivered(&mut watchers.events, &body);
+            }
         }
         thread::sleep(TICK);
     }

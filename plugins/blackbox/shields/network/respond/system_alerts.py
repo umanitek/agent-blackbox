@@ -64,7 +64,7 @@ def text_of(event: Mapping[str, Any]) -> str:
 def severity(event: Mapping[str, Any]) -> str:
     kind = str(event.get("kind"))
     if kind == "listener-new":
-        risk, _, _ = exposure.judge(str(event.get("program", "")))
+        risk, _, _ = exposure.judge_listener(event)
         return {"critical": "critical", "high": "high", "medium": "medium"}.get(risk, "low" if risk == "low" else "medium")
     if kind == "firewall-changed":
         return "high" if event.get("state") == "off" else "info"

@@ -52,6 +52,7 @@ BLACKBOX_LINGER_DIR={shlex.quote(str(linger_dir))}
 PATH={shlex.quote(str(bin_dir))}
 ok() {{ echo "OK $*"; }}
 warn() {{ echo "WARN $*"; }}
+system_sudo() {{ printf sudo; }}   # the installer names sudo by its fixed place; here the fake on PATH stands in
 ensure_user_lingering() {{
 {_body("ensure_user_lingering")}
 }}

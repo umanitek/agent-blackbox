@@ -93,6 +93,9 @@ pub struct DnsView {
     /// Whether the folders the drop-ins go in exist (resolved's, NetworkManager's).
     pub resolved_folder: bool,
     pub nm_folder: bool,
+    /// systemd-resolved runs but could not be asked for its links (`resolvectl` failed or timed
+    /// out): `links` is then empty because nothing was read, not because no link has a server.
+    pub links_unread: bool,
 }
 
 /// One change to the system.
@@ -227,6 +230,16 @@ pub fn restore(saved: &SavedDns) -> Vec<Action> {
     actions
 }
 
+/// Whether DNS Shield is in effect in *view*: None when that could not be read (systemd-resolved
+/// did not answer for its links) — the caller then reports "could not tell", never "on" (security
+/// review 2026-12-04: a failed `resolvectl` read as no link with a server, so as in effect).
+pub fn in_effect(view: &DnsView) -> Option<bool> {
+    if mode(view) == Mode::Resolved && view.links_unread && view.resolved_drop_in {
+        return None;
+    }
+    Some(!drifted(view))
+}
+
 /// Whether DNS no longer points at the resolver in *view* (someone changed it under DNS Shield).
 pub fn drifted(view: &DnsView) -> bool {
     match mode(view) {
@@ -279,15 +292,18 @@ pub fn read_view() -> DnsView {
     let resolv = fs::read(RESOLV_CONF).ok().filter(|b| b.len() as u64 <= SMALL).unwrap_or_default();
     let resolved_running = Path::new(RESOLVED_UPSTREAMS).exists() || Path::new(RESOLVED_DIR).join("io.systemd.Resolve").exists();
     let mut links = vec![];
+    let mut links_unread = false;
     if resolved_running {
-        let servers = parse_links(&output(&[RESOLVECTL, "dns"]).unwrap_or_default());
-        let routes = parse_links(&output(&[RESOLVECTL, "default-route"]).unwrap_or_default());
+        let (asked_servers, asked_routes) = (output(&[RESOLVECTL, "dns"]), output(&[RESOLVECTL, "default-route"]));
+        links_unread = asked_servers.is_none() || asked_routes.is_none();
+        let servers = parse_links(&asked_servers.unwrap_or_default());
+        let routes = parse_links(&asked_routes.unwrap_or_default());
         for (name, found) in servers {
             let default_route = routes.get(&name).and_then(|v| v.first().cloned()).unwrap_or_default();
             links.push(Link { name, servers: found, default_route });
         }
     }
-    DnsView { resolv, resolv_link, resolved_running, links,
+    DnsView { resolv, resolv_link, resolved_running, links, links_unread,
               resolved_drop_in: Path::new(RESOLVED_DROP_IN).exists(), nm_drop_in: Path::new(NM_DROP_IN).exists(),
               resolved_folder: folder_of(RESOLVED_DROP_IN).is_some_and(|folder| Path::new(&folder).is_dir()),
               nm_folder: folder_of(NM_DROP_IN).is_some_and(|folder| Path::new(&folder).is_dir()) }
@@ -354,6 +370,17 @@ pub fn dhcp_upstreams() -> Vec<SocketAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Security review 2026-12-04: resolved running, our drop-in there, and `resolvectl` not answering
+    /// is "could not tell" — it read as in effect (no link with a server was seen, because none was read).
+    #[test]
+    fn links_that_could_not_be_read_are_not_dns_shield_in_effect() {
+        let asked = DnsView { resolved_drop_in: true, ..resolved_view() };
+        assert_eq!(mode(&asked), Mode::Resolved);
+        assert_eq!(in_effect(&DnsView { links_unread: true, links: vec![], ..asked.clone() }), None);
+        assert_eq!(in_effect(&DnsView { links: vec![], ..asked.clone() }), Some(true));
+        assert_eq!(in_effect(&DnsView { resolved_drop_in: false, links_unread: true, ..asked }), Some(false), "no drop-in: off, whatever was read");
+    }
 
     fn resolved_view() -> DnsView {
         DnsView { resolv: b"nameserver 127.0.0.53\noptions edns0 trust-ad\n".to_vec(),

@@ -62,6 +62,13 @@ _SERVER = {"codex": ("app-server", "mcp-server", "mcp"), "opencode": ("serve",),
 #: is named unseen only for a reason its hooks would not run — trust missing, hooks switched off —
 #: which is read from Codex's own config, never from these words (a run that names them gains nothing).
 _DAEMON_WORDS = {"codex": ("--managed-daemon", "daemon")}
+#: An agent's own setup commands, run as the FIRST word: they install, update or check the agent and
+#: never start a session, so no hook event ever comes from them (``maintenance``). WHY (FIX-0613, BB-001, clean
+#: VM 2026-11-26): Claude Code's installer runs ``claude install``, which was reported HIGH "running
+#: without Blackbox". Like the daemon words, naming one gains a run nothing: a run whose hooks are
+#: switched off is still named unseen with its reason (``unguarded._reportable``).
+_MAINTENANCE = {"claude-code": ("install", "update", "upgrade", "doctor", "config", "migrate-installer", "setup-token",
+                                "--version", "-v", "--help", "-h")}
 #: Runs whose hooks the agent itself skips (documented): the reason shown to the person.
 _SKIPS = {("claude-code", "--bare"): "started with --bare, which skips every hook"}
 #: Runtimes that run an agent's script — the script (or ``-m`` module) is then the program. Any
@@ -181,6 +188,8 @@ def classify(command: str) -> Optional[Host]:
 
 def _launch(host: Host, words: list[str]) -> str:
     program, rest = _split(words)
+    if rest[:1] and rest[0] in _MAINTENANCE.get(host.id, ()):
+        return "maintenance"
     if any(word in _SERVER.get(host.id, ()) for word in rest[:2]):
         return "background" if any(word in _DAEMON_WORDS.get(host.id, ()) for word in rest[:3] + rest[-1:]) else "sdk"
     if any(word in _HEADLESS.get(host.id, ()) for word in rest):

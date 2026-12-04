@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:061aa3b677ea27cf05d19604efc174f855f77dfa4e87e47bf7b7e5b634e4de2c */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:ba1ac2029b34421bfa49f04e857d352d722053cc136a574664f49a3ab256c63d */
 
 // src/consent.ts
 import { readFileSync } from "node:fs";
@@ -172,6 +172,10 @@ var RECURSIVE_COMMANDS = /* @__PURE__ */ new Set([
   "mv",
   "gzip",
   "rg",
+  "ag",
+  "ack",
+  "pt",
+  "sift",
   "ln",
   "link",
   "copy",
@@ -185,7 +189,8 @@ var RECURSIVE_COMMANDS = /* @__PURE__ */ new Set([
 var RECURSIVE_WITH_FLAG = {
   grep: ["-r", "-R", "--recursive"],
   egrep: ["-r", "-R"],
-  fgrep: ["-r", "-R"]
+  fgrep: ["-r", "-R"],
+  ugrep: ["-r", "-R", "--recursive"]
 };
 var SEPARATORS = /* @__PURE__ */ new Set([";", "&&", "||", "|", "&", ">", ">>", "<", "|&", "(", ")"]);
 var COPY_COMMANDS = /* @__PURE__ */ new Set([
@@ -517,6 +522,47 @@ function withoutDotSlash(path2) {
 function trimTrailingSlashes(path2) {
   return path2.replace(/\/+$/, "");
 }
+var TAR_NAMES = /* @__PURE__ */ new Set(["tar", "gtar", "bsdtar"]);
+var TAR_VALUED_LETTERS = "fbCTXLNHVgKFI";
+var TAR_READ_WORDS = ["--extract", "--get", "--list", "--diff", "--compare"];
+function tarArchiveOf(args) {
+  const clusters = [];
+  args.forEach((word, position) => {
+    if (word.startsWith("-") && !word.startsWith("--") && word.length > 1 || position === 0 && isAlpha(word)) {
+      clusters.push([position, word.replace(/^-+/, ""), !word.startsWith("-")]);
+    }
+  });
+  const reads = clusters.some(([, letters]) => /[xtd]/.test(letters)) || args.some((word) => {
+    if (!word.startsWith("--")) return false;
+    const option = word.split("=", 1)[0];
+    return option !== "--" && option.length >= 4 && TAR_READ_WORDS.some((full) => full.startsWith(option));
+  });
+  for (let position = 0; position < args.length; position += 1) {
+    const word = args[position];
+    const cut = word.indexOf("=");
+    const option = cut === -1 ? word : word.slice(0, cut);
+    if (option.startsWith("--f") && "--file".startsWith(option) && option.length >= 3) {
+      return [cut === -1 ? args[position + 1] ?? "" : word.slice(cut + 1), !reads];
+    }
+  }
+  for (const [position, letters, oldStyle] of clusters) {
+    const at = letters.indexOf("f");
+    if (at === -1) continue;
+    if (!oldStyle && at < letters.length - 1) return [letters.slice(at + 1), !reads];
+    const taken = oldStyle ? [...letters.slice(0, at)].filter((letter) => TAR_VALUED_LETTERS.includes(letter)).length : 0;
+    return [args[position + 1 + taken] ?? "", !reads];
+  }
+  return ["", !reads];
+}
+var GIT_REV_PATH = /^(?![-+])(?![A-Za-z][A-Za-z0-9+.-]*:\/\/)(?:[^\s:@]|@\{)*:(?:[0-3]:)?([^:/\s][^:\s]*)$/;
+var GIT_PRINTS = /* @__PURE__ */ new Set(["show", "cat-file", "diff", "difftool", "grep", "archive", "blame", "annotate", "log"]);
+var GIT_VALUED_BEFORE = /* @__PURE__ */ new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
+function gitHistoryPaths(args) {
+  let at = 0;
+  while (at < args.length && args[at].startsWith("-")) at += GIT_VALUED_BEFORE.has(args[at]) ? 2 : 1;
+  if (at >= args.length || !GIT_PRINTS.has(args[at])) return [];
+  return args.slice(at + 1).map((word) => GIT_REV_PATH.exec(word)?.[1]).filter((path2) => Boolean(path2));
+}
 function destinations(name, args, paths) {
   if (COPY_COMMANDS.has(name)) {
     for (let i = 0; i + 1 < args.length; i += 1) {
@@ -527,16 +573,8 @@ function destinations(name, args, paths) {
     return paths.length >= 2 ? /* @__PURE__ */ new Set([paths[paths.length - 1]]) : /* @__PURE__ */ new Set();
   }
   if (name === "tar") {
-    const clusters = args.filter((word, position) => word.startsWith("-") && !word.startsWith("--") || position === 0 && isAlpha(word)).map((word) => word.replace(/^-+/, ""));
-    if (clusters.some((cluster) => /[xt]/.test(cluster)) || args.some((word) => ["--extract", "--list", "--get"].includes(word))) {
-      return /* @__PURE__ */ new Set();
-    }
-    for (let i = 0; i + 1 < args.length; i += 1) {
-      const flag = args[i];
-      const letters = flag.replace(/^-+/, "");
-      if (!flag.startsWith("--") && letters.includes("f") && isAlpha(letters)) return /* @__PURE__ */ new Set([args[i + 1]]);
-    }
-    return /* @__PURE__ */ new Set();
+    const [archive, writes] = tarArchiveOf(args);
+    return writes && archive !== "" && archive !== "-" ? /* @__PURE__ */ new Set([archive]) : /* @__PURE__ */ new Set();
   }
   if (ARCHIVE_FIRST.has(name)) {
     if (paths.length === 0) return /* @__PURE__ */ new Set();
@@ -585,10 +623,18 @@ function uploadArgs(name, args) {
     if (word.startsWith("file://")) paths.push(word.slice("file://".length));
     else if (word.includes("@") && !word.startsWith("-") && (word.startsWith("@") || word.includes("=@"))) paths.push(word.slice(word.indexOf("@") + 1));
     else if (UPLOAD_FILE_OPTIONS.has(word) && position + 1 < args.length) paths.push(args[position + 1]);
+    else if (UPLOAD_FILE_OPTIONS.has(word.split("=")[0]) || word.startsWith("-T") && word.length > 2) {
+      paths.push(word.includes("=") ? word.slice(word.indexOf("=") + 1) : word.slice(2));
+    }
   });
   return paths.filter(Boolean).map((path2) => ({ path: path2, command: name, recursive: false, destination: false }));
 }
 function commandArgs(name, words, index, inKnownFolder = false) {
+  if (TAR_NAMES.has(name)) name = "tar";
+  if (name === "git") {
+    const stop = segmentEnd(words, index + 1);
+    return [gitHistoryPaths(words.slice(index + 1, stop)).map((path2) => ({ path: path2, command: "git", recursive: false, destination: false })), stop];
+  }
   if (UPLOAD_COMMANDS.has(name)) {
     const stop = segmentEnd(words, index + 1);
     return [uploadArgs(name, words.slice(index + 1, stop)), stop];
@@ -610,7 +656,7 @@ function commandArgs(name, words, index, inKnownFolder = false) {
   const oldStyleTarFlags = name === "tar" && args.length > 0 && isAlpha(args[0]);
   const paths = args.filter((word, position) => !word.startsWith("-") && !(oldStyleTarFlags && position === 0) && (looksLikePath(word) || (RECURSIVE_COMMANDS.has(name) || inKnownFolder) && word !== "{}"));
   const written = destinations(name, args, paths);
-  const operands2 = name === "tar" ? tarOperands(args, paths, written) : paths;
+  const operands2 = name === "tar" ? tarOperands(args, [...paths, ...[...written].filter((word) => !paths.includes(word))], written) : paths;
   return [operands2.map((word) => ({ path: word, command: name, recursive, destination: written.has(word) })), end];
 }
 function tarOperands(args, paths, written) {
@@ -625,18 +671,8 @@ function tarOperands(args, paths, written) {
   const long = args.find((word) => word.startsWith("--directory="));
   if (long) folder = long.split("=", 2)[1] ?? folder;
   const operands2 = paths.filter((word) => !skip.has(word));
-  const clusters = args.filter((word, position) => word.startsWith("-") && !word.startsWith("--") || position === 0 && isAlpha(word)).map((word) => word.replace(/^-+/, ""));
-  if (clusters.some((cluster) => /[xt]/.test(cluster)) || args.some((word) => ["--extract", "--list", "--get"].includes(word))) {
-    let archive = "";
-    for (let i = 0; i + 1 < args.length; i++) {
-      const flag = args[i].replace(/^-+/, "");
-      if (!args[i].startsWith("--") && flag.includes("f") && isAlpha(flag)) {
-        archive = args[i + 1];
-        break;
-      }
-    }
-    return operands2.includes(archive) ? [archive] : [];
-  }
+  const [archive, writes] = tarArchiveOf(args);
+  if (!writes) return operands2.includes(archive) ? [archive] : [];
   if (!folder) return operands2;
   return operands2.map((word) => written.has(word) || isAnchored(word) ? word : folder.replace(/\/+$/, "") + "/" + word);
 }
@@ -3227,12 +3263,14 @@ function redactBitcoinKeys(text) {
 var SECRET_VALUE_RULES = [
   // The WHOLE private-key block — through its END line, or to the end of the
   // text when the block was cut off — so the key material goes, not just the
-  // header line (KI-178).
-  ["private-key", /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g],
-  ["aws-access-key", /\bAKIA[0-9A-Z]{16}\b/g],
+  // header line (KI-178). Any armour label counts (ENCRYPTED, PGP's "PRIVATE KEY BLOCK").
+  ["private-key", /-----BEGIN (?:[A-Z0-9]{1,16} ){0,3}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,64}PRIVATE KEY(?: BLOCK)?-----|$)/g],
+  ["aws-access-key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
   ["anthropic-api-key", /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
   ["openai-api-key", /\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{20,}/g],
   ["github-token", /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}/g],
+  ["gitlab-token", /\bgl(?:pat|dt|rt|ptt)-[A-Za-z0-9_-]{20,}/g],
+  ["huggingface-token", /\bhf_[A-Za-z0-9]{30,}\b/g],
   ["slack-token", /\bxox[baprs]-[A-Za-z0-9-]{10,}/g],
   ["google-api-key", /\bAIza[0-9A-Za-z_-]{35}\b/g],
   ["stripe-key", /\b(?:sk|rk)_live_[0-9a-zA-Z]{20,}/g],
@@ -3240,7 +3278,7 @@ var SECRET_VALUE_RULES = [
   ["jwt", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g],
   // A raw wallet key only right after a key label or inside a key-taking call (it is shaped like a tx hash).
   // Names around the keyword are bounded (64 each side) so the rule runs in linear time (KI-382).
-  ["wallet-private-key", /(?:\b(?:[A-Za-z0-9_]{0,64}?(?:private[ _-]?key|priv[_-]?key|secret[ _-]?key|signer[ _-]?key|signing[ _-]?key|wallet[ _-]?key|eth[_-]?key|evm[_-]?key|account[_-]?key)[A-Za-z0-9_]{0,64}|pk|(?<!public )(?<!public_)(?<!public-)key)["']?[ \t]*(?:[:=]|\bis\b)[ \t]*["']?|\b(?:from_key|from_private_key|fromPrivateKey|privateKeyToAccount|Wallet|Account)[ \t]*\([ \t]*["'`]?)(?:0x)?[0-9a-f]{64}[0-9a-f]*/gi],
+  ["wallet-private-key", /(?:\b(?:[A-Za-z0-9_]{0,64}?(?:private[ _-]?key|priv[_-]?key|secret[ _-]?key|signer[ _-]?key|signing[ _-]?key|wallet[ _-]?key|eth[_-]?key|evm[_-]?key|account[_-]?key)[A-Za-z0-9_]{0,64}|pk|(?<!public )(?<!public_)(?<!public-)key)(?:\\?["'])?[ \t]*(?:[:=]|\bis\b)[ \t]*(?:\\?["'])?|\b(?:from_key|from_private_key|fromPrivateKey|privateKeyToAccount|Wallet|Account)[ \t]*\([ \t]*["'`]?)(?:0x)?[0-9a-f]{64}[0-9a-f]*/gi],
   // A labelled Solana seed half (43-44 base58 characters, no self-check of its own).
   ["wallet-private-key", /\b[A-Za-z0-9_]{0,32}?(?:sol(?:ana)?|phantom|keypair)[_ -]?(?:private|secret)?[_ -]?(?:key|seed)[A-Za-z0-9_]{0,32}["']?[ \t]*[:=][ \t]*["']?[1-9A-HJ-NP-Za-km-z]{43,44}(?![1-9A-HJ-NP-Za-km-z])/gi]
 ];
@@ -3251,23 +3289,27 @@ var REDACTION_ONLY_RULES = [
 var BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
 var SECRET_NAMES = "api[_-]?key|token|secret|password|passwd|credential|authorization|private[_-]?key|access[_-]?key";
 var SECRET_ASSIGNMENT_RE = new RegExp(
-  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${SECRET_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>["']?)(?<sep>\s*[:=]\s*["']?)(?<value>[^\s"'[\],;]{8,})`,
+  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${SECRET_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>(?:\\?["'])?)(?<sep>\s*[:=]\s*(?:\\?["'])?)(?<value>(?!\\["'])[^\s"'[\],;]{8,})`,
   "gi"
 );
 var STRONG_NAMES = "password|passwd|passphrase|secret|credential";
 var SHORT_SECRET_RE = new RegExp(
-  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${STRONG_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>["']?)(?<sep>\s*[:=]\s*["']?)(?<value>[^\s"'[\],;]{1,7})(?![^\s"'[\],;])`,
+  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${STRONG_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>(?:\\?["'])?)(?<sep>\s*[:=]\s*(?:\\?["'])?)(?<value>(?!\\["'])[^\s"'[\],;]{1,7})(?![^\s"'[\],;])`,
   "gi"
 );
 var QUOTED_SECRET_RE = new RegExp(
-  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${SECRET_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>["']?)(?<sep>[ \t]*[:=][ \t]*)(?<quote>["'])(?<value>[^"'\r\n]{1,512})\k<quote>`,
+  String.raw`(?<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:${SECRET_NAMES}))(?=(?<name>[A-Za-z0-9_-]{1,64}))\k<name>(?:\\?["'])?)(?<sep>[ \t]*[:=][ \t]*)(?<quote>\\?["'])(?<value>[^"'\r\n]{1,512})\k<quote>`,
   "gi"
 );
-var AUTH_HEADER_RE = /(?<head>\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?)(?<rest>[^\r\n"',;]{1,1024})/gi;
+var AUTH_HEADER_RE = /(?<head>\b(?:proxy-)?authorization(?:\\?["'])?[ \t]*[:=][ \t]*(?:\\?["'])?)(?<rest>[^\r\n"',;]{1,1024})/gi;
 var SCHEME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 var BASIC_RE = /\bBasic[ \t]+(?<value>[A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/gi;
 var USER_OPTION_RE = /(?<opt>(?<![^\s"'])(?:-u|-U|--user|--proxy-user)(?:[ \t]+|=)["']?)(?<user>[^\s"':]{1,128}):(?<pw>[^\s"']{1,256})/g;
 var URL_PASSWORD_RE = /(?<pre>\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/?#@:'"<>]{1,128}):(?<pw>[^\s/?#@'"<>]{1,256})@/gi;
+var COOKIE_HEADER_RE = /(?<head>\b(?:set-)?cookie(?:\\?["'])?[ \t]*:[ \t]*(?:\\?["'])?)(?!\[REDACTED)(?<rest>[^\s"'\\][^\r\n"']{0,4095})/gi;
+var SECRET_OPTION_RE = /(?<opt>(?<![^\s"'])--(?:[a-z0-9]{1,24}-){0,4}(?:password|passwd|passphrase|secret|token|api-?key|cookie)[ \t]+["']?)(?!\[REDACTED)(?<pw>[^\s"'-][^\s"']{0,255})/gi;
+var DB_PASSWORD_RE = /(?<pre>\b(?:mysql|mysqldump|mysqladmin|mysqlsh|mariadb|mariadb-dump|mariadb-admin)\b[^\r\n|;&]{0,200}?(?<=[ \t])-p)(?!\[REDACTED)(?<pw>[^\s"'|;&]{1,256})/g;
+var SSHPASS_RE = /(?<pre>\bsshpass[ \t]+-p[ \t]*["']?)(?!\[REDACTED)(?<pw>[^\s"']{1,256})/g;
 var REDACTED = "[REDACTED]";
 var DIGITS = /^[0-9]+$/;
 function headerValue(whole, head, rest) {
@@ -3286,6 +3328,9 @@ function redactCredentials(text) {
   out = out.replace(BASIC_RE, (whole, value) => basicValue(whole, value));
   out = out.replace(USER_OPTION_RE, (whole, opt, user, pw) => DIGITS.test(user) && DIGITS.test(pw) ? whole : `${opt}${user}:${REDACTED}`);
   out = out.replace(URL_PASSWORD_RE, (_whole, pre) => `${pre}:${REDACTED}@`);
+  for (const kept of [COOKIE_HEADER_RE, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
+    out = out.replace(kept, (_whole, first) => first + REDACTED);
+  }
   out = out.replace(QUOTED_SECRET_RE, "$<key>$<sep>$<quote>" + REDACTED + "$<quote>");
   return out.replace(SHORT_SECRET_RE, "$<key>$<sep>" + REDACTED);
 }

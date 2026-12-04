@@ -8,7 +8,11 @@ stable between pages of one generation), then the window's triples through the
 compiler's own builders (:func:`partitions.rows_from_triples`,
 :func:`row_adapters._row_to_graph_entry`). Totals for the whole filtered result
 come from the scope's refresh-time counts (per ecosystem too); a search reads its
-matches once, up to the page's end + 1 (``capped`` = there are more); plain paging
+matches once, up to the page's end + 1 (``capped`` = there are more). A search is an
+EXACT package name or threat value, bound in the query so the store's index answers
+at once (FIX-0620, BB-009: a substring scan over a full-size graph — 2.6M rules — did
+not answer within :data:`BROWSE_TIMEOUT_SECONDS`; LES-186: no substring searches on a
+node). Plain paging
 stops at MAX_DEPTH. The window and its triples are TWO queries (bench A: the
 joined form ran > 120 s, the window alone 0.04 s).
 
@@ -129,19 +133,18 @@ class _Browser:
 
     def _pattern(self, kind: str) -> str:
         """The subject pattern of *kind* with the filters applied, inside ``GRAPH ?g``."""
+        # The ecosystem and the searched name are BOUND as literals (index lookups), never a
+        # FILTER over every row; each UNION branch carries its own VALUES (LES-184).
         if kind == "dependency":
-            # The ecosystem is BOUND as a literal (an index lookup), never a FILTER over every row.
             eco = literal(self.ecosystem) if self.ecosystem else "?eco"
-            pattern = (f"?t <{_TYPE}> <urn:defender:DependencySignal> ; "
-                       f"<{_DP}package> ?pkg ; <{_DP}ecosystem> {eco} .")
-            filters = [f"CONTAINS(LCASE(?pkg), {literal(self.needle)})"] if self.needle else []
+            pkg = literal(self.needle) if self.needle else "?pkg"
+            pattern = f"?t <{_TYPE}> <urn:defender:DependencySignal> ; <{_DP}package> {pkg} ; <{_DP}ecosystem> {eco} ."
         else:
-            pattern = (f"{{ ?t <{_TYPE}> <urn:defender:IocSignal> ; <{_DP}value> ?val . }} UNION "
-                       f'{{ ?t <{_TYPE}> <urn:blackbox:SourceObservation> ; <{_BP}lifecycleStatus> "active" ; '
+            value = f"VALUES ?val {{ {literal(self.needle)} }} " if self.needle else ""
+            pattern = (f"{{ {value}?t <{_TYPE}> <urn:defender:IocSignal> ; <{_DP}value> ?val . }} UNION "
+                       f'{{ {value}?t <{_TYPE}> <urn:blackbox:SourceObservation> ; <{_BP}lifecycleStatus> "active" ; '
                        f"<{_BP}normalizedValue> ?val . }}")
-            filters = [f"CONTAINS(LCASE(?val), {literal(self.needle)})"] if self.needle else []
-        clause = " ".join(f"FILTER({f})" for f in filters)
-        return f"GRAPH ?g {{ {pattern} {clause} }} FILTER(STRSTARTS(STR(?g), {literal(self.prefix)}))"
+        return f"GRAPH ?g {{ {pattern} }} FILTER(STRSTARTS(STR(?g), {literal(self.prefix)}))"
 
     def _select(self, sparql: str) -> Optional[list[dict[str, str]]]:
         answer = self.store.select(sparql, timeout=BROWSE_TIMEOUT_SECONDS)
@@ -154,7 +157,7 @@ class _Browser:
         """Entries of *kind* matching the filters. Without a search the scope's
         refresh-time counts answer (per ecosystem too) — counting 250k rows per page
         load took 7–12 s on bench A. A search counts at most :data:`SEARCH_CAP`
-        matches (a full CONTAINS count took 19.6 s); ``capped`` then says "or more".
+        matches; ``capped`` then says "or more".
         None when the store could not answer."""
         counts = self.scope.verified_counts
         if not self.needle:
@@ -169,8 +172,7 @@ class _Browser:
         return len(matches)
 
     def _search(self, kind: str) -> Optional[list[tuple[str, str]]]:
-        """The search's matches of *kind*, read once: up to the page's end + 1 (a full
-        CONTAINS count took 19.6 s on bench A; a page's worth, ~1.5 s)."""
+        """The search's exact matches of *kind*, read once: up to the page's end + 1."""
         if kind not in self._matches:
             rows = self._select(f"SELECT ?g ?t WHERE {{ {self._pattern(kind)} }} LIMIT {self.depth + 1}")
             if rows is None:

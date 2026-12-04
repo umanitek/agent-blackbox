@@ -63,8 +63,11 @@ def _store_with_one() -> tuple[Approvals, str]:
 
 def test_a_challenge_is_one_time_and_only_roots_proof_approves(tmp_path):
     store, request_id = _store_with_one()
+    stale = store.challenge(request_id)
+    nonce = store.challenge(request_id)   # a retry (FIX-0608, KI-709): a new challenge voids the earlier one
+    assert stale and nonce and nonce != stale
+    assert not store.confirm_from_terminal(request_id, lambda rid, n: n == stale), "only the newest challenge counts"
     nonce = store.challenge(request_id)
-    assert nonce and store.challenge(request_id) is None, "one prompt per held request"
     folder = tmp_path / "approvals"
     folder.mkdir()
     (folder / request_id).write_text(nonce, encoding="utf-8")   # written by the person, not root

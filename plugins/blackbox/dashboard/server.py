@@ -30,7 +30,7 @@ from ..kernel import constants, sparql_text, threat_ids
 from ..kernel.browser_boundary import LOOPBACK_HOSTS, BrowserBoundary
 from ..kernel.host_command import hermes_argv
 from .. import attach, shields
-from ..sync import read_durable_progress
+from ..sync import WAIT_CEILING_SECONDS, read_durable_progress
 from . import (agent_coverage_routes, agent_hooks_routes, approval_routes, community_routes, direct_reads, docs_routes, frame_guard, graph_pages, guard_routes, lifecycle, model_connect_routes,
                notify_routes, playground_routes, protection_routes, security_routes, shields_routes, sync_meter, sync_timing)
 from .assistant import runner as assistant_runner
@@ -38,7 +38,7 @@ from .graph_pages import _balanced_graph_entries, _graph_entries
 from .network_sync import network_sync_argv as _network_sync_argv
 from .node_probe import NodeLiveness, NodeReadCache, RepeatGate, node_sync_probe
 from .sync_labels import (_community_progress, _is_hidden_swm_catchup_error, _is_retryable_durable_catchup_error,
-                          _sync_label, current_transfer_error, not_subscribed_activity)
+                          current_transfer_error, not_subscribed_activity, verified_sync_label)
 from .threat_detail_fields import DETAIL_FIELDS
 from .safe_payloads import graph_tier_item, safe_text
 
@@ -145,7 +145,7 @@ def _network_sync_once(
             _network_sync_argv(timeout),
             stdin=subprocess.DEVNULL, capture_output=True,
             text=True,
-            timeout=max(30, int(timeout) + 30),
+            timeout=max(30, int(timeout), int(WAIT_CEILING_SECONDS)) + 60,   # the sync watches a moving load past --timeout
             check=False,
         )
         output = "\n".join(
@@ -1147,7 +1147,7 @@ def create_app(*, manage_blackbox: bool = False):
                 "public": {
                     "count": int(public or 0),
                     "state": public_state,
-                    "label": _sync_label("VM", public_state),
+                    "label": verified_sync_label(public_state),
                 },
                 "community": _community_progress(cfg, rs, community),
                 "catchup": {

@@ -19,8 +19,8 @@ from typing import Mapping
 from .host_command.hermes_root import hermes_root  # re-exported: one Blackbox for every profile
 
 # The release number. plugin.yaml `version` and CHANGELOG.md match it (test_blackbox_versioning.py);
-# keep it a plain literal on one line: attach/plugin_copy.py reads it from installed copies as text.
-__version__ = "1.7.3"
+# keep it a plain literal on one line.
+__version__ = "1.8.0"
 
 # The Blackbox assistant's own Hermes profile. ``blackbox chat`` and the dashboard's assistant run
 # under it; the agent list hides it (Blackbox's control profile, not an agent it protects). One name
@@ -116,6 +116,7 @@ KIND_MALWARE = "malware"
 KIND_VULNERABILITY = "vulnerability"
 #: ``Finding.matched`` of an install that names no publisher while a publisher-wide kill is in force.
 UNNAMED_PUBLISHER = "unnamed-publisher"
+UNCHECKED_PACKAGE = "package-unchecked"   # ``Finding.matched``/``source``: an install the verified graph could not answer for (FIX-0619)
 
 # file-access predicates (g:toolName reused; category is new) ----------------
 CATEGORY_PRED = f"{BLACKBOX_ONTOLOGY}category"

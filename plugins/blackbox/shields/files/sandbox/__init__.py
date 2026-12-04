@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ....detection import blackbox_key_patterns
-from ....kernel import addons, agent_hosts, constants, persistence_places, shell_path
+from ....kernel import addons, agent_hosts, constants, persistence_places, protected_defaults, shell_path
 from ....kernel.bounded_files import atomic_write
 from ...contract import ShieldMode
 from ...shield_api import RunningAgent
@@ -59,7 +59,7 @@ __all__ = ["CLI_AGENTS", "HELPER_REPORTS_REFUSALS", "HERMES_CODE_LAUNCHER", "HER
            "NOT_INSTALLED_NOTE", "SANDBOXED", "SHELLS_ONLY", "HermesCover", "Places", "act_on", "brokered",
            "canary_path", "chosen", "enter_hermes_process", "enter_hermes_session", "hermes_shell_dir", "home",
            "launcher_dir", "network_rules", "offer", "on_refusal", "open_app", "policy", "profile_path", "protection", "proven",
-           "remove_placeholders", "restorations", "run_hides_socket", "self_protected_files", "status", "sync", "unavailable"]
+           "remove_placeholders", "restorations", "run_closes", "run_hides_socket", "self_protected_files", "status", "sync", "unavailable"]
 
 
 def unavailable() -> Optional[str]:
@@ -93,7 +93,10 @@ def policy(mode: ShieldMode) -> Places:
     # walked Blackbox's Cline hooks away and a planted TaskStart took their place; ``mv
     # ~/.config/opencode`` did the same to the OpenCode plugin). The ONE list every layer reads (LES-137).
     holders = own_places.holders([*hooks, *own, *settings])
-    return build(mode_module.protected(mode), blackbox_key_patterns(), own, str(canary_path()), is_folder=is_folder,
+    secrets = [os.path.expanduser(place) for place in protected_defaults.sandbox_closed_secrets()]   # in every profile (D-3)
+    globbed = [place for place in secrets if any(mark in place for mark in "*?[")]
+    items = [*mode_module.protected(mode), *(place for place in secrets if place not in globbed)]
+    return build(items, [*blackbox_key_patterns(), *globbed], own, str(canary_path()), is_folder=is_folder,
                  startup_files=startup, keep_in_place=holders,
                  no_write_globs=[addons.manifest_pattern(str(_PLUGIN.parent)), *own_places.settings_globs()],
                  startup=platform.startup_places(str(Path.home())))
@@ -247,13 +250,26 @@ def run_hides_socket(profile_ref: str, socket: str) -> bool:
     return platform.hides_socket(profiles.read_profile(real), socket)
 
 
-def stop_run(run: RunningAgent) -> bool:
-    """Stops a sandboxed agent the person chose to restart (its own process, checked first: a live
-    process of this user, not macOS's)."""
-    facts = platform.describe(run.pid) if run.pid > 1 else None
-    if facts is None or facts.uid != getattr(os, "getuid", lambda: -1)() or platform.is_system(facts.path):
+def run_closes(profile_ref: str, item: str) -> bool:
+    """True when the profile a sandboxed run STARTED with (*profile_ref*, ``<file>#<digest>`` from its
+    own hook) is the CURRENT one — the file inside Blackbox's profiles folder still carries that
+    digest, so it was rendered from today's protected list — and it closes *item* (its canonical
+    path is in the profile's text). Checked per call, never cached (FIX-0626, D-14)."""
+    path, _, started = profile_ref.rpartition("#")
+    real = os.path.realpath(path) if path.startswith("/") else ""
+    if not started or not real.startswith(os.path.realpath(str(layout.profiles_dir())) + "/") or profiles.digest_of(real) != started:
         return False
-    return platform.terminate(run.pid)
+    return bool(item) and canonical(item) in profiles.read_profile(real)
+
+
+def stop_run(run: RunningAgent) -> bool:
+    """Stops a sandboxed agent the person chose to restart: only a live process of this user that
+    is not the system's own, judged by ``platform.terminate`` once it holds the process (H6)."""
+    def may() -> bool:
+        facts = platform.describe(run.pid) if run.pid > 1 else None
+        return facts is not None and facts.uid == getattr(os, "getuid", lambda: -1)() and not platform.is_system(facts.path)
+
+    return platform.terminate(run.pid, may)
 
 
 #: Whether this machine's helper reports the sandbox's refusals itself (macOS: its denial log; KI-693).

@@ -29,6 +29,7 @@ Usage::
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 from typing import Sequence
@@ -108,11 +109,35 @@ def find_app(name: str, folders: Sequence[str] = ()) -> str:
     return next((usable for usable in map(_usable, named) if usable), "")
 
 
+#: Programs that run whatever they are handed: an entry the PERSON'S folder holds (which an agent
+#: may have written) is never started through one — its ``Exec`` would be the agent's own command.
+#: Plain wrappers (``env``, ``setsid``, ``nice``) are not listed: every word is read, so the program behind one is.
+COMMAND_RUNNERS = frozenset({"sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh", "busybox", "xargs", "perl", "ruby",
+                             "node", "nodejs", "deno", "bun", "lua", "php", "awk", "gawk", "systemd-run", "gtk-launch",
+                             "dex", "gio", "xdg-open", "exo-open", "script", "dbus-send", "gdbus", "busctl", "flatpak-spawn"})
+
+
+def _exec_names(entry: dict[str, str]) -> set[str]:
+    """Every program an entry's ``Exec`` line names, lower-cased without its folder: each word
+    (so the program behind ``env`` / ``setsid`` / ``flatpak run`` counts, not only the first) and
+    the value of an option (``--command=xterm``). Field codes (``%U``) and options name nothing."""
+    try:
+        words = shlex.split(entry.get("Exec", ""))
+    except ValueError:   # an unbalanced quote: read the words as written
+        words = entry.get("Exec", "").split()
+    names = set()
+    for word in words:
+        value = word.partition("=")[2] if word.startswith("-") else word
+        if value and not value.startswith("%"):
+            names.add(os.path.basename(value.rstrip("/")).lower())
+    return names
+
+
 def _person_usable(path: str, folder: str, home: str) -> str:
     real = os.path.realpath(path)
     own_data = os.path.realpath(os.path.join(home, ".local", "share"))
     inside = any(real.startswith(root.rstrip("/") + "/") for root in (os.path.realpath(folder), own_data))
-    return real if inside and held_by(real, owners=person_or_root()) and not is_driver(real) else ""
+    return real if inside and held_by(real, owners=person_or_root()) and not is_driver(real, persons_own=True) else ""
 
 
 def find_person_app(name: str, folders: Sequence[str] = ()) -> str:
@@ -135,14 +160,23 @@ def find_person_app(name: str, folders: Sequence[str] = ()) -> str:
     return next((usable for usable in (_person_usable(path, folder, home) for path, folder in named) if usable), "")
 
 
-def is_driver(app_path: str) -> bool:
-    """True for a terminal or another app that runs commands (see the module doc)."""
+def is_driver(app_path: str, persons_own: bool = False) -> bool:
+    """True for a terminal or another app that runs commands (see the module doc): by its flags,
+    its category, its id, or ANY program its ``Exec`` names (``env xterm``, ``setsid kitty``,
+    ``flatpak run --command=foot …`` — only the first word was read, security review 2026-12-03).
+    *persons_own*: the entry is in the person's own folder, where an agent may have written it —
+    then also one whose ``Exec`` goes through a shell, an interpreter or another launcher
+    (:data:`COMMAND_RUNNERS`), names a Python, or is started over D-Bus (``DBusActivatable``: its
+    ``Exec`` is not what runs)."""
     entry = _entry(app_path)
     stem = os.path.basename(app_path).removesuffix(".desktop").lower()
-    program = os.path.basename(entry.get("Exec", "").split(" ", 1)[0]).lower()
+    names = _exec_names(entry)
     categories = entry.get("Categories", "").split(";")
-    return (entry.get("Terminal", "").lower() == "true" or "TerminalEmulator" in categories or stem in APP_DRIVER_APPS
-            or program in APP_DRIVER_APPS)
+    if (entry.get("Terminal", "").lower() == "true" or "TerminalEmulator" in categories or stem in APP_DRIVER_APPS
+            or names & APP_DRIVER_APPS):
+        return True
+    return persons_own and (bool(names & COMMAND_RUNNERS) or any(name.startswith(("python", "pypy")) for name in names)
+                            or entry.get("DBusActivatable", "").lower() == "true" or not names)
 
 
 def _environment() -> dict[str, str]:
@@ -171,4 +205,15 @@ def open_with(app_path: str, files: Sequence[str]) -> int:
     return _run(["gio", "launch", app_path, *files])
 
 
-__all__ = ["APP_DRIVER_APPS", "NO_DESKTOP", "SESSION_VARIABLES", "data_dirs", "find_app", "find_person_app", "is_driver", "open_url", "open_with"]
+#: What a folder opens in, for the words the agent is told.
+FOLDER_OPENER = "your file manager"
+
+
+def open_folder(path: str) -> int:
+    """Shows the folder *path* (checked by the caller) in the person's file manager — the twin of
+    macOS's Finder (BB-LINUX-047): ``gio open`` on a folder opens the desktop's folder handler."""
+    return _run(["gio", "open", path])
+
+
+__all__ = ["APP_DRIVER_APPS", "FOLDER_OPENER", "NO_DESKTOP", "SESSION_VARIABLES", "data_dirs", "find_app", "find_person_app", "is_driver", "open_folder",
+           "open_url", "open_with"]

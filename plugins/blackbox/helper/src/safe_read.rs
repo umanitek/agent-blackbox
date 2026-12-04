@@ -22,6 +22,14 @@ pub fn read_regular(path: &Path, cap: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// *path* opened for reading with its size, if it is a regular file (never a link, FIFO, device or
+/// folder) — for a caller that streams it instead of holding it (a content hash).
+pub fn open_regular(path: &Path) -> Option<(File, u64)> {
+    let file: File = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    meta.file_type().is_file().then(|| (file, meta.len()))
+}
+
 /// The first *cap* bytes of a kernel attribute file at *path* (sysfs: `/sys/class/net/<name>/flags`),
 /// opened as [`read_regular`] opens a file. WHY no size check: sysfs reports every attribute as one
 /// page (4 KiB, 64 KiB on some ARM kernels) whatever it holds, so the size says nothing — KI-669: the

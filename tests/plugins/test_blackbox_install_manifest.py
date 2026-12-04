@@ -41,7 +41,9 @@ def _shell(home: Path, record: Path, linger_dir: Path, fake_bin: Path, call: str
         found = re.search(rf"^{name}\(\)\s*\{{.*?^\}}\n", text, re.MULTILINE | re.DOTALL)
         assert found is not None, name
         bodies.append(found.group(0))
-    script = "\n".join([f'export PATH="{fake_bin}:$PATH"', f'HOME="{home}"', f'HERMES_HOME="{home}/.hermes"',
+    # The installer's own startup-file list (install_startup_files reads it), as shipped.
+    startup = next(line for line in text.splitlines() if line.startswith("BLACKBOX_STARTUP_FILES="))
+    script = "\n".join([startup, f'export PATH="{fake_bin}:$PATH"', f'HOME="{home}"', f'HERMES_HOME="{home}/.hermes"',
                         f'BLACKBOX_HELPER_DAEMON="{home}/LaunchDaemons/netd.plist"',
                         f'BLACKBOX_HOME="{home}/.hermes/blackbox"', f'BLACKBOX_INSTALL_ROOT="{home}/agent-blackbox"',
                         f'INSTALL_RECORD_DIR="{record}"', f'BLACKBOX_LINGER_DIR="{linger_dir}"', *bodies, call])

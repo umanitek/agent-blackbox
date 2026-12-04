@@ -17,6 +17,11 @@ from . import state
 
 PATH = "/api/context-graph/snapshot-sync"
 POLL_SECONDS = 2.0
+#: Past ``--timeout`` the wait goes on while the job still moves (its reply or the usable rules
+#: change), ending after this long without a change or at :data:`CEILING_SECONDS` (FIX-0603:
+#: a 4-CPU machine's first sync outlasted a fixed hour while still loading, and was cut off).
+STALL_SECONDS = 600.0
+CEILING_SECONDS = 6 * 3600.0
 
 
 class SnapshotSyncClient(DkgClient):
@@ -173,6 +178,28 @@ def _read_rules(progress, *, complete):
     progress.usable = compiled.source_count("public")
 
 
+class _Wait:
+    """How long ``run`` keeps observing: the *budget* (``--timeout``), then on while the job still
+    moves — a progress-aware wait, never a fixed cut-off for a transfer whose length depends on the
+    machine (the lesson of the installer's DKG wait, FIX-0268)."""
+
+    def __init__(self, budget: float):
+        self.started = time.monotonic()
+        self.budget = budget
+        self.last_change = self.started
+        self.last_seen: object = None
+
+    def goes_on(self, job, progress) -> bool:
+        now = time.monotonic()
+        seen = (json.dumps({k: v for k, v in job.items() if k not in ("id", "request")}, sort_keys=True, default=str),
+                progress.usable)
+        if seen != self.last_seen:
+            self.last_seen, self.last_change = seen, now
+        if now - self.started >= max(self.budget, CEILING_SECONDS):
+            return False
+        return now - self.started < self.budget or now - self.last_change < STALL_SECONDS
+
+
 def run(client, cfg, args):
     settings = cfg.snapshot_sync
     if settings is None:
@@ -181,7 +208,7 @@ def run(client, cfg, args):
                "trustedCorePeerIds": list(settings.trusted_core_peers), "mode": settings.mode}
     if settings.source_policy:
         payload["sourcePolicy"] = settings.source_policy
-    deadline = time.monotonic() + max(1.0, float(getattr(args, "timeout", 3600) or 3600))
+    wait = _Wait(max(1.0, float(getattr(args, "timeout", 3600) or 3600)))
     progress = _Progress(cfg)
     try:
         job = _start(client, payload)
@@ -189,7 +216,7 @@ def run(client, cfg, args):
         # Pin the validated descriptor, including any selected transport, for
         # every subsequent poll. Never normalize away a mid-job change.
         payload = deepcopy(job["request"])
-        while time.monotonic() < deadline:
+        while wait.goes_on(job, progress):
             outcome = _observe(job, payload, progress, args)
             if outcome is not None:
                 return outcome
@@ -200,7 +227,7 @@ def run(client, cfg, args):
                 progress.record("partial", "snapshot-job-running")
                 print("The DKG snapshot job is running. Run sync --wait to observe its coverage result.")
                 return 0
-            time.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+            time.sleep(POLL_SECONDS)
             job = client.request("GET", PATH)
         progress.record("partial", "rule-readiness-timeout" if progress.coverage else "snapshot-observation-timeout",
                         error=progress.readiness_error or ("Local rule readiness was not established" if progress.coverage

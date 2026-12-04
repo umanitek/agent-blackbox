@@ -199,3 +199,28 @@ def test_a_real_phrase_in_base64_or_after_a_loop_of_list_words_is_still_redacted
 def test_a_looping_command_is_not_a_valid_phrase_for_the_detector():
     for command in LOOP_COMMANDS:
         assert all(run.valid_words == 0 for run in crypto_secrets.find_seed_phrase_runs(command)), command
+
+
+def test_a_windows_checkout_of_the_wordlist_keeps_detection_on(tmp_path, monkeypatch):
+    """FIX-0601 (KI-511): git on Windows writes the wordlist with CRLF line endings; the pinned hash
+    guards the words, so detection must stay ON for the same words with other line endings."""
+    crlf = tmp_path / "bip39_english.txt"
+    crlf.write_bytes(seed_phrase.WORDLIST_FILE.read_bytes().replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(seed_phrase, "WORDLIST_FILE", crlf)
+    seed_phrase._wordlist.cache_clear()
+    try:
+        assert seed_phrase.wordlist_ready()
+        assert len(seed_phrase._wordlist()) == 2048
+    finally:
+        seed_phrase._wordlist.cache_clear()
+
+
+def test_a_changed_word_still_switches_detection_off(tmp_path, monkeypatch):
+    changed = tmp_path / "bip39_english.txt"
+    changed.write_bytes(seed_phrase.WORDLIST_FILE.read_bytes().replace(b"abandon\n", b"abandoned\n", 1))
+    monkeypatch.setattr(seed_phrase, "WORDLIST_FILE", changed)
+    seed_phrase._wordlist.cache_clear()
+    try:
+        assert not seed_phrase.wordlist_ready()
+    finally:
+        seed_phrase._wordlist.cache_clear()

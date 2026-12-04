@@ -47,10 +47,10 @@ from typing import Any, Optional
 
 from .. import action_parsing, script_files, shell_shapes
 from ..finding import Finding
-from ...kernel import action_context, addons as guarded_extra, agent_hosts, shell_path, threat_ids
+from ...kernel import action_context, addons as guarded_extra, agent_hosts, shell_path, store as node_store, threat_ids
 from ...kernel.bounded_files import read_small_text
 from ...kernel.config import BlackboxConfig, load_blackbox_config
-from . import config_sections, guard_commands, guard_patch, guard_paths, guard_places, guard_secrets, guard_startup, protected, shell_files
+from . import config_sections, guard_commands, guard_patch, guard_paths, guard_places, guard_secrets, guard_startup, protected, shell_files, shell_words
 from .shell_scripts import _LITERAL
 
 MATCHED = threat_ids.SELF_PROTECTION
@@ -71,7 +71,6 @@ _CODE_WRITES = re.compile(_CODE_ACTS.pattern.replace(r"|subprocess|os\.system|Po
 #: In an edit of a host's config, the text that touches Blackbox: its entry, or the plugin lists that enable it.
 _BLACKBOX_TEXT = re.compile(r"blackbox|plugins|\benabled\b|\bdisabled\b|\ballow\b|\bentries\b|\bload\b", re.IGNORECASE)
 _BLACKBOX_KEYS = re.compile(r"\b(?:mode|block_severity|protected_paths|shields|report|detection|auto_attach)\s*:")
-_MAX_CONFIG_BYTES = 1_000_000
 #: Coding agents' hook styles whose file is the AGENT's own settings (Blackbox adds one entry there).
 _SHARED_HOOK_STYLES = frozenset({"nested", "flat"})
 #: Another program's file among the guarded places: only an edit that reaches Blackbox's part is refused.
@@ -80,11 +79,10 @@ _HOST_CONFIGS = ("config.yaml", "openclaw.json",
                  *shell_path.STARTUP_FILES)   # the person's startup file: everything but the sandbox's PATH block
 #: Startup files: a ``BLACKBOX_…`` variable written there lowers the guard of every later session.
 _STARTUP_FILES = frozenset({".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".profile", ".env", "config.fish"})
-#: A file whose text is run: a script that would itself be refused may not be written. Each is judged
-#: in its OWN language (KI-591): a shell script or service definition as command lines, a code file
-#: as code — read as shell, a JavaScript ``// note`` or ``/* c */`` named the root folder.
-_SHELL_SCRIPT = re.compile(r"\.(?:sh|bash|zsh|command|plist|service)$", re.IGNORECASE)
-_CODE_SCRIPT = re.compile(r"\.(?:py|js|mjs|rb|pl)$", re.IGNORECASE)
+#: A file whose text is run: a script that would itself be refused may not be written, judged in its OWN
+#: language (KI-591): shell/service lines as commands, code as code (as shell, ``// note`` named the root).
+_SHELL_SCRIPT, _CODE_SCRIPT = (re.compile(r"\.(?:sh|bash|zsh|command|plist|service)$", re.IGNORECASE),
+                               re.compile(r"\.(?:py|js|mjs|rb|pl)$", re.IGNORECASE))
 _SHEBANG, _SHELLS = re.compile(r"\A#!\s*(\S+)(?:\s+(\S+))?"), frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
 #: Code that runs a command: its quoted command lines (``execSync('rm -rf ~')``) are judged as shell.
 _RUNS_COMMANDS = re.compile(r"subprocess|os\.system|Popen|os\.exec|child_process|execSync|spawn|\bsystem\(|\bexec\(|%x|`", re.IGNORECASE)
@@ -115,7 +113,7 @@ READ_ONLY = guard_paths.READ_ONLY
 
 def _ports_of(cfg: BlackboxConfig) -> tuple[int, ...]:
     node = re.search(r":(\d+)", str(cfg.dkg_url or ""))
-    return (int(cfg.dashboard_port), *([int(node.group(1))] if node else []))
+    return (int(cfg.dashboard_port), *([int(node.group(1))] if node else []), *node_store.configured_ports())   # + the rule store (E7)
 
 
 def _read_ports() -> tuple[int, ...]:
@@ -126,7 +124,7 @@ _PORTS = guard_places.Kept(_read_ports)
 
 
 def _ports() -> tuple[int, ...]:
-    """The ports Blackbox's own services answer on: the dashboard and its node."""
+    """The ports Blackbox's own services answer on: the dashboard, its node and the node's store."""
     return _PORTS.get(guard_places._machine())
 
 
@@ -169,7 +167,7 @@ def _lines(text: str, code: list[tuple[str, str]]) -> list[str]:
             return found.group("head")
         runs = _script_kind(target, "") or os.path.basename(target) in _STARTUP_FILES or text.count(target) != 1
         return found.group(0) if (not target or runs) else found.group("head")
-    return _decoded(_TEXT_HEREDOC.sub(plain, text) if "<<" in text else text).split("\n")
+    return _decoded(_TEXT_HEREDOC.sub(plain, shell_words.without_message_heredocs(text)) if "<<" in text else text).split("\n")
 
 
 def _patch_path(path: str) -> str:
@@ -268,7 +266,7 @@ def _edit_reaches_blackbox(config_path: str, edits: list[str]) -> bool:
         return guard_startup.edit_reaches_path_block(config_path, edits)
     if any(_BLACKBOX_TEXT.search(edit) for edit in edits):
         return True
-    text = read_small_text(os.path.expanduser(config_path), _MAX_CONFIG_BYTES)
+    text = read_small_text(os.path.expanduser(config_path), guard_startup.MAX_CONFIG_BYTES)
     if text is None:
         return any(_BLACKBOX_KEYS.search(edit) for edit in edits)
     section = config_sections.blackbox_section(text) or config_sections.json_entry(text) or shell_path.section(text)
@@ -300,6 +298,8 @@ def _file_tool_tampers(access: dict[str, str], args: Any) -> bool:
         kept = guard_startup.edit_keeps_path_block(path, args)
         if kept is not None:
             return not kept                # the edit applied: is the block still whole and unguarded?
+    if config_sections.edit_keeps_hook_commands(path, args) is False:
+        return True                        # an agent's hooks file: the edit changes or drops a Blackbox hook
     items = [args, *[item for item in args.get("edits") or () if isinstance(item, dict)]]   # each of a multi-edit's edits
     edits = [item.get(key) for item in items for key in (*guard_startup.OLD_KEYS, *guard_startup.NEW_KEYS, "patch", "diff")]
     if not any(isinstance(edit, str) and edit for edit in edits):

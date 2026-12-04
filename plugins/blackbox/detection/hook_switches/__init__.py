@@ -22,7 +22,9 @@ against those files (``guard_places.HOOKS``); then only a change that switches h
   file it copies onto it — spells a switch set OFF (``disableAllHooks: true``,
   ``codex_hooks = false``, ``hooksConfig … enabled: false``);
 * a script file a shell call RUNS is judged by its text with its arguments
-  (:func:`.script_files.judge_runs`, the one script judgement).
+  (:func:`.script_files.judge_runs`, the one script judgement);
+* a command that STARTS an agent with its hooks off — a run setting that spells the switch, or a
+  home with no Blackbox hook — is refused the same way (:mod:`.launches`).
 
 What stays open (:data:`KNOWN_LIMITS`) is why the back-stop exists: an agent process that runs
 with no Blackbox session is a HIGH finding naming the agent and its folder (``agent_hooks.tracking``).
@@ -51,6 +53,7 @@ from ...kernel import action_context, threat_ids
 from ...kernel.agent_hosts import hook_switches, product_name
 from ...kernel.bounded_files import read_small_text
 from ..paths import guard_places, guard_settings, guard_startup, shell_files
+from .launches import launch_without_hooks
 
 MATCHED = threat_ids.SELF_PROTECTION
 TITLE = "Would switch off an agent's hooks"
@@ -246,6 +249,8 @@ def detect_hook_switch_off(tool_name: str, args: Any) -> list[Finding]:
     try:
         tool = (tool_name or "").strip().lower()
         evidence = _judged(tool_name, args) or _script_judged(tool, args)
+        if not evidence and tool in shell_shapes.SHELL_TOOLS:   # an agent STARTED with its hooks off (E4)
+            evidence = launch_without_hooks(shell_shapes.whole_command_from_args(tool, args), _SWITCH_OFF)
         return [_finding(tool, evidence)] if evidence else []
     except Exception:  # pragma: no cover  # health: allow BLE001 -- fail open: a detector fault never breaks the agent's tool call
         return []

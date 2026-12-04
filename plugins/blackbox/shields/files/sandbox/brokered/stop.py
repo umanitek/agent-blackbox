@@ -16,8 +16,8 @@ whether the process exists or not), so no process outside is revealed to it.
 
 NEVER stopped, whatever the permission says (:func:`never`): process 1 and below, Blackbox itself
 (this process, its parent, anything running Blackbox's plugin or from its home), the operating
-system's own programs (``platform.is_system``, named by ``platform.SYSTEM_NAME``), another user's processes, and another AI agent. The check is made again right before
-the signal: a process id can be reused. A process the person was ASKED about is stopped only while
+system's own programs (``platform.is_system``, named by ``platform.SYSTEM_NAME``), another user's processes, and another AI agent. The check is made again by
+``platform.terminate`` once it holds the process (a process id can be reused): what is judged is what is signalled. A process the person was ASKED about is stopped only while
 it is still the same process — the same program, started at the same time (``ProcessFacts.path``
 and ``.started``, remembered when asked): between the question and the answer its number may have
 gone to another program of the person's (independent review 2026-11-26, finding 11).
@@ -47,6 +47,8 @@ _PLUGIN = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..", "
 logger = logging.getLogger(__name__)
 #: The processes open stop requests name, as they were when asked: pid -> (program, start time).
 MAX_REMEMBERED = 256
+#: How many words of a command line are read for an agent's name (past the interpreter and its options).
+AGENT_NAME_WORDS = 4
 _asked: dict[int, tuple[str, str]] = {}
 _asked_lock = threading.Lock()
 
@@ -82,8 +84,10 @@ def never(pid: int) -> str:
     if any(place in facts.args or facts.path.startswith(place) for place in own) or "blackbox" in os.path.basename(facts.path).lower():
         return "it is part of Blackbox"
     commands = {command for each in CLI_AGENTS.values() for command in each} | {"hermes"}
-    words = facts.args.split()
-    if os.path.basename(facts.path) in commands or (words and os.path.basename(words[0]) in commands):
+    # An agent run through an interpreter is named by a later word (``node /usr/bin/gemini``,
+    # ``python3 …/bin/hermes``): the first few are read, not only the first.
+    words = [os.path.basename(word) for word in facts.args.split()[:AGENT_NAME_WORDS]]
+    if os.path.basename(facts.path) in commands or any(word in commands or os.path.splitext(word)[0] in commands for word in words):
         return "it is another AI agent"
     return ""
 
@@ -93,10 +97,20 @@ def _name(pid: int) -> str:
     return os.path.basename(facts.path) if facts is not None else "a program"
 
 
-def _stop(pid: int, agent: str, folder: str) -> bool:
-    if never(pid):
+def _stop(pid: int, agent: str, folder: str, expected: Optional[tuple[str, str]] = None) -> bool:
+    """Stops *pid* when it may be stopped and, given *expected*, is still the process the person
+    was asked about. The platform asks once it holds the process (a pidfd on Linux), so the
+    process judged is the one signalled. Nothing is recorded when the answer is no."""
+    judged: list[bool] = []
+
+    def may() -> bool:
+        judged.append(not never(pid) and (expected is None or _identity(pid) == expected))
+        return judged[-1]
+
+    stopped = platform.terminate(pid, may)
+    if judged == [False]:
+        logger.info("blackbox: process %s may not be stopped, or is no longer the one the person was asked about", pid)
         return False
-    stopped = platform.terminate(pid)
     audit.record_for(audit.SANDBOX_RECORDER, event="brokered_stop", workspace=folder,
                      detail={"pid": pid, "program": _name(pid), "agent": agent, "stopped": stopped})
     return stopped
@@ -124,10 +138,10 @@ def act(request: permissions.PermissionRequest) -> None:
     only while it is the process they were asked about (see the module doc)."""
     with _asked_lock:
         expected = _asked.pop(request.pid, None)
-    if expected is None or _identity(request.pid) != expected:
-        logger.info("blackbox: process %s is no longer the one the person was asked about; not stopped", request.pid)
+    if expected is None:
+        logger.info("blackbox: process %s is not one the person was asked about; not stopped", request.pid)
         return
-    _stop(request.pid, request.agent, request.project)
+    _stop(request.pid, request.agent, request.project, expected)
 
 
 __all__ = ["PERMISSION", "UNSEEN_KIND", "act", "never", "on_refused"]

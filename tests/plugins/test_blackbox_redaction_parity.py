@@ -112,6 +112,27 @@ def _spelling_cases() -> list[str]:
     ]
 
 
+def _later_credential_cases() -> list[str]:
+    """Security review 2026-12-03: key blocks with other labels, escaped JSON, cookies,
+    a secret as an option's next word, database clients, three more token shapes."""
+    pw, escaped = "hunter" + "2", '\\"'
+    return [
+        f"a {_pem('PGP PRIVATE', cut_off=True)}",
+        "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----\n" + _BODY + "\n-----END PGP " + "PRIVATE KEY BLOCK-----\nafter",
+        f"b {_pem('ENCRYPTED PRIVATE')} after",
+        '{"body": "{' + escaped + "api_key" + escaped + ": " + escaped + _ALNUM[:16] + escaped + ", " + escaped + "password"
+        + escaped + ":" + escaped + "ab1" + escaped + ", " + escaped + "secret" + escaped + ": " + escaped + "two words" + escaped + '}"}',
+        "Cookie: session=" + _ALNUM[:20] + "; other=1\nnext line",
+        '{"Set-Cookie": "sid=' + _ALNUM[:12] + '"}',
+        "parity only: cookie = jar.get() and a cookie: [REDACTED] line",
+        "mysql -u root -p" + pw + " db; mkdir -p dir; ssh -p 22 host; mysql -p db; mariadb-dump -p" + pw,
+        "sshpass -p " + pw + " ssh a@b; sshpass -p'" + pw + "' ssh c@d",
+        "tool --password " + pw + " --token " + _ALNUM[:10] + " --api-key " + _ALNUM[:9] + " --cookie a=b --db-password " + pw,
+        "parity only: docker login --password-stdin and --token-file f and --password --next",
+        "gitlab " + "glpat-" + _ALNUM[:20] + " hub " + "hf_" + _ALNUM[:34] + " sts " + "ASIA" + "ABCDEFGHIJKLMNOP",
+    ]
+
+
 def _cases() -> list[str]:
     private = "PRIVATE"
     phantom, keyfile = _base58(_solana_key()), "[" + ", ".join(str(b) for b in _solana_key()) + "]"
@@ -160,7 +181,7 @@ def _cases() -> list[str]:
         "password=abc1 passwd: x9 secret='a b c' DB_PASSWORD=\"two words\" max_tokens=4096",
         "cu" + "rl -u admin:" + "hunter" + "2 https://x.example --proxy-user=p:q; docker run -u 1000:1000 img; sort -u a:b",
         "git clone https://bob:" + "s3" + "cret@git.example/r.git and ssh://alice@host.example and git@github.com:a/b",
-    ] + _key_material_cases() + _spelling_cases()
+    ] + _key_material_cases() + _spelling_cases() + _later_credential_cases()
 
 
 @pytest.mark.skipif(not TSX.exists() or shutil.which("node") is None, reason="tsx/node not installed")
@@ -177,7 +198,7 @@ def test_both_runtimes_redact_identically(tmp_path):
     stays = {cases[3], cases[4], "the password policy requires 12 characters", "token=abc"}
     stays |= {text for text in cases if text.startswith(("public key: ", "const el = "))}
     for text, out in zip(cases, from_python):
-        assert _BODY not in out and "hunter2secret" not in out
+        assert _BODY not in out and "hunter2" not in out
         if text in stays:
             assert out == text
         elif text and not text.startswith("parity only: "):

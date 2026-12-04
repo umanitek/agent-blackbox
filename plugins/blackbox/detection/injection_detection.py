@@ -18,25 +18,25 @@ from typing import Any, Optional
 
 from . import content_scanners
 from .finding import Finding, _rule_source, rule_subject
-from ..kernel import threat_ids
+from ..kernel import scan_windows, threat_ids
 
 logger = logging.getLogger(__name__)
-
-_MAX_INJECTION_TEXT = 50_000
 
 
 def detect_injection(text: str, ruleset: Any, context: Optional[str] = None) -> list[Finding]:
     """Match each cached injection regex against *text*.
 
     Patterns are peer-supplied and therefore untrusted: each is wrapped so a
-    bad regex is skipped rather than raising. A long text is read by its head and its tail.
+    bad regex is skipped rather than raising. A long text is read window by window
+    (``kernel.scan_windows``), so padding never hides a phrase, and also as it reads on
+    screen (invisible characters, fullwidth letters and emphasis marks set aside).
     *context* (one of ``constants.INJECTION_CONTEXTS``) says where *text* was
     seen and is the only field a match carries (Refine R1, decision 24): never
     the pattern or the matched text. Without a context a match stays local.
     """
     if not text:
         return []
-    text = content_scanners.head_and_tail(text, _MAX_INJECTION_TEXT)   # padding before a phrase never hides it
+    parts = scan_windows.readings(text)
     out: list[Finding] = []
     seen: set = set()
     for rule in getattr(ruleset, "injection", []) or []:
@@ -45,7 +45,7 @@ def detect_injection(text: str, ruleset: Any, context: Optional[str] = None) -> 
         if pattern is None or identifier in seen:
             continue
         try:
-            match = pattern.search(text)
+            match = next(filter(None, (pattern.search(part) for part in parts)), None)
         except Exception:  # pragma: no cover - untrusted regex
             continue
         if match:

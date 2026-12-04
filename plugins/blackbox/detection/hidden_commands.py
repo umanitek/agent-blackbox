@@ -44,6 +44,7 @@ from __future__ import annotations
 import re
 
 from .paths.shell_scripts import MAX_DECODED_CHARS, _INTERPRETERS, _decode_bytes, _resolved, _unescape
+from .command_line import valued_commands
 from .command_line.lexer import unresolved
 from .paths.shell_words import _SEPARATORS, _words
 
@@ -284,6 +285,7 @@ def hidden_commands(command: str) -> list[str]:
         return []
     found: list[str] = _shell_decodes(command)
     words = _words(command)
+    found.extend(valued_commands.valued_commands(words))
     for index, word in enumerate(words):
         name = word.rsplit("/", 1)[-1].lower()
         if name in _INTERPRETERS:

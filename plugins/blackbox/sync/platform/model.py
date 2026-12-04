@@ -30,12 +30,15 @@ class NodeService:
 
     ``name``: shown in logs and errors (``blackbox-dkg.service`` / the LaunchAgent label).
     ``pid_argv``: prints the pid of the process the service runs (empty / 0 when not running).
-    ``restart_argv``: restarts the node through the service manager.
+    ``restart_argv``: restarts the node through the service manager (starts it when stopped).
+    ``stop_argv``: stops it so the manager does not start it again by itself (the disk floor,
+    FIX-0624); empty when this manager offers no such stop.
     """
 
     name: str
     pid_argv: tuple[str, ...]
     restart_argv: tuple[str, ...]
+    stop_argv: tuple[str, ...] = ()
 
     def running_pid(self) -> Optional[int]:
         """The pid of the process the service runs now, or None (not running / no answer)."""
@@ -70,6 +73,14 @@ class NodeService:
             except psutil.Error:
                 return False
         return False
+
+    def stop(self) -> subprocess.CompletedProcess[str]:
+        """Stop the node through the service manager (raises OSError / SubprocessError; ValueError
+        when :attr:`stop_argv` is empty)."""
+        if not self.stop_argv:
+            raise ValueError(f"{self.name}: no stop command")
+        return subprocess.run(list(self.stop_argv), stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=_COMMAND_TIMEOUT_SECONDS, check=False)
 
     def restart(self) -> subprocess.CompletedProcess[str]:
         """Restart the node through the service manager (raises OSError / SubprocessError)."""

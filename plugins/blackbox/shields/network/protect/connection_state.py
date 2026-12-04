@@ -26,7 +26,7 @@ from typing import AbstractSet, Optional
 
 from ....shields.contract import ShieldMode
 from ..monitor import Reading, watch
-from . import enforcement
+from . import enforcement, enforcer_status
 
 #: How long after the helper cut a connection to an address a connection to it counts as cut.
 CUT_RECENT_SECONDS = 600
@@ -36,7 +36,7 @@ EVENTS_READ = 300
 
 def _dropped_addresses(mode: ShieldMode, malicious_ips: AbstractSet[str]) -> frozenset[str]:
     """The addresses the Threat Firewall drops now (empty while it is not applied)."""
-    if not enforcement.summary()["firewall_active"]:
+    if not enforcer_status.summary()["firewall_active"]:
         return frozenset()
     return enforcement.firewall_ips(mode, malicious_ips)
 

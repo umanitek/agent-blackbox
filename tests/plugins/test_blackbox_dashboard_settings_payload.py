@@ -82,3 +82,20 @@ def test_the_security_page_is_served_and_linked_from_the_dashboard():
     assert page.status_code == 200 and "Protection mode" in page.text and "/permission-card.js" in page.text
     assert client.get("/security.js").status_code == 200 and client.get("/permission-card.js").status_code == 200
     assert 'href="/security"' in client.get("/").text
+
+
+def test_the_agent_activity_settings_are_posted_only_when_changed_and_prompt_text_waits_for_approval(tmp_path):
+    """FIX-0614 (KI-546): the plugin's own Settings page had no control for agent_activity
+    (history days, keeping prompt text); only a companion app or config.yaml could set them. The
+    page now posts them when the person changes one, and turning prompt text on is held for approval."""
+    view = _served()
+    assert view["agent_activity"]["record_prompt_text"] is False
+    assert "agent_activity" not in _page_posts(tmp_path, view)["payload"]      # unchanged: not posted
+    days = dict(view["agent_activity"], history_days=60)
+    longer = _page_posts(tmp_path, view, {"activity": days})["payload"]
+    assert longer["agent_activity"] == {"history_days": 60, "record_prompt_text": False}
+    assert weakening.reasons("/api/settings", longer, weakening.Current.read()) == []
+    keep = dict(view["agent_activity"], record_prompt_text=True)
+    held = _page_posts(tmp_path, view, {"activity": keep})["payload"]
+    assert held["agent_activity"]["record_prompt_text"] is True
+    assert any("prompts" in reason for reason in weakening.reasons("/api/settings", held, weakening.Current.read()))

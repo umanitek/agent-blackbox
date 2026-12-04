@@ -122,3 +122,20 @@ def read_for_graph(context_graph_id: str) -> dict[str, Any]:
     if str(state.get("context_graph_id") or "") != str(context_graph_id or ""):
         return {}
     return state
+
+
+#: Phases a sync records when it stopped watching before the graph was complete (``core_snapshot``).
+TIMED_OUT_PHASES = frozenset({"rule-readiness-timeout", "snapshot-observation-timeout"})
+
+
+def unfinished_reason(context_graph_id: str) -> str:
+    """Why the last sync of *context_graph_id* stopped before the graph was complete, in words for
+    health; "" when it finished, still runs, or none ran (FIX-0603). A "partial" record is
+    unfinished only when it timed out: the node fetching the rest in the background is normal."""
+    record = read_for_graph(context_graph_id)
+    status, phase = record.get("status"), str(record.get("phase") or "")
+    if status == "failed":
+        return str(record.get("error") or "the sync failed")[:300]
+    if status == "partial" and phase in TIMED_OUT_PHASES:
+        return "it stopped waiting before the graph was complete"
+    return ""

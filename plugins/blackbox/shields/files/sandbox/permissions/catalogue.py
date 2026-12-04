@@ -134,6 +134,13 @@ PERMISSIONS: tuple[Permission, ...] = (
                hook_findings=(constants.KIND_VULNERABILITY,),
                when_blocked="in Block mode the install is refused and the agent is told to pick a fixed version; malware is "
                             "refused either way"),
+    # FIX-0619: could-not-tell is never "clean" (LES-159); the person decides, once per install, in Block mode.
+    Permission("unchecked-packages", "Packages Blackbox could not check", "install a package while Blackbox can not reach the "
+               "verified threat graph (its rules are still loading, or its store is slow or down); it is still flagged",
+               "a package the graph lists as malicious could be installed while the check is down", Route.HOOK, Mode.ASK,
+               BLOCK_ASK_ALLOW, hook_findings=(constants.UNCHECKED_PACKAGE,),
+               when_blocked="in Block mode the install waits until the check works again; on ask Blackbox asks you to "
+                            "allow it once"),
 )
 BY_ID: dict[str, Permission] = {permission.id: permission for permission in PERMISSIONS}
 

@@ -68,7 +68,8 @@ class HealthInputs:
     #: caller passes ``ruleset.live.HEALTH.read().problem()`` (the kernel reads no feature).
     verified_lookup_problem: str = ""
     #: The first verified sync, as the dashboard's progress watch sees it: "running" (its
-    #: counts are moving), "stalled", or "" (not syncing, or nobody watching — the CLI).
+    #: counts are moving), "stalled", "starting" (no numbers yet, bounded), or "" (not syncing,
+    #: or nobody watching — the CLI).
     first_sync: str = ""
     #: Whether the graph's owner has admitted this node, as the node's own listing says
     #: (``community.Admission`` value: owner / approved / waiting / open / unknown; "" = not read).
@@ -76,8 +77,23 @@ class HealthInputs:
     #: The node's process is running but younger than the restart grace (``sync.node_starting``):
     #: an unreachable node is then starting up, not stale.
     node_starting: bool = False
+    #: Why the node's graph store will not open ("" = not known to be damaged): it never starts again
+    #: by itself, so health says so and names the one action that rebuilds it.
+    store_damage: str = ""
+    #: Why config.yaml could not be read at the last read ("" = it read): the last good settings stand.
+    config_problem: str = ""
+    #: Why the last verified-graph sync stopped before the graph was complete ("" = it did not, or
+    #: none ran): the caller passes ``sync.unfinished_reason(cfg)`` (the kernel reads no feature).
+    graph_sync_problem: str = ""
+    #: The person's Stop is in force (``kernel.protection_stop``): nothing is checked.
+    protection_stopped: bool = False
+    #: Why the node is paused to protect the disk ("" = it is not; ``kernel.node_pause``, FIX-0624).
+    node_paused: str = ""
     #: Community sharing is on (``cfg.community_enabled``): a "waiting" node's shares are refused.
     sharing_enabled: bool = False
+    #: Seconds since the person opted in to sharing (``community.consent.in_force_since()``), None
+    #: when not known: a node waiting to be admitted within its first minutes is a note, not an alarm.
+    sharing_age_s: Optional[float] = None
     #: trust-and-threat-lab R1: why the shipped legacy asset list was refused ("" = fine) — the
     #: caller passes ``rs.verified_scope.legacy_refused``; the last-good asset tiers stay in force.
     legacy_list_refused: str = ""

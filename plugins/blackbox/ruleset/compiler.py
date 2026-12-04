@@ -100,6 +100,10 @@ class Ruleset(live.LiveAnswering):
     #: confirmed owner-pinned assets, suppressions, revocations, aliases, store
     #: endpoint). ``None`` until the first refresh that built one.
     verified_scope: Optional[live.VerifiedScope] = None
+    #: True on the rules of one action-scoped graph read that came back whole (``ruleset.direct``):
+    #: they hold every row the graph has for what that action names, so a package they do not list
+    #: is clean, not "still loading". Never saved: it describes one read, not a generation.
+    read_whole_for_action: bool = False
     #: Identifiers the curator revoked as of this generation (Refine R2); the
     #: scope carries them so a live lookup withdraws the same rules the compile did.
     curator_revoked: frozenset[str] = frozenset()

@@ -40,6 +40,7 @@ Usage::
     answer.outcome          # HIT | CLEAN | COULD_NOT_TELL
 """
 
+from . import first_load
 from .answering import LiveAnswering
 from .browse import LivePage, public_page
 from .correction_pinning import correction_pin
@@ -51,4 +52,4 @@ from .lookup import CLEAN, COULD_NOT_TELL, HIT, LookupAnswer, VerifiedLookup
 from .network_lists import NetworkIndicators, graph_reachable, network_indicators
 from .scope import VerifiedScope, refresh_scope, scope_for_generation
 
-__all__ = ["CLEAN", "COULD_NOT_TELL", "FALLBACK_INDEX", "FALLBACK_OFF", "HEALTH", "HIT", "NO_PIN", "CorrectionPin", "FallbackIndex", "LiveAnswering", "LivePage", "LookupAnswer", "LookupHealth", "LookupState", "NetworkIndicators", "VerifiedLookup", "VerifiedScope", "correction_pin", "graph_reachable", "maintain_fallback_index", "network_indicators", "public_page", "refresh_scope", "scope_for_generation", "signed_identifier_suppressions", "signed_suppressions"]
+__all__ = ["CLEAN", "COULD_NOT_TELL", "FALLBACK_INDEX", "FALLBACK_OFF", "HEALTH", "HIT", "NO_PIN", "CorrectionPin", "FallbackIndex", "LiveAnswering", "LivePage", "LookupAnswer", "LookupHealth", "LookupState", "NetworkIndicators", "VerifiedLookup", "VerifiedScope", "correction_pin", "first_load", "graph_reachable", "maintain_fallback_index", "network_indicators", "public_page", "refresh_scope", "scope_for_generation", "signed_identifier_suppressions", "signed_suppressions"]

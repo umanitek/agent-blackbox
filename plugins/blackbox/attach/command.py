@@ -9,11 +9,16 @@ every Hermes profile is its own trust and credential boundary.
 (``auto_attach``, kept by the dashboard's sweep). It is the ONE writer every installer and
 ``blackbox setup`` uses, so the Mac/Linux and Windows installers never each write the
 config themselves: ``blackbox attach --all --auto`` protects every agent now and later.
+
+``--refresh`` is for an updater: after the engine's files were replaced, it brings the plugin
+copy of each Hermes home that already has one (the named ones, or every one found) in line with
+the engine it is run from, compared by content. Exit 0 only when every copy matches.
 """
 
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import Any
 from .. import attach
 from ..kernel import settings
@@ -39,6 +44,9 @@ def add_attach_parsers(sub: argparse._SubParsersAction) -> None:
     attach_p.add_argument("--all", dest="attach_every_agent", action="store_true",
                           help="Protect every Hermes home and OpenClaw workspace found on this machine")
     attach_p.add_argument("--dry-run", action="store_true", help="Show what would change; write nothing")
+    attach_p.add_argument("--refresh", dest="refresh_copies", action="store_true",
+                          help="After an update: bring the plugin copy of each protected Hermes home (the named "
+                               "ones, or all) in line with this engine; exit 1 unless every copy matches")
     attach_p.add_argument("--hermes-only", action="store_true", help="Only attach to Hermes homes")
     attach_p.add_argument("--openclaw-only", action="store_true", help="Only attach to OpenClaw workspaces")
     new_agents = attach_p.add_mutually_exclusive_group()
@@ -62,6 +70,8 @@ def cmd_attach(args: argparse.Namespace) -> int:
     named path is not an agent, an attach failed, or there was no terminal to ask on."""
     kinds = {"hermes": not args.openclaw_only, "openclaw": not args.hermes_only}
     named = list(getattr(args, "attach_homes", None) or [])
+    if getattr(args, "refresh_copies", False):
+        return _refresh_copies(named)
     if named and args.attach_every_agent:
         print("Name agents OR use --all, not both.")
         return 2
@@ -80,6 +90,25 @@ def cmd_attach(args: argparse.Namespace) -> int:
             return 1 if choice == "no-terminal" else 0
         report = attach.attach_all(explicit=True, **kinds)
     return _print_attach_report(report, dry_run=args.dry_run)
+
+
+def _refresh_copies(named: list[str]) -> int:
+    """``blackbox attach --refresh``: refresh the *named* Hermes homes' plugin copies, or with no
+    name every discovered home that has one. Exit 0 when each copy matches the source, else 1."""
+    homes = [Path(name) for name in named] or [
+        home for home in attach.discover_hermes_homes(include_managed=True)
+        if (home / "plugins" / "blackbox" / "__init__.py").exists()]
+    rows = [attach.refresh_hermes(home) for home in homes]
+    for row in rows:
+        if row.get("error"):
+            print(f"  ! {row['target']} (hermes): {row['error']}")
+        else:
+            print(f"  {'Refreshed' if row.get('copied') else '- already current:'} {row['target']} (hermes)")
+    matching = sum(1 for row in rows if row.get("matches"))
+    print(f"\n{matching} of {len(rows)} plugin copies match this engine.")
+    if rows and matching == len(rows):
+        print("Restart any running agent and the dashboard to load the new code.")
+    return 0 if matching == len(rows) else 1
 
 
 def _save_new_agents(protect: bool) -> bool:

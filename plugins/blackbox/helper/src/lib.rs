@@ -54,7 +54,7 @@ pub mod sockets {
 #[cfg(target_os = "macos")]
 pub use platform::macos::LABEL;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};

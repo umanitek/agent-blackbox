@@ -175,7 +175,9 @@ def _shell(home: Path, record: Path, call: str) -> None:
         found = re.search(rf"^{name}\(\)\s*\{{.*?^\}}\n", text, re.MULTILINE | re.DOTALL)
         assert found is not None, name
         bodies.append(found.group(0))
-    script = "\n".join([f'HOME="{home}"', f'HERMES_HOME="{home}/.hermes"', f'BLACKBOX_HOME="{home}/.hermes/blackbox"',
+    # The installer's own startup-file list (install_startup_files reads it), as shipped.
+    startup = next(line for line in text.splitlines() if line.startswith("BLACKBOX_STARTUP_FILES="))
+    script = "\n".join([startup, f'HOME="{home}"', f'HERMES_HOME="{home}/.hermes"', f'BLACKBOX_HOME="{home}/.hermes/blackbox"',
                         f'BLACKBOX_INSTALL_ROOT="{home}/agent-blackbox"', f'INSTALL_RECORD_DIR="{record}"', *bodies, call])
     done = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr

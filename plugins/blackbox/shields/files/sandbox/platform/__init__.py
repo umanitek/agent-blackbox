@@ -18,18 +18,18 @@ import sys
 
 if sys.platform == "darwin":
     from .macos import (APPS, BREW_PATHS, HELPER_REPORTS_REFUSALS, MANAGER_FOLDERS, ONCE_MINUTES, SYSTEM_NAME, ProcessFacts, describe, is_system, terminate, ONCE_SUFFIX, PROFILE_SUFFIX,
-            PROJECT_INDEX, RUN_INFIX, SETUID_NOTE, TOOLS_FOLDER, brew_shim, broker_shims, command_shim, find_app, find_person_app, is_driver,
-            hides_socket, launcher_script, layers, manager_shims, network_rules, open_app, open_shim, open_url, open_with, osascript_shim, prepare,
+            PROJECT_INDEX, RUN_INFIX, SETUID_NOTE, TOOLS_FOLDER, FOLDER_OPENER, brew_shim, broker_shims, command_shim, find_app, find_person_app, is_driver,
+            hides_socket, launcher_script, layers, manager_shims, network_rules, open_app, open_folder, open_shim, open_url, open_with, osascript_shim, prepare,
             refresh_tools, render, run_script, shell_shim, spawn_brew, startup_places, stop_group, unavailable, unprepare)
 elif sys.platform.startswith("linux"):
     from .linux import (APPS, BREW_PATHS, HELPER_REPORTS_REFUSALS, MANAGER_FOLDERS, ONCE_MINUTES, SYSTEM_NAME, ProcessFacts, describe, is_system, terminate, ONCE_SUFFIX, PROFILE_SUFFIX,
-            PROJECT_INDEX, RUN_INFIX, SETUID_NOTE, TOOLS_FOLDER, brew_shim, broker_shims, command_shim, find_app, find_person_app, is_driver,
-            hides_socket, launcher_script, layers, manager_shims, network_rules, open_app, open_shim, open_url, open_with, osascript_shim, prepare,
+            PROJECT_INDEX, RUN_INFIX, SETUID_NOTE, TOOLS_FOLDER, FOLDER_OPENER, brew_shim, broker_shims, command_shim, find_app, find_person_app, is_driver,
+            hides_socket, launcher_script, layers, manager_shims, network_rules, open_app, open_folder, open_shim, open_url, open_with, osascript_shim, prepare,
             refresh_tools, render, run_script, shell_shim, spawn_brew, startup_places, stop_group, unavailable, unprepare)
 else:
     from .unsupported import (APPS, BREW_PATHS, HELPER_REPORTS_REFUSALS, MANAGER_FOLDERS, ONCE_MINUTES, SYSTEM_NAME, ProcessFacts, describe, is_system, terminate, ONCE_SUFFIX, PROFILE_SUFFIX,
-            PROJECT_INDEX, RUN_INFIX, SETUID_NOTE, TOOLS_FOLDER, brew_shim, broker_shims, command_shim, find_app, find_person_app, is_driver,
-            hides_socket, launcher_script, layers, manager_shims, network_rules, open_app, open_shim, open_url, open_with, osascript_shim, prepare,
+            PROJECT_INDEX, RUN_INFIX, SETUID_NOTE, TOOLS_FOLDER, FOLDER_OPENER, brew_shim, broker_shims, command_shim, find_app, find_person_app, is_driver,
+            hides_socket, launcher_script, layers, manager_shims, network_rules, open_app, open_folder, open_shim, open_url, open_with, osascript_shim, prepare,
             refresh_tools, render, run_script, shell_shim, spawn_brew, startup_places, stop_group, unavailable, unprepare)
 
 from .peer_process import connection_pid, peer_pid   # every OS: psutil reads the process table
@@ -37,6 +37,7 @@ from .peer_process import connection_pid, peer_pid   # every OS: psutil reads th
 __all__ = [
     "APPS",
     "BREW_PATHS",
+    "FOLDER_OPENER",
     "HELPER_REPORTS_REFUSALS",
     "MANAGER_FOLDERS",
     "ONCE_MINUTES",
@@ -63,6 +64,7 @@ __all__ = [
     "manager_shims",
     "network_rules",
     "open_app",
+    "open_folder",
     "open_shim",
     "open_url",
     "open_with",

@@ -127,6 +127,10 @@ pub struct EndRequest {
     pub started: u64,
 }
 
+/// The processes a remote session started — (pid, start in unix seconds) — read when its end was
+/// verified: ended with the session, each only while it is still that process (same start).
+pub type SessionProcesses = Vec<(u32, u64)>;
+
 /// What the helper changes on the system. Every method is reversible by another one here, and
 /// none decides policy: the plan says what, this says how on this OS.
 pub trait Enforcer: Send + Sync {
@@ -168,8 +172,9 @@ pub trait Enforcer: Send + Sync {
     fn dns_in_effect(&self) -> Option<bool> {
         None
     }
-    /// Ends the process serving one remote session (already checked by [`Observer::verify_end`]).
-    fn end_session(&self, pid: u32) -> Result<(), String>;
+    /// Ends the process serving one remote session and the processes it started (*with*, as
+    /// [`Observer::verify_end`] read them): a program left behind outlives "End session".
+    fn end_session(&self, pid: u32, with: &[(u32, u64)]) -> Result<(), String>;
     /// Reverses every posture fix the person asked for (only on their explicit choice).
     fn undo_hardening(&self);
 }
@@ -189,9 +194,10 @@ pub trait Observer: Send + Sync {
     /// One look at who is in this machine and how, while *watching* (else it stops its log
     /// reader and forgets); true when something new happened.
     fn look_remote(&self, watching: bool) -> bool;
-    /// Why *request* must not be carried out, or Ok when its process may be ended: the session is
-    /// still live, still served by that very process, and of a kind that has its own process.
-    fn verify_end(&self, request: &EndRequest) -> Result<(), String>;
+    /// Why *request* must not be carried out, or Ok with the processes the session started when
+    /// its process may be ended: the session is still live, still served by that very process, and
+    /// of a kind that has its own process.
+    fn verify_end(&self, request: &EndRequest) -> Result<SessionProcesses, String>;
     /// Records what came of an end request (the session ended, or why it was refused).
     fn record_end(&self, request: &EndRequest, result: Result<(), String>);
     /// Records one event for the next report (e.g. a connection the firewall cut).

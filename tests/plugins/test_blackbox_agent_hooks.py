@@ -302,6 +302,20 @@ def test_blackboxs_own_launcher_is_not_taken_for_the_agent(tmp_path, monkeypatch
     assert row.state == "available" and "Mac" not in row.detail
 
 
+def test_a_dot_folder_in_the_run_directory_is_not_the_agents_home(tmp_path, monkeypatch):
+    """A relative sign is the agent's folder under its home, never a bare path: a project's own
+    ``.claude/`` in the directory Blackbox runs from once made Claude Code look installed from the
+    wrong place (local pentest 2026-12-03). Only *home* counts."""
+    monkeypatch.setattr(agent_hooks, "_home", lambda: tmp_path)
+    monkeypatch.setattr(hosts.shutil, "which", lambda name, path=None: None)
+    project = tmp_path / "project"
+    (project / ".claude").mkdir(parents=True)          # a project's own .claude in the run directory
+    monkeypatch.chdir(project)
+    assert "claude-code" not in agent_hooks.present()  # the agent's home has none → not installed
+    (tmp_path / ".claude").mkdir()                       # its real home folder appears
+    assert "claude-code" in agent_hooks.present()
+
+
 # ---------------------------------------------------------------- the Python a hook runs (E2E 2026-11-21)
 
 def test_a_hook_names_blackboxs_launcher_never_a_versioned_hermes_environment(monkeypatch, tmp_path):

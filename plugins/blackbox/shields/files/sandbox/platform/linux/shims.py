@@ -3,7 +3,8 @@ the POSIX ports' shared ones (``platform/posix_scripts.py``) — the broker's Ho
 desktop openers (sandbox permissions ``open-links`` / ``open-apps``): inside, the session bus is
 hidden, so ``xdg-open`` and ``gio`` could not open anything; their stand-ins hand a web link
 (``xdg-open https://…``, ``gio open https://…``, ``sensible-browser``, ``x-www-browser``) or a file
-in a named app (``gio launch <app>.desktop <file>``) to Blackbox's broker. Every other form says
+in a named app (``gio launch <app>.desktop <file>``), or a folder alone (``xdg-open <folder>``, shown in
+the person's file manager) to Blackbox's broker. Every other form says
 why. ``gio``'s other subcommands (``gio info`` …) run as they are.
 
 Usage::
@@ -24,8 +25,8 @@ MANAGER_FOLDERS = ("/home/linuxbrew/.linuxbrew/bin", "{home}/.linuxbrew/bin", "{
 BREW_PATHS = ("/home/linuxbrew/.linuxbrew/bin/brew", "{home}/.linuxbrew/bin/brew")
 #: The browsers' stand-ins: one http(s) link each.
 LINK_OPENERS = ("xdg-open", "sensible-browser", "x-www-browser", "www-browser")
-REFUSED = ("Blackbox's sandbox refused this ({program}): Blackbox opens a web link (xdg-open https://…) or a file in a named "
-           "app (gio launch <app>.desktop file) for agents; anything else, open it yourself.")
+REFUSED = ("Blackbox's sandbox refused this ({program}): Blackbox opens a web link (xdg-open https://…), a folder (xdg-open "
+           "<folder>) or a file in a named app (gio launch <app>.desktop file) for agents; anything else, open it yourself.")
 
 
 def _client(python: str, dashboard_url: str) -> str:
@@ -40,6 +41,8 @@ tools={quote_shell(tools)}
 case "${{1:-}}" in
   http://*|https://*) [ "$#" = 1 ] && {_client(python, dashboard_url)} --action open-link "$1" ;;
 esac
+# A folder alone: shown in the person's file manager through the broker (BB-LINUX-047).
+[ "$#" = 1 ] && [ -d "$1" ] && {_client(python, dashboard_url)} --action open-app "$1"
 echo "{REFUSED.format(program=program)}" >&2
 exit 126
 """
@@ -55,6 +58,7 @@ tools={quote_shell(tools)}
 case "${{1:-}}" in
   open)
     case "${{2:-}}" in http://*|https://*) [ "$#" = 2 ] && {client} --action open-link "$2" ;; esac
+    [ "$#" = 2 ] && [ -d "$2" ] && {client} --action open-app "$2"   # a folder alone (BB-LINUX-047)
     echo "{REFUSED.format(program="gio open")}" >&2
     exit 126 ;;
   launch)

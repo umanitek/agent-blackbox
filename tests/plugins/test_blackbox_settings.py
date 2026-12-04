@@ -127,7 +127,7 @@ def test_load_config_drops_garbage_values(monkeypatch):
     )
     cfg = config_mod.load_blackbox_config()
     assert dict(cfg.categories) == {"dependency": {"enabled": True}}
-    assert cfg.protected_paths == config_mod.DEFAULT_PROTECTED_PATHS
+    assert cfg.protected_paths == config_mod.default_protected_paths()
     # With only enabled=True set, the min_severity floor stays at the default.
     assert cfg.category_setting("dependency") == {"enabled": True, "min_severity": "info"}
 
@@ -609,5 +609,5 @@ def test_settings_carry_the_protected_files_a_reset_restores(monkeypatch):
     monkeypatch.setattr(config_mod, "_blackbox_entry", lambda: {"protected_paths": []})   # the person cleared it
     read = settings.read_settings()
     assert read["protected_paths"] == []
-    assert read["default_protected_paths"] == list(config_mod.DEFAULT_PROTECTED_PATHS)
+    assert read["default_protected_paths"] == list(config_mod.default_protected_paths())
     assert "~/.ssh/*" in read["default_protected_paths"]

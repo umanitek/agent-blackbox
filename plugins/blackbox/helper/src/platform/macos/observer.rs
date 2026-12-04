@@ -12,7 +12,7 @@ use super::enforce::sessions;
 use super::observe::{logstream, remote, remote_procs, watch};
 use super::sockets;
 use super::system_guard;
-use crate::platform::{EndRequest, Observer};
+use crate::platform::{EndRequest, Observer, SessionProcesses};
 use crate::state::now;
 
 /// macOS's observer: what it saw last, the login-log reader and the socket / process readers.
@@ -64,10 +64,14 @@ impl Observer for MacObserver {
         self.remote.lock().unwrap().tick(&inbound, &procs, logins, now())
     }
 
-    fn verify_end(&self, request: &EndRequest) -> Result<(), String> {
+    fn verify_end(&self, request: &EndRequest) -> Result<SessionProcesses, String> {
         let live = self.remote.lock().unwrap().session(&request.session_id).cloned();
-        let process = self.procs.lock().unwrap().read().get(&request.pid).map(|p| (p.name.clone(), p.start));
-        sessions::verify(request, live.as_ref(), process.as_ref().map(|(name, start)| (name.as_str(), *start)))
+        let table = self.procs.lock().unwrap().read();
+        let process = table.get(&request.pid).map(|p| (p.name.as_str(), p.start));
+        sessions::verify(request, live.as_ref(), process)?;
+        // From the same read: what the session started is ended with it (a `sleep` an ended
+        // session started kept running, reparented to launchd).
+        Ok(remote_procs::descendants(&table, request.pid, sessions::MAX_STARTED).iter().map(|p| (p.pid, p.start)).collect())
     }
 
     fn record_end(&self, request: &EndRequest, result: Result<(), String>) {

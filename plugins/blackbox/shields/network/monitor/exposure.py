@@ -7,7 +7,8 @@ so a page never waits on ``codesign``). Observing only.
 
 Risk levels, worst first: ``critical`` (a startup item signed by no one), ``high`` (unsigned,
 ad-hoc or test-signed, or run from a temporary / Downloads folder), ``medium`` (signed by a known
-developer — check you know it; configuration profiles, kernel extensions, scheduled jobs),
+developer — check you know it; configuration profiles, kernel extensions, scheduled jobs; a listener
+the network reaches that an interpreter or shell serves, whoever signed the interpreter),
 ``low`` (part of macOS, or Blackbox itself), ``checking`` (signature not read yet).
 
 Blackbox's own items are recognised only from facts nothing in the person's account can forge
@@ -53,6 +54,13 @@ ITEM_NAMES = {"launch-agent": "Launch agent (all users)", "launch-daemon": "Laun
 # no-tmp: ok — a program RUN from a temporary folder is a risk signal here, not scratch space
 _RISKY_PLACES = re.compile(r"^(/tmp/|/private/tmp/|/private/var/folders/|/var/folders/|/Users/[^/]+/Downloads/)")
 _ORDER = {"critical": 0, "high": 1, "medium": 2, "checking": 3, "low": 4}
+#: Programs that run what they are given (a script, a module, a command): their own signature says
+#: nothing about what a listener they serve does, so such a listener is judged at least "medium".
+#: Case-insensitive (FIX-0594): on macOS the program a listener reports for `python3` is the framework's
+#: ``Python.app/Contents/MacOS/Python``, capital P — the shim at /usr/bin/python3 never listens itself.
+_INTERPRETERS = re.compile(r"(?:python[\d.]*|perl[\d.]*|ruby[\d.]*|php[\d.]*|node(?:js)?|deno|bun|osascript|java|"
+                           r"tclsh[\d.]*|lua[\d.]*|sh|bash|zsh|dash|ksh|tcsh|csh|fish|nc|ncat|netcat|socat)", re.IGNORECASE)
+_LOOPBACK = re.compile(r"^(?:127\.|::1$|localhost$)")
 #: Blackbox's launchd labels all start so (dashboard, node, system protection helper, curator…).
 OWN_LABEL_PREFIX = "ai.umanitek.blackbox"
 OWN_NAME = "Blackbox (this protection)"
@@ -118,6 +126,21 @@ def judge(program: str, startup: bool = False) -> tuple[str, str, Optional[dict[
     return ("critical" if startup else "high"), kind, sig
 
 
+def judge_listener(item: Mapping[str, Any]) -> tuple[str, str, Optional[dict[str, Any]]]:
+    """(risk, why, signature) for a listener: its program's judgement, raised to at least "medium"
+    when an interpreter or shell (python, perl, node, sh, nc…) serves it to the network. WHY
+    (FIX-0569): ``python3 -m http.server`` on every interface was "low — part of macOS" because the
+    system Python is Apple-signed; a server or backdoor run that way is not part of macOS. A
+    listener on loopback only (a local dev server) keeps its program's judgement."""
+    program = str(item.get("program") or "")
+    risk, why, sig = judge(program)
+    interpreter = _INTERPRETERS.fullmatch(os.path.basename(program))
+    if interpreter and not _LOOPBACK.match(str(item.get("address") or "")) and _ORDER.get(risk, 9) > _ORDER["medium"]:
+        return "medium", (f"Served by {os.path.basename(program)}, which runs whatever script or command it is "
+                          "given — who signed it says nothing about what this does. Check you know it."), sig
+    return risk, why, sig
+
+
 def _own_folders() -> tuple[str, ...]:
     return tuple(os.path.realpath(str(folder)) + os.sep for folder in
                  (constants.blackbox_home(), config.dkg_home(), system_helper.HOME))
@@ -158,7 +181,7 @@ def listeners(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
             rows.append({**item, "service": OWN_NAME, "risk": "low", "why": "Blackbox's dashboard.", "signature": None, "own": True,
                          "first_seen": system_report.first_seen(item) or item.get("since")})
             continue
-        risk, why, sig = judge(item["program"])
+        risk, why, sig = judge_listener(item)
         if risk == "checking":
             unknown.append(item["program"])
         claimed = {"claims_own": True, "why": why + NODE_CLAIM} if node and item.get("pid") == node else {}
@@ -166,6 +189,15 @@ def listeners(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
                      "first_seen": system_report.first_seen(item) or item.get("since"), **claimed})
     _check_later(unknown)
     return sorted(rows, key=lambda r: (_ORDER.get(r["risk"], 9), -(r["first_seen"] or 0)))
+
+
+#: The name shown for a startup item macOS reports with no name and no program.
+UNNAMED_ITEM = "Unnamed item"
+
+
+def _unnamed(value: Any) -> bool:
+    """Whether a name or program macOS reported is no name at all ("", None or its "(null)")."""
+    return not value or str(value).strip() == "(null)"
 
 
 def startup_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -179,8 +211,9 @@ def startup_items(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
             continue
         seen.add(key)
         original = item   # first-seen times are kept under the item as the helper reported it
-        if not item.get("label") or item.get("label") == "(null)":
-            item = {**item, "label": os.path.basename(str(item.get("program") or "")) or "Unnamed item"}
+        if _unnamed(item.get("label")):   # macOS's own "(null)" names nothing (KI-523): never shown as a name
+            program = "" if _unnamed(item.get("program")) else str(item.get("program"))
+            item = {**item, "label": os.path.basename(program) or UNNAMED_ITEM}
         if is_own_startup_item(item):
             rows.append({**item, "kind_name": ITEM_NAMES.get(kind, kind), "risk": "low", "own": True,
                          "why": f"{OWN_NAME}.", "signature": None, "added_at": system_report.first_seen(original)})

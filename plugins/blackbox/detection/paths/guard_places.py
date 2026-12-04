@@ -210,6 +210,8 @@ def _all_places() -> tuple[str, ...]:
     # Each coding agent's hook config: removing Blackbox's hook there switches that agent's protection
     # off. A shared settings file stays editable except for Blackbox's part (guard_settings).
     places += [str(host.config_path(Path(home))) for host in agent_hosts.HOSTS]
+    # …in every other config home the agent was pointed at too (a work profile, CLAUDE_CONFIG_DIR).
+    places += [path for host in agent_hosts.HOSTS for path in agent_hosts.other_homes.config_files(host)]
     # The second form some agents take hooks in (Cline's SDK plugin, OpenCode 2's plugin).
     places += [str(path) for host in agent_hosts.HOSTS for path in host.companion_paths(Path(home))]
     # A shell startup file holding the agent sandbox's PATH block (kernel.shell_path): without the

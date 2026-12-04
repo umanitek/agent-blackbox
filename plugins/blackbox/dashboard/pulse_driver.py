@@ -38,9 +38,14 @@ MIN_INTERVAL_SECONDS = 5.0
 
 def beat_once() -> None:
     """Offer the pulse one beat with the current config (it decides if it is due)."""
-    from .. import ruleset
+    from .. import audit, ruleset, sync
+    from ..kernel import node_pause
     from ..kernel.config import load_blackbox_config
-    ruleset.pulse(load_blackbox_config())
+    cfg = load_blackbox_config()
+    # The disk floor rides the same beat (FIX-0624): a statvfs, cheap; pausing is said loudly.
+    if sync.disk_floor_check(cfg) == "paused":
+        audit.record(event="node_paused_disk", detail={"severity": "high", "reason": node_pause.reason()})
+    ruleset.pulse(cfg)
 
 
 def poll_interval() -> float:

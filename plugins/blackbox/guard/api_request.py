@@ -13,6 +13,8 @@ turn would otherwise raise. Split out of ``hooks.py`` on 2026-10-22 (it stood at
 
 from __future__ import annotations
 
+import json
+
 import time
 from typing import Any, Optional
 
@@ -70,6 +72,18 @@ def drop_record_echoes(findings: list[Any], sources: list[tuple[str, str]], read
     return kept
 
 
+def _turn_start(messages: list[Any]) -> int:
+    """Where the current turn begins: the most recent user turn. Scanning from there (the turn and
+    what tools returned after it) keeps an old injection from firing again on every later request.
+    A user turn that only carries tool results (Anthropic / Bedrock) is not where the turn began."""
+    for idx in range(len(messages) - 1, -1, -1):
+        msg = messages[idx]
+        if isinstance(msg, dict) and str(msg.get("role") or "").lower() == "user" and not (
+                _block_results(msg.get("content")) and not session_context._message_text(msg.get("content")).strip()):
+            return idx
+    return 0
+
+
 def _untrusted_request_sources(user_message: Any, request_messages: Any) -> list[tuple[str, str]]:
     """Return the current turn's untrusted text as ``(context, text)`` pairs.
 
@@ -82,15 +96,7 @@ def _untrusted_request_sources(user_message: Any, request_messages: Any) -> list
     carries (Refine R1, decision 24); never the source's address.
     """
     messages = request_messages if isinstance(request_messages, list) else []
-    # Limit the scan to the most recent user turn and anything returned by tools
-    # after it. This also prevents an old injection from firing again on every
-    # later request in the same conversation.
-    start = 0
-    for idx in range(len(messages) - 1, -1, -1):
-        msg = messages[idx]
-        if isinstance(msg, dict) and str(msg.get("role") or "").lower() == "user":
-            start = idx
-            break
+    start = _turn_start(messages)
     tool_names = _tool_names_by_call_id(messages)
     sources: list[tuple[str, str]] = []
     seen: set[str] = set()
@@ -108,14 +114,29 @@ def _untrusted_request_sources(user_message: Any, request_messages: Any) -> list
         # developer, and assistant content must never create a user finding.
         if role == "user":
             add("in-user-prompt", session_context._message_text(msg.get("content")))
+            for call_id, content in _block_results(msg.get("content")):   # Anthropic / Bedrock: results ride in a user turn
+                name = tool_names.get(call_id, "").lower()
+                add("in-fetched-page" if name.startswith(detection.FETCH_TOOL_PREFIXES) else "in-tool-output", _block_text(content))
             continue
         result = _tool_result(msg)
         if result is not None:
             call_id, content, name = result
             name = str(name or tool_names.get(call_id, "")).lower()
             context = "in-fetched-page" if name.startswith(detection.FETCH_TOOL_PREFIXES) else "in-tool-output"
-            add(context, session_context._message_text(content))
+            add(context, _readable(session_context._message_text(content)))
     return sources
+
+
+def _readable(text: str) -> str:
+    """A tool result that is JSON text, read as the strings it holds (their real line breaks back):
+    Hermes's tools answer in JSON, where a line break is written backslash-n and a phrase split over
+    two lines no longer matched (security review 2026-12-03). Anything else is returned as it is."""
+    if text[:1] not in "{[":
+        return text
+    try:
+        return detection.injection_scan_text(json.loads(text))
+    except (ValueError, RecursionError):
+        return text
 
 
 def _tool_result(msg: Any) -> Optional[tuple[str, Any, str]]:
@@ -135,6 +156,30 @@ def _tool_result(msg: Any) -> Optional[tuple[str, Any, str]]:
     return None
 
 
+def _block_results(content: Any) -> list[tuple[str, Any]]:
+    """``(call id, content)`` for each tool result carried as a content BLOCK of a user turn: the
+    Anthropic Messages shape ``{"type": "tool_result", "tool_use_id", "content"}`` and Bedrock's
+    ``{"toolResult": {"toolUseId", "content"}}``. WHY (round 3 review, 2026-12-03): such a block has
+    no ``text`` key, so on those providers no tool output was scanned — KI-365's class again."""
+    out: list[tuple[str, Any]] = []
+    for item in content if isinstance(content, list) else []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "tool_result":
+            out.append((str(item.get("tool_use_id") or ""), item.get("content")))
+        elif isinstance(item.get("toolResult"), dict):
+            out.append((str(item["toolResult"].get("toolUseId") or ""), item["toolResult"].get("content")))
+    return out
+
+
+def _block_text(content: Any) -> str:
+    """A result block's content as text: a string, or its parts' text (Bedrock parts may hold ``json``)."""
+    if isinstance(content, list):
+        return "\n".join(part if isinstance(part, str) else str(part.get("text") or part.get("json") or "")
+                         for part in content if isinstance(part, (str, dict)))
+    return content if isinstance(content, str) else ""
+
+
 def _tool_names_by_call_id(messages: list[Any]) -> dict[str, str]:
     """``tool_call_id`` -> tool name, from the assistant turns' ``tool_calls`` (Chat
     Completions) and from ``function_call`` items (Responses API)."""
@@ -142,6 +187,12 @@ def _tool_names_by_call_id(messages: list[Any]) -> dict[str, str]:
     for msg in messages:
         if isinstance(msg, dict) and msg.get("type") == "function_call" and msg.get("call_id"):
             names[str(msg["call_id"])] = str(msg.get("name") or "")
+        blocks = msg.get("content") if isinstance(msg, dict) else None
+        for block in blocks if isinstance(blocks, list) else []:   # Anthropic ``tool_use`` / Bedrock ``toolUse`` blocks
+            use = block.get("toolUse") if isinstance(block, dict) and isinstance(block.get("toolUse"), dict) else block
+            if isinstance(use, dict) and (use.get("id") or use.get("toolUseId")) and use.get("name") and use is not None \
+                    and (use is not block or block.get("type") == "tool_use"):
+                names[str(use.get("id") or use.get("toolUseId"))] = str(use["name"])
         calls = msg.get("tool_calls") if isinstance(msg, dict) else None
         for call in calls if isinstance(calls, list) else []:
             function = call.get("function") if isinstance(call, dict) else None

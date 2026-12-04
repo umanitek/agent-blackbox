@@ -271,6 +271,24 @@ def test_the_status_page_says_when_an_agent_started_without_the_helpers_rules(tm
     assert row["enforced"] == "no" and "1 agent start(s)" in row["note"] and "NOT refused" in row["note"]
 
 
+def test_marks_that_can_not_be_read_are_not_read_as_no_marks(tmp_path, places):
+    """Security review 2026-12-03 (B12): an unreadable mark folder counted as 0 starts without rules, so the
+    layer read "yes". Could-not-tell reads "no"; and the folder is read-only inside the sandbox, so an agent
+    can not delete a mark."""
+    fake = tmp_path / "blackbox-sandbox"
+    fake.write_text('#!/bin/sh\necho \'{"format":1,"userns":true,"seccomp":true,"signals":"landlock-scope",'
+                    '"scope":true,"helper_rules":true}\'\n', encoding="utf-8")
+    fake.chmod(0o755)
+    runtime = tmp_path / "runtime"
+    (runtime / "blackbox").mkdir(parents=True)
+    (runtime / probe.UNBOUND_FOLDER).write_text("not a folder", encoding="utf-8")   # listing it fails, and not with "missing"
+    assert probe.unbound_starts(str(runtime)) is None
+    row = {row["layer"]: row for row in probe.layers(str(fake), runtime=str(runtime))}["network-rules"]
+    assert row["enforced"] == "no" and "could not read" in row["note"]
+    assert probe.unbound_starts(str(tmp_path / "nowhere")) == 0
+    assert f"ro {runtime}/blackbox" in _lines(profile.render(places, home=str(tmp_path), runtime=str(runtime)))
+
+
 #: What real clients print when the helper's per-agent rule rejects (kernel 7.0, fix wave L-W1).
 REAL_REJECTED_CONNECTS = ("ssh: connect to host 127.0.0.1 port 22: No route to host",
                           "ssh: connect to host ::1 port 22: Permission denied")

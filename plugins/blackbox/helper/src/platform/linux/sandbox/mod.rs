@@ -242,7 +242,9 @@ fn enter(policy: &Policy) -> Result<Entered, String> {
     let pid_namespace = abi < probe::SCOPE_ABI;
     system::enter_namespaces(ids, libc::CLONE_NEWNS | if pid_namespace { libc::CLONE_NEWPID } else { 0 })?;
     system::make_root_slave()?;
+    let started_in = std::env::current_dir().ok();
     close_places(&mounts)?;
+    stand_on_the_new_mounts(started_in.as_deref());
     if !pid_namespace {
         lock_and_restrict(ids, abi)?;
         return Ok(Entered::Exec);
@@ -273,6 +275,21 @@ fn enter(policy: &Policy) -> Result<Entered, String> {
     }
     let code = if program > 0 { supervisor::supervise(program, true) } else { 126 };
     unsafe { libc::_exit(code) }
+}
+
+/// Re-enters the folder the launcher was started in, by its path, after step 2's mounts.
+///
+/// WHY (security review 2026-12-04): a working directory is a position on a MOUNT, not a path.
+/// The one inherited from before the binds still stands on the old mount of the home folder, and
+/// every mask and read-only bind of step 2 hangs on the new one — so a relative path from it
+/// (`../.ssh/id_ed25519`) walked the old mount and met none of them. Looking the path up again
+/// lands on the new mounts. A folder that can no longer be entered (it is now hidden) falls back
+/// to `/`: the agent never keeps a position outside the sandbox's own view.
+fn stand_on_the_new_mounts(started_in: Option<&std::path::Path>) {
+    let entered = started_in.is_some_and(|folder| folder.is_absolute() && std::env::set_current_dir(folder).is_ok());
+    if !entered && std::env::set_current_dir("/").is_err() {
+        eprintln!("blackbox: the sandbox could not re-enter its working folder; relative paths may miss its closed places");
+    }
 }
 
 /// Step 2's mounts (see [`enter`]).

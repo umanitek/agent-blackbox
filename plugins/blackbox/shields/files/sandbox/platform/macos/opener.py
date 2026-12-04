@@ -120,5 +120,26 @@ def open_with(app_path: str, files: Sequence[str]) -> int:
     return _run([OPEN, "-a", app_path, "--", *files])
 
 
-__all__ = ["APP_DRIVER_APPS", "APP_FOLDERS", "OPEN", "find_app", "find_person_app", "is_driver", "open_url", "open_with",
-           "person_app_folders", "trusted"]
+#: What a folder opens in, for the words the agent is told.
+FOLDER_OPENER = "Finder"
+
+
+def open_folder(path: str) -> int:
+    """Shows the folder *path* (checked by the caller) in Finder; the exit code."""
+    return open_with(find_app(FOLDER_OPENER) or "/System/Library/CoreServices/Finder.app", [path])
+
+
+__all__ = [
+    "APP_DRIVER_APPS",
+    "APP_FOLDERS",
+    "FOLDER_OPENER",
+    "OPEN",
+    "find_app",
+    "find_person_app",
+    "is_driver",
+    "open_folder",
+    "open_url",
+    "open_with",
+    "person_app_folders",
+    "trusted",
+]

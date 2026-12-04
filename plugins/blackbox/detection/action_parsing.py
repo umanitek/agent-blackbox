@@ -102,6 +102,31 @@ def file_access_arg(tool_name: str, args: Any) -> Optional[dict[str, str]]:
     return {"tool": tool, "path": path, "mode": _FILE_ACCESS_TOOLS[tool]}
 
 
+#: Tools that list the names a glob matches (Claude Code's ``Glob``, Gemini's and OpenCode's
+#: ``glob``, Cursor's ``glob_file_search``), the pattern's keys and the folder's keys.
+GLOB_TOOLS = frozenset({"glob", "glob_file_search"})
+_GLOB_PATTERN_KEYS = ("pattern", "glob_pattern")
+_GLOB_FOLDER_KEYS = ("path", "dir_path", "target_directory")
+_WILDCARD = re.compile(r"[*?\[]")
+
+
+def glob_reach(tool_name: str, args: Any) -> Optional[dict[str, str]]:
+    """``{tool, path, mode}`` for a glob tool: *path* is the pattern's fixed folder (the folder
+    argument joined with the pattern up to its first wildcard part) and *mode* ``copy-names:<last
+    part>`` — the folder searched for names like that, as ``find -name`` is judged. None for other
+    tools. WHY (FIX-0585): a glob over ``~/.ssh`` read as a plain read of the folder, which no
+    ``~/.ssh/*`` rule matches, while a search over it was refused."""
+    tool = (tool_name or "").strip().lower()
+    pattern = next((args[key] for key in _GLOB_PATTERN_KEYS if isinstance(args, dict) and isinstance(args.get(key), str)
+                    and args[key].strip()), "") if tool in GLOB_TOOLS else ""
+    if not pattern:
+        return None
+    folder = next((args[key] for key in _GLOB_FOLDER_KEYS if isinstance(args.get(key), str) and args[key].strip()), "")
+    parts = posixpath.join(folder, pattern.strip()).split("/") if not pattern.startswith(("/", "~")) else pattern.split("/")
+    fixed = next((index for index, part in enumerate(parts) if _WILDCARD.search(part)), len(parts) - 1)
+    return {"tool": tool, "path": "/".join(parts[:fixed]) or ".", "mode": "copy-names:" + parts[-1]}
+
+
 def _canonical_path(path: str) -> str:
     """*path* in the one spelling the category rules read: ``\\`` as ``/`` (a Windows path), ``//``,
     ``/./`` and ``..`` folded, and macOS's ``/private`` taken off its system folders

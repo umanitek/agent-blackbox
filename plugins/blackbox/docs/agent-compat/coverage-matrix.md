@@ -1,6 +1,6 @@
 # What Blackbox protects, per coding agent
 
-Generated from `dashboard/docs_routes/agent_registry.json` — edit that file, never this one (a test holds them equal). Last updated 2026-11-22 for Blackbox 1.5.0.
+Generated from `dashboard/docs_routes/agent_registry.json` — edit that file, never this one (a test holds them equal). Last test recorded 2026-11-22 with Blackbox 1.5.0.
 
 Three layers:
 
@@ -18,14 +18,14 @@ Statuses:
 |---|---|---|---|
 | Claude Code | Tested | Tested | Not covered |
 | Codex | Tested | Built, not yet run in the product | Not covered |
-| Cursor | Built, not yet run in the product | Tested | Not covered |
+| Cursor | Built, not yet run in the product | Partly tested | Not covered |
 | Gemini CLI | Tested | Built, not yet run in the product | Not covered |
 | GitHub Copilot CLI | Built, not yet run in the product | Not covered | Not covered |
 | Windsurf (Devin) | Built, not yet run in the product | Not covered | Not covered |
 | Devin | Built, not yet run in the product | Not covered | Not covered |
-| Cline | Tested | Not covered | Not covered |
-| OpenCode | Tested | Not covered | Not covered |
-| Hermes agent | Tested | Not covered | Not covered |
+| Cline | Partly tested | Not covered | Not covered |
+| OpenCode | Partly tested | Not covered | Not covered |
+| Hermes agent | Partly tested | Not covered | Not covered |
 
 ## Claude Code
 
@@ -72,14 +72,14 @@ One `claude` process per session (a native binary). Sub-agents (the Agent tool),
 |---|---|---|---|---|
 | macos | interactive | hooks | Tested | 2026-11-22, Blackbox 1.5.0, agent 2.1.330, macOS 26.6.2: test VM (macOS 26, bb-recheck2): the agent's own configured hook command run with the payloads of its hook reference; refusals in Block and Audit mode — pass |
 | macos | sub-agent | hooks | Built, not yet run in the product | covered by tests with the documented payloads; not yet run inside a signed-in session |
-| macos | headless | hooks | Tested | 2026-11-22, Blackbox 1.5.0, agent 2.1.330, macOS 26.6.2: test VM, REAL claude -p with a hosted model (haiku): sessions, two at once, 5 parallel sub-agents with their tasks and exact counts, nested and sequential sub-agents, a 12-call loop and --resume in one instance, --bare and disableAllHooks shown unprotected, File Shield and self-protection refusals on the right session or sub-agent, sudo flagged; the model is not shown (Claude Code's hooks carry none, KI-566) and background sub-agent results count as prompts (KI-567) — partial |
+| macos | headless | hooks | Partly tested | 2026-11-22, Blackbox 1.5.0, agent 2.1.330, macOS 26.6.2: test VM, REAL claude -p with a hosted model (haiku): sessions, two at once, 5 parallel sub-agents with their tasks and exact counts, nested and sequential sub-agents, a 12-call loop and --resume in one instance, --bare and disableAllHooks shown unprotected, File Shield and self-protection refusals on the right session or sub-agent, sudo flagged; the model is not shown (Claude Code's hooks carry none, KI-566) and background sub-agent results count as prompts (KI-567) — partial |
 | macos | sdk | hooks | Built, not yet run in the product |  |
 | macos | ide | hooks | Built, not yet run in the product |  |
 | macos | headless, bare | hooks | Not covered | the agent skips hooks |
 | macos | cloud | hooks | Not covered | runs off this machine |
 | macos | interactive | sandbox | Tested | 2026-11-22, Blackbox 1.5.0, agent 2.1.330, macOS 26.6.2: test VM: the launcher's Seatbelt sandbox; a script written then run, python, a grandchild, links, osascript and open -a all refused by the kernel — pass |
 | macos | interactive | os | Not covered | needs Apple's Endpoint Security entitlement (not requested yet) |
-| macos | headless | sandbox | Tested | 2026-11-22, Blackbox 1.5.0, agent 2.1.330, macOS 26.6.2: test VM, REAL claude -p (haiku) through the agent sandbox launcher: a script reading a protected file was refused by the kernel and the session is marked sandboxed; the kernel refusal is not yet recorded in Blackbox (KI-568) — partial |
+| macos | headless | sandbox | Partly tested | 2026-11-22, Blackbox 1.5.0, agent 2.1.330, macOS 26.6.2: test VM, REAL claude -p (haiku) through the agent sandbox launcher: a script reading a protected file was refused by the kernel and the session is marked sandboxed; the kernel refusal is not yet recorded in Blackbox (KI-568) — partial |
 
 **Not covered:**
 - `claude --bare` and `--settings '{"disableAllHooks": true}'` run without hooks (shown as unprotected; the sandbox layer still applies when the launcher is used).
@@ -182,7 +182,7 @@ The Cursor app (Electron) runs agent chats inside its own processes; `cursor-age
 | macos | ide | hooks | Built, not yet run in the product | the shell, MCP and read hooks were run on the test VM (2026-11-21); the generic tool hooks that replace them are not yet |
 | macos | sub-agent | hooks | Built, not yet run in the product |  |
 | macos | cloud | hooks | Not covered | runs off this machine; user hooks are not loaded |
-| macos | ide | sandbox | Tested | 2026-11-22, Blackbox 1.5.0, agent 3.31.15, macOS 26.6.2: test VM: Open Cursor protected starts Cursor inside the sandbox and it stays up; reading a protected file from inside was not exercised (sign-in screen) — partial |
+| macos | ide | sandbox | Partly tested | 2026-11-22, Blackbox 1.5.0, agent 3.31.15, macOS 26.6.2: test VM: Open Cursor protected starts Cursor inside the sandbox and it stays up; reading a protected file from inside was not exercised (sign-in screen) — partial |
 | macos | ide | os | Not covered | needs Apple's Endpoint Security entitlement (not requested yet) |
 
 **Not covered:**
@@ -228,7 +228,7 @@ One `gemini` process (Node) per session; `gemini -p` runs headless. Sub-agents r
 | OS | Launch mode | Layer | Status | Detail |
 |---|---|---|---|---|
 | macos | interactive | hooks | Tested | 2026-11-22, Blackbox 1.5.0, agent 0.70.0, macOS 26.6.2: test VM (macOS 26, bb-recheck2): the agent's own configured hook command run with the payloads of its hook reference; refusals in Block and Audit mode — pass |
-| macos | headless | hooks | Tested | 2026-11-22, Blackbox 1.5.0, agent 0.70.0, macOS 26.6.2: test VM, REAL gemini -p with a hosted model (gemini-3.5-flash-lite, free tier): fail on a stock install, see KI-570; Gemini's invoke_agent sub-agents have no hook event and count on the session — fail |
+| macos | headless | hooks | Tested — did not pass | 2026-11-22, Blackbox 1.5.0, agent 0.70.0, macOS 26.6.2: test VM, REAL gemini -p with a hosted model (gemini-3.5-flash-lite, free tier): fail on a stock install, see KI-570; Gemini's invoke_agent sub-agents have no hook event and count on the session — fail |
 | macos | interactive | sandbox | Built, not yet run in the product | the launcher is written; refusals were proven with Claude Code's launcher |
 | macos | interactive | os | Not covered | needs Apple's Endpoint Security entitlement (not requested yet) |
 
@@ -405,12 +405,12 @@ The `cline` CLI (TUI, headless, and a background hub), the SDK (`ClineCore`), Ka
 
 | OS | Launch mode | Layer | Status | Detail |
 |---|---|---|---|---|
-| macos | sdk | hooks | Tested | 2026-11-22, Blackbox 1.5.0, agent 3.0.75, macOS 27.2.1: the Cline SDK's own loader (discoverPluginModulePaths, loadAgentPluginsFromPathsWithDiagnostics, listHookConfigFiles) on Blackbox's installed files: the plugin loaded with no failure, all 8 hook scripts were found, and beforeTool returned skip for a refused call. No model run. — partial |
+| macos | sdk | hooks | Partly tested | 2026-11-22, Blackbox 1.5.0, agent 3.0.75, macOS 27.2.1: the Cline SDK's own loader (discoverPluginModulePaths, loadAgentPluginsFromPathsWithDiagnostics, listHookConfigFiles) on Blackbox's installed files: the plugin loaded with no failure, all 8 hook scripts were found, and beforeTool returned skip for a refused call. No model run. — partial |
 | macos | interactive | hooks | Built, not yet run in the product | built and loaded by the SDK; not run in a signed-in CLI session |
 | macos | ide | hooks | Built, not yet run in the product | hook scripts; not run in the extension |
 | macos | cloud | hooks | Not covered | local hooks never run in the vendor's cloud |
 | macos | interactive | os | Not covered | needs Apple's Endpoint Security entitlement (not requested yet) |
-| macos | headless | hooks | Tested | 2026-11-22, Blackbox 1.5.0, agent 3.0.75, macOS 26.6.2: test VM, REAL cline -P gemini (gemini-3.5-flash-lite): sessions, two at once, a 12-call loop, File Shield and self-protection refusals, sudo flagged; every prompt is flagged and the launch mode shows interactive (KI-573) — partial |
+| macos | headless | hooks | Partly tested | 2026-11-22, Blackbox 1.5.0, agent 3.0.75, macOS 26.6.2: test VM, REAL cline -P gemini (gemini-3.5-flash-lite): sessions, two at once, a 12-call loop, File Shield and self-protection refusals, sudo flagged; every prompt is flagged and the launch mode shows interactive (KI-573) — partial |
 
 **Not covered:**
 - The task Cline starts with (its first message): Cline 3.0.75's TaskStart hook payload carries no task text, and UserPromptSubmit fires only for later messages. Blackbox's SDK plugin reads it from the first run's messages (beforeRun) in the CLI, SDK and Kanban; in the IDE extensions (hook scripts only) the first message is NOT checked (KI-617).
@@ -450,11 +450,11 @@ One `opencode` process (TUI) or `opencode serve`; agents and sub-agents run insi
 
 | OS | Launch mode | Layer | Status | Detail |
 |---|---|---|---|---|
-| macos | interactive | hooks | Tested | 2026-11-22, Blackbox 1.5.0, agent 1.19.6, macOS 27.2.1: OpenCode 1.19.6 with both of Blackbox's plugin files in place: `opencode debug config` lists the version-1 plugin among its loaded plugins and reports no error for the version-2 folder. No model run. — partial |
+| macos | interactive | hooks | Partly tested | 2026-11-22, Blackbox 1.5.0, agent 1.19.6, macOS 27.2.1: OpenCode 1.19.6 with both of Blackbox's plugin files in place: `opencode debug config` lists the version-1 plugin among its loaded plugins and reports no error for the version-2 folder. No model run. — partial |
 | macos | interactive, version 2 | hooks | Built, not yet run in the product | the version-2 plugin is run under Node with the documented events; OpenCode 2 itself is not released on npm's latest tag |
 | macos | headless, pure | hooks | Not covered | --pure loads no external plugin |
 | macos | interactive | os | Not covered | needs Apple's Endpoint Security entitlement (not requested yet) |
-| macos | headless | hooks | Tested | 2026-11-22, Blackbox 1.5.0, agent 1.19.6, macOS 26.6.2: test VM, REAL opencode run with a hosted model (gemini-3.5-flash-lite): sessions with launch mode, two at once, a 12-call loop, task-tool sub-agents linked under the session with their task and counts (KI-555 fixed) but closed only by the quiet limit (KI-574), File Shield and self-protection refusals, sudo flagged — partial |
+| macos | headless | hooks | Partly tested | 2026-11-22, Blackbox 1.5.0, agent 1.19.6, macOS 26.6.2: test VM, REAL opencode run with a hosted model (gemini-3.5-flash-lite): sessions with launch mode, two at once, a 12-call loop, task-tool sub-agents linked under the session with their task and counts (KI-555 fixed) but closed only by the quiet limit (KI-574), File Shield and self-protection refusals, sudo flagged — partial |
 
 **Not covered:**
 - `opencode --pure` runs without external plugins: nothing Blackbox installs is loaded.
@@ -494,7 +494,7 @@ One Hermes process per run (CLI, gateway or a profile's service). A task it dele
 |---|---|---|---|---|
 | macos | interactive | hooks | Built, not yet run in the product | the plugin's own Hermes hooks, recorded in the instance tree, are covered by tests; the real run on the test VM did not complete (the local model was too slow for Hermes' prompt, 2026-11-22) |
 | macos | sub-agent | hooks | Built, not yet run in the product | a delegated task is linked to its session by tests with the guard's own hook calls; not yet run with a hosted model |
-| macos | headless | hooks | Tested | 2026-11-22, Blackbox 1.5.0, agent 2026.9.24, macOS 26.6.2: test VM, REAL hermes chat -q with hosted free models (OpenRouter nemotron-3.5-lightning:free, Gemini flash-lite): sessions, two at once, a 12-call loop, File Shield and self-protection refusals, sudo flagged, delegate_task children; sessions show the Hermes home instead of the project folder, no model or prompts, and one delegated child shows as its own session (KI-572) — partial |
+| macos | headless | hooks | Partly tested | 2026-11-22, Blackbox 1.5.0, agent 2026.9.24, macOS 26.6.2: test VM, REAL hermes chat -q with hosted free models (OpenRouter nemotron-3.5-lightning:free, Gemini flash-lite): sessions, two at once, a 12-call loop, File Shield and self-protection refusals, sudo flagged, delegate_task children; sessions show the Hermes home instead of the project folder, no model or prompts, and one delegated child shows as its own session (KI-572) — partial |
 
 **Not covered:**
 - A plugin that is not loaded (Blackbox removed from a profile) sees nothing of that profile.

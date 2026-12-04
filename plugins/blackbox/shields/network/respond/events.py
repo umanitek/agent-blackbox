@@ -5,7 +5,7 @@ name, all from outside Blackbox — is escaped first.
 
 Three sources, newest first:
 
-* the enforcer's refusals of the verified graph's malicious domains (``enforcement.recent_blocks``;
+* the enforcer's refusals of the verified graph's malicious domains (``enforcer_status.recent_blocks``;
   ads and trackers are counted, not told one by one);
 * what the enforcer watched: SSH sessions into this machine, changes to the login files, the
   malicious connections it cut (``watch.events``);
@@ -20,7 +20,7 @@ from typing import Any
 
 from ....shields.contract import EventFact, ShieldEvent
 from ....shields.network.events import NO_SESSION as _NO_SESSION
-from ..protect import enforcement
+from ..protect import enforcer_status
 from ..monitor import watch
 
 MAX_EVENTS = 100
@@ -68,6 +68,6 @@ def _watch_event(event: dict[str, Any]) -> ShieldEvent:
 
 def report() -> list[ShieldEvent]:
     """The shield's events, newest first: the helper's refusals and what it watched."""
-    events = [_dns_event(block) for block in enforcement.recent_blocks(MAX_EVENTS) if block.get("list") == "verified"]
+    events = [_dns_event(block) for block in enforcer_status.recent_blocks(MAX_EVENTS) if block.get("list") == "verified"]
     events += [_watch_event(event) for event in watch.events(MAX_EVENTS)]
     return sorted(events, key=lambda event: -event.ts)[:MAX_EVENTS]

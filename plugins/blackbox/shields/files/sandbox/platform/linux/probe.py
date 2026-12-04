@@ -28,16 +28,20 @@ UNBOUND_FOLDER = os.path.join("blackbox", "sandbox-unbound")
 _cache: dict[str, tuple[float, dict[str, object]]] = {}
 
 
-def unbound_starts(runtime: str = "") -> int:
+def unbound_starts(runtime: str = "") -> Optional[int]:
     """How many agent starts since the last one with its rules ran WITHOUT the helper's network
-    rules (0 when none, or no mark can be read). Read fresh on every call, never cached: a start
-    without its rules must show on the next page view (security Critical
+    rules: 0 when the launcher left no mark folder, None when the folder is there and can NOT be
+    read (could not tell — the status then says "no", never "yes"; security review 2026-12-03: an
+    unreadable folder read as 0 and the layer showed enforced). Read fresh on every call, never
+    cached: a start without its rules must show on the next page view (security Critical
     2026-11-24-linux-sandbox-the-helper-never-finds-an-: the old status said "yes" while no rule
     had ever loaded)."""
     try:
         return len(os.listdir(os.path.join(runtime or runtime_dir(), UNBOUND_FOLDER)))
-    except OSError:
+    except FileNotFoundError:
         return 0
+    except OSError:
+        return None
 
 
 def probe(sandbox: str = SANDBOX, now: Optional[float] = None) -> dict[str, object]:
@@ -81,7 +85,10 @@ def layers(sandbox: str = SANDBOX, runtime: str = "") -> list[dict[str, str]]:
     signals = str(found.get("signals", "none"))
     unbound = unbound_starts(runtime)
     rules_note = "needs the system protection helper and a systemd user session"
-    if unbound:
+    if unbound is None:
+        rules_note = ("Blackbox could not read the launcher's marks, so it can not tell whether every agent started with "
+                      "its network rules — restart the agents; if this stays, run `blackbox status`")
+    elif unbound:
         rules_note = (f"the system protection helper did not apply its rules for {unbound} agent start(s): ssh back into "
                       "this computer and its local ports were NOT refused for them — restart those agents")
     rows = [
@@ -94,7 +101,7 @@ def layers(sandbox: str = SANDBOX, runtime: str = "") -> list[dict[str, str]]:
          "kernel below 6.12: Landlock has no signal scope here"),
         ("abstract-sockets", found.get("abstract_sockets") == "landlock-scope", "abstract sockets outside refused (X11's among them)",
          "kernel below 6.12: an X11 display stays reachable through its abstract socket"),
-        ("network-rules", found.get("helper_rules") is True and found.get("scope") is True and not unbound,
+        ("network-rules", found.get("helper_rules") is True and found.get("scope") is True and unbound == 0,
          "local ports, ssh to this machine and Docker's TCP port refused per agent", rules_note),
     ]
     return [{"layer": layer, "enforced": "yes" if on else "no", "note": yes if on else no} for layer, on, yes, no in rows]

@@ -27,7 +27,8 @@ class BrowseStore(StoreClient):
     def _subjects(self, sparql: str):
         kind = "dependency" if "DependencySignal" in sparql else "ioc"
         eco = re.search(r'<urn:defender:p:ecosystem> "([^"]*)"', sparql)
-        needle = re.search(r'CONTAINS\(LCASE\(\?(?:pkg|val)\), "([^"]*)"\)', sparql)
+        # A search is an exact name or value bound in the query (FIX-0620): never a scan.
+        needle = re.search(r'<urn:defender:p:package> "([^"]*)"|VALUES \?val \{ "([^"]*)" \}', sparql)
         prefix = re.search(r'STRSTARTS\(STR\(\?g\), "([^"]*)"\)', sparql).group(1)
         out = []
         for graph, triples in self.graphs.items():
@@ -43,7 +44,7 @@ class BrowseStore(StoreClient):
                 text = facts.get(f"{DP}package") if is_dep else facts.get(f"{DP}value")
                 if eco and facts.get(f"{DP}ecosystem") != eco.group(1):
                     continue
-                if needle and needle.group(1) not in (text or "").lower():
+                if needle and (needle.group(1) or needle.group(2)) != (text or ""):
                     continue
                 out.append((graph, subject, facts.get(f"{DP}ecosystem", "")))
         return sorted(out, key=lambda x: x[1])
@@ -95,10 +96,10 @@ def test_offset_and_limit_run_across_the_kinds():
 
 def test_filters_narrow_the_live_tiers_and_count_through_the_store():
     store = BrowseStore(GRAPHS)
-    page = live.public_page(SCOPE_WITH_COUNTS, store, category="dependency", ecosystem="npm", needle="wallet", limit=10)
+    page = live.public_page(SCOPE_WITH_COUNTS, store, category="dependency", ecosystem="npm", needle="wallet-security-checker", limit=10)
     assert [e["identifier"] for e in page.entries] == ["dep:npm:wallet-security-checker@2.0.3"]
     assert page.total == 1 and page.kind_totals == {"dependency": 1} and not page.capped
-    assert any('"wallet"' in q and "LIMIT 11" in q for q in store.queries)    # one read, up to the page's end + 1
+    assert any('"wallet-security-checker"' in q and "LIMIT 11" in q for q in store.queries)    # one read, up to the page's end + 1
     assert live.public_page(SCOPE_WITH_COUNTS, BrowseStore(GRAPHS), category="injection").total == 0
 
 
@@ -216,9 +217,18 @@ def test_unsearched_pages_never_count_through_the_store():
 
 def test_a_search_reads_its_matches_once_and_says_when_there_are_more():
     store = BrowseStore(GRAPHS)
-    page = live.public_page(SCOPE_WITH_COUNTS, store, category="dependency", needle="e", limit=1)
-    assert page.capped and len(page.entries) == 1
-    assert sum(1 for q in store.queries if "CONTAINS" in q) == 1      # count and window share the read
+    page = live.public_page(SCOPE_WITH_COUNTS, store, category="dependency", needle="wallet-security-checker", limit=0)
+    assert page.capped and page.entries == []
+    assert sum(1 for q in store.queries if '"wallet-security-checker"' in q) == 1      # count and window share the read
+
+
+def test_a_search_is_an_exact_name_bound_in_the_query_never_a_scan():
+    """BB-009 (FIX-0620): a substring scan over a full-size graph did not answer in 10 s (LES-186)."""
+    store = BrowseStore(GRAPHS)
+    assert live.public_page(SCOPE_WITH_COUNTS, store, needle="wallet", limit=10).total == 0   # a part of a name finds nothing
+    found = live.public_page(SCOPE_WITH_COUNTS, store, needle="loader.example", limit=10)
+    assert [e["identifier"] for e in found.entries] == ["ioc:domain:loader.example"]
+    assert not any("CONTAINS" in q or "FILTER(" in q.replace("FILTER(STRSTARTS", "") for q in store.queries)
 
 
 def test_plain_paging_stops_at_the_depth_cap():

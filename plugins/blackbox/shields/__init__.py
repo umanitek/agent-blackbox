@@ -40,7 +40,7 @@ from ..detection import Finding
 from ..kernel.config import one_entry_read
 from ..kernel.settings import SettingsValidator
 from . import extensions, files, network, trader
-from .change_words import describe_change, shield_name
+from .change_words import describe_change, protection_name, shield_name
 from .contract import (
     BrowserRoot,
     Capability,
@@ -75,22 +75,26 @@ from .shield_api import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "AGENT_PERMISSIONS", "AGENT_SANDBOX", "ALWAYS_ON", "API_MAX_WRITE_BYTES", "API_NAME_PATTERN", "PACKAGE_INSTALLS", "AssistantAnswer",
-    "BrowserRoot", "Capability", "HookPermissions", "InstanceRef", "Pack", "Peer", "RawAnswer", "Registrar", "RunningAgent", "SelfTest", "Shield",
-    "ShieldAlert", "ShieldApi", "ShieldApiError", "ShieldContext", "ShieldEvent", "ShieldExtension",
-    "ShieldMode", "ShieldStatus", "ShieldsSnapshot", "addon_routes", "agent_sandbox_weakening",
-    "alerts", "all_shields", "allow_lists", "allows", "apply_sandbox_default", "attack_table",
-    "browser_roots", "call_api", "check", "describe_change", "enter_hermes_process", "events", "get", "hook_permissions", "hosts_in",
-    "loaded_packs", "pack_logo", "package_installs_weakening", "permission_refused", "prompt_findings", "reload_registry",
-    "remove_sandbox_placeholders", "run_hides_socket",
-    "self_tests", "settings_validators", "settings_view", "shield_name", "snapshot", "statuses",
-    "unlocked", "write_weakening",
+    "AGENT_PERMISSIONS", "AGENT_SANDBOX", "ALWAYS_ON", "API_MAX_WRITE_BYTES", "API_NAME_PATTERN", "ASK_ALLOWED", "ASK_WAITING",
+    "PACKAGE_INSTALLS", "AssistantAnswer", "BrowserRoot", "Capability", "HookPermissions", "InstanceRef", "Pack", "Peer", "RawAnswer",
+    "Registrar", "RunningAgent", "SelfTest", "Shield", "ShieldAlert", "ShieldApi", "ShieldApiError", "ShieldContext", "ShieldEvent",
+    "ShieldExtension", "ShieldMode", "ShieldStatus", "ShieldsSnapshot", "addon_routes", "agent_sandbox_weakening", "alerts", "all_shields",
+    "allow_lists", "allows", "apply_sandbox_default", "ask_once", "attack_table", "browser_roots", "call_api", "check", "describe_change",
+    "enter_hermes_process", "events", "get", "hook_permissions", "hosts_in", "loaded_packs", "pack_logo", "package_installs_weakening",
+    "permission_refused", "prompt_findings", "protection_name", "reload_registry", "remove_sandbox_placeholders", "run_hides_socket",
+    "sandboxed_agents", "self_tests", "settings_validators", "settings_view", "shield_name", "snapshot", "statuses", "unlocked",
+    "write_weakening",
 ]
 
 #: File Shield's sandbox for the Hermes agent's own shells, at each Hermes session start (fail-open).
 enter_hermes_process = files.sandbox.enter_hermes_session
 #: Uninstall: the agent sandbox's still-empty startup placeholders taken back (Linux; KI-677).
 remove_sandbox_placeholders = files.sandbox.remove_placeholders
+def sandboxed_agents() -> frozenset[str]:
+    """The agents File Shield's sandbox starts now: a switch of its own, beside each agent's hooks."""
+    return frozenset(files.sandbox.chosen(files.mode.current()))
+
+
 #: File Shield's agent sandbox by default, on install, upgrade and attach (gated: ``sandbox.defaults``).
 apply_sandbox_default = files.sandbox.defaults.apply
 #: ``agent_packages``: Homebrew installs Blackbox makes for sandboxed agents; loosening it waits (approvals).
@@ -101,6 +105,9 @@ AGENT_SANDBOX, agent_sandbox_weakening = files.sandbox.permissions.SECTION, file
 #: ``root-writes``, ``unnamed-publisher``, ``vulnerable-packages``): the guard reads them once per tool
 #: call to decide the findings they name. Never raises; unreadable blocks (``HookPermissions.unreadable``).
 hook_permissions, HookPermissions = files.sandbox.permissions.hook_permissions, files.sandbox.permissions.HookPermissions
+#: Ask the person once about *what* under a permission on "ask" (``broker_decision``): ``ALLOWED`` (a
+#: grant, spent), ``WAITING`` (asked: try again) or ``REFUSED``. Requests live in the dashboard process.
+ask_once, ASK_ALLOWED, ASK_WAITING = files.sandbox.permissions.broker_decision, files.sandbox.permissions.ALLOWED, files.sandbox.permissions.WAITING
 #: Every agent permission, each explaining itself (``unlocks`` / ``when_blocked`` / ``cost``, its strict
 #: default), and the self-protection rules no setting relaxes: the Docs page lists them from here.
 AGENT_PERMISSIONS = files.sandbox.permissions.catalogue.PERMISSIONS

@@ -233,6 +233,12 @@ class HookPermissions:
         decided = [] if self.unreadable else self._decided(names)
         return decided[0][0] if decided and all(mode is Mode.ALLOW for _, mode in decided) else ""
 
+    def asking(self, name: str) -> str:
+        """The permission that asks the person about finding *name* ("" when none is on ask, one
+        blocks it, or the setting is unreadable — those refuse)."""
+        decided = [] if self.unreadable else self._decided((name,))
+        return decided[0][0] if decided and all(mode is Mode.ASK for _, mode in decided) else ""
+
     def blocks(self, name: str) -> bool:
         """True when the permission deciding finding *name* is not ALLOW (or the setting is unreadable)."""
         return self.unreadable or any(mode is not Mode.ALLOW for _, mode in self._decided((name,)))

@@ -6,7 +6,7 @@ hands in as *community_read* (the cached :class:`..community.CommunityRead`,
 stale-while-revalidate, never blocking a request). Every community-authored
 string is served through :func:`.safe_payloads.safe_text`.
 
-* ``GET /api/community-stats`` — contributing agents, corroboration, health.
+* ``GET /api/community-stats`` — contributing machines (``contributing_agents``), corroboration, health.
 * ``GET /api/reports`` — the corroboration board + this node's outbound ledger.
 * ``GET /api/community-statements`` — Refine R2: every statement the reader
   honoured, with who / when / why: disputes, curator verdicts, counted
@@ -114,7 +114,7 @@ def community_stats_payload(verified_reports: VerifiedReportsRead) -> Any:
         # read too (dev node 2026-11-26: "nothing shared yet" after two accepted sandbox shares)
         "sandbox": bool(cfg.community_sandbox),
         "sandbox_last_share": next(iter(sanitized_ledger(1, sandbox=True)), None) if cfg.community_sandbox else None,
-        # distinct VERIFIED signers (R0d); None when no graph is configured
+        # distinct VERIFIED signers (R0d): one key per Blackbox home, shown as machines; None = no graph
         "contributing_agents": community.contributing_agent_count(verified_reports(cfg)) if graph else None,
         # which graph this node joined and whether it is connected yet (2026-10-12: a new
         # install saw "some community graph" and a "not authorized" log line with no explanation)
@@ -276,11 +276,12 @@ def health_payload(community_read: CommunityReadSource, node_reachable: Callable
     reachable = node_reachable(cfg)
     inputs = health.gather(cfg, rs, reachable, read, audit.blocked_counts_by_identifier(), time.time(),
                            node_starting=not reachable and sync.node_starting(cfg),
+                           store_damage="" if reachable else sync.store_damage(cfg),
                            pending_shares=retries.pending, shares_given_up=retries.given_up,
                            sharing_consent_problem=community.consent.why_not(),
                            verified_lookup_problem=ruleset.live.HEALTH.read().problem(),
                            first_sync=sync_meter.first_sync_state(),
-                           admission=_admission_value(cfg))
+                           admission=_admission_value(cfg), sharing_since=community.consent.in_force_since(), graph_sync_problem=sync.unfinished_reason(cfg))
     items = health.operator_health(inputs)
     return {"items": [{**item.as_dict(), "red": health.red(item)} for item in items],
             "ruleset_age": health.ruleset_age_text(inputs.ruleset_age_s), "community_paused": inputs.community_paused}
@@ -368,7 +369,7 @@ def register_community_routes(app: Any, *, community_read: CommunityReadSource,
     from fastapi import Query
 
     from .. import approvals, community
-    approvals.SECTION_JUDGES[community.consent.SHARING_KEY] = community.consent.sharing_weakening   # consent is the person's
+    approvals.SECTION_JUDGES[community.consent.SHARING_KEY] = approvals.privacy(community.consent.sharing_weakening)   # consent is the person's
     verified_reports = _reports_of(community_read)
     reachable = node_reachable or (lambda cfg: True)
     driver = pulse_driver or PulseDriver()

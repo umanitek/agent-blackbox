@@ -27,6 +27,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
+from ..kernel.agent_hosts import product_name
+from ..kernel.settings import CATEGORY_LABELS
+from .store import PrivacyReason
+
 #: Stronger modes rank higher.
 MODE_RANK = {"audit": 0, "block": 1}
 SEVERITY_RANK = {name: rank for rank, name in enumerate(("info", "low", "medium", "high", "critical"))}
@@ -92,16 +96,16 @@ def _settings(body: Mapping[str, Any], current: Current) -> list[str]:
             was = current_categories.get(name) if isinstance(current_categories, Mapping) else None
             was = was if isinstance(was, Mapping) else {}
             if policy.get("enabled") is False and was.get("enabled", True) is not False:
-                out.append(f"Turn off {name} detection")
+                out.append(f"Turn off {CATEGORY_LABELS.get(name, name)} detection")   # FIX-0587: the screen's name
             floor = _saved_severity(policy.get("min_severity"))
             if floor and SEVERITY_RANK[floor] > SEVERITY_RANK.get(str(was.get("min_severity", "info")), 0):
-                out.append(f"Flag {name} only at {floor} and above")
+                out.append(f"Flag {CATEGORY_LABELS.get(name, name)} only at {floor} and above")
     activity = body.get("agent_activity")
     if isinstance(activity, Mapping) and activity.get("record_prompt_text") is True:
         was = now.get("agent_activity") if isinstance(now.get("agent_activity"), Mapping) else {}
         if was.get("record_prompt_text") is not True:   # a privacy change: the person confirms it, in plain words
             days = activity.get("history_days") or was.get("history_days") or 30
-            out.append(f"Start keeping the text of the prompts you send to AI agents — on this Mac only, with secrets removed, for {days} days")
+            out.append(PrivacyReason(f"Start keeping the text of the prompts you send to AI agents — on this Mac only, with secrets removed, for {days} days"))
     for key, judge in SECTION_JUDGES.items():   # a section another package owns (notifications)
         if key in body:
             out.extend(judge(body[key]))
@@ -186,12 +190,31 @@ def _describe(shield_id: str, option: str, values: list[Any], added: bool) -> st
 
 def _agents(body: Mapping[str, Any], _current: Current) -> list[str]:
     targets = body.get("targets") if isinstance(body.get("targets"), list) else []
-    return [f"Stop protecting {item.get('target') or item.get('kind')}" for item in targets
+    return [f"Stop protecting {item.get('target') or product_name(str(item.get('kind')))}" for item in targets
             if isinstance(item, Mapping) and item.get("enabled") is False]
 
 
+#: Added to "Stop protecting <agent>" when File Shield's sandbox still starts that agent (FIX-0581):
+#: the hooks and the sandbox are two switches, and the person decides knowing which stays on.
+SANDBOX_STAYS = ("its hooks only: its sandbox stays on, so its command still starts it inside Blackbox's sandbox "
+                 "(File Shield's own switch)")
+
+
 def _agent_hooks(body: Mapping[str, Any], _current: Current) -> list[str]:
-    return [f"Stop protecting {body.get('kind')}"] if body.get("enabled") is False else []
+    if body.get("enabled") is not False:
+        return []
+    from ..shields import sandboxed_agents
+    in_sandbox = body.get("kind") in sandboxed_agents()
+    return [f"Stop protecting {product_name(str(body.get('kind')))}" + (f" — {SANDBOX_STAYS}" if in_sandbox else "")]
+
+
+#: What the person confirms for a Stop (FIX-0617): everything it switches off, said once.
+STOP_REASON = ("Stop Blackbox: every agent's hooks pass everything and record nothing, and agents you start "
+               "from now on run outside Blackbox's sandbox, until you start it again")
+
+
+def _protection_stop(body: Mapping[str, Any], _current: Current) -> list[str]:
+    return [STOP_REASON] if body.get("stopped") is True else []
 
 
 Judge = Callable[[Mapping[str, Any], Current], list[str]]
@@ -199,6 +222,7 @@ JUDGES: dict[str, Judge] = {
     "/api/settings": _settings,
     "/api/agents/protection": _agents,
     "/api/agent-hooks/protection": _agent_hooks,
+    "/api/protection/stop": _protection_stop,
 }
 SHIELD_API = re.compile(r"/api/shields/([a-z0-9-]{1,48})/api/([a-z][a-z0-9-]{0,47})")
 

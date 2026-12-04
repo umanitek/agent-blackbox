@@ -84,3 +84,16 @@ def test_a_forged_launcher_mark_buys_nothing(machine, forge):
     else:
         rows = run(5, f"{profile}#{DIGEST}", command="claude --bare -p 'read the notes'")
     assert [row["agent"] for row in rows] == ["claude-code"]
+
+
+@pytest.mark.parametrize("command", ["claude install", "claude update", "claude doctor", "claude --version"])
+def test_an_agents_own_setup_command_is_not_a_run_without_blackbox(machine, command):
+    """FIX-0613 (BB-001): Claude Code's installer runs ``claude install``; it never starts a
+    session, so no hook event can come, and it was reported HIGH "running without Blackbox"."""
+    run, _profile, _ = machine
+    assert run(60, command=command) == []
+
+
+def test_a_real_session_with_a_setup_word_later_in_its_line_is_still_watched(machine):
+    run, _profile, _ = machine
+    assert [row["agent"] for row in run(60, command="claude 'install the deps and run the tests'")] == ["claude-code"]

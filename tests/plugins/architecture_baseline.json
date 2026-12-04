@@ -25,7 +25,7 @@
     "dashboard/server.py::create_app.graph": 72,
     "dashboard/server.py::create_app.graph_status": 131,
     "dashboard/server.py::create_app.threat": 82,
-    "detection/detectors.py::detect_dependency": 51,
+    "detection/detectors.py::detect_dependency": 28,
     "detection/detectors.py::discover_dependency_candidates": 51,
     "detection/reviewer_setup/__init__.py::cmd_setup_llm": 76,
     "guard/hooks.py::on_pre_tool_call": 38,

@@ -41,8 +41,13 @@ from pathlib import Path
 #: Beside the runner: where the plugin that installed it lives, and its homes —
 #: ``{"plugin": <folder>, "hermes_home": …, "blackbox_home": …}`` (written by ``agent_hooks``).
 JUDGE_HERE_FILE = "judge-here.json"
-#: The name the plugin is loaded under for :func:`judge_here` (never a name Hermes uses).
-_HERE_PACKAGE = "blackbox_judge_here"
+#: The stand-in for Hermes' plugins package that :func:`judge_here` loads the plugin under, as
+#: ``blackbox_judge_here.<plugin folder>`` (never a name Hermes uses). WHY a parent and not the
+#: plugin alone: an add-on is loaded beside the plugin (``<parent>.<add-on>``) and reaches it by its
+#: documented entry, ``from ..blackbox import shields``; with the plugin as a top-level package
+#: the add-on had no parent and could not import, so its places and checks were missing from every
+#: local judgement — exactly while the dashboard is down (FIX-0575).
+_HERE_PARENT = "blackbox_judge_here"
 
 
 def judge_here(body: dict) -> tuple:
@@ -54,7 +59,6 @@ def judge_here(body: dict) -> tuple:
         from . import events
         return _judged(events, body)
     import importlib
-    import types
     where = _where()
     plugin = Path(str(where.get("plugin") or ""))
     if not (plugin / "agent_hooks" / "protect" / "events.py").is_file():
@@ -62,11 +66,21 @@ def judge_here(body: dict) -> tuple:
     for variable, key in (("HERMES_HOME", "hermes_home"), ("BLACKBOX_HOME", "blackbox_home")):
         if where.get(key):
             os.environ[variable] = str(where[key])   # this process only: the homes the dashboard runs with
-    package = types.ModuleType(_HERE_PACKAGE)
-    package.__path__ = [str(plugin)]
-    package.__package__ = _HERE_PACKAGE
-    sys.modules.setdefault(_HERE_PACKAGE, package)
-    return _judged(importlib.import_module(_HERE_PACKAGE + ".agent_hooks.protect.events"), body)
+    return _judged(importlib.import_module(plugin_package(plugin) + ".agent_hooks.protect.events"), body)
+
+
+def plugin_package(plugin: Path) -> str:
+    """The package name the plugin in folder *plugin* is loaded under here (once per process):
+    ``blackbox_judge_here.<folder name>``, the same shape as Hermes' ``hermes_plugins.<name>``.
+    Stand-in packages only: neither the plugin's nor the parent's ``__init__`` is run."""
+    import types
+    name = f"{_HERE_PARENT}.{plugin.name}"
+    for package_name, path in ((_HERE_PARENT, []), (name, [str(plugin)])):
+        package = types.ModuleType(package_name)
+        package.__path__ = path   # the parent finds nothing by itself: add-ons are loaded by file
+        package.__package__ = package_name
+        sys.modules.setdefault(package_name, package)
+    return name
 
 
 #: :data:`JUDGE_HERE_FILE`'s key: the pre-tool payload limit the person chose (``hook_payload_limit_mb``).

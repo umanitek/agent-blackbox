@@ -39,6 +39,7 @@ def bundled_layout(tmp_path, monkeypatch):
     library = types.ModuleType(LIBRARY)
     library.__file__ = str(site / f"{LIBRARY}.py")
     monkeypatch.setattr(judge_python, "_library", lambda: library)
+    monkeypatch.setattr(judge_python, "_modules", lambda: (LIBRARY,), raising=False)
     monkeypatch.setattr(sys, "executable", str(bare))
     judge_python._proven.cache_clear()
     yield engine_venv
@@ -55,3 +56,30 @@ def test_the_launcher_runs_a_python_that_imports_the_config_library(bundled_layo
 
 def test_a_python_that_cannot_import_it_is_not_named_while_one_that_can_exists(bundled_layout):
     assert judge_python.judgement_pythons() == [str(bundled_layout / "bin" / "python3")]
+
+
+HERMES_LIBRARY = "blackbox_probe_hermes_yaml"
+FALLBACK_LIBRARY = "blackbox_probe_pyyaml"
+
+
+def test_a_bundled_hermes_engine_names_the_venv_that_holds_the_fallback_library(bundled_layout, tmp_path, monkeypatch):
+    """The bundled engine reads config through Hermes's own YAML module, which lives in Hermes's
+    source folder (reached by a path setting), not in the engine's virtual environment; the venv
+    (added to the path as a site folder) holds PyYAML, which the plugin falls back to. The launcher
+    must name that venv's Python, not only the bare interpreter (FIX-0557)."""
+    hermes_source = tmp_path / "engine" / "hermes-agent"
+    hermes_source.mkdir()
+    (hermes_source / f"{HERMES_LIBRARY}.py").write_text("", encoding="utf-8")
+    site = next(bundled_layout.glob("lib/python*/site-packages"))
+    (site / f"{FALLBACK_LIBRARY}.py").write_text("", encoding="utf-8")
+    library = types.ModuleType(HERMES_LIBRARY)
+    library.__file__ = str(hermes_source / f"{HERMES_LIBRARY}.py")
+    monkeypatch.setattr(judge_python, "_library", lambda: library)
+    monkeypatch.setattr(judge_python, "_modules", lambda: (HERMES_LIBRARY, FALLBACK_LIBRARY), raising=False)
+    monkeypatch.setattr(sys, "path", [str(hermes_source), str(site), *sys.path])
+    judge_python._proven.cache_clear()
+    assert judge_python.judgement_pythons() == [str(bundled_layout / "bin" / "python3")]
+    launcher = agent_hooks._python()
+    done = subprocess.run([str(launcher), "-c", f"import {FALLBACK_LIBRARY}"], capture_output=True, text=True,
+                          timeout=60, check=False, env={**os.environ, "PATH": "/usr/bin:/bin"})
+    assert done.returncode == 0, done.stderr

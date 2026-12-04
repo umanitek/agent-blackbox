@@ -187,7 +187,12 @@ class Host:
 
     def installed(self, home: Path) -> bool:
         """True when the agent is on this machine (its folder, app or command)."""
-        if any((home / sign).exists() or Path(sign).exists() for sign in self.signs):
+        # A sign is read under *home* only. A relative sign (``.claude``) is the agent's folder there;
+        # an absolute sign (a macOS app bundle) collapses ``home / sign`` to the absolute path, so it is
+        # covered too. Never a bare ``Path(sign)``: a relative sign then matched the directory Blackbox
+        # happened to run from, so a project's own ``.claude/`` made the agent look installed from the
+        # wrong place, not from its home (local pentest 2026-12-03).
+        if any((home / sign).exists() for sign in self.signs):
             return True
         folders = [str(home / folder) for folder in USER_BIN_DIRS]
         return any(_real_command(command) or any(shutil.which(command, path=folder) for folder in folders)
@@ -307,6 +312,7 @@ HOSTS: tuple[Host, ...] = (
 
 BY_ID = {host.id: host for host in HOSTS}
 
+from . import other_homes  # an agent's other config homes
 from . import hook_switches  # last: it reads HOSTS: the one list of hooks-off switch files (LES-137)
 
 
@@ -315,4 +321,4 @@ def host(agent_id: str) -> Optional[Host]:
 
 
 __all__ = ["BY_ID", "DECISION_TOO_LATE", "EVENTS", "HERMES_ID", "HERMES_NAME", "HOOK_WAIT_FLOOR_SECONDS", "HOOK_WAIT_SECONDS", "HOSTS", "PROTECTION_HOOKS", "PROTECTION_SANDBOXED", "PROTECTION_SHELLS",
-           "TOOL_KINDS", "USER_BIN_DIRS", "HookTimeout", "Host", "hook_switches", "host", "product_name"]
+           "TOOL_KINDS", "USER_BIN_DIRS", "HookTimeout", "Host", "hook_switches", "host", "other_homes", "product_name"]

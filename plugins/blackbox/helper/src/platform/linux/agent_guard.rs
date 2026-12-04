@@ -102,40 +102,65 @@ pub struct Scope {
     pub path: String,
 }
 
+/// True when a cgroup folder's *name* can stand inside the quoted path of an nft rule: printable
+/// ASCII without the quote. WHY (pentest 2026-12-03): the user manager's subtree is delegated to
+/// the person, so an agent can make a cgroup named with a `"` or a newline; its name went into the
+/// script root loads with `nft -f` as written — at the least the whole load failed and NO agent
+/// got its rules, at the worst it added rules of its own. A unit name systemd writes passes
+/// (letters, digits, `:-_.\@`); a folder that does not is not ours and is never walked into.
+pub fn safe_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 255 && name.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'"')
+}
+
 fn folders(path: &Path) -> Vec<(String, PathBuf)> {
     let mut found: Vec<(String, PathBuf)> = fs::read_dir(path).map(|entries| {
         entries.filter_map(Result::ok).filter(|e| e.file_type().is_ok_and(|kind| kind.is_dir()))
-            .filter_map(|e| e.file_name().to_str().map(|name| (name.to_string(), e.path()))).collect()
+            .filter_map(|e| e.file_name().to_str().filter(|name| safe_name(name)).map(|name| (name.to_string(), e.path()))).collect()
     }).unwrap_or_default();
     found.sort();
     found
 }
 
-/// Every sandboxed agent's scope under *root* (`/sys/fs/cgroup`), at most [`MAX_SCOPES`] (see
-/// the module doc: anywhere below each user manager, within [`MAX_DEPTH`] and [`MAX_FOLDERS`]).
-pub fn scopes(root: &Path) -> Vec<Scope> {
-    let mut found = Vec::new();
-    let mut budget = MAX_FOLDERS;
-    for (user_slice, user_path) in folders(&root.join("user.slice")).into_iter().filter(|(name, _)| name.starts_with("user-")) {
-        for (manager, manager_path) in folders(&user_path).into_iter().filter(|(name, _)| name.starts_with("user@")) {
-            let mut pending = vec![(manager_path, format!("user.slice/{user_slice}/{manager}"), 0)];
-            while let Some((path, relative, depth)) = pending.pop() {
-                if budget == 0 || found.len() >= MAX_SCOPES {
-                    break;
-                }
-                budget -= 1;
-                for (name, child) in folders(&path) {
-                    let below = format!("{relative}/{name}");
-                    if scope::digest_of_unit(&name).is_some() {
-                        found.push(Scope { unit: name, path: below });
-                    } else if depth + 1 < MAX_DEPTH {
-                        pending.push((child, below, depth + 1));
-                    }
-                }
+/// The scopes below one user manager, the sandbox's own slice read FIRST, within *budget* folders.
+fn manager_scopes(manager_path: PathBuf, relative: String, budget: usize) -> Vec<Scope> {
+    let (mut found, mut left) = (Vec::new(), budget);
+    let mut pending = vec![(manager_path, relative, 0)];
+    while let Some((path, relative, depth)) = pending.pop() {
+        if left == 0 || found.len() >= MAX_SCOPES {
+            break;
+        }
+        left -= 1;
+        let mut children = folders(&path);
+        // The stack reads its LAST entry next: the sandbox's own slice goes there.
+        children.sort_by_key(|(name, _)| name.starts_with("blackbox"));
+        for (name, child) in children {
+            let below = format!("{relative}/{name}");
+            if scope::digest_of_unit(&name).is_some() {
+                found.push(Scope { unit: name, path: below });
+            } else if depth + 1 < MAX_DEPTH {
+                pending.push((child, below, depth + 1));
             }
         }
     }
-    found.sort();
+    found
+}
+
+/// Every sandboxed agent's scope under *root* (`/sys/fs/cgroup`), at most [`MAX_SCOPES`] (see
+/// the module doc: anywhere below each user manager, within [`MAX_DEPTH`] and [`MAX_FOLDERS`]).
+/// WHY the order (security review 2026-12-03): the folder budget was one for the whole machine and
+/// the scopes were cut by name, so a pile of folders — or of folders named like scopes — made
+/// elsewhere in a person's cgroup tree pushed the real scopes out, and their agents got no chain.
+/// Now each user manager has its own budget, the sandbox's own slice is read before anything
+/// else, and the scopes found IN that slice are kept before any found elsewhere.
+pub fn scopes(root: &Path) -> Vec<Scope> {
+    let own_slice = format!("/{}/", scope::slice_cgroup_path(scope::SLICE));
+    let mut found = Vec::new();
+    for (user_slice, user_path) in folders(&root.join("user.slice")).into_iter().filter(|(name, _)| name.starts_with("user-")) {
+        for (manager, manager_path) in folders(&user_path).into_iter().filter(|(name, _)| name.starts_with("user@")) {
+            found.extend(manager_scopes(manager_path, format!("user.slice/{user_slice}/{manager}"), MAX_FOLDERS));
+        }
+    }
+    found.sort_by(|a, b| (!a.path.contains(&own_slice), a).cmp(&(!b.path.contains(&own_slice), b)));
     found.truncate(MAX_SCOPES);
     found
 }
@@ -149,13 +174,15 @@ fn ports(list: &[u16]) -> String {
 /// *dashboard*: the dashboard's port, always reachable.
 pub fn ruleset(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>, dashboard: u16) -> String {
     let mut text = format!("table {TABLE}\ndelete table {TABLE}\n");
+    // Belt and braces: a path that could close the quote never reaches the script, wherever it came from.
+    let scopes: Vec<&Scope> = scopes.iter().filter(|scope| scope.path.split('/').all(safe_name)).collect();
     if scopes.is_empty() {
         return text;
     }
     text.push_str(&format!("table {TABLE} {{\n\tchain output {{\n\t\ttype filter hook output priority filter - 5; policy accept;\n"));
     for (index, scope) in scopes.iter().enumerate() {
         let level = scope.path.matches('/').count() + 1;
-        // A cgroup path is ours (unit names are checked hex): no quote can be in it.
+        // Every folder name on the path passed `safe_name`: no quote can be in it.
         text.push_str(&format!("\t\tsocket cgroupv2 level {level} \"{}\" jump agent_{index}\n", scope.path));
     }
     text.push_str("\t}\n");
@@ -176,6 +203,8 @@ pub fn ruleset(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>, dashboard:
                 open.retain(|port| !DOCKER_PORTS.contains(port));
             }
             text.push_str(&format!("\t\tfib daddr type local tcp dport != {} {REFUSE}\n", ports(&open)));
+            // UDP too: "local ports blocked" left every local UDP service reachable (pentest 2026-12-03).
+            text.push_str(&format!("\t\tfib daddr type local udp dport != {} {REFUSE}\n", ports(&open)));
         }
         text.push_str("\t}\n");
     }
@@ -382,6 +411,46 @@ mod tests {
         let _ = child.wait();
         assert!(own.ends_with(&unit), "the scope never started: {own}");
         assert!(found.contains(&Scope { unit: unit.clone(), path: own.clone() }), "{own} not in {found:?}");
+    }
+
+    /// Security review 2026-12-03: folders piled up elsewhere in the person's cgroup tree (more than
+    /// the folder budget, and more scope-named ones than the table holds) do not push the real scope out.
+    #[test]
+    fn a_pile_of_other_folders_does_not_push_the_sandboxs_own_scopes_out() {
+        let root = scratch("pile");
+        let manager = root.join("user.slice/user-1000.slice/user@1000.service");
+        let own = manager.join(scope::slice_cgroup_path(scope::SLICE));
+        fs::create_dir_all(own.join(UNIT)).unwrap();
+        for n in 0..MAX_SCOPES + 8 {
+            fs::create_dir_all(manager.join(format!("app.slice/blackbox-agent-000000000000-{n}.scope"))).unwrap();
+        }
+        for n in 0..40 {
+            fs::create_dir_all(manager.join(format!("zz.slice/d{n}"))).unwrap();
+        }
+        let found = scopes(&root);
+        assert_eq!((found.len(), found[0].unit.as_str()), (MAX_SCOPES, UNIT), "the real scope is first and kept");
+        let reached = manager_scopes(manager, "m".into(), 3);   // the manager, blackbox.slice, blackbox-agents.slice
+        assert_eq!(reached.iter().filter(|s| s.unit == UNIT).count(), 1, "the own slice is read before a budget runs out");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Pentest 2026-12-03: a cgroup folder an agent names with a quote or a newline is never walked
+    /// into and never reaches the script root loads; the scopes beside it keep their rules.
+    #[test]
+    fn a_folder_named_to_break_the_script_is_left_out_and_the_others_keep_their_rules() {
+        let root = scratch("unsafe-names");
+        let manager = root.join("user.slice/user-1000.slice/user@1000.service");
+        fs::create_dir_all(manager.join(format!("app.slice/{UNIT}"))).unwrap();
+        for evil in ["x\" accept; #", "a\nb", "tab\there", "sp ace"] {
+            fs::create_dir_all(manager.join(evil).join("blackbox-agent-aaaaaaaaaaaa-1.scope")).unwrap();
+        }
+        let found = scopes(&root);
+        assert_eq!(found, vec![Scope { unit: UNIT.into(), path: format!("user.slice/user-1000.slice/user@1000.service/app.slice/{UNIT}") }]);
+        let forged = Scope { unit: "blackbox-agent-aaaaaaaaaaaa-1.scope".into(), path: "user.slice/u/x\" accept; #/blackbox-agent-aaaaaaaaaaaa-1.scope".into() };
+        let text = ruleset(&[forged, found[0].clone()], &BTreeMap::new(), 9700);
+        assert!(!text.contains("accept; #") && text.contains(&format!("{UNIT}\" jump agent_0")), "{text}");
+        assert!(safe_name("app-gnome\\x2dsession\\x2dmanager.slice") && safe_name("user@1000.service") && !safe_name(""));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

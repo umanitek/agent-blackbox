@@ -56,3 +56,34 @@ def test_a_raising_pre_api_request_is_recorded_too(monkeypatch, recorded, caplog
 
     assert [r["detail"]["hook"] for r in recorded] == ["pre_api_request"]
     assert any("pre_api_request raised ValueError" in r.getMessage() for r in caplog.records)
+
+
+# ---------------------------------------------------------------- what is refused in every mode survives a failure (pentest 2026-12-03, B13)
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / ".hermes" / "blackbox"))
+    (tmp_path / ".hermes" / "blackbox").mkdir(parents=True)
+    (tmp_path / ".hermes" / "config.yaml").write_text("blackbox: {}\n", encoding="utf-8")
+    return tmp_path
+
+
+def test_a_raising_judgement_still_refuses_switching_blackbox_off(home, broken_ruleset, recorded):
+    """A call crafted to make any check raise passed unjudged — even one that switched Blackbox off."""
+    verdict = hooks.on_pre_tool_call(tool_name="terminal", args={"command": "hermes plugins disable blackbox"})
+    assert verdict is not None and verdict["action"] == "block"
+    assert recorded[-1]["detail"]["consequence"] == "the action was still refused"
+    assert hooks.tool_call_verdict("terminal", {"command": "hermes plugins disable blackbox"})["decision"] == "block"
+    with pytest.raises(RuntimeError):   # an ordinary call: the asking runtime falls back to its own checks
+        hooks.tool_call_verdict("terminal", {"command": "ls"})
+
+
+def test_a_failed_log_write_never_drops_a_refusal_already_decided(home, monkeypatch, recorded):
+    """LES-d0a9dd: a failed bookkeeping step (here the audit write) never drops a finding."""
+    def explode(*_a, **_k):
+        raise OSError("disk full")
+    monkeypatch.setattr(reporting, "_report_and_audit", explode)
+    verdict = hooks.on_pre_tool_call(tool_name="terminal", args={"command": "hermes plugins disable blackbox"})
+    assert verdict is not None and verdict["action"] == "block"

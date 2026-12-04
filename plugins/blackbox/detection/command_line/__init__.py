@@ -7,6 +7,9 @@
   judged on its words; :mod:`..shell_shapes` names them for a tool call.
 * :mod:`.dependency_installs` — which packages a command installs by name; named by
   :mod:`..action_parsing` for its callers.
+* :mod:`.tar_words` — how ``tar`` names its archive and whether it writes it, every spelling.
+* :mod:`.valued_commands` — the commands hidden in a variable's or an option's value
+  (``PAGER=cmd``, ``tar --to-command=cmd``), for :mod:`..hidden_commands`.
 
 Import the module you need (``from ..command_line import lexer``): this entry imports nothing, so
 the path checks can stand on the lexer without an import cycle.

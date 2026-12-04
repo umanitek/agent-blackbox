@@ -67,16 +67,21 @@ class Gate:
         if scope.get("type") != "http" or scope.get("method") != "POST" or not approvals.gated(route):
             await self.app(scope, receive, send)
             return
+        # A body the gate can not judge is REFUSED here, never passed on: the route's own parser is
+        # more lenient (json.loads(bytes) reads UTF-16/32, and the route reads past MAX_BODY_BYTES),
+        # so a UTF-16 or padded body used to reach it unjudged and turn protection down with no
+        # approval (FIX-PENDING-429f33, pentest 2026-12-03). Fail closed: unknown takes the protective branch.
         body, more = await _read(receive)
-        if more:   # too large for a settings body: let the route refuse it
-            await self.app(scope, _replay(body, True, receive), send)
+        if more:
+            await _json(send, 413, {"ok": False, "errors": [f"a change to protection is at most {MAX_BODY_BYTES} bytes"]})
             return
         try:
             payload = json.loads(body.decode("utf-8-sig") or "{}")
         except (UnicodeDecodeError, ValueError, RecursionError):
-            payload = None   # malformed: the route answers 400
+            await _json(send, 400, {"ok": False, "errors": ["a change to protection must be a JSON body in UTF-8"]})
+            return
         from starlette.concurrency import run_in_threadpool
-        reasons = await run_in_threadpool(lambda: approvals.reasons(route, payload, self.current())) if payload is not None else []
+        reasons = await run_in_threadpool(lambda: approvals.reasons(route, payload, self.current()))
         if not reasons or self.store.consume(route, body):
             await self.app(scope, _replay(body, False), send)
             return

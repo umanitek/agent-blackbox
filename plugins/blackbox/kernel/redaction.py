@@ -32,14 +32,19 @@ from .crypto_secrets import redact_bitcoin_keys, redact_own_keys, redact_seed_ph
 SECRET_VALUE_RULES = (
     # The WHOLE block — through its END line, or to the end of the text when the
     # block was cut off — so redaction removes the key material, not just the
-    # header line (KI-178). Detection matches on the same header as before.
+    # header line (KI-178). Any armour label counts: ``ENCRYPTED PRIVATE KEY`` and PGP's
+    # ``PGP PRIVATE KEY BLOCK`` are key material too (at most three label words, so the
+    # rule stays linear).
     ("private-key", "critical", re.compile(
-        r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"
-        r"[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)")),
-    ("aws-access-key", "high", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+        r"-----BEGIN (?:[A-Z0-9]{1,16} ){0,3}PRIVATE KEY(?: BLOCK)?-----"
+        r"[\s\S]*?(?:-----END [A-Z0-9 ]{0,64}PRIVATE KEY(?: BLOCK)?-----|\Z)")),
+    # AKIA is a long-lived key, ASIA a temporary (STS) one: both open the account.
+    ("aws-access-key", "high", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("anthropic-api-key", "high", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}")),
     ("openai-api-key", "high", re.compile(r"\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{20,}")),
     ("github-token", "high", re.compile(r"\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}")),
+    ("gitlab-token", "high", re.compile(r"\bgl(?:pat|dt|rt|ptt)-[A-Za-z0-9_-]{20,}")),
+    ("huggingface-token", "high", re.compile(r"\bhf_[A-Za-z0-9]{30,}\b")),
     ("slack-token", "high", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
     ("google-api-key", "high", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("stripe-key", "high", re.compile(r"\b(?:sk|rk)_live_[0-9a-zA-Z]{20,}")),
@@ -61,7 +66,7 @@ SECRET_VALUE_RULES = (
     ("wallet-private-key", "high", re.compile(
         r"(?:\b(?:[A-Za-z0-9_]{0,64}?(?:private[ _-]?key|priv[_-]?key|secret[ _-]?key|signer[ _-]?key|signing[ _-]?key"
         r"|wallet[ _-]?key|eth[_-]?key|evm[_-]?key|account[_-]?key)[A-Za-z0-9_]{0,64}|pk|(?<!public )(?<!public_)(?<!public-)key)"
-        r"[\"']?[ \t]*(?:[:=]|\bis\b)[ \t]*[\"']?"
+        r"(?:\\?[\"'])?[ \t]*(?:[:=]|\bis\b)[ \t]*(?:\\?[\"'])?"
         r"|\b(?:from_key|from_private_key|fromPrivateKey|privateKeyToAccount|Wallet|Account)[ \t]*\([ \t]*[\"'`]?)"
         r"(?:0x)?[0-9a-f]{64}[0-9a-f]*",
         re.IGNORECASE)),
@@ -101,12 +106,14 @@ SECRET_NAME_RE = re.compile(_SECRET_NAME_PATTERN, re.IGNORECASE)
 # Linear time on hostile text: a bounded look-ahead finds the keyword inside the
 # name, then at most 64 name characters are taken possessively (`{1,64}+`, no
 # backtracking); a longer run cannot be one name, so it is not rescanned per position.
+# A quote may be backslash-escaped (a JSON document carried inside a JSON string:
+# ``\\"api_key\\": \\"...\\"``); the value never starts at that escaped quote.
 # The earlier `\b[...]*(?:keyword)[...]*` re-split every long word run and took
 # seconds per KB on text like "tokens-tokens-..." — on every tool call (KI-373).
 _SECRET_ASSIGNMENT_RE = re.compile(
-    r"(?P<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:" + _SECRET_NAME_PATTERN + r"))[A-Za-z0-9_-]{1,64}+[\"']?)"
-    r"(?P<sep>\s*[:=]\s*[\"']?)"
-    r"(?P<value>[^\s\"'\[\],;]{8,})",
+    r"(?P<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:" + _SECRET_NAME_PATTERN + r"))[A-Za-z0-9_-]{1,64}+(?:\\?[\"'])?)"
+    r"(?P<sep>\s*[:=]\s*(?:\\?[\"'])?)"
+    r"(?P<value>(?!\\[\"'])[^\s\"'\[\],;]{8,})",
     re.IGNORECASE,
 )
 
@@ -119,21 +126,21 @@ _SECRET_ASSIGNMENT_RE = re.compile(
 STRONG_SECRET_WORDS = ("password", "passwd", "passphrase", "secret", "credential")
 _STRONG_NAME_PATTERN = "|".join(STRONG_SECRET_WORDS)
 _SHORT_SECRET_RE = re.compile(
-    r"(?P<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:" + _STRONG_NAME_PATTERN + r"))[A-Za-z0-9_-]{1,64}+[\"']?)"
-    r"(?P<sep>\s*[:=]\s*[\"']?)"
-    r"(?P<value>[^\s\"'\[\],;]{1,7})(?![^\s\"'\[\],;])",
+    r"(?P<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:" + _STRONG_NAME_PATTERN + r"))[A-Za-z0-9_-]{1,64}+(?:\\?[\"'])?)"
+    r"(?P<sep>\s*[:=]\s*(?:\\?[\"'])?)"
+    r"(?P<value>(?!\\[\"'])[^\s\"'\[\],;]{1,7})(?![^\s\"'\[\],;])",
     re.IGNORECASE,
 )
 #: A secret-named name with a QUOTED value, spaces and all (``password="my long pass"``).
 _QUOTED_SECRET_RE = re.compile(
-    r"(?P<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:" + _SECRET_NAME_PATTERN + r"))[A-Za-z0-9_-]{1,64}+[\"']?)"
-    r"(?P<sep>[ \t]*[:=][ \t]*)(?P<quote>[\"'])(?P<value>[^\"'\r\n]{1,512})(?P=quote)",
+    r"(?P<key>\b(?=[A-Za-z0-9_-]{0,64}?(?:" + _SECRET_NAME_PATTERN + r"))[A-Za-z0-9_-]{1,64}+(?:\\?[\"'])?)"
+    r"(?P<sep>[ \t]*[:=][ \t]*)(?P<quote>\\?[\"'])(?P<value>[^\"'\r\n]{1,512})(?P=quote)",
     re.IGNORECASE,
 )
 #: An ``Authorization:`` / ``Proxy-Authorization:`` header: the rest of its line is read by
 #: :func:`_header_value` (scheme kept, credential dropped).
 _AUTH_HEADER_RE = re.compile(
-    r"(?P<head>\b(?:proxy-)?authorization[\"']?[ \t]*[:=][ \t]*[\"']?)(?P<rest>[^\r\n\"',;]{1,1024})",
+    r"(?P<head>\b(?:proxy-)?authorization(?:\\?[\"'])?[ \t]*[:=][ \t]*(?:\\?[\"'])?)(?P<rest>[^\r\n\"',;]{1,1024})",
     re.IGNORECASE,
 )
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
@@ -145,6 +152,24 @@ _USER_OPTION_RE = re.compile(
 #: A URL's user information (``scheme://`` user ``:`` password ``@`` host): its password part.
 _URL_PASSWORD_RE = re.compile(r"(?P<pre>\b[a-z][a-z0-9+.-]{0,30}://[^\s/?#@:'\"<>]{1,128}):(?P<pw>[^\s/?#@'\"<>]{1,256})@",
                               re.IGNORECASE)
+#: A ``Cookie:`` / ``Set-Cookie:`` header (or the same pair in a JSON object): the whole value is
+#: session material. Only the colon form, so code like ``cookie = jar.get()`` stays readable.
+_COOKIE_HEADER_RE = re.compile(
+    r"(?P<head>\b(?:set-)?cookie(?:\\?[\"'])?[ \t]*:[ \t]*(?:\\?[\"'])?)(?!\[REDACTED)(?P<rest>[^\s\"'\\][^\r\n\"']{0,4095})",
+    re.IGNORECASE)
+#: A long option that takes a secret as its NEXT word (``--password hunter2``, ``--token x``,
+#: ``--cookie a=b``); the ``=`` form is the assignment rule's. ``--password-stdin`` and
+#: ``--token-file`` name no secret and are not matched (the name must end at the keyword).
+_SECRET_OPTION_RE = re.compile(
+    r"(?P<opt>(?<![^\s\"'])--(?:[a-z0-9]{1,24}-){0,4}(?:password|passwd|passphrase|secret|token|api-?key|cookie)"
+    r"[ \t]+[\"']?)(?!\[REDACTED)(?P<pw>[^\s\"'-][^\s\"']{0,255})", re.IGNORECASE)
+#: The password glued to ``-p`` in the MySQL family's clients, and ``sshpass -p`` (glued or
+#: spaced). ``-p`` means something else to most other tools (``mkdir -p``, ``ssh -p 22``), so
+#: the command is named.
+_DB_PASSWORD_RE = re.compile(
+    r"(?P<pre>\b(?:mysql|mysqldump|mysqladmin|mysqlsh|mariadb|mariadb-dump|mariadb-admin)\b[^\r\n|;&]{0,200}?"
+    r"(?<=[ \t])-p)(?!\[REDACTED)(?P<pw>[^\s\"'|;&]{1,256})")
+_SSHPASS_RE = re.compile(r"(?P<pre>\bsshpass[ \t]+-p[ \t]*[\"']?)(?!\[REDACTED)(?P<pw>[^\s\"']{1,256})")
 _REDACTED = "[REDACTED]"
 _DIGITS = re.compile(r"[0-9]+")
 
@@ -181,11 +206,16 @@ def _user_option(found: re.Match) -> str:
 
 def redact_credentials(text: str) -> str:
     """*text* with the credential forms of :data:`_AUTH_HEADER_RE` .. :data:`_SHORT_SECRET_RE` dropped
-    (a step of :func:`redact_secret_values`)."""
+    (a step of :func:`redact_secret_values`): authorization and cookie headers, ``Basic``,
+    ``-u user:pw``, a URL's password, a secret given as an option's next word, a database
+    client's ``-pVALUE``, ``sshpass -p``, and quoted or short secret-named values."""
     out = _AUTH_HEADER_RE.sub(_header_value, text)
     out = _BASIC_RE.sub(_basic_value, out)
     out = _USER_OPTION_RE.sub(_user_option, out)
     out = _URL_PASSWORD_RE.sub(lambda found: f"{found.group('pre')}:{_REDACTED}@", out)
+    out = _COOKIE_HEADER_RE.sub(lambda found: found.group("head") + _REDACTED, out)
+    for option in (_SECRET_OPTION_RE, _DB_PASSWORD_RE, _SSHPASS_RE):
+        out = option.sub(lambda found: found.group(1) + _REDACTED, out)
     out = _QUOTED_SECRET_RE.sub(lambda found: f"{found.group('key')}{found.group('sep')}{found.group('quote')}{_REDACTED}{found.group('quote')}", out)
     return _SHORT_SECRET_RE.sub(lambda found: f"{found.group('key')}{found.group('sep')}{_REDACTED}", out)
 

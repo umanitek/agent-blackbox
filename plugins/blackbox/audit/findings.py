@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import time
 from typing import Any, Optional
-from ..kernel import constants
+from ..kernel import agent_hosts, constants
 from ..kernel.bounded_files import read_jsonl
 from . import finding_display, log_store, tamper
 from . import redaction
@@ -205,11 +205,11 @@ NOT_AGENTS = frozenset({SANDBOX_RECORDER})
 
 
 def local_frameworks() -> list[str]:
-    """Frameworks that have written findings into this shared home (for the
-    dashboard's agent list). Always includes ``hermes`` when its log exists."""
+    """Frameworks that have written findings into this shared home (for the dashboard's agent list;
+    coding agents, ``agent_hosts.BY_ID``, are listed by their hooks, FIX-0583). Always ``hermes``."""
     out: list[str] = []
     for path, default_fw in log_store._findings_files():
-        if path.exists() and default_fw not in out and default_fw not in NOT_AGENTS:
+        if path.exists() and default_fw not in out and default_fw not in NOT_AGENTS and default_fw not in agent_hosts.BY_ID:
             out.append(default_fw)
     return out
 
@@ -222,7 +222,7 @@ def local_active_frameworks() -> list[str]:
     """
     out = local_frameworks()
     for audit_path, framework in log_store._audit_files():
-        if framework in out or framework in NOT_AGENTS or not audit_path.exists():
+        if framework in out or framework in NOT_AGENTS or framework in agent_hosts.BY_ID or not audit_path.exists():
             continue
         try:
             if any(line.strip() for line in audit_path.read_text(encoding="utf-8-sig").splitlines()):

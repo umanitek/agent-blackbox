@@ -50,7 +50,7 @@ def setting(monkeypatch, tmp_path):
     jobs.reset()
 
 
-def _context(verdict=lambda tool, args: {"decision": "", "findings": []}):
+def _context(verdict=lambda tool, args, agent="": {"decision": "", "findings": []}):
     return ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None, tool_call_verdict=verdict)
 
 
@@ -117,7 +117,7 @@ def test_a_package_a_threat_rule_lists_is_refused(monkeypatch):
     ran = []
     monkeypatch.setattr(jobs, "brew_path", lambda: "/opt/homebrew/bin/brew")
     monkeypatch.setattr(jobs.platform, "spawn_brew", lambda command, env, cwd: ran.append(command))
-    listed = lambda tool, args: {"decision": "", "findings": [{"source": "public"}]} if "evil-pkg" in args["command"] else {"findings": []}
+    listed = lambda tool, args, agent="": {"decision": "", "findings": [{"source": "public"}]} if "evil-pkg" in args["command"] else {"findings": []}
     state = _ended(packages.API_WRITES["brew"](_context(listed), {"argv": ["install", "tree", "evil-pkg"]}))
     assert "evil-pkg" in state["refused"] and "tree" not in state["refused"] and state["exit"] == 1
     state = _ended(packages.API_WRITES["brew"](_context(None), {"argv": ["install", "tree"]}))   # can not be asked: fail closed
@@ -237,7 +237,7 @@ def test_the_install_notice_and_audit_row_name_the_agent_that_asked(monkeypatch,
     monkeypatch.setattr(peer_process, "peer_pid", lambda seen: 4242 if seen == peer else 0)
     asked = []
     context = ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None,
-                            tool_call_verdict=lambda tool, args: {"decision": "", "findings": []},
+                            tool_call_verdict=lambda tool, args, agent="": {"decision": "", "findings": []},
                             owner_of_pid=lambda pid: asked.append(pid) or InstanceRef("claude-code", "claude-code:ab12", "", "s4-br1"),
                             peer=peer)
     packages.API_WRITES["brew"](context, {"argv": ["install", "hello"], "pid": 1111})
@@ -247,7 +247,7 @@ def test_the_install_notice_and_audit_row_name_the_agent_that_asked(monkeypatch,
     [row] = [row for row in audit.read_audit(limit=50) if row.get("event") == "package_install"]
     assert row["detail"]["session_id"] == "claude-code:ab12" and row["workspace"] == "s4-br1"
     unknown = ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None,
-                            tool_call_verdict=lambda tool, args: {"decision": "", "findings": []}, owner_of_pid=lambda pid: None)
+                            tool_call_verdict=lambda tool, args, agent="": {"decision": "", "findings": []}, owner_of_pid=lambda pid: None)
     assert packages._asker(unknown, {"argv": ["install", "x"], "pid": 1}) is None
 
 
@@ -256,7 +256,7 @@ def test_the_broker_answers_at_once_while_the_threat_check_is_slow(monkeypatch):
     answered with its job before the check ends; the job runs once the check clears it."""
     graph_answers, answered, finished = threading.Event(), threading.Event(), threading.Event()
 
-    def slow_verdict(tool, args):
+    def slow_verdict(tool, args, agent=""):
         assert graph_answers.wait(30)
         return {"decision": "", "findings": []}
     monkeypatch.setattr(jobs.platform, "spawn_brew", lambda command, env, cwd: subprocess.Popen(

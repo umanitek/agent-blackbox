@@ -85,7 +85,9 @@
     // What Blackbox keeps of a prompt: nothing but its length, unless the person turned recording on.
     if (registry.prompt_text) root.appendChild(el("p", registry.prompt_text + " Blackbox checks every prompt on this Mac; it keeps a prompt's text only if you turn that on in Settings."));
     registry.agents.forEach(function (agent) { root.appendChild(card(agent)); });
-    root.appendChild(el("p", "Last updated " + registry.updated + " for Blackbox " + registry.blackbox + ".", "muted"));
+    // The registry's version is its last recorded test's, not this engine's (FIX-0579).
+    root.appendChild(el("p", "This is Blackbox " + registry.engine_version + ". Last test recorded " + registry.updated +
+      " with Blackbox " + registry.blackbox + ".", "muted"));
   }
 
   fetch("/api/docs/agents", { cache: "no-store" }).then(function (answer) { return answer.json(); }).then(draw).catch(function () {

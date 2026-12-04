@@ -43,10 +43,11 @@ import os
 from typing import Any, Callable, Mapping
 
 from ...kernel import agent_hosts
+from ...kernel.config import load_blackbox_config
 from ...kernel.settings import write_settings
 from .. import helper_link
 from ..shield_api import ShieldApi, ShieldApiError, ShieldContext
-from . import alerts, changes, events, mode as mode_module, sandbox
+from . import alerts, changes, events, mode as mode_module, sandbox, status
 from .sandbox import brokered, packages, permissions
 from .protect import is_folder
 
@@ -56,7 +57,7 @@ MAX_HITS = 200
 def _item(body: Mapping[str, Any]) -> str:
     item = mode_module.canonical_item(body.get("path"))
     if item is None:
-        raise ShieldApiError(400, "Name one file or folder, written from ~/ or / — not the whole disk or your whole home folder.")
+        raise ShieldApiError(400, "Name one file or folder, written from ~/ or / — not the whole disk, your whole home folder or a system folder (/etc, /usr, /System, /Library…).")
     return item
 
 
@@ -82,7 +83,12 @@ def _stored() -> list[str]:
 
 
 def protected_view(_context: Any, _params: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """The protected items, each with its kind, whether it exists and its refusals so far."""
+    """The protected items, each with its kind, whether it exists and its refusals so far — the
+    person's own first, then the ones Blackbox protects from install (``built_in``: the engine's
+    ``protected_paths``, enforced whatever File Shield's switch says; not removable here). WHY
+    (BBD-018): a fresh install read "Nothing protected yet" while ``~/.ssh``, ``.env`` and key files
+    were already protected. A built-in row carries ``enforced`` (:data:`.status.DEFAULTS_ENFORCED`):
+    unlike the person's own items it is flagged, not refused, in Audit mode."""
     counts: dict[str, int] = {}
     for hit in events.hits(limit=MAX_HITS):
         counts[hit["item"]] = counts.get(hit["item"], 0) + 1
@@ -90,7 +96,13 @@ def protected_view(_context: Any, _params: Mapping[str, str] | None = None) -> d
     return {"enabled": current.enabled,
             "items": [{"item": item, "kind": "folder" if is_folder(item) else "file",
                        "exists": os.path.lexists(os.path.expanduser(item)), "hits": counts.get(item, 0)}
-                      for item in current.options.get(mode_module.OPT_PROTECTED, ())]}
+                      for item in current.options.get(mode_module.OPT_PROTECTED, ())] + built_in_items()}
+
+
+def built_in_items() -> list[dict[str, Any]]:
+    """One row per path the engine protects from install (a name pattern such as ``*.pem`` is ``pattern``)."""
+    return [{"item": item, "kind": "pattern" if any(mark in item for mark in "*?[") else "folder" if is_folder(item) else "file",
+             "exists": True, "hits": 0, "built_in": True, "enforced": status.DEFAULTS_ENFORCED} for item in load_blackbox_config().protected_paths]
 
 
 def protect(_context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -107,6 +119,8 @@ def unprotect(_context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any
     item = _item(body)
     items = _stored()
     if item not in items:
+        if any(row["item"] == item for row in built_in_items()):
+            raise ShieldApiError(400, f"{item} is protected by default; it is not on File Shield's own list (the engine's protected_paths setting holds it).")
         raise ShieldApiError(404, f"{item} is not on File Shield's protected list.")
     return _write([each for each in items if each != item])
 

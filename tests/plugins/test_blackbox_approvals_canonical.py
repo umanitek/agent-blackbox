@@ -25,7 +25,7 @@ def _valid(monkeypatch):
 @pytest.mark.parametrize("spelled", ["CRITICAL", " critical ", "Critical"])
 def test_a_category_floor_is_judged_on_the_value_the_writer_saves(spelled):
     reasons = weakening.reasons("/api/settings", {"categories": {"secret": {"min_severity": spelled}}}, KNOWN)
-    assert reasons == ["Flag secret only at critical and above"]
+    assert reasons == ["Flag Secret exposure only at critical and above"]
 
 
 @pytest.mark.parametrize("spelled", ["CRITICAL", " critical "])

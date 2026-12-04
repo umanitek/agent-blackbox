@@ -76,7 +76,9 @@ def _launch_agent(cfg: BlackboxConfig, home: Path) -> Optional[NodeService]:
         # bootstrap (no GUI session) raises in the caller instead of starting an unsupervised node.
         return NodeService(LAUNCHD_LABEL, ("launchctl", "print", target),
                            ("launchctl", "bootstrap", _gui_domain(), str(plist_path)))
-    return NodeService(LAUNCHD_LABEL, ("launchctl", "print", target), ("launchctl", "kickstart", "-k", target))
+    # bootout unloads the agent, so KeepAlive does not start it again; restart() then bootstraps it.
+    return NodeService(LAUNCHD_LABEL, ("launchctl", "print", target), ("launchctl", "kickstart", "-k", target),
+                       ("launchctl", "bootout", target))
 
 
 def registered(cfg: BlackboxConfig, home: Path) -> Optional[NodeService]:

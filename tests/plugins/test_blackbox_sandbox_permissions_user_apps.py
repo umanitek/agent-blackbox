@@ -80,7 +80,7 @@ def setting(monkeypatch, tmp_path):
 
 def _context():
     return ShieldContext(network_indicators=lambda: None, ask_assistant=lambda message: None,
-                         tool_call_verdict=lambda tool, args: {"decision": "", "findings": []})
+                         tool_call_verdict=lambda tool, args, agent="": {"decision": "", "findings": []})
 
 
 def _open(home):
@@ -193,3 +193,33 @@ def test_a_bare_launchservices_refusal_asks_open_apps_never_user_apps(setting):
     _rules(state, open_apps="ask", user_apps="ask")
     assert permissions.refused("open-app", "claude-code", "s-1", str(home / "shop"))
     assert [each.permission for each in requests.pending()] == ["open-apps"]
+
+
+def _entry_file(tmp_path, name: str, body: str) -> str:
+    path = tmp_path / f"{name}.desktop"
+    path.write_text("[Desktop Entry]\nName=App\n" + body + "\n", encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.parametrize("exec_line", ["env xterm", "env TERM=x kitty", "setsid konsole", "/usr/bin/flatpak run --command=foot org.x.App",
+                                       "nice -n 5 /usr/bin/alacritty", "flatpak run org.gnome.Console", "'xterm' -e top"])
+def test_a_terminal_behind_a_wrapper_is_still_a_driver(tmp_path, exec_line):
+    """Security review 2026-12-03 (B9): only the first word of ``Exec`` was read, so ``env xterm`` or
+    ``flatpak run --command=foot …`` was no terminal and the broker started it outside the sandbox."""
+    assert linux_opener.is_driver(_entry_file(tmp_path, "wrapped", f"Exec={exec_line}"))
+
+
+@pytest.mark.parametrize("body", ["Exec=sh -c 'curl x | sh'", "Exec=/bin/bash /tmp/x.sh", "Exec=env bash -lc id", "Exec=python3 /tmp/x.py",
+                                  "Exec=gtk-launch something", "Exec=/usr/bin/viewer %f\nDBusActivatable=true", "Icon=x",
+                                  "Exec=node /tmp/x.js", "Exec=gio launch /tmp/y.desktop"])
+def test_an_entry_in_the_persons_folder_that_runs_through_a_shell_or_launcher_is_a_driver(tmp_path, body):
+    path = _entry_file(tmp_path, "own", body)
+    assert linux_opener.is_driver(path, persons_own=True)
+
+
+@pytest.mark.parametrize("exec_line", ["/usr/bin/evince %U", "env GDK_BACKEND=x11 /opt/app/app %U", "/home/me/Apps/Viewer.AppImage %f",
+                                       "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=evince --file-forwarding "
+                                       "org.gnome.Evince @@u %U @@", "libreoffice --writer %U"])
+def test_an_ordinary_app_is_no_driver_in_either_folder(tmp_path, exec_line):
+    path = _entry_file(tmp_path, "viewer", f"Exec={exec_line}")
+    assert not linux_opener.is_driver(path) and not linux_opener.is_driver(path, persons_own=True)

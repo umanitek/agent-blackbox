@@ -59,6 +59,7 @@ import re
 from dataclasses import replace
 
 # The words of a command (shell_words) and the paths in script code (shell_scripts) live in their own files.
+from ..command_line import git_reads, tar_words
 from .shell_scripts import _HEREDOC, _INTERPRETERS, _paths_in_code, _script_args
 from .shell_words import (ShellFileArg, _SEPARATORS, _home_as_tilde, _is_anchored, _looks_like_path,
                           _segment_end, _split, _with_variables, _words)
@@ -82,15 +83,14 @@ _UPLOAD_COMMANDS = frozenset({"curl", "wget", "http", "https"})
 _UPLOAD_FILE_OPTIONS = frozenset({"-T", "--upload-file", "--post-file", "--body-file"})
 #: Commands whose words name things rather than read them; what they print may be piped to ``xargs``.
 _NAMING_COMMANDS = frozenset({"echo", "printf"})
-#: Commands that copy, move or pack whole folders: an argument that is a
-#: folder hands over everything inside it.
+#: Commands that copy, move, pack or search whole folders: a folder argument hands over everything inside it.
 _RECURSIVE_COMMANDS = frozenset({
-    "cp", "scp", "rsync", "tar", "zip", "7z", "7za", "rar", "ditto", "mv", "gzip", "rg",
+    "cp", "scp", "rsync", "tar", "zip", "7z", "7za", "rar", "ditto", "mv", "gzip", "rg", "ag", "ack", "pt", "sift",   # searchers: pentest 2026-12-03
     "ln", "link",   # a link reaches what it points at: ``ln -s KEY /tmp/y && cat /tmp/y`` (KI-472)
     "copy", "xcopy", "robocopy", "copy-item", "cpi", "compress-archive", "move-item",   # Windows
 })
 #: Commands that read whole folders only with a recursive flag.
-_RECURSIVE_WITH_FLAG = {"grep": ("-r", "-R", "--recursive"), "egrep": ("-r", "-R"), "fgrep": ("-r", "-R")}
+_RECURSIVE_WITH_FLAG = {"grep": ("-r", "-R", "--recursive"), "egrep": ("-r", "-R"), "fgrep": ("-r", "-R"), "ugrep": ("-r", "-R", "--recursive")}
 #: Copy and move commands whose LAST path argument is where things go, not what is read
 #: (unless ``-t``/``--target-directory`` names the destination up front).
 _COPY_COMMANDS = frozenset({"cp", "scp", "rsync", "mv", "ditto", "copy", "xcopy", "robocopy", "copy-item", "cpi", "move-item",
@@ -173,8 +173,7 @@ def _xargs_args(words: list[str], index: int, named: list[str]) -> tuple[list[Sh
 
 
 def _upload_args(name: str, arguments: list[str]) -> list[ShellFileArg]:
-    """The files an upload command sends: ``file://PATH``, ``@PATH`` (``-d @f``, ``-F a=@f``)
-    and the word after ``-T`` / ``--upload-file`` / ``--post-file``."""
+    """The files an upload command sends: ``file://PATH``, ``@PATH``, and ``-T`` / ``--upload-file`` / ``--post-file``'s value (``--post-file=f``, ``-Tf`` too)."""
     paths: list[str] = []
     for position, word in enumerate(arguments):
         if word.startswith("file://"):
@@ -183,6 +182,8 @@ def _upload_args(name: str, arguments: list[str]) -> list[ShellFileArg]:
             paths.append(word.split("@", 1)[1])
         elif word in _UPLOAD_FILE_OPTIONS and position + 1 < len(arguments):
             paths.append(arguments[position + 1])
+        elif word.split("=", 1)[0] in _UPLOAD_FILE_OPTIONS or (word.startswith("-T") and len(word) > 2):   # pentest 2026-12-03
+            paths.append(word.split("=", 1)[1] if "=" in word else word[2:])
     return [ShellFileArg(path=path, command=name, recursive=False) for path in paths if path]
 
 
@@ -191,13 +192,15 @@ def _command_args(name: str, words: list[str], index: int, *, in_known_folder: b
     the next command starts. A word that is not such a command yields nothing.
     *in_known_folder*: an earlier ``cd`` named the folder, so a read command's bare operand
     (``cd ~/.ssh; cat id_rsa``) is a file there."""
+    name = "tar" if name in tar_words.TAR_NAMES else name   # gtar, bsdtar: read as tar
     if name in _UPLOAD_COMMANDS:
         end = _segment_end(words, index + 1)
         return _upload_args(name, words[index + 1:end]), end
-    if name == "dd":
+    if name in ("dd", "git"):   # dd if=FILE; git printing a file out of the history (git_reads)
         end = _segment_end(words, index + 1)
-        return [ShellFileArg(path=word[3:], command="dd", recursive=False)
-                for word in words[index + 1:end] if word.startswith("if=") and len(word) > 3], end
+        named = git_reads.history_paths(words[index + 1:end]) if name == "git" else [
+            word[3:] for word in words[index + 1:end] if word.startswith("if=") and len(word) > 3]
+        return [ShellFileArg(path=path, command=name, recursive=False) for path in named], end
     reads = name in _READ_COMMANDS
     recursive = name in _RECURSIVE_COMMANDS
     flags = _RECURSIVE_WITH_FLAG.get(name)
@@ -217,7 +220,7 @@ def _command_args(name: str, words: list[str], index: int, *, in_known_folder: b
              and (_looks_like_path(word) or ((name in _RECURSIVE_COMMANDS or in_known_folder) and word != "{}"))]
     written = _destinations(name, arguments, paths)
     if name == "tar":
-        paths = _tar_operands(arguments, paths, written)
+        paths = _tar_operands(arguments, paths + [word for word in written if word not in paths], written)   # --file=X, -fX
     return [ShellFileArg(path=word, command=name, recursive=recursive, destination=word in written)
             for word in paths], end
 
@@ -253,11 +256,8 @@ def _tar_operands(arguments: list[str], paths: list[str], written: set) -> list[
             skip_values.add(value)
     folder = next((word.split("=", 1)[1] for word in arguments if word.startswith("--directory=")), folder)
     operands = [path for path in paths if path not in skip_values]
-    clusters = [word.lstrip("-") for position, word in enumerate(arguments)
-                if (word.startswith("-") and not word.startswith("--")) or (position == 0 and word.isalpha())]
-    if any(set(cluster) & {"x", "t"} for cluster in clusters) or {"--extract", "--list", "--get"} & set(arguments):
-        archive = next((value for flag, value in itertools.pairwise(arguments)
-                        if not flag.startswith("--") and "f" in flag.lstrip("-") and flag.lstrip("-").isalpha()), "")
+    archive, writes = tar_words.archive_of(arguments)
+    if not writes:
         return [archive] if archive in operands else []
     if not folder:
         return operands
@@ -278,15 +278,8 @@ def _destinations(name: str, arguments: list[str], paths: list[str]) -> set:
             return {targets[0].split("=", 1)[1]}
         return {paths[-1]} if len(paths) >= 2 else set()
     if name == "tar":
-        # Short flags, plus tar's old-style first word without a dash (``tar xzf in.tgz``).
-        clusters = [word.lstrip("-") for position, word in enumerate(arguments)
-                    if (word.startswith("-") and not word.startswith("--")) or (position == 0 and word.isalpha())]
-        if any(set(cluster) & {"x", "t"} for cluster in clusters) or {"--extract", "--list", "--get"} & set(arguments):
-            return set()   # extracting or listing: the archive is READ
-        for flag, value in itertools.pairwise(arguments):
-            if not flag.startswith("--") and "f" in flag.lstrip("-") and flag.lstrip("-").isalpha():
-                return {value}
-        return set()
+        archive, writes = tar_words.archive_of(arguments)   # every spelling of the archive (R3)
+        return {archive} if writes and archive not in ("", "-") else set()   # reading it, or stdout: nothing written
     if name in _ARCHIVE_FIRST:
         if "-" in arguments[:arguments.index(paths[0])] if paths else False:
             return set()   # ``zip -r - SRC``: the archive goes to stdout, every path is read

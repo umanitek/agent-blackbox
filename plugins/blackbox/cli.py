@@ -15,7 +15,7 @@ import logging
 from typing import Any
 import time
 from . import attach, audit, community, ruleset, shields, sync
-from .approvals import add_approve_parser
+from .approvals import add_terminal_parsers
 from .kernel import health
 from .kernel.config import load_blackbox_config, reads_graph_directly
 from .kernel.dkg_client import DkgClient, DkgError
@@ -62,7 +62,7 @@ def setup_cli(parser: argparse.ArgumentParser) -> None:
     _add_sync_parser(sub)
 
     _add_attach_parsers(sub)
-    add_approve_parser(sub)   # confirm held changes from the person's own terminal (KI-659)
+    add_terminal_parsers(sub)   # approve held changes (KI-659), the person's Stop and Start (FIX-0617)
     add_report_parser(sub, compiled_community=lambda cfg: ruleset.peek(cfg).community)
     add_curate_parser(sub, compiled_ruleset=lambda cfg: ruleset.peek(cfg))
     dash = sub.add_parser("dashboard", help="Start the local Blackbox dashboard")
@@ -110,6 +110,11 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
 
 def _add_sync_parser(sub) -> None:
     sync = sub.add_parser("sync", help="Force a ruleset refresh from the DKG node")
+    sync.add_argument(
+        "--rebuild-store",
+        action="store_true",
+        help="When the node's graph store is damaged (it will not open): set it aside and start the node empty to download the graph again",
+    )
     sync.add_argument(
         "--wait",
         action="store_true",
@@ -225,7 +230,9 @@ def _print_health(cfg: Any, rs: Any, client: DkgClient, reachable: bool) -> None
                                                  pending_shares=retries.pending, shares_given_up=retries.given_up,
                                                  sharing_consent_problem=community.consent.why_not(),
                                                  verified_lookup_problem=ruleset.live.HEALTH.read().problem(),
-                                                 node_starting=not reachable and sync.node_starting(cfg)))
+                                                 node_starting=not reachable and sync.node_starting(cfg),
+                                                 store_damage="" if reachable else sync.store_damage(cfg),
+                                                 graph_sync_problem=sync.unfinished_reason(cfg)))
     items += status_health_items(time.time())   # a curator node's own alarms: self-test suspension, halted quorum
     if cfg.context_graph_id:   # who curates, who is trusted, what is confirmed (the dashboard's trust panel shows the same)
         for line in community.trust_status_lines(community.trust_panel(read)):

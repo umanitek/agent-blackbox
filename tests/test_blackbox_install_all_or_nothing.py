@@ -531,6 +531,8 @@ ok() {{ echo "ok: $1"; }}
 err() {{ echo "err: $1"; }}
 warn() {{ echo "warn: $1"; }}
 heading() {{ :; }}
+BLACKBOX_DKG_ANSWER_WAIT_SECONDS=4
+{_function("blackbox_answers_within")}
 {_function("verify_install")}
 {node}
 HERMES_BIN={shlex.quote(str(hermes))}
@@ -758,3 +760,58 @@ def test_main_runs_the_helper_and_the_notifier_before_the_final_check_and_the_co
     main = _function("main")
     assert main.index("offer_system_protection") < main.index("verify_install") < main.index("install_record_commit")
     assert main.index("install_native_notifier") < main.index("verify_install")
+
+
+# FIX-0571: a failed install said "Nothing from this install attempt was left behind." while it
+# had left (a) the agent sandbox's PATH block in a ~/.zshenv it created, and (b) an environment,
+# a package cache and other new entries in an agent home that existed before the attempt.
+def test_a_failed_install_removes_a_zshenv_it_created(tmp_path: Path) -> None:
+    paths = _sandbox(tmp_path)
+    before = _tree(paths["home"])
+    result = _run(paths, """
+install_record_begin
+printf '# >>> Blackbox agent sandbox >>>\\nexport PATH="$HOME/x:$PATH"\\n# <<< Blackbox agent sandbox <<<\\n' >"$HOME/.zshenv"
+false
+""")
+    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert not (paths["home"] / ".zshenv").exists() and _tree(paths["home"]) - {"calls"} == before
+
+
+def test_a_failed_install_removes_what_it_added_to_an_agent_home_that_already_existed(tmp_path: Path) -> None:
+    paths = _sandbox(tmp_path)
+    paths["hermes"].mkdir()
+    (paths["hermes"] / "config.yaml").write_text("model: mine\n", encoding="utf-8")
+    result = _run(paths, """
+install_record_begin
+mkdir -p "$HERMES_HOME/installs/env/venv" "$HERMES_HOME/cache/uv" "$HERMES_HOME/sessions"
+echo soul >"$HERMES_HOME/SOUL.md"
+false
+""")
+    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert sorted(p.name for p in paths["hermes"].iterdir()) == ["config.yaml"]
+    assert (paths["hermes"] / "config.yaml").read_text(encoding="utf-8") == "model: mine\n"
+
+
+def test_the_installer_snapshots_every_startup_file_the_sandbox_block_may_go_into() -> None:
+    from plugins.blackbox.kernel import shell_path
+    installer = _assignment("BLACKBOX_STARTUP_FILES").split("=", 1)[1].strip('"').split()
+    assert sorted(installer) == sorted(shell_path.STARTUP_FILES)
+
+
+# FIX-PENDING-8460a7: the agent home's before-list came from the installer, after the caller's Hermes had
+# laid out its start-up skeleton and `blackbox setup` had recorded its engine link, so a rollback
+# kept them (SOUL.md, logs, the engine-link record, empty folders) and said nothing was left.
+def test_a_failed_install_removes_what_setup_and_its_hermes_wrote_before_the_installer(tmp_path: Path) -> None:
+    paths = _sandbox(tmp_path)
+    for folder in ("logs", "sessions", "skills", "memories", "blackbox"):
+        (paths["hermes"] / folder).mkdir(parents=True)
+    (paths["hermes"] / "SOUL.md").write_text("default soul\n", encoding="utf-8")
+    (paths["hermes"] / "logs" / "agent.log").write_text("started\n", encoding="utf-8")
+    (paths["hermes"] / "blackbox" / "engine-link").write_text("/x/engine\n", encoding="utf-8")
+    result = _run(paths, """
+BLACKBOX_AGENT_HOME_BEFORE=''
+install_record_begin
+false
+""")
+    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert list(paths["hermes"].iterdir()) == []
