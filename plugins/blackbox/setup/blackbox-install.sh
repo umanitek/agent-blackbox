@@ -3602,6 +3602,23 @@ preflight_store_choice() {
 # ── The finish line: installed, running and checked ─────────────────────────
 # The install counts only when every part answers. Anything less exits non-zero, and the
 # install record puts the machine back the way it was.
+# The node restarts on its own (an update of itself, its store's recovery, a 2 GB machine short
+# of memory): one 5 s probe that landed in such a restart rolled a working install back
+# (BB-014). The final check waits this long for the node, then for its store — still starting
+# is not broken (LES-011); a node that is really down fails after the wait, as before.
+BLACKBOX_DKG_ANSWER_WAIT_SECONDS="${BLACKBOX_DKG_ANSWER_WAIT_SECONDS:-120}"
+# blackbox_answers_within SECONDS command…: runs the command every 2 s until it succeeds.
+blackbox_answers_within() {
+    local wait="$1" waited=0
+    shift
+    while true; do
+        "$@" && return 0
+        [ "$waited" -ge "$wait" ] && return 1
+        sleep 2
+        waited=$((waited + 2))
+    done
+}
+
 blackbox_store_answers() {
     local status store_url
     status="$(curl -fsS --max-time 5 "$BLACKBOX_DKG_DAEMON_URL/api/status" 2>/dev/null)" || return 1
@@ -3624,9 +3641,15 @@ verify_install() {
     verify_part "Hermes runs" "$HERMES_BIN" --version
     verify_part "Hermes loads the Blackbox plugin" "$HERMES_BIN" blackbox --help
     if [ "$SKIP_DKG" != true ]; then
-        verify_part "DKG node answers at $BLACKBOX_DKG_DAEMON_URL" blackbox_dkg_answers
+        verify_part "DKG node answers at $BLACKBOX_DKG_DAEMON_URL" \
+            blackbox_answers_within "$BLACKBOX_DKG_ANSWER_WAIT_SECONDS" blackbox_dkg_answers
         node_answers="$part_ok"
-        verify_part "DKG store answers" blackbox_store_answers
+        # A node that never answered is not waited for a second time through its store.
+        if [ "$node_answers" = true ]; then
+            verify_part "DKG store answers" blackbox_answers_within "$BLACKBOX_DKG_ANSWER_WAIT_SECONDS" blackbox_store_answers
+        else
+            verify_part "DKG store answers" blackbox_store_answers
+        fi
         # Which service runs the node is said only of a node that answers (FIX-0578): a node that
         # did not answer was reported "NOT working" and then "answers but runs outside its service".
         supervisor=""
