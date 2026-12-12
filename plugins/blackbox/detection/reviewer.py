@@ -26,7 +26,10 @@ import urllib.error
 import urllib.request
 from typing import Any, Optional
 
-from utils import model_forces_max_completion_tokens
+try:  # hermes-agent moved this helper out of ``utils`` (c297adadea)
+    from agent.provider_route_hooks import model_forces_max_completion_tokens
+except ImportError:  # older hermes-agent
+    from utils import model_forces_max_completion_tokens
 
 from ..kernel import constants, redaction
 
