@@ -74,7 +74,7 @@ fn put_back_access(enforcer: &impl platform::AccessControl, state: &mut State) -
     let mut errors = vec![];
     if let Some(written) = state.sshd_written.clone() {
         match enforcer.ssh_apply(None, &written) {
-            Ok(_) => state.sshd_written = None,
+            Ok(_) => { state.sshd_written = None; state.sshd_given = None; }
             Err(error) => errors.push(error),
         }
     }

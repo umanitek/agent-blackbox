@@ -62,7 +62,8 @@
         });
       }).catch(function () { say("Not changed."); });
     }
-    function scopeWords(row) { return (row.agent || "every agent") + (row.project ? " in " + row.project : ""); }
+    function scopeWords(row) { return (row.agent || "every agent") + (row.project ? " in " + shown(row, "project") : ""); }
+    function shown(row, field) { return (row.shown && row.shown[field]) || row[field]; }   // hidden characters as their code
 
     function explained(permission) {
       var box = el("div", "permission-why");
@@ -117,9 +118,31 @@
       });
       (view.folders || []).forEach(function (row) {
         var line = el("div", "row");
-        line.appendChild(el("span", null, row.path + " · " + (row.access === "read" ? "read only" : "kept out") + " · " + scopeWords(row)));
+        line.appendChild(el("span", null, shown(row, "path") + " · " + (row.access === "read" ? "read only" : "kept out") + " · " + scopeWords(row)));
         var remove = el("button", null, "Remove");
         remove.addEventListener("click", function () { change("folder-clear", { path: row.path, agent: row.agent || "", project: row.project || "" }); });
+        line.appendChild(remove); rules.appendChild(line);
+      });
+      (view.unread || []).forEach(function (row) {   // stored, not in force: shown with a way to take it out
+        var line = el("div", "row");
+        line.appendChild(el("span", null, "Can not be read now, not in force · " + row.text + " · " + row.why));
+        var remove = el("button", null, "Remove");
+        remove.addEventListener("click", function () { change({ folders: "folder-clear", open_places: "open-place-clear" }[row.list] || "permission-clear", { row: row.id }); });
+        line.appendChild(remove); rules.appendChild(line);
+      });
+      (view.not_closed || []).forEach(function (row) {
+        var line = el("div", "row");
+        line.appendChild(el("span", null, shown(row, "path") + " · this computer could not close it to agents" +
+          (row.refused ? "; the agent was not started" : "; the agent runs with it open")));
+        var accept = el("button", null, "Accept it open");
+        accept.addEventListener("click", function () { change("open-place-accept", { path: row.path }); });
+        line.appendChild(accept); rules.appendChild(line);
+      });
+      (view.open_places || []).forEach(function (row) {
+        var line = el("div", "row");
+        line.appendChild(el("span", null, shown(row, "path") + " · accepted open where this computer can not close it · every agent"));
+        var remove = el("button", null, "Remove");
+        remove.addEventListener("click", function () { change("open-place-clear", { path: row.path }); });
         line.appendChild(remove); rules.appendChild(line);
       });
       rules.className = rules.children.length ? "" : "muted";

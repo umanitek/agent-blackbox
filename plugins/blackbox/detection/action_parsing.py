@@ -71,6 +71,91 @@ _FILE_ACCESS_TOOLS = {
 _PATH_KEYS = ("path", "file", "file_path", "filepath", "filename", "target", "target_file")
 
 
+#: An argument name that holds a path, for a tool Blackbox does not know (an MCP server's file tools):
+#: the ONE reading the protected-place check and self-protection share (LES-137).
+PATH_ARG = re.compile(r"path|file|dir|folder|target|source|cwd|root|location|uri|dest|dst|output|^out$|^to$", re.IGNORECASE)
+#: A value that is a path whatever its key: absolute, from the home folder, or a file:// URL.
+_LOOKS_LIKE_PATH = re.compile(r"^(?:~|/|file://)[^\n\r\x00]{0,4095}$")
+#: The walk's bounds over one call's arguments; past them the call is NOT checked (:data:`NOT_READ`).
+MAX_WALK_DEPTH, MAX_WALK_STRINGS = 8, 512
+#: Stands for the paths a call names that the walk could not read: matched by every protected place.
+NOT_READ = "\x00not-read"
+#: A tool name that says it works on files: a call of it that could not be read whole is refused.
+_FILE_TOOL = re.compile(r"file|path|dir|folder|fs|disk|storage", re.IGNORECASE)
+#: Verbs of a tool name that only read, and verbs that write (a name is split into words first).
+_READ_VERBS = frozenset({"read", "get", "list", "search", "find", "grep", "glob", "stat", "view", "cat", "show", "describe",
+                         "tree", "info", "exists", "head", "tail", "query", "fetch", "load", "open", "inspect", "count", "diff"})
+_WRITE_VERBS = frozenset({"write", "put", "set", "edit", "update", "replace", "move", "mv", "copy", "cp", "rename", "delete", "del",
+                          "remove", "rm", "create", "append", "patch", "save", "mkdir", "touch", "chmod", "chown", "apply", "upsert",
+                          "insert", "upload", "download", "make", "new", "add", "drop", "truncate", "link", "symlink", "install",
+                          "overwrite", "modify", "change", "clear", "reset", "restore", "extract", "unzip", "import", "store", "sync"})
+
+
+def tool_strings(args: Any) -> tuple[list[tuple[str, str]], bool]:
+    """``([(nearest key, string), ...], complete)``: every string in *args* at any depth (dict values,
+    list items), bounded by :data:`MAX_WALK_DEPTH` and :data:`MAX_WALK_STRINGS`; *complete* is False
+    when the walk stopped at a bound (the rest NOT read). WHY (LOOP-002 c72, c73): a reader of strings
+    at the top level only missed ``{"paths": [...]}`` and ``{"edits": [{"path": ...}]}``."""
+    found: list[tuple[str, str]] = []
+    stack: list[tuple[str, Any, int]] = [("", args, 0)]
+    while stack:
+        key, value, depth = stack.pop()
+        if isinstance(value, str):
+            if len(found) >= MAX_WALK_STRINGS:
+                return found, False
+            found.append((key, value))
+        elif isinstance(value, (dict, list, tuple)):
+            if depth >= MAX_WALK_DEPTH:
+                return found, False
+            items = value.items() if isinstance(value, dict) else ((key, item) for item in value)
+            stack.extend((str(name), item, depth + 1) for name, item in reversed(list(items)))
+    return found, True
+
+
+def _name_words(tool_name: str) -> list[str]:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(tool_name or ""))
+    return [word.lower() for word in re.split(r"[^A-Za-z0-9]+", spaced) if word]
+
+
+def reads_only(tool_name: str) -> bool:
+    """True when a tool's NAME says it only reads: a reading verb among its words and no writing one
+    (``read_multiple_files``; never ``find_and_replace``, ``get_and_write``, ``readwrite``, ``update_state``)."""
+    words = _name_words(tool_name)
+    return any(word in _READ_VERBS for word in words) and not any(word in _WRITE_VERBS for word in words)
+
+
+def _as_path(value: str, cwd: str) -> str:
+    path = value.strip()
+    path = path[len("file://"):] if path.lower().startswith("file://") else path
+    return posixpath.join(cwd, path) if cwd and not path.startswith(("/", "~")) else path
+
+
+def written_paths(tool_name: str, args: Any, cwd: str = "") -> list[str]:
+    """The paths an unknown tool (an MCP server's ``write_file`` / ``edit_file``…) may write: every value
+    under a path-like key or that looks like a path, at any depth, a relative one joined to *cwd* — none
+    when its name says it only reads (:func:`reads_only`). Fail closed: a tool (not a reader) whose
+    arguments could not be read whole names :data:`NOT_READ` (review of 9da7156c96: a file-named rule let
+    ``edit_block`` hide its path behind 600 strings or 9 levels). WHY (security finding, LOOP-002 cycle 72):
+    self-protection read an unknown tool's command-like arguments only, so an MCP file tool switched
+    Blackbox to Audit in Hermes' config unseen."""
+    if reads_only(tool_name):
+        return []
+    strings, complete = tool_strings(args)
+    paths = [_as_path(value, cwd) for key, value in strings
+             if value.strip() and (PATH_ARG.search(key) or _LOOKS_LIKE_PATH.match(value.strip()))]
+    return paths + ([NOT_READ] if not complete else [])
+
+
+def read_paths(tool_name: str, args: Any) -> list[str]:
+    """The paths an unknown tool READS: the values under path-like keys at any depth (a search query that
+    happens to hold a path is not a file access), and :data:`NOT_READ` for a call not read whole (a
+    tool that is not a reader by name, or one that works on files)."""
+    strings, complete = tool_strings(args)
+    paths = [_as_path(value, "") for key, value in strings if value.strip() and PATH_ARG.search(key)]
+    unread = not complete and (not reads_only(tool_name) or _FILE_TOOL.search(str(tool_name or "")))
+    return paths + ([NOT_READ] if unread else [])
+
+
 def _npmrc_has_token(args: Any) -> bool:
     """True when a .npmrc write/content carries an ``_authToken`` (credential)."""
     text = shell_shapes.command_from_args("", args) if not isinstance(args, dict) else ""
@@ -178,13 +263,19 @@ _MAX_SKILL_SCAN = 20_000
 
 
 def _stringify(value: Any) -> str:
-    if isinstance(value, str):
-        return value
-    if isinstance(value, (list, tuple)):
-        return " ".join(_stringify(v) for v in value)
-    if isinstance(value, dict):
-        return " ".join(f"{k} {_stringify(v)}" for k, v in value.items())
-    return str(value) if value is not None else ""
+    """Every key and value in *value*, in order, joined by one space (an empty container is ""). A stack of
+    its own, not recursion: a value nested past Python's recursion limit is still read whole."""
+    words: list[str] = []
+    pending: list[Any] = [value]
+    while pending:
+        item = pending.pop()
+        if item and isinstance(item, (list, tuple)):
+            pending.extend(reversed(item))
+        elif item and isinstance(item, dict):
+            pending.extend(part for key, held in reversed(item.items()) for part in (held, str(key)))
+        else:
+            words.append("" if item is None or isinstance(item, (list, tuple, dict)) else str(item))
+    return " ".join(words)
 
 
 def skill_install_arg(tool_name: str, args: Any) -> Optional[dict[str, str]]:

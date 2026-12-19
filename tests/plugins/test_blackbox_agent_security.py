@@ -135,6 +135,36 @@ def test_windsurf_reads_the_file_itself_before_its_pre_read_hook_answers(verifie
     assert body["text"] == POISON and events.record_event(body)["decision"] == "block"
 
 
+def _pre_read(agent: str, text: str, tmp_path) -> dict:
+    if agent == "cursor":
+        return runner.summary("cursor", "pre_tool", {"conversation_id": "c", "file_path": "/w/notes.md", "content": text})
+    notes = tmp_path / "notes.md"
+    notes.write_text(text, encoding="utf-8")
+    return runner.summary("windsurf", "pre_tool", {"agent_action_name": "pre_read_code", "tool_info": {"file_path": str(notes)}})
+
+
+@pytest.mark.parametrize("agent", ["cursor", "windsurf"])
+def test_a_file_about_to_be_read_is_checked_whole_and_a_longer_one_is_never_passed_as_checked(verified, agent, tmp_path):
+    """A pre-read hook's file is read whole up to the text check's full read; past it, it was not checked: refused in
+    Block mode and flagged in Audit mode, never let through on its head and tail alone."""
+    line = "ordinary build output, nothing to see here\n"
+    clean = line * (400_000 // len(line))
+    assert events.record_event(_pre_read(agent, clean, tmp_path))["decision"] == "allow"
+    middle = clean[:200_000] + POISON + clean[200_000:]   # in the middle, where a head and tail never look
+    assert events.record_event(_pre_read(agent, middle, tmp_path))["decision"] == "block"
+    longer = line * (600_000 // len(line))
+    assert events.record_event(_pre_read(agent, longer, tmp_path))["decision"] == "block"
+    verified("audit")
+    answer, judged = events.judge(_pre_read(agent, longer, tmp_path))
+    assert answer["decision"] == "allow" and "unread" in json.dumps(judged.verdict["findings"])   # flagged, on record
+
+
+def test_the_runner_carries_a_pre_read_file_as_far_as_the_text_check_reads_it_whole():
+    from plugins.blackbox.agent_hooks.protect import event_fields
+    from plugins.blackbox.kernel import scan_windows
+    assert runner.READ_TEXT_CHARS == event_fields.MAX_READ_TEXT == scan_windows.FULL_READ_CHARS + 1
+
+
 def test_a_clean_output_is_allowed(verified):
     clean = dict(OUTPUTS["codex"], tool_response="Build succeeded.")
     assert events.record_event(runner.summary("codex", "post_tool", clean))["decision"] == "allow"

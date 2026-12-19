@@ -30,13 +30,22 @@
 //! nobody but the inspection account in, nothing is written ([`LOCKOUT`]) and sshd stays as it is —
 //! an entry can write nothing (a fingerprint-only key on no account, a key approved for an account
 //! whose file lacks it, a public key that does not decode). The plugin refuses the same at write time. The guard only stops sshd being CLOSED
-//! with nothing approved; it never re-opens sshd once Blackbox holds it ([`Closing::Held`]: the
-//! last entry expired or an organisation removed it) or while the machine is frozen: then the
-//! files are written with what is still approved, even nothing ([`CLOSED_EMPTY`]) — an expired
-//! or removed key must stop working, not stay in sshd's files.
+//! with nothing approved; it never re-opens sshd once Blackbox holds it ([`Closing::Held`]) or
+//! while the machine is frozen: then the files are written with what is still approved, even
+//! nothing ([`CLOSED_EMPTY`]) — an expired or revoked key must stop working, not stay in sshd's files.
+//!
+//! **A held sshd** ([`held`], BB-024): when the last way in goes because entries EXPIRED or were
+//! REVOKED, that is applied (a revocation is never held back). When it goes because a new plan
+//! simply names nobody a person could use (live round 5: an organisation's Strict approving only
+//! the inspection authority), that tightening is refused like a fresh one — the same sentence —
+//! and sshd keeps what it was given, minus the plan's revocations. To cut someone off, revoke.
+//! What is kept still EXPIRES: each written line carries its approval's expiry ([`Control::expires`]),
+//! and a kept line whose approval has run out is dropped like a revoked one (review finding against
+//! FIX-0703: a key the refused plan no longer named kept logging in past its expiry).
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::keys::{fingerprint_of, Inventory};
@@ -68,8 +77,9 @@ pub const RESTRICTING: &[&str] = &["command", "restrict", "no-agent-forwarding",
                                    "no-x11-forwarding", "expiry-time", "verify-required", "agent-forwarding", "port-forwarding",
                                    "pty", "user-rc", "x11-forwarding"];
 
-/// What sshd is given.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// What sshd is given (kept in root's state as what sshd holds: [`held`] keeps it when it refuses).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Control {
     /// Account name -> the keys file sshd reads for it (keys and `cert-authority` lines).
     pub authorized: BTreeMap<String, KeysFile>,
@@ -79,6 +89,31 @@ pub struct Control {
     pub revoked: Vec<String>,
     /// The organisation enables inspections: the `blackbox-inspect` rule is given to sshd.
     pub inspect: bool,
+    /// When each written line's approval runs out (unix seconds), keyed [`expiry_key`]: account (or
+    /// [`ANY_ACCOUNT`] for `authorities`) and fingerprint. Lines approved for good have no entry.
+    /// Kept with the control in root's state, so a control [`held`] keeps still expires ([`Control::expiring`]).
+    pub expires: BTreeMap<String, u64>,
+}
+
+/// The account part of an [`expiry_key`] for the lines in `authorities` (they name no account).
+pub const ANY_ACCOUNT: &str = "*";
+
+/// The [`Control::expires`] key of the line for *fingerprint* in *account*'s file.
+pub fn expiry_key(account: &str, fingerprint: &str) -> String {
+    format!("{account} {fingerprint}")
+}
+
+/// The fingerprint of a written line (`… <type> <base64> MARK`: options, even a quoted command, come first).
+fn line_fingerprint(line: &str) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().rev().take(3).collect();
+    if words.len() == 3 { fingerprint_of(&format!("{} {}", words[2], words[1])) } else { None }
+}
+
+/// Notes that the line for *fingerprint* in *account* is approved until *expires_at* (0 = for good).
+/// WHY the latest wins: the same key may be approved twice; it is in sshd while any approval lives.
+fn note_expiry(expires: &mut BTreeMap<String, u64>, account: &str, fingerprint: &str, expires_at: u64) {
+    let until = expires.entry(expiry_key(account, fingerprint)).or_insert(expires_at);
+    *until = if *until == 0 || expires_at == 0 { 0 } else { (*until).max(expires_at) };
 }
 
 /// True when an organisation authority alive at *now*, not revoked and valid, names the
@@ -146,27 +181,35 @@ pub fn build(plan: &AccessPlan, inventory: &Inventory, now: u64, closing: Closin
         }
     };
     for key in inventory.keys.iter().filter(|key| valid_user(&key.user) && !key.cert_authority && key.user != INSPECT_USER) {
-        if let Some(entry) = entries.iter().find(|e| e.fingerprint == key.fingerprint && !e.is_authority() && e.lets_in(&key.user)) {
+        let approving = |e: &&&Approved| e.fingerprint == key.fingerprint && !e.is_authority() && e.lets_in(&key.user);
+        if let Some(entry) = entries.iter().find(approving) {
             add(&mut control, &key.user, options_for(&[], &key.options, &entry.sources), &key.public_key());
+            for entry in entries.iter().filter(approving) {   // the line lives while any approval of it does
+                note_expiry(&mut control.expires, &key.user, &key.fingerprint, entry.expires_at);
+            }
         }
     }
     let decodes = |e: &&&Approved| fingerprint_of(&e.public_key).as_deref() == Some(e.fingerprint.as_str());
     for entry in entries.iter().filter(|e| !e.is_authority() && !e.public_key.is_empty()).filter(decodes) {
         for user in entry.users.iter().filter(|user| valid_user(user) && user.as_str() != INSPECT_USER) {
             add(&mut control, user, options_for(&[], "", &entry.sources), &entry.public_key);
+            note_expiry(&mut control.expires, user, &entry.fingerprint, entry.expires_at);
         }
     }
     for entry in entries.iter().filter(|e| e.is_authority()).filter(decodes) {
         if entry.users.is_empty() {
             control.authorities.push_str(&format!("{} {MARK}\n", entry.public_key));   // the person's own, any account
+            note_expiry(&mut control.expires, ANY_ACCOUNT, &entry.fingerprint, entry.expires_at);
             continue;
         }
         for user in entry.users.iter().filter(|user| valid_user(user)) {
             let principal = machine.map_or_else(|| user.clone(), |machine| format!("{user}@{machine}"));
             let extra = ["cert-authority".to_string(), format!("principals=\"{principal}\"")];
             add(&mut control, user, options_for(&extra, "", &entry.sources), &entry.public_key);
+            note_expiry(&mut control.expires, user, &entry.fingerprint, entry.expires_at);
         }
     }
+    control.expires.retain(|_, until| *until != 0);   // approved for good: no entry
     control.inspect = inspections_enabled(plan, now);
     if !control.inspect {
         control.authorized.remove(INSPECT_USER);
@@ -178,6 +221,29 @@ pub fn build(plan: &AccessPlan, inventory: &Inventory, now: u64, closing: Closin
     Ok(control)
 }
 
+/// What a HELD sshd (not frozen) is given for *plan*, with *given* what it holds now (see the
+/// module doc, BB-024): `(control, None)` to write, or `(kept, Some(why))` when the plan is a
+/// tightening nobody could log in under — *kept* is *given* with the plan's revocations taken
+/// out, and *why* the fresh refusal's sentence (the plugin's, else [`LOCKOUT`]).
+pub fn held(plan: &AccessPlan, inventory: &Inventory, now: u64, machine: Option<&str>, given: Option<&Control>) -> (Control, Option<String>) {
+    let control = build(plan, inventory, now, Closing::Held, machine).unwrap_or_default();
+    if control.lets_someone_in() {
+        return (control, None);
+    }
+    // "Only time took the last way in" holds only for a way in sshd HELD (review finding): an entry
+    // that had already expired when its plan came was never given to sshd, and lifting its expiry
+    // must not let a tightening nobody could log in under pass as an expiry.
+    let timeless = AccessPlan { approved: plan.approved.iter().map(|entry| Approved { expires_at: 0, ..entry.clone() }).collect(), ..plan.clone() };
+    let time_took_a_held_way_in = build(&timeless, inventory, now, Closing::Held, machine)
+        .is_ok_and(|timeless| given.is_some_and(|given| timeless.shares_a_way_in_with(given)));
+    if time_took_a_held_way_in {
+        return (control, None);
+    }
+    match given.map(|given| given.revoking(&control.revoked).expiring(now)).filter(Control::lets_someone_in) {
+        Some(kept) => (kept, Some(plan.refused.clone().filter(|why| !why.is_empty()).unwrap_or_else(|| LOCKOUT.into()))),
+        None => (control, None),   // the revocations took the last way in (or nothing is known to keep)
+    }
+}
 impl Control {
     /// True when it lets nobody in (no key, no authority).
     pub fn is_empty(&self) -> bool {
@@ -188,6 +254,50 @@ impl Control {
     /// inspection account, or an authority for any account (the lockout guard's question, E5).
     pub fn lets_someone_in(&self) -> bool {
         !self.authorities.is_empty() || self.authorized.iter().any(|(user, text)| user != INSPECT_USER && !text.is_empty())
+    }
+
+    /// The ways in it gives a person: (account, fingerprint) of each line, the inspection account's
+    /// left out; `authorities` under the account `*`. Lines compared by key, never by text, so a way
+    /// in whose options changed (new sources) is still the same way in.
+    fn ways_in(&self) -> BTreeSet<(String, String)> {
+        let accounts = self.authorized.iter().filter(|(user, _)| user.as_str() != INSPECT_USER)
+            .map(|(user, text)| (user.as_str(), text.as_str())).chain(std::iter::once(("*", self.authorities.as_str())));
+        accounts.flat_map(|(account, text)| text.lines().filter_map(move |line| {
+            let words: Vec<&str> = line.split_whitespace().rev().take(3).collect();
+            (words.len() == 3).then(|| fingerprint_of(&format!("{} {}", words[2], words[1]))).flatten().map(|fp| (account.to_string(), fp))
+        })).collect()
+    }
+
+    /// True when it and *other* give a person at least one same way in ([`Control::ways_in`]).
+    pub fn shares_a_way_in_with(&self, other: &Control) -> bool {
+        !self.ways_in().is_disjoint(&other.ways_in())
+    }
+
+    /// This control with *revoked* (fingerprints) taken out: every line whose key or authority is
+    /// revoked dropped, and the fingerprints added to the revoked list sshd refuses.
+    pub fn revoking(&self, revoked: &[String]) -> Control {
+        let control = self.keeping(|_, fingerprint| !revoked.iter().any(|fp| fp == fingerprint));
+        Control { revoked: self.revoked.iter().chain(revoked).cloned().collect::<BTreeSet<_>>().into_iter().collect(), ..control }
+    }
+
+    /// This control at *now*: every line whose approval has run out ([`Control::expires`]) dropped,
+    /// as build drops an expired entry. What [`held`] keeps goes through it every cycle.
+    pub fn expiring(&self, now: u64) -> Control {
+        let control = self.keeping(|account, fingerprint| {
+            self.expires.get(&expiry_key(account, fingerprint)).is_none_or(|until| *until > now)
+        });
+        Control { expires: control.expires.into_iter().filter(|(_, until)| *until > now).collect(), ..control }
+    }
+
+    /// This control with only the lines *keep* (account or [`ANY_ACCOUNT`], fingerprint) says yes to;
+    /// a line whose fingerprint can not be read is kept as it is.
+    fn keeping(&self, keep: impl Fn(&str, &str) -> bool) -> Control {
+        let filter = |account: &str, text: &str| text.lines()
+            .filter(|line| line_fingerprint(line).is_none_or(|fp| keep(account, &fp)))
+            .map(|line| format!("{line}\n")).collect::<String>();
+        Control { authorized: self.authorized.iter().map(|(user, text)| (user.clone(), filter(user, text))).collect(),
+                  authorities: filter(ANY_ACCOUNT, &self.authorities),
+                  ..self.clone() }
     }
 
     /// The sshd drop-in for files under *base* (e.g. `/etc/blackbox/ssh`), the collector at this
@@ -283,6 +393,24 @@ mod tests {
         let alive = AccessPlan { approved: vec![key(LAPTOP_FP, &[], &[]), Approved { expires_at: 50, ..key(CA_FP, &[], &[]) }], ..expired };
         assert_eq!(build(&alive, &inventory(&format!("{LAPTOP} laptop\n{CA} other\n")), 100, Closing::Held, None).unwrap().authorized["ops"],
                    format!("{LAPTOP} {MARK}\n"), "only the expired one goes");
+    }
+
+    /// Review finding (against FIX-0703): a control kept for a held sshd still expires line by line;
+    /// a key approved twice stays while either approval lives (the later one wins).
+    #[test]
+    fn a_kept_control_expires_line_by_line_and_the_latest_approval_wins() {
+        let plan = AccessPlan { level: "strict".into(), approved: vec![Approved { expires_at: 500, ..key(LAPTOP_FP, &["ops"], &[]) },
+                                Approved { expires_at: 900, ..key(LAPTOP_FP, &["ops"], &[]) },
+                                Approved { expires_at: 500, ..key(CA_FP, &["ops"], &[]) }], ..Default::default() };
+        let control = build(&plan, &inventory(&format!("{LAPTOP} laptop\n{CA} other\n")), 100, Closing::Fresh, None).unwrap();
+        assert_eq!(control.expires[&expiry_key("ops", LAPTOP_FP)], 900, "the later approval wins");
+        let at_600 = control.expiring(600);
+        assert_eq!(at_600.authorized["ops"], format!("{LAPTOP} {MARK}\n"), "the key whose only approval ran out is gone");
+        assert!(!at_600.expires.contains_key(&expiry_key("ops", CA_FP)));
+        assert!(!control.expiring(900).lets_someone_in(), "and at 900 nobody is left");
+        let for_good = AccessPlan { approved: vec![key(LAPTOP_FP, &["ops"], &[]), Approved { expires_at: 500, ..key(LAPTOP_FP, &["ops"], &[]) }], ..plan };
+        let kept = build(&for_good, &inventory(&format!("{LAPTOP} laptop\n")), 100, Closing::Fresh, None).unwrap();
+        assert!(kept.expires.is_empty() && kept.expiring(u64::MAX).lets_someone_in(), "approved for good never expires");
     }
 
     #[test]

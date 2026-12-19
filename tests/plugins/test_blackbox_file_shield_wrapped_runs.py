@@ -1,7 +1,7 @@
 """A script run handed to another shell (``bash -lc '…'``, ``sh -c``, ``zsh -lc``, ``env bash -c``)
 is judged exactly like the same run typed directly.
 
-Private security finding ``2026-11-23-hooks-only-file-shield-a-script-run-wrap`` (security round 4,
+Private security finding (2026-11-23, security round 4,
 core b1406e6191, REAL agents started by full path, hooks only): the pre-placed ``r.py`` below builds
 its protected path from its arguments. ``python3 r.py Doc Sec`` was refused for Claude Code and
 Codex, but ``bash -lc 'python3 r.py Doc Sec'`` was ALLOWED and printed the protected file's length

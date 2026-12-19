@@ -93,6 +93,9 @@ def _reason(fields: Mapping[str, Any], path: str, program: str) -> str:
     self-protection (KI-581) — a write to a file that keeps Blackbox's hook."""
     if fields.get("route") == "self":
         return f"The operating system's sandbox stopped {program} changing {path}, which keeps Blackbox's hook (self-protection)."
+    if fields.get("refused"):   # any other Blackbox refusal the helper reported live (G21.1): its kind, not a protected item
+        named = f" ({path})" if path else ""
+        return f"The operating system's sandbox stopped {program}: {fields.get('refused')}{named}."
     return (f"The operating system's sandbox stopped {program} reaching {os.path.basename(path) or path} "
             f"in your protected {fields.get('kind') or 'item'} {fields.get('item') or ''} (File Shield).").replace("  ", " ")
 

@@ -14,6 +14,19 @@ use super::sshd_files::Written;
 pub const SSH_NOT_SUPPORTED: &str = "SSH access control is not supported on this system yet";
 pub const FREEZE_NOT_SUPPORTED: &str = "freezing this machine is not supported on this system yet";
 
+/// What sshd says of a control ([`AccessControl::ssh_in_effect`]). WHY a reason and not a bool (BB-019): a
+/// `Match` block another program planted read as "no reload in its logs", which sent the person looking
+/// at the wrong thing; each way of not being in force names itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InEffect {
+    /// In force for every account it names, and every running sshd read it.
+    Yes,
+    /// Not in force, and why, in words for the report's `control.error`.
+    Not(String),
+    /// Can not tell (sshd's configuration or its logs could not be read).
+    Unknown,
+}
+
 /// sshd control, the keys inventory, live SSH sessions and the freeze firewall.
 pub trait AccessControl {
     /// Whether this system can control sshd (the report's `control.supported`).
@@ -35,9 +48,9 @@ pub trait AccessControl {
         None
     }
     /// Whether sshd's effective configuration shows *control* in force for every account it
-    /// names (None: cannot tell).
-    fn ssh_in_effect(&self, _control: &Control) -> Option<bool> {
-        None
+    /// names, and the running sshd read it; when not, why ([`InEffect`]).
+    fn ssh_in_effect(&self, _control: &Control) -> InEffect {
+        InEffect::Unknown
     }
     /// The ports sshd listens on per its effective configuration (None: cannot tell).
     fn ssh_ports(&self) -> Option<Vec<u16>> {

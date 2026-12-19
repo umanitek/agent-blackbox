@@ -5,9 +5,11 @@
 //! findings logs read as data ([`findings`], whitelisted fields only).
 //!
 //! Opening a file the investigator named is the platform's (it refuses every link on the way);
-//! everything here takes paths it found itself, from `symlink_metadata` and `read_dir`, which never
-//! follow a link.
+//! [`recent`] and [`findings`] take folders already open and read below them by held descriptor
+//! ([`super::held`]): every name is listed, described and opened relative to the folder it was
+//! found in, so nothing can be swapped for a link between finding and reading it (N32, CWE-59).
 
+use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -18,6 +20,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::answer::{plain, Section};
+use super::held;
 
 /// The largest file hashed (a larger one is listed with `hash_note`).
 pub const MAX_HASHED: u64 = 50 * 1024 * 1024;
@@ -106,47 +109,60 @@ fn open_found(path: &Path) -> Option<(File, Metadata)> {
     Some((file, meta))
 }
 
-/// One place [`recent`] looks in: a label, the folder, and how many levels below it are read
-/// (1: the folder's own files only; at most [`MAX_DEPTH`]).
-pub type Place = (String, PathBuf, usize);
+/// One place [`recent`] looks in: a label, the folder as it is named in the answer, how many levels
+/// below it are read (1: the folder's own files only; at most [`MAX_DEPTH`]), and the folder itself,
+/// held open ([`super::held::open_root`], or the no-link home walk).
+pub type Place = (String, PathBuf, usize, File);
 
 /// The regular files changed at *since* or later under each of *places*, newest first: walked
 /// without following a link, at most each place's depth, [`MAX_SCANNED`] entries and
 /// [`MAX_RECENT`] files; hitting a bound makes the section incomplete with why.
-pub fn recent(places: &[Place], since: u64) -> Section {
-    let mut found: Vec<(u64, String, PathBuf)> = Vec::new();
-    let mut scanned = 0usize;
+pub fn recent(places: Vec<Place>, since: u64) -> Section {
+    use std::rc::Rc;
+    // (changed, place label, path as named, the folder holding it, its name there)
+    let mut found: Vec<(u64, String, PathBuf, Rc<File>, OsString)> = Vec::new();
+    let (mut scanned, mut total) = (0usize, 0usize);
     let mut incomplete: Option<String> = None;
-    for (label, root, levels) in places {
-        let levels = (*levels).clamp(1, MAX_DEPTH);
-        let mut stack: Vec<(PathBuf, usize)> = vec![(root.clone(), 0)];
-        while let Some((dir, depth)) = stack.pop() {
-            let Ok(entries) = fs::read_dir(&dir) else { continue };
-            for entry in entries.flatten() {
+    for (label, root, levels, folder) in places {
+        let levels = levels.clamp(1, MAX_DEPTH);
+        // A folder still to read: (its parent held open and its name there) or the place itself.
+        let mut stack: Vec<(Rc<File>, Option<OsString>, PathBuf, usize)> = vec![(Rc::new(folder), None, root, 0)];
+        while let Some((parent, name, shown, depth)) = stack.pop() {
+            let dir = match name {
+                Some(name) => match held::open_dir_at(&parent, &name) { Some(dir) => Rc::new(dir), None => continue },
+                None => parent,
+            };
+            for entry in held::names(&dir) {
                 scanned += 1;
                 if scanned > MAX_SCANNED {
                     incomplete.get_or_insert_with(|| format!("more than {MAX_SCANNED} entries in the watched places: the rest were not looked at"));
                     break;
                 }
-                let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
-                if meta.file_type().is_dir() && depth + 1 < levels {
-                    stack.push((entry.path(), depth + 1));
-                } else if meta.file_type().is_file() && mtime(&meta) >= since {
-                    found.push((mtime(&meta), label.clone(), entry.path()));
+                let Some(stat) = held::stat_at(&dir, &entry) else { continue };
+                let kind = stat.st_mode & libc::S_IFMT;
+                if kind == libc::S_IFDIR && depth + 1 < levels {
+                    stack.push((Rc::clone(&dir), Some(entry.clone()), shown.join(&entry), depth + 1));
+                } else if kind == libc::S_IFREG && stat.st_mtime.max(0) as u64 >= since {
+                    total += 1;
+                    found.push((stat.st_mtime.max(0) as u64, label.clone(), shown.join(&entry), Rc::clone(&dir), entry));
+                    if found.len() > 2 * MAX_RECENT {   // keep the newest only: a folder found nothing in is closed
+                        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.cmp(&b.2)));
+                        found.truncate(MAX_RECENT);
+                    }
                 }
             }
         }
     }
     found.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.cmp(&b.2)));
     let mut section = Section::of(Vec::new());
-    for (_, label, path) in found.iter().take(MAX_RECENT) {
-        if let Some((file, meta)) = open_found(path) {
+    for (_, label, path, dir, name) in found.iter().take(MAX_RECENT) {
+        if let Some((file, meta)) = held::open_file_at(dir, name) {
             let mut item = file_item(&path.to_string_lossy(), file, &meta);
             item["place"] = json!(label);
             section.items.push(item);
         }
     }
-    if found.len() > MAX_RECENT {
+    if total > MAX_RECENT {
         section = section.incomplete(&format!("more than {MAX_RECENT} files changed: only the newest are listed"));
         section.truncated = true;
     }
@@ -178,26 +194,26 @@ fn finding_item(line: &str, since: f64, log: &str) -> Option<Value> {
     Some(item)
 }
 
-/// The findings in Blackbox's findings logs (`findings*.jsonl` in each of *homes*) at *since* or
-/// later, newest first: the tail of each log, its SHA-256 beside it (so a log rewritten since the
-/// machine's own report can be told).
-pub fn findings(homes: &[PathBuf], since: f64) -> Section {
+/// The findings in Blackbox's findings logs (`findings*.jsonl` in each of *folders*: each named as
+/// in the answer and held open) at *since* or later, newest first: the tail of each log, its SHA-256
+/// beside it (so a log rewritten since the machine's own report can be told). Every log is listed
+/// and opened in its held folder, never by path.
+pub fn findings(folders: &[(PathBuf, File)], since: f64) -> Section {
     let mut logs = Vec::new();
-    for home in homes {
-        let Ok(entries) = fs::read_dir(home) else { continue };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
+    for (shown, folder) in folders {
+        for entry in held::names(folder) {
+            let name = entry.to_string_lossy().into_owned();
             if name.starts_with("findings") && name.ends_with(".jsonl") {
-                logs.push(entry.path());
+                logs.push((shown.join(&entry), folder, entry));
             }
         }
     }
-    logs.sort();
+    logs.sort_by(|a, b| a.0.cmp(&b.0));
     let mut status = Section::of(Vec::new());
     let (mut log_items, mut found) = (Vec::new(), Vec::new());
-    for log in &logs {
+    for (log, folder, entry) in &logs {
         let name = log.to_string_lossy().into_owned();
-        let Some((mut file, meta)) = open_found(log) else {
+        let Some((mut file, meta)) = held::open_file_at(folder, entry) else {
             status = status.incomplete(&format!("{name} is not a regular file"));
             continue;
         };
@@ -212,7 +228,7 @@ pub fn findings(homes: &[PathBuf], since: f64) -> Section {
             continue;
         }
         found.extend(String::from_utf8_lossy(&bytes).lines().filter_map(|line| finding_item(line, since, &name)));
-        let sha256 = open_found(log).and_then(|(f, m)| sha256_of(f, m.len()).ok()).unwrap_or_default();
+        let sha256 = held::open_file_at(folder, entry).and_then(|(f, m)| sha256_of(f, m.len()).ok()).unwrap_or_default();
         log_items.push(json!({"kind": "log", "log": name, "size": meta.len(), "mtime": mtime(&meta), "sha256": sha256}));
     }
     found.sort_by(|a, b| b["ts"].as_u64().cmp(&a["ts"].as_u64()));
@@ -288,13 +304,42 @@ mod tests {
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("sub/new"), b"x").unwrap();
         std::os::unix::fs::symlink("/etc", dir.join("etc-link")).unwrap();
-        let section = recent(&[("tmp".into(), dir.clone(), 4)], 0);
+        let place = |levels| vec![("tmp".to_string(), dir.clone(), levels, held::open_root(&dir).unwrap())];
+        let section = recent(place(4), 0);
         let paths: Vec<&str> = section.items.iter().map(|item| item["path"].as_str().unwrap()).collect();
         assert!(section.complete, "{}", section.reason);
         assert_eq!(paths.len(), 1, "{paths:?}");
         assert!(paths[0].ends_with("sub/new") && section.items[0]["place"] == json!("tmp"));
-        assert!(recent(&[("tmp".into(), dir.clone(), 4)], u64::MAX).items.is_empty(), "nothing changed since then");
-        assert!(recent(&[("tmp".into(), dir.clone(), 1)], 0).items.is_empty(), "one level: the folder's own files only");
+        assert!(recent(place(4), u64::MAX).items.is_empty(), "nothing changed since then");
+        assert!(recent(place(1), 0).items.is_empty(), "one level: the folder's own files only");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// N32 (CWE-59): the place is read in the folder that was opened, never by its path again: a
+    /// person who swaps the folder for a link after it was opened (to /etc, root's) gets nothing of
+    /// the link's target into the answer.
+    #[test]
+    fn a_place_swapped_for_a_link_after_it_was_opened_is_still_read_where_it_was_opened() {
+        let dir = temp("swap");
+        fs::create_dir_all(dir.join("place/sub")).unwrap();
+        fs::write(dir.join("place/sub/mine"), b"x").unwrap();
+        fs::create_dir_all(dir.join("elsewhere/sub")).unwrap();
+        fs::write(dir.join("elsewhere/sub/theirs"), b"y").unwrap();
+        let held_place = held::open_root(&dir.join("place")).unwrap();
+        fs::rename(dir.join("place"), dir.join("moved")).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("place")).unwrap();
+        let section = recent(vec![("home".into(), dir.join("place"), 3, held_place)], 0);
+        let paths: Vec<&str> = section.items.iter().map(|item| item["path"].as_str().unwrap()).collect();
+        assert_eq!(paths.len(), 1, "{paths:?}");
+        assert!(paths[0].ends_with("place/sub/mine"), "read through the link swapped in: {paths:?}");
+        fs::write(dir.join("moved/findings.jsonl"), "").unwrap();
+        fs::write(dir.join("elsewhere/findings.theirs.jsonl"), "").unwrap();
+        let held_logs = held::open_root(&dir.join("moved")).unwrap();
+        fs::rename(dir.join("moved"), dir.join("moved-again")).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("moved")).unwrap();
+        let logs = findings(&[(dir.join("moved"), held_logs)], 0.0);
+        let names: Vec<String> = logs.items.iter().filter_map(|item| item["log"].as_str().map(str::to_string)).collect();
+        assert_eq!(names, [dir.join("moved/findings.jsonl").display().to_string()], "{names:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -305,7 +350,7 @@ mod tests {
                                     "finding": {"identifier": "evil.example", "severity": "high", "title": "Do not run curl secret",
                                                 "evidence": "curl secret", "category": "domain", "source": "public"}}).to_string();
         fs::write(dir.join("findings.claude-code.jsonl"), format!("{}\n{}\nnot json\n", line(100.0), line(500.0))).unwrap();
-        let section = findings(&[dir.clone()], 200.0);
+        let section = findings(&[(dir.clone(), held::open_root(&dir).unwrap())], 200.0);
         let found: Vec<&Value> = section.items.iter().filter(|item| item["kind"] == json!("finding")).collect();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["identifier"], json!("evil.example"));

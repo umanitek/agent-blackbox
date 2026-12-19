@@ -291,3 +291,13 @@ def test_the_copy_inside_the_plugin_finds_the_plugins_process_limits(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().isdigit()
+
+
+def test_memory_cap_answers_the_installer_high_and_max_or_nothing(monkeypatch, capsys):
+    """BB-PENDING-980c58: the installer reads ``memory-cap`` into the node unit's MemoryHigh/MemoryMax."""
+    monkeypatch.setattr(FINGERPRINTER.process_limits, "effective_memory_mb", lambda: 3896)
+    assert FINGERPRINTER.main(["memory-cap"]) == 0
+    high, cap = (int(value) for value in capsys.readouterr().out.split())
+    assert 0 < high <= cap < 3896
+    monkeypatch.setattr(FINGERPRINTER.process_limits, "effective_memory_mb", lambda: 16384)
+    assert FINGERPRINTER.main(["memory-cap"]) == 0 and capsys.readouterr().out.strip() == ""

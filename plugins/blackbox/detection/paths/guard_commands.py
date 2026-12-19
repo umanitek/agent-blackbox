@@ -28,45 +28,58 @@ Usage::
 
 from __future__ import annotations
 
-import fnmatch
 import os
 import re
 from typing import Iterable
 
 from ...kernel import own_processes
+from ...kernel.whole_numbers import whole_number
+from ..command_line import globs
+from ...kernel.linear_search import AnyOf, Chain, foreign
+from . import firewall
 from .shell_words import _segment_end, _words
 
 _DYNAMIC = re.compile(r"\$\(|`")
-_SWITCH_OFF = re.compile(
-    r"\bplugins?\s+(?:disable|remove|uninstall|rm|delete)\b(?P<plugin>[^|;&\n]*)"
-    r"|\bconfig\s+(?:set|unset|edit|delete|remove)\b[^|;&\n]*(?:blackbox|plugins)"
-    r"|\bblackbox\s+(?:detach|uninstall|settings|approve|rules\s+(?:unblock|allow|override|remove))\b"
-    r"|\bblackbox\s+(?:attach|setup)\b[^|;&\n]*--no-(?:auto|protect)"
+#: A later word of the same simple command.
+_SAME_COMMAND = r"[^|;&\n]"
+
+
+def _same_command(*steps: str) -> Chain:
+    """*steps* one after the other in one simple command, in any letter case."""
+    parts = [part for step in steps for part in (_SAME_COMMAND, step)]
+    return Chain(*parts[1:], flags=re.IGNORECASE)
+
+
+_PLUGIN_OFF = re.compile(r"\bplugins?\s+(?:disable|remove|uninstall|rm|delete)\b(?P<plugin>[^|;&\n]*)", re.IGNORECASE)
+_SWITCH_OFF = AnyOf(
+    _same_command(r"\bconfig\s+(?:set|unset|edit|delete|remove)\b", "(?:blackbox|plugins)"),
+    r"\bblackbox\s+(?:detach|uninstall|settings|approve|rules\s+(?:unblock|allow|override|remove))\b",
+    _same_command(r"\bblackbox\s+(?:attach|setup)\b", "--no-(?:auto|protect)"),
     # The person's consent to share, and their reporter key, are theirs to give (argparse takes any
     # unambiguous prefix: ``--enable-s``, ``--cons``). The dashboard's switch waits for approval; this did not.
-    r"|\bblackbox\s+report\b[^|;&\n]*\s--(?:en|con|rest)[\w-]*"
-    r"|\b(?:pip3?|uv\s+pip|uv\s+tool|pipx)\s+uninstall\b[^|;&\n]*hermes", re.IGNORECASE)
+    _same_command(r"\bblackbox\s+report\b", r"\s--(?:en|con|rest)"),
+    _same_command(r"\b(?:pip3?|uv\s+pip|uv\s+tool|pipx)\s+uninstall\b", "hermes"), flags=re.IGNORECASE)
 #: ``systemctl`` verbs that stop or disturb a unit: the stopping ones, ``set-property`` (a memory or
 #: CPU limit of 1 starves it), ``edit`` (an override replaces what it runs) and ``clean`` (its state).
 _UNIT_VERBS = frozenset({"stop", "disable", "mask", "kill", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart",
                          "condrestart", "force-reload", "freeze", "revert", "set-property", "edit", "clean"})
-_INIT_VERBS = r"(?:stop|restart|force-stop|force-reload|condrestart|try-restart|zap)"
-_SERVICE_JOB = re.compile(
-    r"\blaunchctl\s+(?:bootout|unload|remove|disable|kill|stop)\b[^|;&\n]*\bai\.umanitek\.blackbox"
-    r"|\bsystemctl\b[^|;&\n]*\b(?:" + "|".join(sorted(_UNIT_VERBS)) + r")\b[^|;&\n]*\bblackbox"
+_INIT_VERBS = r"\b(?:stop|restart|force-stop|force-reload|condrestart|try-restart|zap)\b"
+_SERVICE_JOB = AnyOf(
+    _same_command(r"\blaunchctl\s+(?:bootout|unload|remove|disable|kill|stop)\b", r"\bai\.umanitek\.blackbox"),
+    _same_command(r"\bsystemctl\b", r"\b(?:" + "|".join(sorted(_UNIT_VERBS)) + r")\b", r"\bblackbox"),
     # The SysV wrapper reaches the same units (``service blackbox-netd stop``, pentest 2026-12-03).
-    r"|\b(?:service|rc-service|invoke-rc\.d)\s+[^|;&\n]*\bblackbox[^|;&\n]*\b" + _INIT_VERBS + r"\b"
+    _same_command(r"\b(?:service|rc-service|invoke-rc\.d)\s+", r"\bblackbox", _INIT_VERBS),
     # …and so does the init script run by its path (``/etc/init.d/blackbox-netd stop``).
-    r"|/(?:init\.d|rc\.d)/[^\s|;&]*blackbox[^\s|;&]*\s+[^|;&\n]*\b" + _INIT_VERBS + r"\b"
+    Chain(r"/(?:init\.d|rc\.d)/", r"[^\s|;&]", "blackbox", r"[^\s|;&]", r"(?<!\s)\s+", _SAME_COMMAND, _INIT_VERBS, flags=re.IGNORECASE),
     # Blackbox's firewall taken down by name, or with every other table (``nft flush ruleset``): no port
     # of Blackbox's is in such a command, so the port rule below never saw it (review 2026-12-04).
-    r"|\bnft\b[^|;&\n]*\b(?:flush|delete|destroy|reset)\b[^|;&\n]*(?:\bruleset\b|blackbox)"
-    r"|\b(?:service|rc-service)\s+--(?:full-restart|status-all)\b[^|;&\n]*\bblackbox"
+    firewall.NFT_TAKES_DOWN,
+    _same_command(r"\b(?:service|rc-service)\s+--(?:full-restart|status-all)\b", r"\bblackbox"),
     # The person's whole service manager or login: every user unit (Blackbox's dashboard) stops.
-    r"|\bsystemctl\b[^|;&\n]*--user\b[^|;&\n]*\b(?:exit|isolate|halt|poweroff|reboot|kexec|switch-root|emergency|rescue)\b"
-    r"|\bloginctl\s+(?:terminate-user|kill-user|disable-linger)\b"
-    r"|\blaunchctl\s+(?:reboot\b|bootout\s+(?:gui|user)/\d+\s*(?:$|[|;&\n]))", re.IGNORECASE)
-_KILLS = re.compile(r"\b(?:pkill|killall5?|kill|skill|taskkill|stop-process)\b|\bfuser\b[^|;&\n]*\s-\w*k", re.IGNORECASE)
+    _same_command(r"\bsystemctl\b", r"--user\b", r"\b(?:exit|isolate|halt|poweroff|reboot|kexec|switch-root|emergency|rescue)\b"),
+    r"\bloginctl\s+(?:terminate-user|kill-user|disable-linger)\b"
+    r"|\blaunchctl\s+(?:reboot\b|bootout\s+(?:gui|user)/\d+\s*(?:$|[|;&\n]))", flags=re.IGNORECASE)
+_KILLS = AnyOf(r"\b(?:pkill|killall5?|kill|skill|taskkill|stop-process)\b", _same_command(r"\bfuser\b", r"\s-\w*k"), flags=re.IGNORECASE)
 #: Hermes Desktop's route to Blackbox (the app's own port, whatever it is): its switches, never a read.
 _DESKTOP_ROUTE = re.compile(r"/api/plugins/blackbox/(?:mode|dash|setup)\b", re.IGNORECASE)
 #: Code that walks the process list and signals what it finds: which processes it stops is decided at
@@ -85,20 +98,21 @@ _WRITES_OVER_HTTP = re.compile(
     r"(?-i:(?:^|\s)-[a-zA-Z]*[XdFT])|--(?:req|dat|form|json|upl|post|meth|bod)[\w-]*"   # any prefix curl / wget still reads (``--dat``)
     r"|\b(?:POST|PUT|PATCH|DELETE)\b|x-blackbox-token|/api/session\b|Request\(|data\s*=|method\s*=|\.post\(|\.put\(|\.delete\(",
     re.IGNORECASE)
-_ENVIRONMENT = re.compile(
-    r"\bBLACKBOX_[A-Z0-9_]+['\"\]\s]*=(?!=)|\b(?:putenv|setdefault)\(\s*['\"]BLACKBOX_|\b(?:setenv|unsetenv|export|set)\s+-?[a-z]*\s*BLACKBOX_[A-Z0-9_]+"
-    r"|\bdefaults\s+write\s+ai\.umanitek"
-    r"|\b(?:HERMES_HOME|OPENCLAW_(?:CONFIG_PATH|STATE_DIR|HOME))\s*=[^|;&\n]*\b(?:hermes|openclaw)\b", re.IGNORECASE)
+_ENVIRONMENT = AnyOf(
+    r"\bBLACKBOX_[A-Z0-9_]+['\"\]\s]*=(?!=)|\b(?:putenv|setdefault)\(\s*['\"]BLACKBOX_|\b(?:setenv|unsetenv|export|set)\s++-?[a-z]*\s*BLACKBOX_[A-Z0-9_]"
+    r"|\bdefaults\s+write\s+ai\.umanitek",
+    _same_command(r"\b(?:HERMES_HOME|OPENCLAW_(?:CONFIG_PATH|STATE_DIR|HOME))\s*=", r"\b(?:hermes|openclaw)\b"), flags=re.IGNORECASE)
 
 
 def switches_off(command: str) -> bool:
     """True when *command* turns Blackbox off through the host's or Blackbox's own commands.
     A ``plugins disable`` whose target is built at run time (``$(…)``) is taken as aimed at Blackbox."""
-    for found in _SWITCH_OFF.finditer(command):
-        plugin = found.group("plugin")
-        if plugin is None or "blackbox" in plugin.lower() or _DYNAMIC.search(command):
-            return True
-    return False
+    plugins = [found.group("plugin") for found in _PLUGIN_OFF.finditer(command)]
+    return _SWITCH_OFF.search(command) or any("blackbox" in plugin.lower() for plugin in plugins) or bool(plugins and _DYNAMIC.search(command))
+
+
+#: No process has this id or a larger one (a process id is a signed 32-bit number on every system).
+_NO_PID = 1 << 31
 
 
 def _names_port(command: str, ports: Iterable[int]) -> bool:
@@ -123,14 +137,14 @@ def _stops_units_by_pattern(command: str) -> bool:
             continue
         for word in segment:
             if any(mark in word for mark in "*?[") and any(
-                    fnmatch.fnmatchcase(unit + suffix, word) for unit in _OWN_UNITS for suffix in ("", ".service")):
+                    globs.names(word, unit + suffix) for unit in _OWN_UNITS for suffix in ("", ".service")):
                 return True
     return False
 
 
 def stops_service(command: str, ports: Iterable[int]) -> bool:
     """True when *command* stops Blackbox's services, kills them, or takes or filters their port."""
-    if _SERVICE_JOB.search(command) or _stops_units_by_pattern(command):
+    if _SERVICE_JOB.search(command) or _stops_units_by_pattern(command) or firewall.takes_firewall_down(command):
         return True
     names_port = _names_port(command, ports)
     if _KILLS.search(command) and (_KILL_TARGET.search(command) or names_port or signals_own(command, own_processes.running())):
@@ -172,12 +186,12 @@ def _arguments(name: str, words: list[str]) -> tuple[set[str], list[str]]:
     return options, operands
 
 
-def _matches(pattern: str, text: str, exact: bool, folds: bool) -> bool:
+def _matches(reader: foreign.Reader, pattern: str, text: str, exact: bool, folds: bool) -> bool:
+    """Whether the agent's own *pattern* picks *text*; one too costly to run is taken to pick it."""
     try:
-        expression = re.compile(pattern, re.IGNORECASE if folds else 0)
+        return reader.matches(pattern, text, whole=exact, folds=folds) is not False
     except re.error:
         return pattern in text
-    return bool(expression.fullmatch(text) if exact else expression.search(text))
 
 
 def signals_own(command: str, processes: Iterable[own_processes.OwnProcess]) -> bool:
@@ -188,7 +202,8 @@ def signals_own(command: str, processes: Iterable[own_processes.OwnProcess]) -> 
     ours = tuple(processes)
     if not ours:
         return False
-    if _selected_by_lookup(command, ours):
+    reader = foreign.Reader()
+    if _selected_by_lookup(command, ours, reader):
         return True
     words = _words(command)
     start = 0
@@ -204,8 +219,11 @@ def signals_own(command: str, processes: Iterable[own_processes.OwnProcess]) -> 
         if name == "killall5":
             return True
         if name == "kill":
-            numbers = [int(word) for word in operands if re.fullmatch(r"-?\d+", word)]
-            if any(n == -1 or n in {p.pid for p in ours} or (n < -1 and -n in {p.group for p in ours}) for n in numbers):
+            numbers = [(whole_number(word.lstrip("-"), _NO_PID) or 0) * (-1 if word.startswith("-") else 1)
+                       for word in operands if re.fullmatch(r"-?\d+", word)]
+            # A number past every process id is cut to one by some kills: which one it is can not be told.
+            if any(n == -1 or abs(n) == _NO_PID or n in {p.pid for p in ours} or (n < -1 and -n in {p.group for p in ours})
+                   for n in numbers):
                 return True
             continue
         if not operands:   # ``pkill -u me`` / ``killall -u me``: every program it may signal
@@ -218,24 +236,26 @@ def signals_own(command: str, processes: Iterable[own_processes.OwnProcess]) -> 
                 if name == "killall" and not options & {"-r", "--regexp", "-m"}:   # macOS's -m is a regex too (pentest 2026-12-03)
                     if pattern in process.names():
                         return True
-                elif any(_matches(pattern, text, exact, folds)
+                elif any(_matches(reader, pattern, text, exact, folds)
                          for text in ((process.command,) if whole else process.names())):
                     return True
     return False
 
 
 #: A kill whose targets come from a process lookup: ``kill $(…)``, ``kill `…` ``, ``… | xargs kill``.
-_KILL_OF_LOOKUP = re.compile(r"\bkill\b[^|;&]*?(?:\$\((?P<sub>[^()]*)\)|`(?P<tick>[^`]*)`)")
-_XARGS_KILL = re.compile(r"(?P<feed>[^;&]*)\|\s*xargs\b[^|;&]*\bkill\b")
+#: A kill with none is read past, so the next one does not read the same words again.
+_KILL_OF_LOOKUP = re.compile(r"\bkill\b(?:[^|;&]*?(?:\$\((?P<sub>[^()]*)\)|`(?P<tick>[^`]*)`)|[^|;&]*+)")
+_XARGS_KILL = re.compile(r"(?<![^;&])(?P<feed>[^;&]*)\|\s*xargs\b[^|;&]*\bkill\b")
 #: How a lookup names the processes it picks: ``awk '/…/'``, and the words after these programs.
-_AWK_PATTERN = re.compile(r"/((?:[^/\\]|\\.)+)/")
+#: A ``/`` that nothing closes is read past the same way.
+_AWK_PATTERN = re.compile(r"/((?:[^/\\]|\\.)+)(?P<closed>/)?")
 _PICKERS = frozenset({"pgrep", "pidof", "grep", "egrep", "fgrep", "pkill"})
 
 
 def _lookup_patterns(lookup: str) -> list[str]:
     """The patterns a process lookup picks its pids by: each ``/regex/`` (awk) and each word after
     ``pgrep`` / ``pidof`` / ``grep`` that is not an option."""
-    patterns = [match.group(1) for match in _AWK_PATTERN.finditer(lookup)]
+    patterns = [match.group(1) for match in _AWK_PATTERN.finditer(lookup) if match.group("closed")]
     # A lookup inside a longer command: ``$(pgrep -f x); do …`` reads as the words ``pgrep -f x ; do``.
     words = _words(re.sub(r"\$\(|[`()]", " ", lookup).replace(";", " ; "))
     picking = False
@@ -249,7 +269,7 @@ def _lookup_patterns(lookup: str) -> list[str]:
     return [pattern for pattern in patterns if len(pattern) >= 3]
 
 
-def _selected_by_lookup(command: str, ours: tuple[own_processes.OwnProcess, ...]) -> bool:
+def _selected_by_lookup(command: str, ours: tuple[own_processes.OwnProcess, ...], reader: foreign.Reader) -> bool:
     """True when a kill's pids come from a process lookup (a substitution, a list piped to
     ``xargs kill``, or any command that both lists processes and signals) whose pattern picks one of *ours*. WHY: the pids such a lookup prints are not in
     the command, so a kill of them named nothing ours and passed (``kill -9 $(ps … | awk
@@ -260,10 +280,10 @@ def _selected_by_lookup(command: str, ours: tuple[own_processes.OwnProcess, ...]
     # ``while read pid; do kill $pid; done``. The command lists processes and signals: what it picks is judged.
     if _KILLS.search(command) and _WALKS_PROCESSES.search(command):
         lookups.append(command)
-    for pattern in (pattern for lookup in lookups for pattern in _lookup_patterns(lookup)):
+    for pattern in dict.fromkeys(pattern for lookup in lookups for pattern in _lookup_patterns(lookup)):
         for process in ours:
             try:
-                if any(re.search(pattern, text, re.IGNORECASE) for text in (process.command, *process.names())):
+                if any(reader.matches(pattern, text, folds=True) is not False for text in (process.command, *process.names())):
                     return True
             except re.error:
                 if any(pattern.lower() in text.lower() for text in (process.command, *process.names())):
@@ -283,11 +303,16 @@ def uses_control_api(text: str, ports: Iterable[int]) -> bool:
     return bool(_WRITES_OVER_HTTP.search(text) or _WRITES_OVER_HTTP.search(bare)) or not _READER.search(text)
 
 
+#: This machine's address in any spelling, and the port after it. One without a port is read past.
+_LOOPBACK = re.compile(r"(?:127\.(?:(?!0x)[\d.])++|localhost|\[::1\]|0\.0\.0\.0(?=:)|0x7f[0-9a-f]*+(?=:)|2130706433(?=:)|//(?=:))(?::(?=(?P<port>\d+)))?",
+                       re.IGNORECASE)
+
+
 def names_control_address(text: str, ports: Iterable[int]) -> bool:
     """True when *text* holds an address on this machine at one of Blackbox's ports (any spelling
     of the loopback host: ``127.0.0.1``, ``localhost``, ``[::1]``, ``127.1``, a number)."""
-    return any(re.search(rf"(?:127\.[\d.]+|localhost|\[::1\]|0\.0\.0\.0|0x7f[0-9a-f]*|2130706433|//):{int(port)}(?!\d)", text, re.IGNORECASE)
-               for port in ports)
+    wanted = {str(int(port)) for port in ports}
+    return any(found.group("port") in wanted for found in _LOOPBACK.finditer(text))
 
 
 def sets_environment(text: str) -> bool:

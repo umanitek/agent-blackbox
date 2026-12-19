@@ -28,7 +28,7 @@ import os
 import re
 from typing import Optional
 
-from ...kernel import action_context
+from ...kernel import action_context, path_spelling
 from ...kernel.agent_hosts import HOSTS, Host
 from ...kernel.bounded_files import read_small_text
 from ..paths import config_sections
@@ -76,7 +76,7 @@ def _folder(value: str, home: str) -> Optional[str]:
             value = home + value[len(spelling):]
     if _RUN_TIME.search(value) or not value:
         return None
-    value = os.path.expanduser(value)
+    value = path_spelling.home_expanded(value)
     return os.path.normpath(value if os.path.isabs(value) else os.path.join(action_context.working_folder() or home, value))
 
 

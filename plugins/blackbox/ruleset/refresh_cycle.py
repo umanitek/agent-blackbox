@@ -258,8 +258,8 @@ def _reuse_generation(rs: compiler.Ruleset, context_graph_id: str, client: Optio
     rs = rs.derive()
     rs.context_graph_id = context_graph_id
     rs.synced_at = time.time()
-    _schedule_next_refresh(rs, config, False)   # a deferred read while catching up retries soon
     _apply_overlays(rs, client, config, reused=True, listing=listing)
+    _schedule_next_refresh(rs, config, False)   # a deferred read while catching up retries soon
     disk_cache._write_cache(rs)
     _memory.store(rs)
     return rs
@@ -343,7 +343,7 @@ def _schedule_next_refresh(rs: compiler.Ruleset, config: BlackboxConfig, empty_s
     """
     if empty_success:
         retry_after = _EMPTY_RULESET_RETRY_S
-    elif partitions.catching_up(rs.context_graph_id):
+    elif partitions.catching_up(rs.context_graph_id) or getattr(rs.verified_scope, "listing_problem", ""):
         retry_after = _CATCHING_UP_RETRY_S
     else:
         rs.refresh_due_at = 0.0

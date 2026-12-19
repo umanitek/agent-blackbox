@@ -41,6 +41,7 @@ import re
 import threading
 from typing import Any, Iterable, Mapping, Optional
 
+from ....kernel import path_spelling
 from ....kernel.bounded_files import read_small_text
 from ...contract import Pack
 from ...packs import COMMON_FIELDS, MANIFEST_MAX_BYTES
@@ -88,7 +89,7 @@ def expand_template(template: str, *, keep_unset: bool = False) -> str:
 
     text = template.replace("$XDG_CONFIG_HOME", root("XDG_CONFIG_HOME", "$XDG_CONFIG_HOME"))
     text = re.sub(r"%([A-Za-z_]+)%", lambda m: root(m.group(1), m.group(0)), text)
-    return os.path.normpath(os.path.expanduser(text)).replace("\\", "/")
+    return os.path.normpath(path_spelling.home_expanded(text)).replace("\\", "/")
 
 
 def _absolute(place: str) -> str:

@@ -77,7 +77,8 @@ def _linux_checks(facts: Mapping[str, Any], blackbox: Mapping[str, Any]) -> list
                detail="A sudo rule here (the sudo rules file, or a file in its rules folder) lets commands run without a password. "
                       "Remove it to be asked again." if sudo == "bad" else ""),
         _check("blackbox", "Blackbox protections on", "ok" if protections else "warn",
-               "DNS Shield and the Threat Firewall stop known malicious sites and addresses for every program."),
+               "The Threat Firewall stops known malicious addresses for every program, and DNS Shield known malicious sites for "
+               "every program that uses this machine's DNS settings."),
     ]
 
 
@@ -128,7 +129,8 @@ def checks(facts: Mapping[str, Any], blackbox: Mapping[str, Any]) -> list[dict[s
                detail="A sudo rule on this Mac (the sudo rules file, or a file in its rules folder) lets commands run without a password. Remove it to be asked again."
                if facts.get("passwordless_sudo") == "yes" else ""),
         _check("blackbox", "Blackbox protections on", "ok" if protections else "warn",
-               "DNS Shield and the Threat Firewall stop known malicious sites and addresses for every app."),
+               "The Threat Firewall stops known malicious addresses for every app, and DNS Shield known malicious sites for "
+               "every app that uses this machine's DNS settings."),
     ]
 
 

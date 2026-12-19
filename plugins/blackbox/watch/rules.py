@@ -59,7 +59,7 @@ class WatchRule:
 
 def rule_id(kind: str, value: str) -> str:
     """The id of the rule naming *value* of *kind* (an organisation's add-on derives the same)."""
-    return "w" + hashlib.sha256(f"{kind}|{value}".encode()).hexdigest()[:12]
+    return "w" + hashlib.sha256(f"{kind}|{value}".encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 def normalise(kind: Any, value: Any) -> str:

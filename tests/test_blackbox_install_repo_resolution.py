@@ -23,8 +23,9 @@ STUBBED = ("step", "ok", "warn", "err")
 def test_shell_installer_defaults_to_invocation_directory() -> None:
     text = INSTALL_SH.read_text(encoding="utf-8")
 
-    assert 'BLACKBOX_INSTALL_ROOT="$PWD/agent-blackbox"' in text
-    assert 'BLACKBOX_INSTALL_ROOT="$HOME/agent-blackbox"' not in text
+    assert 'local here="$PWD/agent-blackbox"' in text
+    # The home folder only when the folder here is somebody else's (test_blackbox_install_development_clone.py).
+    assert text.count('BLACKBOX_INSTALL_ROOT="$HOME/agent-blackbox"') == 1 and 'BLACKBOX_LEFT_ALONE="$here"' in text
 
 
 def test_shell_installer_rejects_incomplete_existing_checkout() -> None:
@@ -144,8 +145,24 @@ resolve_repo
 
 def _commit_all(repo: Path, message: str) -> None:
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
-                    "commit", "-m", message], cwd=repo, check=True, capture_output=True)
+    done = subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                           "commit", "-m", message], cwd=repo, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, f"git commit {message!r} in {repo.name}: {done.stderr.strip()}"   # git's own reason, never only "128"
+
+
+def _releases(repo: Path, count: int) -> None:
+    """*count* commits on *repo*'s main, each writing RELEASE ``v<n>``, in ONE ``git fast-import`` (hundreds of
+    separate commits were slow and, under a loaded test run, one of them failed now and then)."""
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    stream = []
+    for number in range(count):
+        content, message = f"v{number}\n", f"release {number}"
+        stream.append(f"commit refs/heads/main\ncommitter Test <test@example.com> {1700000000 + number} +0000\n"
+                      f"data {len(message)}\n{message}\n" + (f"from {head}\n" if number == 0 else "") +
+                      f"M 100644 inline RELEASE\ndata {len(content)}\n{content}\n")
+    imported = subprocess.run(["git", "fast-import", "--quiet"], cwd=repo, input="".join(stream), capture_output=True, text=True, check=False)
+    assert imported.returncode == 0, imported.stderr
+    subprocess.run(["git", "reset", "--hard", "-q"], cwd=repo, check=True, capture_output=True)   # the files follow main
 
 
 def _resolve_repo(install_dir: Path, source: Path, branch: str) -> subprocess.CompletedProcess:

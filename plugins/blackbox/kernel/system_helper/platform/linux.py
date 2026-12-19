@@ -1,10 +1,11 @@
 """Linux's system protection helper (``helper/src/platform/linux/install.rs`` writes these): its
 root-only folder, its program, its systemd unit, its public receipt, and the person's key folder
-(``$XDG_CONFIG_HOME/blackbox/helper``, else ``~/.config/blackbox/helper``)."""
+(``~/.config/blackbox/helper``, fixed: :func:`user_key_folder`)."""
 
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 HOME = Path("/var/lib/blackbox/netd")
@@ -21,8 +22,119 @@ INSTALL_HOW = ("Install it by running Blackbox's installer again with --system-p
 RECEIPT = Path("/var/lib/blackbox/netd-installed")
 
 
+#: The key's file name (``system_helper.KEY_FILE_NAME``; spelled here too: the package entry imports
+#: this module first).
+_KEY_FILE = "plan.key"
+
+
 def user_key_folder() -> Path:
-    """The person's folder holding the key that signs the helper's plans and checks its reports."""
+    """The person's folder holding the key that signs the helper's plans and checks its reports:
+    ``~/.config/blackbox/helper``, ONE fixed place the installer and the dashboard agree on, whatever
+    ``XDG_CONFIG_HOME`` says (BB-LINUX-094). WHY fixed: the installer wrote the key under the value of
+    the moment, and a dashboard started after the person moved ``XDG_CONFIG_HOME`` looked in the new
+    folder, found no key and served the helper unsigned plans, which it rightly ignored: every agent
+    started with no network. A machine installed while ``XDG_CONFIG_HOME`` was set keeps its key in
+    that folder: it is read there while the fixed folder holds none (the installer moves it at its next
+    run)."""
+    fixed = Path.home() / ".config" / "blackbox" / "helper"
+    if (fixed / _KEY_FILE).exists():
+        return fixed
     config = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base = Path(config) if config.startswith("/") else Path.home() / ".config"
-    return base / "blackbox" / "helper"
+    legacy = Path(config) / "blackbox" / "helper" if config.startswith("/") else fixed
+    return legacy if (legacy / _KEY_FILE).exists() else fixed
+
+
+#: The fixed key folder's parts below the home, walked by :func:`key_folder_problem`.
+_KEY_PARTS = (".config", "blackbox", "helper")
+
+
+def key_folder_problem() -> str:
+    """Why the person's key folder must not be read, in their words, or "" when it may (BB-LINUX-099).
+
+    Walks ``~/.config/blackbox/helper`` part by part with ``home_folder::open_below``'s rule: a link
+    is followed when its target belongs to the home's owner, wherever it is (a dotfiles set-up, or
+    ``~/.config`` on another disk: the review, decided); a link into a folder root or another user
+    owns, or a part that can not be read, is the problem. WHY: with ``~/.config`` linked to
+    ``/root/.config`` the key gave "Permission denied", the dashboard served unsigned plans and the
+    root helper obeyed none, so every agent lost its network and nobody was told. The dashboard
+    names this, and every other reason the key can not be read (``helper_link.key_problem``).
+    """
+    home = Path.home()
+    try:
+        owner = home.stat().st_uid
+    except OSError:
+        return ""
+    fixed = _walk(home, Path(*_KEY_PARTS), owner)
+    # The folder judged is the one user_key_folder reads (cycle 12's re-verifier): the fixed one
+    # whenever a key is there, whatever the XDG folder holds.
+    if (home.joinpath(*_KEY_PARTS) / _KEY_FILE).exists():
+        return fixed
+    # No key in the fixed folder: the XDG_CONFIG_HOME folder the key may still be read from (G10.3).
+    config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if config.startswith("/"):
+        # Resolved first, as the reader opens it (verifier, cycle 12; reviewer): /home/me/../other, or a link, passed by spelling.
+        legacy = Path(os.path.realpath(config)) / "blackbox" / "helper"
+        try:
+            moved = _walk(home, legacy.relative_to(home), owner)
+        except ValueError:   # outside the home: the system's own links on the way are not the person's
+            moved = _owner_problem(legacy, owner)
+        if moved or (legacy / _KEY_FILE).exists():
+            return moved
+    return fixed
+
+
+def _walk(base: Path, relative: Path, owner: int) -> str:
+    """The first problem on the way from *base* down *relative*: a part that can not be read, or a link
+    into a folder *owner* does not own (``home_folder::open_below``'s rule); "" when there is none."""
+    path = base
+    for part in relative.parts:
+        path = path / part
+        shown = "~/" + str(path.relative_to(Path.home())) if str(path).startswith(str(Path.home()) + "/") else str(path)
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return ""
+        except OSError as error:
+            return f"{shown} can not be read ({error.strerror})"
+        if stat.S_ISLNK(info.st_mode):
+            target = Path(os.path.realpath(path))
+            try:
+                held = target.stat().st_uid
+            except OSError as error:
+                return f"{shown} is a link to {target}, which can not be read ({error.strerror})"
+            if held != owner:
+                return (f"{shown} is a link to {target}, which belongs to {_account(held)}, not you: Blackbox reads "
+                        "its key only from your own folders")
+    return ""
+
+
+def _owner_problem(folder: Path, owner: int) -> str:
+    """For a key folder outside the home: the folder itself (links resolved) must be *owner*'s; "" when
+    it is, or when it is not there."""
+    try:
+        held = Path(os.path.realpath(folder)).stat().st_uid
+    except FileNotFoundError:
+        return ""
+    except OSError as error:
+        return f"{folder} can not be read ({error.strerror})"
+    return "" if held == owner else f"{folder} belongs to {_account(held)}, not you: Blackbox reads its key only from your own folders"
+
+
+def _account(uid: int) -> str:
+    """*uid*'s account name, or ``uid N`` when it has none."""
+    import pwd   # late: POSIX only, and only a refused link asks
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return f"uid {uid}"
+
+
+def user_key_folders() -> tuple[Path, ...]:
+    """Every folder a plan key may be read from (:func:`user_key_folder` picks among them): the fixed
+    one, and the one ``XDG_CONFIG_HOME`` names in THIS process's environment. WHY both (review residual
+    on 055fcebb0a): the hooks work this out in the hook's environment, whose ``XDG_CONFIG_HOME`` can
+    differ from the dashboard's; every one is a protected place, so no agent plants or removes a key."""
+    fixed = Path.home() / ".config" / "blackbox" / "helper"
+    config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    moved = Path(config) / "blackbox" / "helper" if config.startswith("/") else fixed
+    return tuple(dict.fromkeys((fixed, moved)))

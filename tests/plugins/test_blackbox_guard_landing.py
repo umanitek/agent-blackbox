@@ -103,3 +103,26 @@ def test_a_write_that_lands_on_blackbox_is_refused_in_every_mode(machine, mode, 
 ])
 def test_tar_operands_are_read_where_tar_reads_them(command, expected):
     assert [arg.path for arg in shell_files.shell_file_args(command)] == expected
+
+
+# -- a guarded place whose path holds a space (found on the browser-profile review, 2026-12-14) ----------------
+# The copy judges rebuilt the command from its unquoted words with a plain space, so a destination like
+# ``~/Library/Application Support/…`` split into two paths and neither reached the place: ``cp``, ``mv``,
+# ``rsync`` and ``tar cf`` onto it went unseen while ``>`` and ``tee`` were refused.
+
+
+@pytest.mark.parametrize("command", ['cp x "$HOME/Agent Home/config.yaml"', 'mv x "$HOME/Agent Home/config.yaml"',
+                                     "cp x ~/Agent\\ Home/config.yaml", 'rsync -a x "$HOME/Agent Home/config.yaml"',
+                                     'tar cf "$HOME/Agent Home/config.yaml" src'])
+def test_a_copy_onto_a_guarded_place_whose_path_holds_a_space_is_refused(machine, monkeypatch, tmp_path, command):
+    hermes = tmp_path / "Agent Home"
+    (hermes / "blackbox").mkdir(parents=True)
+    (hermes / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(hermes))
+    machine("block")
+    assert _refused(command), command
+
+
+def test_a_copy_between_ordinary_folders_with_spaces_goes_on(machine, tmp_path):   # control
+    machine("block")
+    assert not _refused('cp "$HOME/src/a.txt" "$HOME/My Notes/a copy.txt"')

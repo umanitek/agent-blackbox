@@ -49,7 +49,7 @@ from .authority import COMMUNITY_GRAPH, VERIFIED_GRAPH, Authority, RootStatement
 from .graph_migration import GraphMigration, MigrationVerdict
 from .key_manifest import KEY_MANIFEST_STATEMENT, KeyManifest, ManifestVerdict
 from .statement_order import CuratorStatement
-from .trust_anchors import RootPins, trusted_roots
+from .trust_anchors import NodeNetwork, RootPins, trusted_roots
 
 __all__ = [
     "COMMUNITY_GRAPH",
@@ -64,6 +64,7 @@ __all__ = [
     "KeyManifest",
     "ManifestVerdict",
     "MigrationVerdict",
+    "NodeNetwork",
     "RootPins",
     "RootStatement",
     "Signature",

@@ -1,6 +1,7 @@
 """SSH access's events, told in plain words: what the root helper saw or did (unapproved sessions
 and keys, sshd's configuration changed, sessions ended, a freeze started, ended, tampered with or
-a release refused) and what this side refused itself.
+a release refused; a tightening of sshd it refused, an organisation statement it refused) and what
+this side refused itself.
 
 Kept in Blackbox's folder (``network-shield/ssh-events.json``), newest first, at most
 :data:`MAX_EVENTS`. They reach the Network Shield events window (:func:`shield_events`) and any
@@ -25,12 +26,16 @@ from ...contract import EventFact, ShieldEvent
 from ..events import NO_SESSION
 
 KINDS = ("ssh_unapproved_session", "ssh_unapproved_key", "ssh_config_changed", "ssh_session_ended",
-         "freeze_started", "freeze_ended", "freeze_tampered", "freeze_release_refused", "freeze_upgraded")
+         "freeze_started", "freeze_ended", "freeze_tampered", "freeze_release_refused", "freeze_upgraded",
+         "ssh_control_refused", "organisation_statement_refused")
 #: The text fields an event may carry (each checked by the report's validator).
 EVENT_FIELDS = ("user", "remote_ip", "fingerprint", "method", "file", "what", "freeze_id", "level", "by", "trigger", "reason")
 SEVERITY = {"ssh_unapproved_session": "high", "ssh_unapproved_key": "high", "ssh_config_changed": "high",
             "ssh_session_ended": "medium", "freeze_started": "critical", "freeze_ended": "high",
-            "freeze_tampered": "critical", "freeze_release_refused": "high", "freeze_upgraded": "critical"}
+            "freeze_tampered": "critical", "freeze_release_refused": "high", "freeze_upgraded": "critical",
+            "ssh_control_refused": "high", "organisation_statement_refused": "high"}
+#: The events whose outcome is something refused (the rest flag what was seen).
+BLOCKED_KINDS = ("ssh_session_ended", "freeze_release_refused", "organisation_statement_refused")
 MAX_EVENTS = 300
 _lock = threading.Lock()
 
@@ -79,6 +84,12 @@ def text_of(event: Mapping[str, Any]) -> str:
         return "Your organisation made this computer's freeze a full one: only your organisation or its release code can lift it now."
     if kind == "freeze_tampered":
         return f"Something removed part of the freeze ({event.get('what') or 'a rule'}); Blackbox put it back."
+    if kind == "ssh_control_refused":
+        level = f" {event['level']}" if event.get("level") else ""
+        return f"SSH access was not made{level}: {event.get('what') or 'it was refused'}. sshd keeps the rules it had."
+    if kind == "organisation_statement_refused":
+        return (f"A copy of your organisation's SSH rules was refused ({event.get('what') or 'it did not verify'}). "
+                "Blackbox keeps the last rules it verified.")
     return f"A request to lift the freeze was refused ({event.get('by') or 'unknown'})."
 
 
@@ -97,7 +108,7 @@ def shield_events(limit: int = 100) -> list[ShieldEvent]:
                       for field, label in (("user", "Account"), ("remote_ip", "Address"), ("fingerprint", "Key")) if event.get(field))
         out.append(ShieldEvent(
             ts=float(event["ts"]), identifier=f"network:{event['kind']}", title=event["text"].rstrip("."),
-            severity=event["severity"], outcome="blocked" if event["kind"] in ("ssh_session_ended", "freeze_release_refused") else "flagged",
+            severity=event["severity"], outcome="blocked" if event["kind"] in BLOCKED_KINDS else "flagged",
             tool="ssh", command="", asked="", logo="", session=NO_SESSION, story=escape(event["text"]),
             what_to_do=("Open Network Shield → SSH access to see who can log in and what is approved.",), facts=facts))
     return out

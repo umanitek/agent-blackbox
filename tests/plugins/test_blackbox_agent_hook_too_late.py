@@ -99,7 +99,7 @@ def test_the_runner_says_when_it_stops_waiting(monkeypatch):
             return Answer({"token": "t"})
         sent.append(json.loads(request.data))
         return Answer({"decision": "allow"})
-    monkeypatch.setattr(judge_here.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(judge_here, "_direct", lambda: type("Direct", (), {"open": staticmethod(urlopen)})())
     before = time.time()
     judge_here.ask("http://127.0.0.1:9", {"agent": "codex", "event": "pre_tool"})
     assert before + runner.TIMEOUT_SECONDS - 0.5 <= sent[0]["answer_by"] <= time.time() + runner.TIMEOUT_SECONDS + 0.01

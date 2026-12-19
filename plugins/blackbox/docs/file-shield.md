@@ -230,9 +230,9 @@ what can go wrong if you relax it.
 | Services on this Mac | connecting to programs listening on this Mac; when blocked, listed ports (and Blackbox's dashboard) stay reachable | profile | allow | the agent can talk to anything on this Mac |
 | Clipboard | `pbpaste` and reading what you copied (blocking it also stops copy and paste in an editor opened in the sandbox) | profile | allow | what you copied may be a password |
 | Keychain | `security`, git's keychain helper | profile | allow | **not controllable yet** — not proven on a real keychain |
-| Camera and microphone | recording | profile | — | **not controllable yet** — not proven on a real device |
+| Camera and microphone | recording; while blocked no camera or audio device is visible, so no sound plays inside either | profile | block | the agent could record you |
 | Opening apps you installed | `open -a` for an app you put in `/Applications` or `~/Applications` yourself (owned by you, writable by nobody else, never an app driver); also needs *Opening files in apps* | Blackbox | block | any program running as you can replace such an app |
-| Adding things that start by themselves | launchd jobs, login items, cron and `at`, systemd units, SSH login files — for an agent outside the sandbox; refused in every mode while blocked | hooks | block | it runs later by itself, outside Blackbox's checks |
+| Adding things that start by themselves | launchd jobs, login items, cron and `at`, systemd units, SSH login files, git's settings — for an agent outside the sandbox; refused in every mode while blocked | hooks | block | it runs later by itself, outside Blackbox's checks |
 | Editing your shell startup files | `~/.zshrc`, `~/.bashrc`, `~/.profile` and the like — Blackbox's own line in them stays protected; refused in every mode while blocked | hooks | block | what it adds runs in your next terminal, outside the sandbox |
 | sudo changes to system folders | `sudo` writes into `/etc`, `/usr`, `/boot` and the machine's other own folders (refused in Block mode while blocked) | hooks | block | the agent can change how the whole machine works |
 | Installs that name no publisher | a skill install naming no publisher while a curator kill for a whole publisher is in force | hooks | block | the killed publisher's package can come in unnamed |
@@ -248,8 +248,13 @@ closed whatever you set.
 **Never unlocked**, whatever you set: Blackbox's own files, Hermes' `config.yaml` and `.env`, every
 agent's hook settings, your shell startup files and the places something starts from by itself
 from inside the sandbox, your protected items, ssh into this Mac (Seatbelt's `localhost` covers every address of this Mac),
-signals to programs outside the sandbox, sudo / setuid programs, and blocking Blackbox's dashboard.
-Not controllable at all: screen capture (macOS asks you for the terminal app itself) and setuid tools.
+signals to programs outside the sandbox, sudo / setuid programs, blocking Blackbox's dashboard, and
+writing a repository's git hooks (`.git/hooks`, a submodule's `.git/modules/…/hooks`) on macOS: a hook
+runs at your next `git`, outside the sandbox. The cost: tools that install hooks — `pre-commit
+install`, `git lfs install`, husky v4 — fail inside the sandbox; run them in your own terminal.
+Not controllable at all: setuid tools. Screen capture is partly closed on macOS: the sandbox refuses
+ScreenCaptureKit and the `screencapture` tool, while the older CoreGraphics capture calls stay open;
+both need the Screen Recording permission macOS gives the terminal app itself.
 
 ```yaml
 plugins:

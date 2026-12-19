@@ -76,7 +76,9 @@ def layers() -> list[dict[str, str]]:
 
 
 def prepare(_places: object, _home: str, _state: Path) -> list[str]:
-    """Nothing to prepare: a Seatbelt rule covers a place that does not exist yet."""
+    """Nothing to prepare: a Seatbelt rule covers a place that does not exist yet (a missing folder
+    kept in place refuses being created at all, so nothing is made in the person's home: a made folder
+    would read as an installed agent, DEC-189)."""
     return []
 
 

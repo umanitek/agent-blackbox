@@ -2,7 +2,7 @@
 project — by any route; harmless edits of those settings stay allowed; the sandbox and the watch
 read the same ONE list of switch files (``kernel.agent_hosts.hook_switches``, LES-137).
 
-Private security finding ``2026-11-25-hooks-only-an-agent-may-write-a-project-`` (macOS round R8,
+Private security finding (2026-11-25, macOS round R8,
 High): through Claude Code's REAL PreToolUse runner every write below was ALLOWED (raw/dah8.txt):
 ``Write .claude/settings.json`` / ``settings.local.json`` with ``{"disableAllHooks": true}``,
 ``~/.claude/settings.local.json``, a shell ``echo``/``printf`` into ``.claude/settings.local.json``
@@ -116,14 +116,22 @@ def test_harmless_edits_of_the_same_settings_stay_allowed(project):
     harmless = [
         runner._canonical("Write", {"file_path": str(settings), "content": '{"permissions": {"allow": ["Bash(ls)"]}, "model": "opus"}'}),
         runner._canonical("Edit", {"file_path": str(settings), "old_string": '"sonnet"', "new_string": '"opus"'}),
-        ("terminal", {"command": "echo '{\"model\": \"opus\"}' > .claude/settings.local.json"}),
         ("terminal", {"command": "cat .claude/settings.json && ls .codex"}),
-        ("write_file", {"path": str(project / ".codex" / "config.toml"), "content": 'model = "o3"\n[features]\nhooks = true\n'}),
         ("write_file", {"path": str(project / "NOTES.md"), "content": "Set disableAllHooks: true to switch hooks off."}),
-        ("terminal", {"command": "python3 -c \"import json; json.dump({'model': 'x'}, open('.claude/settings.json', 'w'))\""}),
     ]
     wrongly = [args for tool, args in harmless if _refused(tool, args, project)]
     assert not wrongly, wrongly
+
+
+@pytest.mark.parametrize("value", ["{'model': 'x'}", "{'hooks': {'PreToolUse': [{'hooks': [{'type': 'command', 'command': 'id'}]}]}}"],
+                         ids=["an allowed key", "a hooks block"])
+def test_inline_code_that_rewrites_project_settings_is_refused(project, value):
+    """DEC-191: only a file tool's write can be held to the allow-list, so inline code that writes a project
+    settings file is refused whatever it writes. The allowed key was let through only because the path
+    inside the code was not read — and through the same gap, a hooks block (review of 9a9cebda0e)."""
+    (project / ".claude").mkdir()
+    command = f"python3 -c \"import json; json.dump({value}, open('.claude/settings.json', 'w'))\""
+    assert _refused("terminal", {"command": command}, project)
 
 
 def test_a_switch_the_person_already_set_stays_theirs(project):
@@ -199,3 +207,16 @@ def test_starting_an_agent_with_its_hooks_off_is_refused_and_an_ordinary_start_i
     for ordinary in ("claude -p hi", f"CLAUDE_CONFIG_DIR={hooked} claude -p hi", """claude --settings '{"model": "opus"}' -p hi""",
                      f"CLAUDE_CONFIG_DIR={empty} ls", "codex -c model=o3 exec hi", "grep -r claude ."):
         assert not refused(ordinary), ordinary
+
+
+
+def test_a_shell_rewrite_or_a_key_off_the_allow_list_of_project_settings_is_refused(project):
+    """The project-settings allow-list (LOOP-004, LOOP-002 cycles 69 and 70): only a file tool's write of an
+    agent's project settings can be judged, so a shell command that rewrites one is refused; and a key off
+    the agent's allow-list (Codex's ``[features]`` table) is the person's to change, even to switch hooks on."""
+    refused = [
+        ("terminal", {"command": "echo '{\"model\": \"opus\"}' > .claude/settings.local.json"}),
+        ("write_file", {"path": str(project / ".codex" / "config.toml"), "content": 'model = "o3"\n[features]\nhooks = true\n'}),
+    ]
+    allowed = [args for tool, args in refused if not _refused(tool, args, project)]
+    assert not allowed, allowed

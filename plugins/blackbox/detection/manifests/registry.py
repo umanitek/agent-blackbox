@@ -29,7 +29,9 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from ...kernel import path_spelling
 from ...kernel.bounded_files import read_small_text
+from ..command_line import unread
 from . import cargo_gem, npm_json, npm_text, python_files
 from .commands import InstallSite
 from .model import DependencyGraph
@@ -86,7 +88,7 @@ _MANIFESTS: dict[str, tuple[str, ...]] = {
     "uv-pip": ("pyproject.toml", "setup.py"),
 }
 _PARSE_ERRORS = (ValueError, TypeError, KeyError, AttributeError, IndexError, tomllib.TOMLDecodeError,
-                 json.JSONDecodeError, RecursionError)
+                 json.JSONDecodeError)
 
 
 @dataclass(frozen=True)
@@ -149,12 +151,16 @@ PARSED = _ParsedFiles()
 
 
 def parse_text(text: str, name: str, explicit: bool = False) -> FileRead:
-    """*text* read as the file *name* would be (for a write's new content); never raises."""
+    """*text* read as the file *name* would be (for a write's new content); never raises.
+    One nested too deep to read is a note AND an unread call (``command_line.unread``): what it names was not judged."""
     reader = reader_for(name, explicit)
     if reader is None:
         return FileRead(name, None, f"{name}: {UNSUPPORTED.get(name, 'no reader for this file')}")
     try:
-        return FileRead(name, reader(text, name))
+        return FileRead(name, reader(text.removeprefix("\ufeff"), name))   # a byte-order mark: the managers drop it too
+    except RecursionError as exc:   # the manager may well read it: the call that uses or writes it is not checked
+        unread.note(f"dependency file {name}", exc, lambda: None, every_mode=False)
+        return FileRead(name, None, f"{name} is nested too deep to be read")
     except _PARSE_ERRORS as exc:
         return FileRead(name, None, f"{name} could not be parsed ({type(exc).__name__})")
 
@@ -166,7 +172,7 @@ def read(path: str, explicit: bool = False) -> FileRead:
         return FileRead(path, None, f"{name}: {UNSUPPORTED.get(name, 'no reader for this file')}")
     try:
         info = os.lstat(path)
-    except OSError:
+    except (OSError, ValueError):   # ValueError: characters no path may hold
         return FileRead(path, None, f"{name} is missing")
     if info.st_size > MAX_FILE_BYTES:
         return FileRead(path, None, f"{name} is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
@@ -212,7 +218,7 @@ def _requirements(paths: tuple[str, ...]) -> list[FileRead]:
         if current.graph is None:
             continue
         for include in current.graph.includes:
-            target = os.path.normpath(os.path.join(os.path.dirname(path), os.path.expanduser(include)))
+            target = os.path.normpath(os.path.join(os.path.dirname(path), path_spelling.home_expanded(include)))
             if depth + 1 > MAX_INCLUDE_DEPTH:
                 found.append(FileRead(target, None, f"{os.path.basename(target)}: included more than "
                                                     f"{MAX_INCLUDE_DEPTH} files deep — not read"))

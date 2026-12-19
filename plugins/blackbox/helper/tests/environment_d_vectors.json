@@ -1,0 +1,18 @@
+{
+  "about": "ONE test vector for environment.d(5) expansion, read by the helper's Rust environment_d tests and the plugin's xdg_homes tests (review of 25c09587bb). known: what earlier lines and the manager's base variables set; expected: the value worked out, or null when a variable is unknown (could-not-tell; with unknowns taken as empty it is empty_unknown).",
+  "cases": [
+    {"value": "${HOME}/cfg", "known": {"HOME": "/home/me"}, "expected": "/home/me/cfg", "empty_unknown": "/home/me/cfg"},
+    {"value": "$HOME/cfg", "known": {"HOME": "/home/me"}, "expected": "/home/me/cfg", "empty_unknown": "/home/me/cfg"},
+    {"value": "/srv/${USER}/cfg", "known": {"USER": "me"}, "expected": "/srv/me/cfg", "empty_unknown": "/srv/me/cfg"},
+    {"value": "${BASE}/share", "known": {"BASE": "/srv/alt"}, "expected": "/srv/alt/share", "empty_unknown": "/srv/alt/share"},
+    {"value": "${X:-/opt/cfgroot}/conf", "known": {}, "expected": null, "empty_unknown": "/opt/cfgroot/conf"},
+    {"value": "${X:-/opt/cfgroot}/conf", "known": {"X": ""}, "expected": "/opt/cfgroot/conf", "empty_unknown": "/opt/cfgroot/conf"},
+    {"value": "${X:-/opt/cfgroot}/conf", "known": {"X": "/x"}, "expected": "/x/conf", "empty_unknown": "/x/conf"},
+    {"value": "${X:+/alt}/conf", "known": {"X": "1"}, "expected": "/alt/conf", "empty_unknown": "/alt/conf"},
+    {"value": "${X:+/alt}/conf", "known": {"X": ""}, "expected": "/conf", "empty_unknown": "/conf"},
+    {"value": "${ELSEWHERE}/x", "known": {}, "expected": null, "empty_unknown": "/x"},
+    {"value": "\"/quoted/path\"", "known": {}, "expected": "/quoted/path", "empty_unknown": "/quoted/path"},
+    {"value": "/a\\ b", "known": {}, "expected": null, "empty_unknown": null},
+    {"value": "~/cfg", "known": {"HOME": "/home/me"}, "expected": "~/cfg", "empty_unknown": "~/cfg"}
+  ]
+}

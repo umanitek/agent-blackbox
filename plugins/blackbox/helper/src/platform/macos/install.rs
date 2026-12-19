@@ -55,13 +55,16 @@ pub struct Layout {
     /// `sha256 <hex>` of the installed program, 0644, beside `home` — readable without root.
     pub receipt: PathBuf,
     pub target: String,
+    /// Who must own Blackbox's folder above `home`: root (0) on the system, the test's own user in
+    /// a test's temporary layout.
+    pub owner: u32,
 }
 
 impl Layout {
     pub fn system() -> Layout {
         let home = PathBuf::from(HOME);
         let receipt = home.parent().map(|parent| parent.join(RECEIPT)).unwrap_or_else(|| home.join(RECEIPT));
-        Layout { home, plist: plist_path(), receipt, target: format!("system/{LABEL}") }
+        Layout { home, plist: plist_path(), receipt, target: format!("system/{LABEL}"), owner: 0 }
     }
 }
 
@@ -100,6 +103,7 @@ pub fn plist_for(home: &Path) -> String {
   <array><string>{home}/{BINARY}</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>Umask</key><integer>63</integer>
   <key>StandardOutPath</key><string>{home}/netd.log</string>
   <key>StandardErrorPath</key><string>{home}/netd.log</string>
 </dict>
@@ -119,14 +123,69 @@ pub fn install(args: &InstallArgs) -> Result<(), String> {
 /// running at all (the old one kept them in place for the hand-over, [`crate::handover`]).
 pub fn install_into(args: &InstallArgs, layout: &Layout, launchd: &dyn Launchd,
                     put_back: &dyn Fn() -> Vec<String>) -> Result<(), String> {
+    crate::install_steps::refuse_downgrade(&layout.receipt, args.allow_downgrade)?;   // before anything changes
     let parent = layout.home.parent().ok_or("the helper's folder has no parent")?;
-    fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    create_crossable(parent).and_then(|()| widen_own(parent)).map_err(|error| format!("{}: {error}", parent.display()))?;
+    own_by(parent, layout.owner).map_err(|error| format!("{}: {error}", parent.display()))?;
     let staging = parent.join(format!(".netd-staging-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
     private_files::ensure_dir(&staging).map_err(|error| format!("{}: {error}", staging.display()))?;
     let result = install_from_staging(args, &staging, layout, launchd, put_back);
     let _ = fs::remove_dir_all(&staging);
     result
+}
+
+/// Makes *dir* and every missing folder above it 0755, set explicitly on each level it creates (a
+/// level that already exists is left as it is). WHY (LES-206, the review): `create_dir_all` under
+/// a 077 umask makes every new level 0700. The helper's parent folder also holds the egress status
+/// file every launcher reads as the person, so a level they can not cross closes every agent's
+/// internet.
+fn create_crossable(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(above) = dir.parent() {
+        create_crossable(above)?;
+    }
+    match fs::create_dir(dir) {
+        Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(0o755)),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Makes Blackbox's own folder *dir* (the helper's parent) crossable by everyone when an older
+/// install left it closed, or open to others' writes: an upgrade fixes what a 077 umask made before [`create_crossable`] existed
+/// (LES-206 asks for every install AND upgrade, the review). Only this folder, never the system
+/// folders above it; a symlink there is refused.
+fn widen_own(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = fs::symlink_metadata(dir)?;
+    if !meta.is_dir() {
+        return Err(std::io::Error::other("Blackbox's folder is not a folder"));
+    }
+    if meta.mode() & 0o777 != 0o755 {   // crossable by all, written by its owner only (never left 0777)
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+/// Makes *dir* (Blackbox's own folder) owned by user *owner* (and group wheel when that is root), or refuses, naming
+/// The owner found, when it can not be changed. WHY (the review): a folder the person owns (made
+/// by hand or by an older tool) lets the person, and every agent they run, write beside the root
+/// helper's staging and `netd` folders and replace the egress status file launchers trust.
+fn own_by(dir: &Path, owner: u32) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(dir).map_err(|error| error.to_string())?;
+    let group = (owner == 0).then_some(0);   // root's folder also belongs to wheel
+    if meta.uid() == owner && group.is_none_or(|gid| meta.gid() == gid) {
+        return Ok(());
+    }
+    std::os::unix::fs::lchown(dir, Some(owner), group).map_err(|error| {
+        format!("Blackbox's folder is owned by user {} and could not be given to user {owner} ({error}): \
+                 the helper is not installed beside a folder another account can write", meta.uid())
+    })
 }
 
 /// The helper that was installed before this one, set aside so a failed upgrade can put it back.
@@ -257,6 +316,91 @@ pub fn subcommand(args: &[String]) -> Option<Result<(), String>> {
 
 #[cfg(test)]
 mod tests {
+    /// LES-206 on macOS: every level the install creates is 0755 under a 077 umask, and a level that
+    /// was already there keeps its mode. The umask is the whole process's, so the check runs in a
+    /// child copy of this test binary.
+    #[test]
+    fn every_level_the_install_creates_is_crossable_under_a_private_umask() {
+        let done = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "platform::macos::install::tests::levels_under_umask_077", "--ignored", "--nocapture"])
+            .env("BB_UMASK_CHILD", "1").output().unwrap();
+        assert!(done.status.success() && String::from_utf8_lossy(&done.stdout).contains("1 passed"),
+                "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+    }
+
+    #[test]
+    fn a_folder_another_account_owns_is_given_to_root_or_the_install_is_refused_naming_its_owner() {
+        use std::os::unix::fs::MetadataExt;
+        let root = std::env::temp_dir().join(format!("bb-owner-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let meta = fs::metadata(&root).unwrap();
+        // A test runs as the person: giving the folder to root (0) can only be refused, and is said.
+        if meta.uid() != 0 {
+            let error = own_by(&root, 0).unwrap_err();
+            assert!(error.contains(&format!("owned by user {}", meta.uid())) && error.contains("could not be given to user 0"), "{error}");
+        }
+        assert!(own_by(&root, meta.uid()).is_ok(), "already its owner's: nothing to do");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_upgrade_widens_blackboxs_own_folder_an_older_install_left_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("bb-widen-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let own = root.join("Blackbox");
+        fs::create_dir_all(&own).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o711)).unwrap();
+        fs::set_permissions(&own, fs::Permissions::from_mode(0o700)).unwrap();   // as an older install under umask 077
+        create_crossable(&own).and_then(|()| widen_own(&own)).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&own), 0o755);
+        assert_eq!(mode(&root), 0o711, "never a folder above Blackbox's own");
+        fs::set_permissions(&own, fs::Permissions::from_mode(0o777)).unwrap();
+        widen_own(&own).unwrap();
+        assert_eq!(mode(&own), 0o755, "a folder others could write is closed to their writes");
+        let link = root.join("linked");
+        std::os::unix::fs::symlink(&own, &link).unwrap();
+        assert!(widen_own(&link).is_err(), "a symlink in its place is refused");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[ignore = "run by every_level_the_install_creates_is_crossable_under_a_private_umask in a child process"]
+    fn levels_under_umask_077() {
+        use std::os::unix::fs::PermissionsExt;
+        // Run only in the child its parent test starts (the umask would change this whole test binary):
+        // when it is run by name or with --include-ignored, it says so and passes (BB-071).
+        if std::env::var("BB_UMASK_CHILD").as_deref() != Ok("1") {
+            eprintln!("levels_under_umask_077: runs only in the child that every_level_the_install_creates_is_crossable_under_a_private_umask starts");
+            return;
+        }
+        // SAFETY: umask only changes this child process's creation mask.
+        unsafe { libc::umask(0o077) };
+        let root = std::env::temp_dir().join(format!("bb-levels-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o711)).unwrap();
+        let deep = root.join("Application Support").join("Blackbox");
+        create_crossable(&deep).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&root.join("Application Support")), 0o755);
+        assert_eq!(mode(&deep), 0o755);
+        assert_eq!(mode(&root), 0o711, "a level that was there keeps its mode");
+        create_crossable(&deep).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_helper_runs_with_a_private_umask_as_launchd_reads_it() {
+        let file = std::env::temp_dir().join(format!("bb-netd-plist-{}.plist", std::process::id()));
+        fs::write(&file, plist_for(Path::new("/Library/Application Support/Blackbox/netd"))).unwrap();
+        let read = std::process::Command::new("/usr/bin/plutil").args(["-extract", "Umask", "raw"]).arg(&file).output().unwrap();
+        let _ = fs::remove_file(&file);
+        assert_eq!(String::from_utf8_lossy(&read.stdout).trim().parse::<u32>().ok(), Some(0o077));
+    }
+
     use super::*;
     use crate::link;
     use sha2::{Digest, Sha256};
@@ -317,6 +461,7 @@ mod tests {
             plist: dir.join("netd.plist"),
             receipt: dir.join(RECEIPT),
             target: "system/test".into(),
+            owner: unsafe { libc::getuid() },
         };
         private_files::ensure_dir(&layout.home).unwrap();
         fs::write(layout.home.join(BINARY), old).unwrap();
@@ -364,7 +509,7 @@ mod tests {
         assert_eq!(fs::read(layout.home.join(BINARY)).unwrap(), b"new helper");
         assert_eq!(launchd.state.borrow().bootstraps, 1, "it waited for the old job instead of failing a bootstrap");
         assert_eq!(link::load_key(&layout.home).usable().unwrap(), key, "an upgrade never replaces the plan key");
-        assert_eq!(fs::read_to_string(&layout.receipt).unwrap(), format!("sha256 {}\n", hex::encode(Sha256::digest(b"new helper"))));
+        assert_eq!(fs::read_to_string(&layout.receipt).unwrap(), format!("sha256 {}\nversion {}\n", hex::encode(Sha256::digest(b"new helper")), crate::install_steps::VERSION));
         assert_eq!(fs::metadata(&layout.receipt).unwrap().permissions().mode() & 0o777, 0o644, "readable without root");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -427,7 +572,7 @@ mod tests {
     #[test]
     fn a_first_install_that_fails_leaves_nothing_half_installed() {
         let dir = temp("first");
-        let layout = Layout { home: dir.join("netd"), plist: dir.join("netd.plist"), receipt: dir.join(RECEIPT), target: "system/test".into() };
+        let layout = Layout { home: dir.join("netd"), plist: dir.join("netd.plist"), receipt: dir.join(RECEIPT), target: "system/test".into(), owner: unsafe { libc::getuid() } };
         let launchd = launchd::fake::FakeLaunchd { refuse: Some((layout.home.join(BINARY), b"new helper".to_vec())), ..Default::default() };
         assert!(install_into(&args_for(&dir, b"new helper"), &layout, &launchd, &no_put_back).is_err());
         assert!(!layout.home.join(BINARY).exists() && !layout.plist.exists() && !layout.receipt.exists());
@@ -448,7 +593,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bb-netd-parent-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let parent = dir.join("Blackbox");
-        let layout = Layout { home: parent.join("netd"), plist: dir.join("netd.plist"), receipt: parent.join(RECEIPT), target: "system/test".into() };
+        let layout = Layout { home: parent.join("netd"), plist: dir.join("netd.plist"), receipt: parent.join(RECEIPT), target: "system/test".into(), owner: unsafe { libc::getuid() } };
         fs::create_dir_all(&layout.home).unwrap();
         fs::write(layout.home.join("state.json"), "{}").unwrap();
         remove_home(&layout);

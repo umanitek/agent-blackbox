@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='8' width='48' height='48' rx='13' fill='%230B0B0D' stroke='%23F1EFE9' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%23FF4F00'/%3E%3C/svg%3E" />
 <title>Network Shield · Agent Blackbox</title>
 <meta name="theme-color" content="#0B0B0D" id="theme-color" />
+<script src="/browser-pair.js"></script>
 <script>
   // Same appearance as the dashboard (its saved preference), applied before paint.
   (function () {
@@ -78,10 +80,24 @@
     <div id="ssh-status" class="muted note">Reading SSH access…</div>
     <h2>Keys that can log in</h2>
     <div id="ssh-keys" class="muted"></div>
+    <div id="ssh-unread"></div>
     <h2>Logged in now</h2>
     <div id="ssh-sessions" class="muted"></div>
     <h2>Recent</h2>
     <div id="ssh-events" class="muted"></div>
+  </section>
+  <section class="card" id="public-lists">
+    <h2>Public lists</h2>
+    <div id="lists" class="muted">Reading the lists…</div>
+  </section>
+  <section class="card" id="remote">
+    <h2>Remote access</h2>
+    <div id="remote-status" class="muted note">Reading remote access…</div>
+    <div id="remote-controls" class="buttons"></div>
+    <h2>Blocked addresses</h2>
+    <div id="remote-blocked" class="muted"></div>
+    <h2>Failed logins</h2>
+    <div id="remote-failed" class="muted"></div>
   </section>
   <section class="card">
     <h2>Talking to the internet now</h2>
@@ -97,7 +113,7 @@
   </section>
   <section class="card">
     <h2>With the system protection helper</h2>
-    <p class="muted">A small root helper applies these for every app on this machine. Install it with Blackbox's
+    <p class="muted">A small root helper applies these to the machine itself, not only to AI agents. Install it with Blackbox's
       installer (system protection), or from a companion app that offers it:</p>
     <ul id="helper-list"></ul>
   </section>
@@ -172,14 +188,14 @@
   }
   // SSH access: read always (it is not switched off with the shield); every change through the
   // shield's writes, which hold a weakening change for the person (approvals.js answers the 428).
-  function post(name, body) {
+  function post(name, body, statusId) {
     return fetch("../../api/session", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (session) {
       return fetch(API + name, { method: "POST", headers: { "Content-Type": "application/json", "X-Blackbox-Token": (session && session.token) || "" },
                                  body: JSON.stringify(body) });
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (answer) {
-        if (!r.ok) document.getElementById("ssh-status").textContent = String(answer.detail || answer.error || ("Refused (" + r.status + ")"));
-        readSsh();
+        if (!r.ok) document.getElementById(statusId || "ssh-status").textContent = String(answer.detail || answer.error || ("Refused (" + r.status + ")"));
+        readSsh(); readRemote();
       });
     });
   }
@@ -202,7 +218,7 @@
     var keys = (view.inventory || {}).keys || [], local = {};
     (view.local || []).forEach(function (e) { local[e.fingerprint] = true; });
     if (!(view.inventory || {}).complete) host.appendChild(el("div", "alert", "Not every key could be read: " + String((view.inventory || {}).reason || "")));
-    if (!keys.length) { host.appendChild(el("div", "muted", "No key in any account's authorized_keys.")); }
+    if (!keys.length) { host.appendChild(el("div", "muted", "No key in any account's authorized-keys file.")); }
     keys.forEach(function (k) {
       var line = el("div", "row"), left = el("div");
       left.appendChild(el("div", null, String(k.user) + " · " + String(k.comment || k.key_type)));
@@ -215,6 +231,33 @@
       right.appendChild(button("Remove from " + String(k.user), function () { post("ssh-key-remove", { user: k.user, fingerprint: k.fingerprint }); }));
       line.appendChild(right); host.appendChild(line);
     });
+  }
+  // Approved entries stored but out of force (not valid, or past the limit): they let nobody in. Each by its
+  // text (shown safely by the server) with why, and a Remove button that names it as stored.
+  function renderUnread(view) {
+    var host = document.getElementById("ssh-unread"); host.textContent = "";
+    (view.unreadable || []).forEach(function (row) {
+      var line = el("div", "row");
+      line.appendChild(el("span", null, "Not in force · " + String(row.shown) + " · " + String(row.why)));
+      line.appendChild(button("Remove", function () { post("ssh-settings", { remove_unreadable: [String(row.text)] }); }));
+      host.appendChild(line);
+    });
+  }
+  // Each public list: its names, or why it has none; a refused download beside a good copy can be accepted
+  // (a list that really shrank) — that waits for the person (approvals.js), as fewer names is less protection.
+  function readLists() {
+    getJSON(API + "lists").then(function (lists) {
+      var host = document.getElementById("lists"); host.textContent = "";
+      (lists || []).forEach(function (l) {
+        var line = el("div", "row");
+        line.appendChild(el("span", l.names && !l.refused ? null : "alert", !l.names ? String(l.name) + " — " + String(l.problem) + ": it blocks nothing"
+          : l.refused ? String(l.name) + " — using the copy from " + String(l.copy_date) + " (" + l.names + " names); the newest was not taken: " + String(l.refused)
+          : String(l.name) + " — " + l.names + " names"));
+        if (l.names && l.refused) line.appendChild(button("Accept the new size", function () { post("list-accept-size", { list: l.id }, "lists").then(readLists); }));
+        host.appendChild(line);
+      });
+      if (!host.children.length) host.textContent = "No public list is available.";
+    }).catch(function () { document.getElementById("lists").textContent = "The lists could not be read."; });
   }
   function renderSessions(view) {
     var host = document.getElementById("ssh-sessions"); host.textContent = "";
@@ -241,13 +284,64 @@
       if (c.supported === false) status.push(String(c.error || "Not supported on this system."));
       else if (view.effective_level !== "flag") status.push(c.in_effect && c.fresh ? "sshd is held to the approved keys." : "Not confirmed in effect yet" + (c.error ? ": " + String(c.error) : "."));
       document.getElementById("ssh-status").textContent = status.join(" ");
-      renderKeys(view); renderSessions(view);
+      renderKeys(view); renderSessions(view); renderUnread(view);
       var events = document.getElementById("ssh-events"); events.textContent = "";
       (view.events || []).slice(0, 8).forEach(function (e) { events.appendChild(el("div", "row", when(e.ts) + " · " + String(e.text || e.kind))); });
     }).catch(function () { document.getElementById("ssh-status").textContent = "SSH access could not be read."; });
   }
-  readSystem(); readConnections(); readSsh();
-  setInterval(readSystem, 3000); setInterval(readConnections, 4000); setInterval(readSsh, 5000);
+  // Remote access: open exactly while its protections are in force (Network Shield on, or SSH access
+  // strict/maximum — remote_lock.in_force); "Auto-block" shows what is in force, not only its switch
+  // (BB-026). Unblocking and switching off wait for the person (approvals.js answers the 428).
+  function remotePost(name, body) { return post(name, body, "remote-status"); }
+  function renderRemote(r) {
+    var bf = r.brute_force || {}, auto = r.auto_block || {}, status = [];
+    status.push(r.lock ? "Remote access is locked: only this machine can reach its remote-access ports." : "Remote access is not locked.");
+    status.push(auto.in_force
+      ? "Auto-block is ON" + (auto.because === "ssh-access" ? " (SSH access is strict or maximum)" : "") + ": " + bf.failures + " failed logins within " + bf.window_minutes + " min block the address for " + bf.block_minutes + " min."
+      : "Auto-block is off: failed logins are only recorded.");
+    if (!r.watching) status.push("The helper is not reporting: logins are not being watched now.");
+    document.getElementById("remote-status").textContent = status.join(" ");
+    var controls = document.getElementById("remote-controls"); controls.textContent = "";
+    controls.appendChild(button(r.lock ? "Unlock remote access" : "Lock remote access", function () { remotePost("remote-settings", { lock: !r.lock }); }, r.lock));
+    if (auto.because !== "ssh-access") controls.appendChild(button(bf.enabled ? "Switch auto-block off" : "Switch auto-block on", function () { remotePost("remote-settings", { brute_force: { enabled: !bf.enabled } }); }, bf.enabled));
+    var blocked = document.getElementById("remote-blocked"); blocked.textContent = "";
+    if (!(r.blocked || []).length) blocked.textContent = "No address is blocked.";
+    (r.blocked || []).forEach(function (b) {
+      var line = el("div", "row");
+      line.appendChild(el("span", null, String(b.ip) + " · " + String(b.reason || "") + " · until " + when(b.until)));
+      line.appendChild(button("Unblock", function () { remotePost("unblock-address", { ip: b.ip }); }));
+      blocked.appendChild(line);
+    });
+    var failed = document.getElementById("remote-failed"); failed.textContent = "";
+    if (!(r.failed_logins || []).length) failed.textContent = "No failed login recently.";
+    (r.failed_logins || []).slice(0, 8).forEach(function (f) {
+      failed.appendChild(el("div", "row", String(f.ip) + " · " + f.count + " failed · " + (f.users || []).join(", ") + " · last " + when(f.last)));
+    });
+  }
+  function readRemote() {
+    fetch(API + "remote-access", { cache: "no-store" }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (r.ok) return renderRemote(answer);
+        ["remote-controls", "remote-blocked", "remote-failed"].forEach(function (id) { document.getElementById(id).textContent = ""; });
+        document.getElementById("remote-status").textContent = String(answer.detail || answer.error || "Remote access could not be read.");
+      });
+    }).catch(function () { document.getElementById("remote-status").textContent = "Remote access could not be read."; });
+  }
+  // The data routes answer 409 while the shield is off: ask them only once it is on (each 409 was a console error).
+  function whenOn(start) {
+    fetch("../../api/shields", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (cards) {
+      var me = (cards || []).filter(function (card) { return card.shield_id === "network-shield"; })[0];
+      if (me && me.mode && me.mode.enabled === false) {
+        document.getElementById("system").textContent = "Switch Network Shield on to see this machine's network.";
+        return setTimeout(function () { whenOn(start); }, 10000);
+      }
+      start();
+    }).catch(start);
+  }
+  whenOn(function () {
+    readSystem(); readConnections(); readSsh(); readRemote(); readLists();
+    setInterval(readSystem, 3000); setInterval(readConnections, 4000); setInterval(readSsh, 5000); setInterval(readRemote, 5000);
+  });
   getJSON("attacks.json").then(function (t) { renderProven(t); })
     .catch(function () { document.getElementById("tested").textContent = "The attack table could not be read."; });
 </script>

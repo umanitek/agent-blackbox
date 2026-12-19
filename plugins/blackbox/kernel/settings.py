@@ -30,6 +30,7 @@ from .config_values.schema import DETECTION_CATEGORIES, MAX_PROTECTED_PATHS
 logger = logging.getLogger(__name__)
 
 _GEAR_KEYS = yaml_files.BLACKBOX_ENTRY_PATH
+CONSENT_NOT_SAVED = "report: could not record turning community sharing on — check that the Blackbox home is writable"
 
 
 class ShieldSettings(NamedTuple):
@@ -128,13 +129,12 @@ def _validate(payload: dict[str, Any], *, sharing_consent: bool = False) -> tupl
             (updates.__setitem__(key, val) if val else errors.append(f"invalid {key}: {payload[key]!r}"))
 
     for key in ("discover", "osv_lookup", "auto_attach", "report", "community_sandbox"):
-        # `report` (KI-005): the community-sharing switch is a real settings
-        # key now — validate-then-persist like every other boolean.
+        # `report` (KI-005): the community-sharing switch, validated then persisted like every other boolean.
         if key in payload:
             if not isinstance(payload[key], bool):
                 errors.append(f"{key} must be a boolean")
             elif key == "report" and payload[key] and not sharing_consent:
-                errors.append("report: could not record turning community sharing on — check that the Blackbox home is writable")
+                errors.append(CONSENT_NOT_SAVED)
             else:
                 updates[key] = payload[key]
 
@@ -218,30 +218,31 @@ def _validate_llm(raw: Any, errors: list[str]) -> dict[str, Any]:
     return llm
 
 
-def settings_problems(payload: dict[str, Any], validators: Iterable[SettingsValidator] = ()) -> list[str]:
-    """What :func:`write_settings` would refuse in *payload* (empty: it is valid), writing nothing.
-    Sharing consent is not judged here: that is the caller's (``write_settings(sharing_consent=)``)."""
-    errors = _validate(payload, sharing_consent=True)[1]
-    return errors + _shield_updates(payload, validators)[1]
+def checked_settings(payload: dict[str, Any], validators: Iterable[SettingsValidator] = ()) -> tuple[dict[str, Any], list[str]]:
+    """``(updates, problems)``: what :func:`write_settings` would save for *payload*, or why it would refuse
+    it, writing nothing. Sharing consent is the caller's to judge (``write_settings(sharing_consent=)``)."""
+    (updates, errors), (sections, shield_errors) = _validate(payload, sharing_consent=True), _shield_updates(payload, validators)
+    return {**updates, **sections}, errors + shield_errors
 
 
-def write_settings(payload: dict[str, Any], *, sharing_consent: bool = False,
+def write_settings(payload: dict[str, Any], *, sharing_consent: bool | Callable[[], bool] = False,
                    validators: Iterable[SettingsValidator] = ()) -> dict[str, Any]:
     """Validate *payload* and persist it under ``plugins.entries.blackbox``.
 
     Returns ``{"ok": bool, "errors": [...], "settings": <new read_settings>}``.
-    All-or-nothing: with any error nothing is persisted and ``ok`` is False (the
-    dashboard answers 400). Never raises — a write failure is reported in the result.
-    Each of *validators* (see :class:`ShieldSettings`) checks its own shield's section;
-    without one, a ``shields`` key in *payload* is dropped, never written (fail-closed).
+    All-or-nothing: with any error nothing is persisted and ``ok`` is False (answered 400). Never raises: a
+    write failure is in the result. Each of *validators* (:class:`ShieldSettings`) checks its shield's section;
+    without one, a ``shields`` key in *payload* is dropped (fail-closed). A callable *sharing_consent*,
+    which may record the choice, is asked once, after everything else was found valid.
     """
-    updates, errors = _validate(payload, sharing_consent=sharing_consent)
+    ask = sharing_consent if callable(sharing_consent) else None
+    updates, errors = _validate(payload, sharing_consent=ask is not None or bool(sharing_consent))
     shield_updates, shield_errors = _shield_updates(payload, validators)
     updates.update(shield_updates)
     errors.extend(shield_errors)
-    if errors:
-        return {"ok": False, "errors": errors, "settings": read_settings()}
-    if not updates:
+    if ask and not errors and "report" in updates and not ask() and updates["report"]:
+        errors.append(CONSENT_NOT_SAVED)
+    if errors or not updates:
         return {"ok": False, "errors": errors or ["nothing to update"], "settings": read_settings()}
 
     persisted = _persist(updates)

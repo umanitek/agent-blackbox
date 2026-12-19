@@ -19,7 +19,8 @@ Usage::
     agent_hooks.rows()                           # what /api/agent-hooks lists
     agent_hooks.set_protection("cursor", True)   # install (False: remove and keep it off)
     agent_hooks.sweep()                          # hook every agent found, unless switched off
-    agent_hooks.answer_event(body)               # one event from the runner: answered now, recorded after
+    agent_hooks.answer_event(body, Sender(port, 9700))   # one event over HTTP: answered now, recorded after
+                                                 # only when that agent's runner sent it (DEC-144)
     agent_hooks.record_event(body)               # …or answered and recorded before returning
 """
 
@@ -43,18 +44,18 @@ from ..kernel.config import hook_payload_limit_mb, load_blackbox_config
 from . import judge_python, owners, process_facts, profiles, prompt_text, tracking, versions
 from .observe import hook_trust
 from .observe.launched import SandboxedProcess, still_sandboxed
-from .protect import config_edit, foreign_hooks, hook_watch, own_files
+from .observe.asker import Asker, who_asks
+from .observe.sender import Sender
+from .protect import config_edit, foreign_hooks, hook_watch, own_files, unverified
 from .protect import recorder
 from .protect import spool
-from .protect.judge_here import JUDGE_HERE_FILE, LIMIT_KEY, SPOOL_KEY
+from .protect.judge_here import INTERPRETERS_KEY, JUDGE_HERE_FILE, LIBRARY_KEY, LIMIT_KEY, SPOOL_KEY
 from .protect.sandbox_errors import RefusalSeen, on_sandbox_refusal
 from .protect.sandbox_run import answer_hidden_sockets_with
 from .protect.events import answer_event, note_error, read_state, record_event, write_state
-from ..kernel.agent_hosts import BY_ID, HOSTS, Host
+from ..kernel.agent_hosts import BY_ID, HOSTS, Host, agent_installs, runner_record
 
-__all__ = ["KINDS", "AgentRow", "RefusalSeen", "SandboxedProcess", "answer_event", "answer_hidden_sockets_with", "hooked_agents", "keep_hooks", "note_error", "on_sandbox_refusal",
-           "owners", "present", "process_facts", "prompt_text", "record_event", "remove_all", "rows", "set_protection",
-           "settle", "spool_folder", "still_sandboxed", "sweep", "tracking", "versions"]
+__all__ = ["KINDS", "AgentRow", "Asker", "RefusalSeen", "SandboxedProcess", "Sender", "answer_event", "answer_hidden_sockets_with", "hooked_agents", "keep_hooks", "note_error", "on_sandbox_refusal", "owners", "present", "process_facts", "prompt_text", "record_event", "remove_all", "rows", "set_protection", "settle", "spool_folder", "still_sandboxed", "sweep", "tracking", "unverified", "versions", "who_asks"]
 
 #: Where hook events wait while the dashboard is away (``protect.spool``); uninstall deletes it with the data.
 spool_folder = spool.folder
@@ -90,15 +91,17 @@ def _home() -> Path:
     return Path.home()
 
 
-#: The runner and the modules it imports, copied together.
-RUNNER_FILES = ("runner.py", "answers.py", "identity.py", "judge_here.py", "tool_shapes.py")
+#: The runner and the modules it imports, copied together; per OS (``sys.platform``), the lookup it proves the dashboard
+#: with (DEC-176), copied beside it as ``identity.LOOKUP_FILE`` (an OS not named is not checked; the status page says so).
+RUNNER_FILES = ("runner.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py")
+RUNNER_LOOKUPS = {"linux": "platform/linux.py"}
 
 
 def _runner() -> Path:
-    """The runner every hook names: a copy in Blackbox's data folder (with its sibling module),
-    refreshed when it changes, so a moved plugin folder never breaks an agent's hook."""
-    for name in RUNNER_FILES:
-        source = Path(__file__).with_name("protect") / name
+    """The runner every hook names, copied with its siblings and this OS's lookup into Blackbox's data folder when it changes."""
+    lookup = RUNNER_LOOKUPS.get(sys.platform)
+    for source_name, name in [(name, name) for name in RUNNER_FILES] + ([(lookup, "dashboard_lookup.py")] if lookup else []):
+        source = Path(__file__).with_name("protect") / source_name
         target = constants.blackbox_home() / "agent-hooks" / name
         text = source.read_text(encoding="utf-8-sig")
         if not target.exists() or target.read_text(encoding="utf-8-sig") != text:
@@ -108,35 +111,30 @@ def _runner() -> Path:
     return constants.blackbox_home() / "agent-hooks" / RUNNER_FILES[0]
 
 
-def _write_judge_here() -> None:
-    """Tell the runner where this plugin and its homes are, so it can judge a call itself while
-    the dashboard does not answer (``protect.runner.judge_here``), and the payload limit the person
-    chose (``hook_payload_limit_mb``: the runner reads no config of its own)."""
+def _write_judge_here(retrust: bool = False) -> None:
+    """Where this plugin and its homes are, the payload limit and the interpreters, for the runner (``judge_here``);
+    a recorded interpreter's hash is kept unless the person re-trusts (*retrust*, ``runner_record.hashes``)."""
     target = constants.blackbox_home() / "agent-hooks" / JUDGE_HERE_FILE
     text = json.dumps({"plugin": engine_link.stable(str(Path(__file__).resolve().parent.parent)), "hermes_home": str(constants.hermes_root()),
                        "blackbox_home": str(constants.blackbox_home()), SPOOL_KEY: str(spool.folder()),
-                       LIMIT_KEY: hook_payload_limit_mb()}, indent=1) + "\n"
+                       LIMIT_KEY: hook_payload_limit_mb(), INTERPRETERS_KEY: _believed_pythons(),
+                       LIBRARY_KEY: judge_python.library_folders(), runner_record.HASHES_KEY: runner_record.hashes(_believed_pythons(), retrust), **agent_installs.kept()}, indent=1) + "\n"
     if not target.exists() or target.read_text(encoding="utf-8-sig") != text:
         atomic_write(target, text)
 
 
-#: The launcher every hook names instead of a Python path (:func:`_python`).
-LAUNCHER_NAME = "python"
+LAUNCHER_NAME = "python"   # the launcher every hook names instead of a Python path (:func:`_python`)
 
 
 def _python() -> Path:
     """A launcher in Blackbox's data folder that runs the runner with a Python that exists.
 
-    WHY: hooks named ``sys.executable`` — Hermes's VERSIONED environment
-    (``~/.hermes/installs/<id>/environments/<id>/venv/bin/python3``). An update that prunes that
-    environment would leave every agent's hook pointing at a missing Python (fail-open: the agents
-    run unprotected) until the next sweep (E2E 2026-11-21). The runner needs only the standard
-    library, but its local judgement (while the dashboard does not answer) reads the person's
-    config through the plugin's YAML library — a Python without it judges on the defaults. So the
-    launcher tries first the Pythons proven to import it (:mod:`.judge_python`; the current one
-    when none is), then the newest Hermes environment still there, and lets the agent go on
-    (exit 0) when none is — leaving the time in ``hook_watch.no_python_mark()``, which the next
-    hook watch records as a HIGH finding (a silent fail-open showed nothing, FIX-0561)."""
+    WHY: hooks named ``sys.executable`` — Hermes's VERSIONED environment, which an update can prune,
+    leaving every hook on a missing Python (E2E 2026-11-21). The runner's local judgement reads config
+    through the plugin's YAML library, so the launcher tries first the interpreters of the Pythons proven
+    to import it (:func:`_launcher_pythons`), always ``-I -S`` (no environment variable, ``.pth`` or
+    ``pyvenv.cfg`` runs code in it), then the newest Hermes environment, and lets the agent go on (exit 0)
+    when none is — leaving the time in ``hook_watch.no_python_mark()``, a HIGH finding (FIX-0561)."""
     target = constants.blackbox_home() / "agent-hooks" / LAUNCHER_NAME
     hermes_envs = shlex.quote(str(constants.hermes_root())) + "/installs/*/environments/*/venv/bin/python3"
     first = " ".join(shlex.quote(python) for python in _launcher_pythons())
@@ -144,7 +142,7 @@ def _python() -> Path:
         "#!/bin/sh\n"
         "# Blackbox: the Python that runs coding agents' hooks. Rewritten by Blackbox; safe to delete.\n"
         f"for py in {first} $(ls -t {hermes_envs} 2>/dev/null); do\n"
-        '    [ -x "$py" ] && exec "$py" "$@"\n'
+        '    [ -x "$py" ] && exec "$py" -I -S "$@"\n'
         "done\n"
         f"date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(str(hook_watch.no_python_mark()))} 2>/dev/null\n"
         "exit 0   # no Python left: the agent goes on (fail-open), and the next hook watch says so\n"
@@ -157,8 +155,14 @@ def _python() -> Path:
 
 
 def _launcher_pythons() -> list[str]:
-    """The Pythons the hook launcher tries first, in order (:func:`_python`)."""
-    return [engine_link.stable(python) for python in judge_python.judgement_pythons() or [sys.executable]]
+    """The launcher's first interpreters: the base ones the sender check believes (:func:`_believed_pythons`),
+    then the stable links as given (LES-179: an engine update keeps the hooks running, unproven, until a rewrite)."""
+    stable = [engine_link.stable(python) for python in judge_python.judgement_pythons() or [sys.executable]]
+    return list(dict.fromkeys([*_believed_pythons(), *stable]))
+
+
+def _believed_pythons() -> list[str]:
+    return judge_python.resolved(judge_python.judgement_pythons() or [sys.executable])   # FIX-0935 review
 
 
 def _python_now() -> str:
@@ -211,10 +215,12 @@ def _remember(host: Host) -> None:
 
 
 def _report_unchecked() -> list[dict[str, Any]]:
-    """The launcher's no-Python mark, recorded once as a HIGH finding (``hook_watch``), and the
-    launcher rewritten with the Pythons there are now; one ``{kind, restored, lost}`` when it was there."""
+    """The launcher's no-Python mark and a changed interpreter, each recorded once as a HIGH finding (``hook_watch``)."""
+    changed = hook_watch.take_interpreter_changed_finding()
+    if changed:
+        audit.record_for("agent-hooks", event="agent_hook_interpreter_changed", findings=[changed], detail={"decision": "flag"})
     if not hook_watch.no_python_mark().exists():
-        return []
+        return [{"kind": "agent-hooks", "restored": False, "lost": changed["fields"]["interpreters"]}] if changed else []
     _python()   # rewritten with the Pythons there are now
     unchecked = hook_watch.take_no_python_finding(_python_now())
     if not unchecked:
@@ -224,12 +230,9 @@ def _report_unchecked() -> list[dict[str, Any]]:
 
 
 def keep_hooks() -> list[dict[str, Any]]:
-    """The hook watch, one look (cheap: a few small files per agent): for every agent the person
-    protects, Blackbox's hook that is gone or changed since Blackbox installed it is recorded as a
-    HIGH finding and put back where the path is safe (``protect.hook_watch``; a file that is not
-    Blackbox's in its place is moved aside, kept). A hook installed before this watch existed is
-    adopted as it is; an agent the person removed from this machine (no folder, no command) is
-    forgotten, never re-created. Answers one ``{kind, restored, lost}`` per change found."""
+    """The hook watch, one look (a few small files per agent): Blackbox's hook gone or changed since it was installed is a
+    HIGH finding, put back where the path is safe (``protect.hook_watch``; a file not Blackbox's in its place is moved aside).
+    A hook older than this watch is adopted; an agent removed from this machine is forgotten. One ``{kind, restored, lost}`` per change."""
     if (constants.blackbox_home() / "agent-hooks" / JUDGE_HERE_FILE).exists():
         _write_judge_here()   # a changed payload limit reaches the runner within one look (it rewrites only a change)
     state = read_state()["agents"]
@@ -332,14 +335,16 @@ def set_protection(agent_id: str, enabled: bool) -> dict[str, Any]:
     host = BY_ID.get(agent_id)
     if host is None:
         return {"ok": False, "kind": agent_id, "error": "unknown agent"}
+    if enabled:
+        agent_installs.protect(host)      # this agent's install only, from the command its attach recorded (BB-074)
+        _write_judge_here(retrust=True)   # the person's own Protect re-trusts the interpreters (runner_record.hashes)
     results = [install(variant) if enabled else _uninstall(variant) for variant in _variants(host)]
     result = next((item for item in results if not item.ok), results[0])   # the default home's, or the first failure
     if result.ok:
         state = read_state()
         state["agents"].setdefault(agent_id, {})["disabled"] = not enabled
         write_state(state)
-    # Hooks written are not hooks run: an agent that asks its person to trust them first is said
-    # NOT protected yet, with the step (L7: Codex said "attached" and ran 58 commands unseen).
+    # Hooks written are not hooks run: an agent asking its person to trust them is NOT protected yet (L7: Codex ran 58 commands unseen).
     trust = hook_trust.read(host, _home()) if enabled and result.ok else None
     waiting = trust is not None and not trust.runs and trust.state != hook_trust.NOT_HOOKED
     return {"ok": result.ok, "kind": agent_id, "target": result.path, "enabled": enabled,
@@ -354,8 +359,7 @@ def _uninstall(host: Host) -> config_edit.EditResult:
 
 
 def present() -> frozenset[str]:
-    """The ids of the coding agents on this machine now (cheap: a few file checks and PATH
-    lookups) — what tells the dashboard's sweep that a new agent appeared."""
+    """The ids of the coding agents on this machine now (a few file checks and PATH lookups): the sweep's new-agent signal."""
     return frozenset(host.id for host in HOSTS if host.installed(_home()))
 
 
@@ -384,9 +388,8 @@ def hooked_agents() -> list[str]:
 
 
 def remove_all() -> list[dict[str, Any]]:
-    """Take Blackbox's hooks out of every coding agent's config (the person's own hooks stay) —
-    what ``blackbox uninstall`` does, so no agent is left running a hook whose runner is deleted.
-    Returns one ``{kind, ok, target, note}`` per agent that had Blackbox's hooks."""
+    """Take Blackbox's hooks out of every coding agent's config (the person's own stay) — ``blackbox uninstall``, so no
+    agent runs a hook whose runner is deleted. One ``{kind, ok, target, note}`` per agent that had Blackbox's hooks."""
     done = []
     for host in HOSTS:
         for variant in _variants(host):

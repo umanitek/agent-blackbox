@@ -120,3 +120,20 @@ fn sshd_s_effective_configuration_proves_it_in_force() {
     assert!(in_effect(&root, "port 22\nauthorizedkeysfile /etc/blackbox/ssh/authorized/%u\npasswordauthentication no\nkbdinteractiveauthentication no\n"));
     assert!(!in_effect(&root, "authorizedkeysfile .ssh/authorized_keys\npasswordauthentication no\n"));
 }
+
+
+/// G19.3: under the helper unit's UMask=0077, every file sshd reads as the logging-in account (its
+/// keys file under the base) is still 0644, and its folders 0755: a 0600 file locked every account out.
+#[test]
+fn files_sshd_reads_as_the_account_stay_readable_under_a_private_umask() {
+    crate::platform::under_private_umask("platform::sshd_files::tests::files_sshd_reads_as_the_account_stay_readable_under_a_private_umask", || {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("bb-sshd-umask-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let keys = dir.join("authorized/ops");
+        put(&keys, Some(b"ssh-ed25519 AAAA ops\n")).unwrap();
+        assert_eq!(fs::metadata(&keys).unwrap().permissions().mode() & 0o777, FILE_MODE);
+        assert_eq!(fs::metadata(dir.join("authorized")).unwrap().permissions().mode() & 0o777, DIR_MODE);
+        let _ = fs::remove_dir_all(&dir);
+    });
+}

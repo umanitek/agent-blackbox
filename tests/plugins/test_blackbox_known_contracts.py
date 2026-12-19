@@ -39,6 +39,24 @@ def test_a_real_listed_address_is_still_flagged():
     assert threat_ids.ioc_identifier("wallet", DRAINER) in [f.identifier for f in findings]
 
 
+@pytest.mark.parametrize("written", ["0X" + DRAINER[2:], "0X" + DRAINER[2:].upper(), "0x" + DRAINER[2:].upper()])
+def test_a_listed_address_is_found_whatever_case_its_prefix_and_digits_are_written_in(written):
+    """``0X`` names the same address as ``0x`` (an attack sweep found the upper-case prefix never extracted): found, and
+    looked up in the graph's one spelling."""
+    findings = detect_ioc("terminal", {"command": f"cast send {written} --value 1ether"}, _Graph())
+    assert threat_ids.ioc_identifier("wallet", DRAINER) in [f.identifier for f in findings]
+    assert threat_ids.normalize_ioc_value("wallet", written) == DRAINER
+
+
+def test_a_router_written_with_an_upper_case_prefix_is_still_exempt():
+    command = f"cast send 0X{ROUTERS[0][2:].upper()} 'swap()'"
+    assert [f.identifier for f in detect_ioc("terminal", {"command": command}, _Graph())] == []
+
+
+def test_an_agent_address_must_still_be_written_canonically():
+    assert threat_ids.is_agent_address(DRAINER) and not threat_ids.is_agent_address("0X" + DRAINER[2:])
+
+
 def test_the_list_is_checked_lower_case_and_says_how_each_was_checked():
     data = json.loads(known_contracts.KNOWN_CONTRACTS_FILE.read_text(encoding="utf-8"))
     for address, entry in data["contracts"].items():

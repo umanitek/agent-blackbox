@@ -137,6 +137,25 @@ def step_states(log_lines: list[str], run_state: str, node_installed: bool) -> l
     return steps
 
 
+#: What the installer prints when it undoes a run that stopped: true, but never the reason.
+UNDO_LINE = "✗ Blackbox was not installed. Putting this machine back"
+
+
+def stop_reason(lines: list[str]) -> str:
+    """Why setup stopped, as the installer said it: its last ✗ line before the undo, with the → lines right
+    after it (what to do). "" when it named none."""
+    undo = next((index for index, line in enumerate(lines) if line.lstrip().startswith(UNDO_LINE)), len(lines))
+    at = next((index for index in range(undo - 1, -1, -1) if lines[index].lstrip().startswith("✗")), None)
+    if at is None:
+        return ""
+    said = [lines[at]]
+    for line in lines[at + 1:undo]:
+        if not line.lstrip().startswith("→"):
+            break
+        said.append(line)
+    return " ".join(line.strip().lstrip("✗→").strip() for line in said)
+
+
 def _clean(line: str) -> str:
     return _ANSI.sub("", line).rstrip()[:MAX_LINE_CHARS]
 
@@ -320,11 +339,10 @@ def _build(rules: RuleCount, link: Any, run: SetupRun) -> dict[str, Any]:
     dashboard_up, sync = _sync_reading(link) if installed else (False, None)
     stage = stage_of(ReadinessFacts(run_state["state"], installed, reachable, rules))
     lines = run.log_lines()
-    errors = [line for line in lines if line.lstrip().startswith("✗")]
     return {
         "stage": stage,
         "steps": step_states(lines, run_state["state"], installed),
-        "setup": {**run_state, "logTail": lines[-LOG_TAIL_LINES:], "error": errors[-1].lstrip("✗ ").strip() if errors else ""},
+        "setup": {**run_state, "logTail": lines[-LOG_TAIL_LINES:], "error": stop_reason(lines)},
         "node": {"installed": installed, "reachable": reachable, "url": str(cfg.dkg_url)},
         "dashboard": {"up": dashboard_up, "url": f"http://127.0.0.1:{cfg.dashboard_port}/"},
         "sync": sync,

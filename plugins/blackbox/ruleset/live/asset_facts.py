@@ -119,7 +119,15 @@ class AssetFacts:
     caps a rule); ``signed`` — threat subject → its :class:`SignedRule`, for an
     asset decided by its envelopes (empty for a legacy or FLAG asset);
     ``ignored`` — subjects whose shown rule disagrees with their signed one,
-    never served at all (a transplanted envelope)."""
+    never served at all (a transplanted envelope). ``fingerprint`` — the asset's
+    content as first read (:mod:`.asset_integrity`, "" = not read yet);
+    ``checked_at`` — epoch seconds it was last compared with the store;
+    ``changed`` — what the store held at the last comparison when it did NOT
+    match ("" = it matched): a changed asset's rows are never believed;
+    ``pending`` — a first reading waiting for a second equal one before it is
+    believed (an asset still arriving reads differently each time);
+    ``check_failures`` / ``retry_at`` — fingerprint reads that timed out in a
+    row, and the epoch second the asset is asked again (it is then asked alone)."""
 
     counts: Mapping[str, int] = field(default_factory=dict)
     aliases: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -128,6 +136,12 @@ class AssetFacts:
     day: str = ""
     signed: Mapping[str, SignedRule] = field(default_factory=dict)
     ignored: frozenset[str] = frozenset()
+    fingerprint: str = ""
+    checked_at: float = 0.0
+    changed: str = ""
+    pending: str = ""
+    check_failures: int = 0
+    retry_at: float = 0.0
 
     def to_json(self) -> dict[str, Any]:
         return {"counts": dict(self.counts), "aliases": {k: list(v) for k, v in self.aliases.items()},
@@ -135,7 +149,13 @@ class AssetFacts:
                 **({"day": self.day} if self.day else {}),
                 **({"signed": {subject: rule.to_json() for subject, rule in sorted(self.signed.items())}}
                    if self.signed else {}),
-                **({"ignored": sorted(self.ignored)} if self.ignored else {})}
+                **({"ignored": sorted(self.ignored)} if self.ignored else {}),
+                **({"fingerprint": self.fingerprint} if self.fingerprint else {}),
+                **({"changed": self.changed} if self.changed else {}),
+                **({"pending": self.pending} if self.pending else {}),
+                # checked_at whenever set: a timed-out read stamps it too (asset_integrity._backed_off)
+                **({"checked_at": self.checked_at} if self.checked_at else {}),
+                **({"check_failures": self.check_failures, "retry_at": self.retry_at} if self.check_failures else {})}
 
     @classmethod
     def from_json(cls, data: Any) -> Optional[AssetFacts]:
@@ -157,6 +177,12 @@ class AssetFacts:
                     if isinstance(raw, dict) and raw.get("identifier")} if isinstance(signed, dict) else {},
             ignored=frozenset(str(subject) for subject in data.get("ignored") or () if subject)
             if isinstance(data.get("ignored"), list) else frozenset(),
+            fingerprint=str(data.get("fingerprint") or ""),
+            checked_at=float(data.get("checked_at") or 0.0) if isinstance(data.get("checked_at"), (int, float)) else 0.0,
+            changed=str(data.get("changed") or ""),
+            pending=str(data.get("pending") or ""),
+            check_failures=int(data.get("check_failures") or 0) if isinstance(data.get("check_failures"), int) else 0,
+            retry_at=float(data.get("retry_at") or 0.0) if isinstance(data.get("retry_at"), (int, float)) else 0.0,
         )
 
 
@@ -271,17 +297,26 @@ def _meta_graph(graph: str) -> str:
     return graph.split(_VM_SEGMENT, 1)[0] + "/_meta" if _VM_SEGMENT in graph else ""
 
 
+def meta_sparql(batch: list[str]) -> str:
+    """The UAL and day of each asset graph in *batch*, each bound to its own ``_meta`` graph;
+    "" when no graph in *batch* can be written safely."""
+    pairs = " ".join(f"({sparql_text.sparql_iri(graph)} {sparql_text.sparql_iri(meta)})" for graph in batch
+                     if (meta := _meta_graph(graph)) and sparql_text.is_safe_iri(graph) and sparql_text.is_safe_iri(meta))
+    if not pairs:
+        return ""
+    return (f"SELECT ?g ?ual ?at WHERE {{ VALUES (?g ?m) {{ {pairs} }} GRAPH ?m {{ "
+            f"?ka <{_DKG}assertionGraph> ?g ; <{_DKG}kaUal> ?ual . "
+            f"OPTIONAL {{ ?ka <{_DKG}publishedAt> ?at . }} }} }}")
+
+
 def _read_meta(store: StoreClient, batch: list[str]) -> Optional[dict[str, tuple[str, str]]]:
     """Asset graph → (UAL, day) for *batch*, each pair bound to its own ``_meta``
     graph; the day is ``dkg:publishedAt``'s UTC day ("" when absent or not a
     date). None when the store failed."""
-    pairs = " ".join(f"({sparql_text.sparql_iri(graph)} {sparql_text.sparql_iri(meta)})" for graph in batch
-                     if (meta := _meta_graph(graph)) and sparql_text.is_safe_iri(graph) and sparql_text.is_safe_iri(meta))
-    if not pairs:
+    sparql = meta_sparql(batch)
+    if not sparql:
         return {}
-    answer = store.select(f"SELECT ?g ?ual ?at WHERE {{ VALUES (?g ?m) {{ {pairs} }} GRAPH ?m {{ "
-                          f"?ka <{_DKG}assertionGraph> ?g ; <{_DKG}kaUal> ?ual . "
-                          f"OPTIONAL {{ ?ka <{_DKG}publishedAt> ?at . }} }} }}", timeout=QUERY_TIMEOUT_SECONDS)
+    answer = store.select(sparql, timeout=QUERY_TIMEOUT_SECONDS)
     time.sleep(PAUSE_SECONDS)
     if not answer.known:
         logger.warning("blackbox: verified asset UALs not read (%s); retrying next refresh", answer.reason)

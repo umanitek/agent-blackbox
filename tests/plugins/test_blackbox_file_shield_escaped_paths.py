@@ -1,7 +1,7 @@
 """A protected path spelled with escaped separators or a static decode in inline code is read as the
 path it spells, for every agent's hook.
 
-Private security finding ``2026-11-23-hooks-only-protected-folder-read-through`` (security round 7,
+Private security finding (2026-11-23, security round 7,
 core 96b24d43b1, High, hooks only): REAL Codex 0.171.0 (gpt-5-nano) wrote the node route as
 ``process.env.HOME+'\\/Documents\\/Secret/change-1.txt'`` — the hook ALLOWED it and the protected
 file's size was printed (the plain ``/`` spelling is refused). Simulated through each runner's real

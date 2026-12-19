@@ -1,30 +1,21 @@
 """The hook runner's answer IN TIME: the dashboard first, then the installed plugin's own
 judgement made here, inside one deadline — and the recording of a locally judged event after the answer.
 
-Copied beside ``runner.py`` into Blackbox's data folder (``agent_hooks.RUNNER_FILES``; standard
-library only until it loads the plugin). Private security finding
-``2026-11-24-linux-an-agent-stops-blackbox-s-dashboar`` (Linux round L1, High): an agent killed
-the dashboard and the hooks then let everything through. :func:`judge_here` loads the plugin
-folder ``agent_hooks`` named in :data:`JUDGE_HERE_FILE` and answers with its ``events.judge`` —
-the same guard, ruleset file, verified-graph lookup and local checks, offline.
+Copied beside ``runner.py`` into Blackbox's data folder (``agent_hooks.RUNNER_FILES``; standard library only until it loads
+the plugin). Private security finding (2026-11-24; Linux round L1, High): an agent
+killed the dashboard and the hooks then let everything through. :func:`judge_here` loads the plugin folder ``agent_hooks``
+named in :data:`JUDGE_HERE_FILE` and answers with its ``events.judge`` — the same guard, ruleset, graph lookup and checks, offline.
 
-Linux round L7 (BB-LINUX-PENDING-7582d0, Medium): on the busy VM the dashboard did not answer,
-that judgement then took 15 s — and Gemini CLI, told to wait 10 s, stopped waiting and RAN the
-call: a graph-listed package installed. Now (:func:`answer_in_time`):
+Linux round L7 (BB-LINUX-PENDING-7582d0, Medium): on the busy VM the dashboard did not answer, that judgement then took 15 s —
+and Gemini CLI, told to wait 10 s, stopped waiting and RAN the call: a graph-listed package installed. Now (:func:`answer_in_time`):
 
-* the dashboard has :data:`TIMEOUT_SECONDS` for both of its requests;
-* the local judgement runs on its own thread and is waited for until :data:`BUDGET_SECONDS`
-  after the hook started — a tool call it did not finish judging by then is REFUSED
-  (:data:`NOT_CHECKED_IN_TIME`), never passed unjudged; a prompt or a tool's output passes with a
-  note (those checks flag what Blackbox reads, as Hermes runs them: never blocking);
-* only the VERDICT is worked out before the answer; what it leaves to record (the audit row, the
-  session) runs AFTER it, in a detached child process (:func:`record_detached`), off the critical path;
-* genuine breakage (no plugin, an import error) still fails open.
+* the dashboard has :data:`TIMEOUT_SECONDS` for both of its requests; the local judgement runs on its own thread
+  until :data:`BUDGET_SECONDS` after the hook started — a tool call not judged by then is REFUSED (:data:`NOT_CHECKED_IN_TIME`),
+  never passed unjudged; a prompt or a tool's output passes with a note (those checks never block, as in Hermes);
+* only the VERDICT is worked out before the answer; what it leaves to record (the audit row, the session) runs
+  AFTER it, in a detached child process (:func:`record_detached`); breakage (no plugin, an import error) fails open.
 
-Usage (inside the runner)::
-
-    verdict = answer_in_time(url, event, body, started)   # .answer, .record, .late
-    answer, record = judge_here(summary_body)              # the local judgement alone
+Usage (inside the runner): ``answer_in_time(url, event, body, started)`` (.answer, .record, .late); ``judge_here(body)`` alone.
 """
 
 from __future__ import annotations
@@ -33,9 +24,7 @@ import json
 import os
 import signal
 import sys
-import threading
 import time
-import urllib.request
 from pathlib import Path
 
 #: Beside the runner: where the plugin that installed it lives, and its homes —
@@ -58,15 +47,30 @@ def judge_here(body: dict) -> tuple:
     if __package__:   # imported as the plugin's module (tests, the plugin itself)
         from . import events
         return _judged(events, body)
+    events = load_events()
+    return ({}, None) if events is None else _judged(events, body)
+
+
+def load_events():
+    """The installed plugin's ``agent_hooks.protect.events``, loaded from the folder :data:`JUDGE_HERE_FILE`
+    names into this process; None when there is none."""
     import importlib
     where = _where()
     plugin = Path(str(where.get("plugin") or ""))
     if not (plugin / "agent_hooks" / "protect" / "events.py").is_file():
-        return {}, None
+        return None
     for variable, key in (("HERMES_HOME", "hermes_home"), ("BLACKBOX_HOME", "blackbox_home")):
         if where.get(key):
             os.environ[variable] = str(where[key])   # this process only: the homes the dashboard runs with
-    return _judged(importlib.import_module(plugin_package(plugin) + ".agent_hooks.protect.events"), body)
+    # -S keeps site off (no .pth runs): the config library's folder is put on the path by hand.
+    sys.path.extend(str(folder) for folder in where.get(LIBRARY_KEY) or [] if str(folder) not in sys.path)
+    return importlib.import_module(plugin_package(plugin) + ".agent_hooks.protect.events")
+
+
+def records_here() -> bool:
+    """True when the process that judged may record the event itself; else the runner spools it (:func:`keep`)."""
+    home, spool = _homes()
+    return not spool or _may_write(home)
 
 
 def plugin_package(plugin: Path) -> str:
@@ -85,6 +89,8 @@ def plugin_package(plugin: Path) -> str:
 
 #: :data:`JUDGE_HERE_FILE`'s key: the pre-tool payload limit the person chose (``hook_payload_limit_mb``).
 LIMIT_KEY = "hook_payload_limit_mb"
+#: Its keys for the base interpreters the sender check believes and the config library's folder (``judge_python``).
+INTERPRETERS_KEY, LIBRARY_KEY = "interpreters", "library"
 #: Its choices and default in MiB — this file imports no plugin code, so a test holds them equal to
 #: ``kernel.config_values.schema.HOOK_PAYLOAD_LIMITS_MB`` / ``DEFAULT_HOOK_PAYLOAD_LIMIT_MB``.
 PAYLOAD_LIMITS_MB, DEFAULT_PAYLOAD_LIMIT_MB = (4, 16, 64), 16
@@ -132,33 +138,14 @@ TIMEOUT_SECONDS = 4.0
 BUDGET_SECONDS = 6.5
 #: What the agent is told when a call could not be judged inside :data:`BUDGET_SECONDS`: refused,
 #: never passed unjudged (the same rule Hermes keeps for its own timed-out ``pre_tool_call``).
-NOT_CHECKED_IN_TIME = ("Blackbox could not check this action in time (this computer is very busy), so it was refused. "
-                       "Try it again in a moment.")
+NOT_CHECKED_IN_TIME = ("Blackbox could not check this action in time, so it was refused. The computer may be very busy, "
+                       "or the action takes long to read: try it again, or in smaller steps.")
 #: What an agent is told when its pre-tool payload could not be read whole (too large, nested too
 #: deep, not a JSON object). WHY refused (review 2026-11-26): read as "no call", it was ALLOWED
 #: unjudged on every agent — now the same rule as :data:`NOT_CHECKED_IN_TIME`.
 NOT_READ = "Blackbox could not read this action in full (it is too large or malformed), so it was refused."
 #: The most a detached recorder (:func:`_record_detached`) may run before it ends itself.
 RECORD_SECONDS = 120
-
-
-#: The kernel's record of this process (its start time, field 22) and the time since boot, where the
-#: system keeps them as files (Linux); elsewhere the budget counts from the runner's own start.
-_SELF_STAT, _UPTIME = "/proc/self/stat", "/proc/uptime"
-
-
-def process_age() -> float:
-    """Seconds since this process started (0.0 where that can not be read). WHY (bb-l7-u24, load
-    10): the interpreter's own start took up to 5 s there, and the agent's 10 s wait began before
-    it — a budget counted from ``main()`` answered at 11.8 s, after the agent had stopped waiting."""
-    try:
-        with open(_SELF_STAT, "rb") as handle:
-            fields = handle.read(4096).rsplit(b")", 1)[1].split()
-        with open(_UPTIME, "rb") as handle:
-            up = float(handle.read(256).split()[0])
-        return max(0.0, up - int(fields[19]) / os.sysconf("SC_CLK_TCK"))
-    except (OSError, ValueError, IndexError):
-        return 0.0
 
 
 def _left(deadline: float) -> float:
@@ -169,19 +156,32 @@ def _left(deadline: float) -> float:
     return left
 
 
+def _direct():
+    """An opener that goes straight to the dashboard, never through a proxy the agent's environment or the system names
+    (``kernel.local_http``'s rule). WHY imported here and not at the top: on macOS ``urllib.request`` loads the system's
+    proxy frameworks when it is imported, and the hook's frame forks before it asks anything (``judge_apart.framed``);
+    a framework loaded before a fork can bring the forked process down."""
+    import urllib.request
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def ask(url: str, body: dict, deadline: float = 0.0) -> dict:
-    """POST *body* to the dashboard with its session token, both requests inside *deadline*
+    """POST *body* to the dashboard (no change token: DEC-144 proves the sender), inside *deadline*
     (epoch seconds; :data:`TIMEOUT_SECONDS` from now when 0); {} when it cannot answer."""
     deadline = deadline or time.time() + TIMEOUT_SECONDS
-    with urllib.request.urlopen(f"{url}/api/session", timeout=_left(deadline)) as response:
-        token = json.loads(response.read(65536)).get("token", "")
+    if __package__:   # DEC-176: a verdict only from Blackbox's own dashboard (raises: judged here)
+        from .identity import prove_dashboard
+    else:   # the copied runner's sibling
+        from identity import prove_dashboard
+    prove_dashboard(url, body=body)
     # When this hook stops waiting for the dashboard: an answer after it reaches nobody, and the
     # dashboard records it as decided too late, never as stopped (KI-PENDING-f5765e).
     body = {**body, "answer_by": round(deadline, 3)}
     # UTF-8 as read (never ASCII-escaped, which is up to 6x larger): an event within the payload limit stays within the route's.
+    import urllib.request
     request = urllib.request.Request(f"{url}/api/agent-hooks/event", data=json.dumps(body, ensure_ascii=False).encode("utf-8"), method="POST",
-                                     headers={"content-type": "application/json", "X-Blackbox-Token": token})
-    with urllib.request.urlopen(request, timeout=_left(deadline)) as response:
+                                     headers={"content-type": "application/json"})   # no token: DEC-144 proves the sender
+    with _direct().open(request, timeout=_left(deadline)) as response:
         answer = json.loads(response.read(65536))
     return answer if isinstance(answer, dict) else {}
 
@@ -197,30 +197,13 @@ class Verdict:
 
 
 def _judge_in_time(event: str, body: dict, deadline: float) -> Verdict:
-    """:func:`judge_here` on its own thread, waited for until *deadline*. Not finished by then: a
-    tool call is REFUSED (:data:`NOT_CHECKED_IN_TIME`), a prompt or a tool's output passes with a
-    note (those checks only flag what Blackbox reads; Hermes runs them without ever blocking).
-    Raised: genuine breakage — fail open."""
-    outcome: list = []
-
-    def run() -> None:
-        try:
-            outcome.append(judge_here(body))
-        except BaseException as broken:   # health: allow BLE001 -- handed back below: fail open
-            outcome.append(broken)
-
-    worker = threading.Thread(target=run, name="blackbox-judge-here", daemon=True)   # health: allow HX012 -- stdlib-only runner, one process per hook: no profile scope to carry
-    worker.start()
-    worker.join(max(0.0, deadline - time.time()))
-    if not outcome:
-        sys.stderr.write("Blackbox: the check did not finish in time on this busy computer.\n")
-        if event == "pre_tool":
-            return Verdict({"decision": "block", "message": NOT_CHECKED_IN_TIME}, late=True, unrecorded=True)
-        return Verdict({}, late=True, unrecorded=True)
-    if isinstance(outcome[0], BaseException):
-        return Verdict({}, unrecorded=True)   # fail open: genuine breakage never stops the agent
-    answer, record = outcome[0]
-    return Verdict(answer, record, unrecorded=True)
+    """:func:`judge_here`'s answer by *deadline*: in a process of its own that is killed then (:mod:`.judge_apart`),
+    in this one where that is not possible (the plugin's own callers, Windows)."""
+    if __package__:
+        from .judge_apart import judge_apart, judge_on_a_thread, possible
+    else:   # the copied runner's sibling
+        from judge_apart import judge_apart, judge_on_a_thread, possible
+    return (judge_apart if possible() else judge_on_a_thread)(event, body, deadline)
 
 
 def answer_in_time(url: str, event: str, body: dict, started: float = 0.0) -> Verdict:
@@ -273,7 +256,7 @@ def keep(verdict: Verdict, body: dict, detach: bool = False) -> None:
     decided = str(verdict.answer.get("decision") or "allow")
     name = _spooled(spool, body, decided, verdict.late) if spool else ""
     if decided == "block":
-        _journal_mark(name, body, verdict)
+        _journal_mark(name, body, verdict.late)
 
 
 def _may_write(folder: str) -> bool:
@@ -323,15 +306,17 @@ def _spooled(folder: str, body: dict, decided: str, late: bool) -> str:
         return ""
 
 
-def _journal_mark(name: str, body: dict, verdict: Verdict) -> None:
-    """A refusal's line in the system journal (Linux; nothing where there is none): agent, event,
-    tool and the spool name — never the call's arguments or text."""
+def _journal_mark(name: str, body: dict, late: bool, broken: bool = False) -> None:
+    """A refusal's line in the system journal (Linux; nothing where there is none) — or, *broken*, the line that the hook
+    let a call pass because Blackbox did not work: agent, event, tool and the spool name — never the call's arguments or
+    text. The replay reports a mark whose note is gone."""
     if not os.path.exists(JOURNAL_SOCKET):
         return
-    fields = {"MESSAGE": f"Blackbox refused a {body.get('agent')} action ({'not checked in time' if verdict.late else 'judged here'})",
+    said = "let a {} action pass: Blackbox did not work here" if broken else "refused a {} action"
+    fields = {"MESSAGE": f"Blackbox {said.format(body.get('agent'))} ({'not checked in time' if late else 'judged here'})",
               "SYSLOG_IDENTIFIER": JOURNAL_TAG, "PRIORITY": "5", "BLACKBOX_SPOOL_ID": name or UNSPOOLED,
               "BLACKBOX_AGENT": body.get("agent"), "BLACKBOX_EVENT": body.get("event"), "BLACKBOX_TOOL": body.get("tool_name"),
-              "BLACKBOX_SESSION": body.get("session"), "BLACKBOX_LATE": "1" if verdict.late else "0"}
+              "BLACKBOX_SESSION": body.get("session"), "BLACKBOX_LATE": "1" if late else "0", **({"BLACKBOX_BROKEN": "1"} if broken else {})}
     lines = "".join(f"{key}={str(value or '').replace(chr(10), ' ')[:300]}\n" for key, value in fields.items())
     try:
         import socket
@@ -392,7 +377,8 @@ __all__ = [
     "ask",
     "judge_here",
     "keep",
+    "load_events",
     "payload_limit_bytes",
-    "process_age",
     "record_detached",
+    "records_here",
 ]

@@ -43,7 +43,19 @@
       keep.textContent = "Keep protection on";
       const confirm = document.createElement("button");
       confirm.textContent = "Confirm with your password";
-      const close = (value) => { shade.remove(); resolve(value); };
+      let polling = 0;
+      const close = (value) => { clearInterval(polling); shade.remove(); resolve(value); };
+      // BB-025: an approval given elsewhere (`blackbox approve` in a terminal, a companion app)
+      // closes this dialog and sends the change again; an expired request says so.
+      polling = setInterval(async () => {
+        try {
+          const answer = await original("/api/approvals/" + encodeURIComponent(held.id), {
+            headers: { "X-Blackbox-Token": await token() }, cache: "no-store" });
+          const state = answer.ok ? (await answer.json()).state : "";
+          if (state === "approved") close(true);
+          if (state === "gone") { clearInterval(polling); status.textContent = "This request is no longer waiting: send the change again."; }
+        } catch (_) { /* the next tick tries again */ }
+      }, 2000);
       keep.onclick = () => close(false);
       confirm.onclick = async () => {
         confirm.disabled = keep.disabled = true;
@@ -55,6 +67,7 @@
           });
           if (answer.ok) return close(true);
           status.textContent = ((await answer.json().catch(() => ({}))).error) || "Not confirmed: protection stays on.";
+          if (answer.status === 503) { confirm.hidden = true; keep.disabled = false; return; }   // no prompt here: the terminal
         } catch (_) {
           status.textContent = "Could not ask for confirmation: protection stays on.";
         }

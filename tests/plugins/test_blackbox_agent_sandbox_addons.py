@@ -1,7 +1,7 @@
 """The agent sandbox keeps every add-on beside the plugin closed to writes, as it keeps the plugin (FIX-0369)
 (plugins/blackbox/shields/files/sandbox: policy, places.build, platform/macos.render).
 
-Private security finding 2026-11-22-agent-sandbox-does-not-cover-add-on-fold… (security round 3):
+Private security finding (2026-11-22, security round 3):
 the kernel profile's own places were Blackbox's data folder and the plugin only. The add-on folders
 (``kernel.addons``) and the places add-ons declare were guarded by the hook alone. Real Seatbelt
 runs below: inside the sandbox an add-on's folder, its manifest and a planted manifest are refused;

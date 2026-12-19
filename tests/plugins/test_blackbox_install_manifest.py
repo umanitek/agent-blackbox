@@ -13,7 +13,15 @@ Gaps closed here, each red on the base:
   ``platform``; the registry code itself needs a Windows machine);
 * KI-654 (security round 7, Linux): ``--remove-host`` deleted ``~/.nvm`` with the Claude Code the
   person had installed into the installer's Node afterwards. Only what the installer created and
-  the person has not added to goes (``setup/host_removal``).
+  the person has not added to goes (``setup/host_removal``);
+* BB-LINUX-108 (clean-machine round, Ubuntu 24.04, 1.9): ``--purge --remove-host`` left 2.5 GB in
+  ``~/.hermes``. The install lock (``$BLACKBOX_HOME/.install.lock``) makes ``~/.hermes`` before the
+  manifest notes what is missing, so ``~/.hermes`` read as there before the install and was never
+  listed. And uv's own bookkeeping in its Python folder (the minor-version link it re-points, its
+  ``.lock``) read as "you added to it since the install", so ``~/.local/share/uv`` was kept.
+  And beside a ``~/.hermes`` the person had, purge kept the ~2.3 GB the install added inside it
+  (``tools``, ``installs``, ``cache``) and said nothing: the install now lists what it added there;
+  Hermes's machinery goes, and anything that may hold the person's files stays and is named.
 """
 
 from __future__ import annotations
@@ -30,7 +38,7 @@ from plugins.blackbox.setup import install_manifest
 from plugins.blackbox.setup.platform import linux as linux_platform
 
 INSTALL_SH = Path(__file__).resolve().parents[2] / "scripts" / "blackbox-install.sh"
-FUNCTIONS = ("install_path_exists", "system_package_installed", "system_packages_absent", "install_host_paths", "install_own_dirs", "install_startup_files",
+FUNCTIONS = ("take_install_lock", "release_install_lock", "install_existed_before", "install_path_exists", "system_package_installed", "system_packages_absent", "install_host_paths", "install_own_dirs", "install_startup_files",
              "install_manifest_begin", "install_manifest_write")
 
 
@@ -43,10 +51,12 @@ def _shell(home: Path, record: Path, linger_dir: Path, fake_bin: Path, call: str
         bodies.append(found.group(0))
     # The installer's own startup-file list (install_startup_files reads it), as shipped.
     startup = next(line for line in text.splitlines() if line.startswith("BLACKBOX_STARTUP_FILES="))
+    lock = next(line for line in text.splitlines() if line.startswith("INSTALL_LOCK_DIR="))
     script = "\n".join([startup, f'export PATH="{fake_bin}:$PATH"', f'HOME="{home}"', f'HERMES_HOME="{home}/.hermes"',
                         f'BLACKBOX_HELPER_DAEMON="{home}/LaunchDaemons/netd.plist"',
                         f'BLACKBOX_HOME="{home}/.hermes/blackbox"', f'BLACKBOX_INSTALL_ROOT="{home}/agent-blackbox"',
-                        f'INSTALL_RECORD_DIR="{record}"', f'BLACKBOX_LINGER_DIR="{linger_dir}"', *bodies, call])
+                        f'INSTALL_RECORD_DIR="{record}"', f'BLACKBOX_LINGER_DIR="{linger_dir}"', lock, 'INSTALL_LOCK_MADE_FOLDERS=""',
+                        *bodies, call])
     done = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr
 
@@ -334,3 +344,178 @@ def test_a_planted_system_package_name_is_refused(tmp_path):
     folder.mkdir(parents=True)
     (folder / install_manifest.MANIFEST).write_text("system-package\tlibatomic1; rm -rf ~\nsystem-package\tLIBX\n", encoding="utf-8")
     assert install_manifest.read(tmp_path / "bb", home=tmp_path, user="alice").system_packages == ()
+
+
+# -- BB-LINUX-108: --purge --remove-host left ~/.hermes and uv's Python ------------------------------
+
+
+def test_the_hermes_home_the_install_lock_made_is_listed_and_removed_with_the_host(machine):
+    """The lock is taken before anything else (FIX-0570) and lives in ~/.hermes/blackbox: on a clean
+    machine it makes ~/.hermes, which then read as the person's (BB-LINUX-108: 2.5 GB stayed)."""
+    home, record, linger_dir, fake_bin = machine
+    _shell(home, record, linger_dir, fake_bin,
+           'take_install_lock; install_manifest_begin; mkdir -p "$HERMES_HOME/tools"; : >"$HERMES_HOME/tools/big"; install_manifest_write')
+    manifest = install_manifest.read(home / ".hermes" / "blackbox", home=home)
+    assert home / ".hermes" in manifest.host
+    install_manifest.remove_host(manifest, [], home=home)
+    assert not (home / ".hermes").exists()
+
+
+def test_a_hermes_home_the_person_had_is_still_never_listed(machine):
+    home, record, linger_dir, fake_bin = machine
+    (home / ".hermes").mkdir()                          # theirs, before the install (the lock makes only blackbox/)
+    _shell(home, record, linger_dir, fake_bin, "take_install_lock; install_manifest_begin; install_manifest_write")
+    manifest = install_manifest.read(home / ".hermes" / "blackbox", home=home)
+    assert home / ".hermes" not in manifest.host
+
+
+UV_PYTHON = "python/cpython-3.14.2-linux-x86_64-gnu"
+
+
+def _installed_uv(machine) -> Path:
+    """An install that had to add uv and the Python Hermes runs on, manifest written."""
+    home, record, linger_dir, fake_bin = machine
+    _shell(home, record, linger_dir, fake_bin, "install_manifest_begin")
+    (home / ".local" / "share" / "uv" / UV_PYTHON / "bin").mkdir(parents=True)
+    (home / ".hermes" / "blackbox").mkdir(parents=True)
+    _shell(home, record, linger_dir, fake_bin, "install_manifest_write")
+    return home
+
+
+def test_uvs_own_minor_version_link_and_lock_are_not_the_persons(machine):
+    """uv re-points its minor-version link (cpython-3.14-…, at every environment it makes) and
+    rewrites its .lock files after the install: neither is something the person added."""
+    home = _installed_uv(machine)
+    python = home / ".local" / "share" / "uv" / "python"
+    (python / "cpython-3.14-linux-x86_64-gnu").symlink_to(python / "cpython-3.14.2-linux-x86_64-gnu")
+    (python / ".lock").write_text("", encoding="utf-8")
+    (python.parent / "tools").mkdir()
+    (python.parent / "tools" / ".lock").write_text("", encoding="utf-8")
+    manifest = install_manifest.read(home / ".hermes" / "blackbox", home=home)
+    report: list[str] = []
+    install_manifest.remove_host(manifest, report, home=home)
+    assert not python.parent.exists(), report
+    assert not any("you added to it" in line for line in report), report
+
+
+def test_a_python_the_person_installed_with_uv_keeps_the_folder(machine):
+    home = _installed_uv(machine)
+    python = home / ".local" / "share" / "uv" / "python"
+    (python / "cpython-3.13.9-linux-x86_64-gnu").mkdir()      # uv python install 3.13, after the install
+    (python / "cpython-3.13-linux-x86_64-gnu").symlink_to(python / "cpython-3.13.9-linux-x86_64-gnu")
+    manifest = install_manifest.read(home / ".hermes" / "blackbox", home=home)
+    report: list[str] = []
+    install_manifest.remove_host(manifest, report, home=home)
+    assert (python / "cpython-3.13.9-linux-x86_64-gnu").is_dir()
+    kept = [line for line in report if "you added to it" in line]
+    assert len(kept) == 1 and "cpython-3.13.9-linux-x86_64-gnu" in kept[0] and "cpython-3.13-linux" not in kept[0], report
+
+
+def _installed_beside_a_hermes_home_the_person_had(machine) -> Path:
+    """~/.hermes was the person's before the install (their memories); the install added Hermes's
+    machinery, a scratch file the agent wrote for them, skills, and Blackbox's own home."""
+    home, record, linger_dir, fake_bin = machine
+    (home / ".hermes" / "memories").mkdir(parents=True)
+    (home / ".hermes" / "memories" / "MEMORY.md").write_text("mine\n", encoding="utf-8")
+    (record / "hermes-home-before").write_text("memories\n", encoding="utf-8")   # install_record_begin's list
+    _shell(home, record, linger_dir, fake_bin, "install_manifest_begin")
+    for part in ("tools/python/bin", "installs/venv", "cache/uv", "skills/bundled", "blackbox/install-manifest"):
+        (home / ".hermes" / part).mkdir(parents=True)
+    (home / ".hermes" / "tools" / "python" / "bin" / "python3").write_bytes(b"x" * 4096)
+    (home / ".hermes" / "skills" / "bundled" / "SKILL.md").write_text("a skill\n", encoding="utf-8")
+    (home / "agent-blackbox").mkdir()
+    _shell(home, record, linger_dir, fake_bin, "install_manifest_write")
+    return home
+
+
+def test_the_parts_an_install_added_to_a_hermes_home_the_person_had_are_listed(machine):
+    home = _installed_beside_a_hermes_home_the_person_had(machine)
+    manifest = install_manifest.read(home / ".hermes" / "blackbox", home=home, hermes_home=home / ".hermes")
+    hermes = home / ".hermes"
+    assert set(manifest.hermes_parts) == {hermes / "tools", hermes / "installs", hermes / "cache", hermes / "skills"}
+    assert hermes not in manifest.host
+
+
+def test_removing_the_host_takes_hermes_machinery_and_names_what_may_be_the_persons(machine):
+    home = _installed_beside_a_hermes_home_the_person_had(machine)
+    hermes = home / ".hermes"
+    (hermes / "cache" / "scratch").mkdir()
+    (hermes / "cache" / "scratch" / "report.csv").write_text("the agent wrote this for the person\n", encoding="utf-8")
+    manifest = install_manifest.read(hermes / "blackbox", home=home, hermes_home=hermes)
+    report: list[str] = []
+    install_manifest.remove_host(manifest, report, home=home)
+    assert not (hermes / "tools").exists() and not (hermes / "installs").exists() and not (hermes / "cache" / "uv").exists()
+    assert (hermes / "memories" / "MEMORY.md").read_text(encoding="utf-8") == "mine\n"
+    assert (hermes / "cache" / "scratch" / "report.csv").is_file() and (hermes / "skills" / "bundled" / "SKILL.md").is_file()
+    said = [line for line in report if line.startswith(f"kept {hermes / 'cache' / 'scratch'} (")]
+    assert len(said) == 1 and f"rm -rf -- {hermes / 'cache' / 'scratch'}" in said[0], report
+    assert any(line.startswith(f"ignored {hermes / 'skills'}") for line in report), report   # not one of the three
+    assert not any(f"rm -rf -- {hermes / 'skills'}" in line for line in report), report
+
+
+def test_machinery_with_nothing_of_the_persons_goes_whole(machine):
+    home = _installed_beside_a_hermes_home_the_person_had(machine)
+    hermes = home / ".hermes"
+    (hermes / "cache" / "scratch").mkdir()                       # the agent's scratch, empty
+    install_manifest.remove_host(install_manifest.read(hermes / "blackbox", home=home, hermes_home=hermes), [], home=home)
+    assert not (hermes / "cache").exists()
+
+
+def test_a_planted_part_outside_the_hermes_homes_own_three_is_never_removed(machine):
+    """The manifest is writable by anything running as the person: a line naming another folder called
+    cache (a project's, or one deeper in the Hermes home) is ignored and said, never deleted."""
+    home = _installed_beside_a_hermes_home_the_person_had(machine)
+    hermes = home / ".hermes"
+    planted = [home / "project" / "cache", hermes / "memories" / "cache"]
+    for folder in planted:
+        folder.mkdir(parents=True)
+        (folder / "keep.txt").write_text("the person's\n", encoding="utf-8")
+    with (hermes / "blackbox" / install_manifest.FOLDER / install_manifest.MANIFEST).open("a", encoding="utf-8") as listed:
+        listed.writelines(f"hermes-part\t{folder}\n" for folder in planted)
+    manifest = install_manifest.read(hermes / "blackbox", home=home, hermes_home=hermes)
+    report: list[str] = []
+    install_manifest.remove_host(manifest, report, home=home)
+    for folder in planted:
+        assert (folder / "keep.txt").is_file()
+        assert any(line.startswith(f"ignored {folder}") for line in report), report
+        assert not any(f"rm -rf -- {folder}" in line for line in report), report
+    assert not (hermes / "tools").exists()              # the real machinery still goes
+
+
+def test_setup_on_a_hermes_the_person_had_records_no_parts(machine):
+    """blackbox setup (the person's own Hermes): what that Hermes makes during setup is theirs."""
+    home, record, linger_dir, fake_bin = machine
+    (home / ".hermes").mkdir()
+    (record / "hermes-home-before").write_text("", encoding="utf-8")
+    _shell(home, record, linger_dir, fake_bin, "BLACKBOX_SETUP_ONLY=true; install_manifest_begin")
+    for part in ("tools", "installs", "blackbox"):
+        (home / ".hermes" / part).mkdir()
+    (home / "agent-blackbox").mkdir()
+    _shell(home, record, linger_dir, fake_bin, "BLACKBOX_SETUP_ONLY=true; install_manifest_write")
+    assert install_manifest.read(home / ".hermes" / "blackbox", home=home, hermes_home=home / ".hermes").hermes_parts == ()
+
+
+def test_an_install_into_a_hermes_host_it_did_not_set_up_records_no_parts(machine):
+    home, record, linger_dir, fake_bin = machine
+    (home / ".hermes").mkdir()
+    (home / "agent-blackbox").mkdir()                   # the host was there before this run
+    (record / "hermes-home-before").write_text("", encoding="utf-8")
+    _shell(home, record, linger_dir, fake_bin, "install_manifest_begin")
+    for part in ("tools", "blackbox"):
+        (home / ".hermes" / part).mkdir()
+    _shell(home, record, linger_dir, fake_bin, "install_manifest_write")
+    assert install_manifest.read(home / ".hermes" / "blackbox", home=home, hermes_home=home / ".hermes").hermes_parts == ()
+
+
+def test_a_planted_line_naming_the_persons_own_folder_in_the_hermes_home_hands_out_no_delete_command(machine):
+    """A line naming any direct child other than tools, installs or cache (here the person's memories) is
+    only said as ignored: it must never hand the person a command that deletes it."""
+    home = _installed_beside_a_hermes_home_the_person_had(machine)
+    hermes = home / ".hermes"
+    with (hermes / "blackbox" / install_manifest.FOLDER / install_manifest.MANIFEST).open("a", encoding="utf-8") as listed:
+        listed.write(f"hermes-part\t{hermes / 'memories'}\n")
+    report: list[str] = []
+    install_manifest.remove_host(install_manifest.read(hermes / "blackbox", home=home, hermes_home=hermes), report, home=home)
+    assert (hermes / "memories" / "MEMORY.md").read_text(encoding="utf-8") == "mine\n"
+    assert any(line.startswith(f"ignored {hermes / 'memories'}") for line in report), report
+    assert not any(str(hermes / "memories") in line and "rm -rf" in line for line in report), report

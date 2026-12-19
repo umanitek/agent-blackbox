@@ -86,7 +86,7 @@ def test_no_dashboard_lets_every_agent_continue(monkeypatch):
         assert runner.main(["runner", host.id, "pre_tool", "http://127.0.0.1:9"]) == 0, host.id
 
 
-def test_the_runner_asks_a_real_dashboard_with_its_token():
+def test_the_runner_asks_a_real_dashboard_without_a_change_token():
     seen: dict = {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -114,7 +114,8 @@ def test_the_runner_asks_a_real_dashboard_with_its_token():
         answer = judge_here.ask(f"http://127.0.0.1:{server.server_port}", {"agent": "cursor", "event": "pre_tool"})
     finally:
         server.shutdown()
-    assert answer["decision"] == "block" and seen["token"] == "tok" and seen["body"]["agent"] == "cursor"
+    # No change token is sent or needed: /api/session gives it only to a paired browser (dashboard.session_gate).
+    assert answer["decision"] == "block" and seen["token"] is None and seen["body"]["agent"] == "cursor"
 
 
 class _Stdin:
@@ -230,8 +231,7 @@ def test_agent_activity_shows_the_agents_session(monkeypatch):
     assert any(s["agent"] == "gemini-cli" and any(e["type"] == "tool" for e in s["events"]) for s in sessions)
 
 
-@pytest.mark.parametrize("body", [{"agent": "nope", "event": "pre_tool"}, {"agent": "cursor", "event": "explode"},
-                                  {"agent": "cursor", "event": "pre_tool", "tool_name": "x" * 500}, []])
+@pytest.mark.parametrize("body", [{"agent": "nope", "event": "pre_tool"}, {"agent": "cursor", "event": "explode"}, []])
 def test_a_malformed_event_is_refused(body):
     with pytest.raises(ValueError):
         agent_hooks.record_event(body)

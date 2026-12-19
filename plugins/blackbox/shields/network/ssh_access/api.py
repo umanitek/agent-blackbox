@@ -11,7 +11,8 @@ Reads (``GET``):
 
 Writes (``POST``):
   ``ssh-settings``  ``{"level": "strict", "approved": [<entry>, ...]}`` — the person's level and own
-                  entries (lowering the level or approving more waits for the person: :data:`JUDGES`)
+                  entries (lowering the level or approving more waits for the person: :data:`JUDGES`);
+                  ``"remove_unreadable": [<text>, ...]`` takes out stored entries out of force (``unreadable`` in the read)
   ``ssh-key-approve``  ``{"fingerprint": "SHA256:…", "users": [...], "label": "…"}`` — approve a key
                   found on this machine (waits for the person)
   ``ssh-key-unapprove`` ``{"fingerprint": …}`` — drop the person's approval of a key
@@ -39,7 +40,7 @@ from .logins import caller_session, inventory, sessions
 from .keys import entry_json, normalise_fingerprint, read_entry
 from .model import LEVELS, rank
 from .organisation import effective
-from .settings import SettingsRefused, lockout_reason, save_settings, settings
+from .settings import SettingsRefused, lockout_reason, save_settings, settings, unread_approved
 
 MAX_EVENTS_SHOWN = 30
 
@@ -57,6 +58,7 @@ def view(_context: Any = None, _params: Any = None) -> dict[str, Any]:
         "approved": [{**entry_json(entry), "locked": entry.origin == "organisation"} for entry in current.approved],
         "local": [entry_json(entry) for entry in stored.entries],
         "problems": list(stored.problems),
+        "unreadable": [entry.as_json() for entry in unread_approved()],   # each out of force, with its Remove button
         "inventory": asdict(inventory(now, current)),
         "sessions": [asdict(session) for session in sessions(now, current)],
         "freeze": asdict(freezing.freeze_state(now)),
@@ -68,10 +70,13 @@ def view(_context: Any = None, _params: Any = None) -> dict[str, Any]:
 
 def _settings_write(body: Mapping[str, Any], context: Any = None) -> dict[str, Any]:
     level, entries = body.get("level", settings().level), body.get("approved", [entry_json(e) for e in settings().entries])
+    gone = body.get("remove_unreadable", [])
     if not isinstance(entries, list):
         raise ShieldApiError(400, "approved must be a list of the person's own entries")
+    if not isinstance(gone, list) or not all(isinstance(text, str) for text in gone):
+        raise ShieldApiError(400, "remove_unreadable must be a list of the stored entries' texts")
     try:
-        save_settings(str(level), entries, caller=caller_session(getattr(context, "peer", None)))
+        save_settings(str(level), entries, caller=caller_session(getattr(context, "peer", None)), remove_unreadable=gone)
     except SettingsRefused as refused:
         raise ShieldApiError(400, str(refused)) from None
     return view()

@@ -24,6 +24,7 @@ from plugins.blackbox.approvals.store import APPROVED, GONE, WAITING, Approvals
 from plugins.blackbox.dashboard import approval_routes as gate
 from plugins.blackbox.desktop.dashboard_link import DashboardLink
 from plugins.blackbox.kernel.browser_boundary import LOOPBACK_HOSTS, BrowserBoundary
+from tests.plugins._approvals import pair_confirmed
 
 TOKEN = "session-token"
 CURRENT = weakening.Current(settings={"mode": "block", "block_severity": "high"}, shields={})
@@ -71,7 +72,7 @@ def test_a_refused_or_unknown_change_reads_gone(dashboard):
     client, applied, store = dashboard
     assert _state(client, "0" * 24) == GONE
     held = _audit(client).json()["approval"]
-    store.pair(bytes(range(32)).hex())
+    pair_confirmed(store, bytes(range(32)))
     from plugins.blackbox.approvals.store import answer_message, sign, Held
     proof = sign(bytes(range(32)), answer_message("deny", Held(held["id"], held["route"], held["body_sha256"], (), 0)))
     assert store.answer(held["id"], False, proof)

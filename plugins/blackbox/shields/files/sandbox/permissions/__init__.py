@@ -27,18 +27,17 @@ Usage::
 from __future__ import annotations
 
 import os
-from typing import Any
 
 from .....kernel import constants, persistence_places, settings as kernel_settings
 from .....kernel.config import load_blackbox_config
 from ... import mode as mode_module
-from . import answers, catalogue, grants, requests
+from . import answers, catalogue, egress_ports, grants, requests
 from .api import API_WEAKENING, API_WRITES, not_here, view
 from .catalogue import BY_ID, NEVER, NOT_CONTROLLABLE, PERMISSIONS, profile_permissions
-from .judge import loosened
+from .judge import loosened, section_weakening
 from .model import (Access, Allowances, Choice, FolderLimits, FolderRule, HookPermissions, Mode, Permission, PermissionRequest, Route, Rule,
                     Scope, Settings)
-from .section import SECTION, current, parse, stored, validate_section, with_legacy
+from .section import SECTION, current, validate_section
 
 kernel_settings.SECTION_VALIDATORS[SECTION] = validate_section
 
@@ -84,9 +83,14 @@ def allowances(settings: Settings, agent: str = "", folder: str = "") -> Allowan
     if "tool-folders" not in lifted:
         tools = persistence_places.user_path_folders(os.path.realpath(os.path.expanduser("~")), os.environ.get("PATH", ""),
                                                      getattr(os, "getuid", lambda: -1)(), exclude=(os.path.realpath(constants.blackbox_home()),))
-    return Allowances(lifted=lifted, refused=refused, ports=settings.ports("local-ports", agent, folder),
+    # The internet limit needs the agent's own proxy port (DEC-157); with the range full it is closed (BB-048).
+    egress = egress_ports.port_for(agent) if agent and "internet" in refused else 0
+    closed = bool(agent) and "internet" in refused and not egress
+    return Allowances(lifted=lifted, refused=refused, ports=settings.ports("local-ports", agent, folder), egress_port=egress,
+                      internet_closed=closed,
                       dashboard_port=load_blackbox_config().dashboard_port, hidden=limits.hidden, read_only=limits.read_only,
-                      tool_folders=tuple(tools[0]), tool_globs=tuple(tools[1]))
+                      tool_folders=tuple(tools[0]), tool_globs=tuple(tools[1]), agent=agent,
+                      open_places=tuple(os.path.realpath(os.path.expanduser(place)) for place in settings.open_places))
 
 
 def _scope_of(settings: Settings, permission: str, agent: str, folder: str) -> Scope:
@@ -124,7 +128,8 @@ def broker_decision(permission: str, agent: str, instance: str, folder: str, wha
     bounds are reached) or :data:`WAITING` (a request is open: ask again shortly). *show_whole*: the
     person reads all of *what* before answering (an AppleScript), not only its first words."""
     settings = current()
-    mode = settings.mode(BY_ID[permission], agent, folder)
+    # An asker Blackbox could not name takes the protective branch (review of the broker fix, LES-159).
+    mode = settings.mode(BY_ID[permission], agent, folder) if agent else settings.strictest_mode(BY_ID[permission], folder)
     if mode is not Mode.ASK:
         return ALLOWED if mode is Mode.ALLOW else REFUSED
     scope = _scope_of(settings, permission, agent, folder)
@@ -159,14 +164,6 @@ def _spelling(folder: str) -> str:
     return mode_module.canonical_item(folder) or ""
 
 
-def section_weakening(raw: Any) -> list[str]:
-    """Why writing *raw* as the ``agent_sandbox`` section turns protection down (``[]`` when it does
-    not, or when the writer will refuse it anyway)."""
-    errors: list[str] = []
-    after = parse(raw, errors)
-    return [] if errors else loosened(stored(), with_legacy(after))
-
-
 __all__ = [
     "ALLOWED",
     "API_WEAKENING",
@@ -198,6 +195,7 @@ __all__ = [
     "catalogue",
     "current",
     "decide",
+    "egress_ports",
     "folder_limits",
     "grants",
     "hook_permissions",

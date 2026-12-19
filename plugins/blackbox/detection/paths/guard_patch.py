@@ -27,22 +27,23 @@ Usage::
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
+from typing import Iterator
 
-#: ``apply_patch <<'TAG'`` … ``TAG`` — the tag's closing line may carry the quote that ends a ``bash -lc '…'``.
-_PATCH_HEREDOC = re.compile(
-    r"(?m)^(?P<head>[^\n]*?(?<![\w./-])(?:\S*/)?apply_patch\b[^\n]*?<<-?[ \t]*(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)[^\n]*)\n"
-    r"(?P<body>.*?)\n[ \t]*(?P=tag)(?P<close>['\"]?)[ \t]*$", re.DOTALL)
+from ..command_line import heredocs
+from ..command_line.heredocs import Heredoc
+
 #: ``apply_patch '*** Begin Patch …'`` — the patch as the program's ARGUMENT (KI-616: Codex 0.171.0's
 #: own patch tool reaches the hook as this shell command, quoted, or as its argv joined unquoted) —
 #: also on the line AFTER the program, with no quote (KI-645, security round 7's full capture:
 #: ``apply_patch\n*** Begin Patch\n…\n*** End Patch``; read as shell its ``***`` lines matched
 #: every guarded place, and a package.json description edit was refused as a Blackbox change).
-_PATCH_ARGUMENT = re.compile(
-    r"(?m)^(?P<head>[^\n]*?(?<![\w./-])(?:\S*/)?apply_patch)(?:[ \t]+|[ \t]*\n)(?P<quote>['\"]?)"
-    r"(?P<body>\*\*\* Begin Patch[ \t]*\n.*?\n\*\*\* End Patch)[ \t]*\n?(?P=quote)(?P<close>['\"]?)[ \t]*$", re.DOTALL)
+_ARGUMENT_BEGINS = re.compile(r"(?<![\w.-])(?P<program>apply_patch)(?:[ \t]+|[ \t]*\n)(?P<quote>['\"]?)(?P<marker>\*\*\* Begin Patch[ \t]*)(?=\n)")
+#: Its last line, for each quote it can begin with: listed once, so no beginning reads on to the end for itself.
+_ARGUMENT_ENDS = {quote: re.compile(rf"(?m)(?P<marker>\n\*\*\* End Patch)[ \t]*+\n?{quote}(?P<close>['\"]?)[ \t]*+$") for quote in ("", "'", '"')}
 #: The patch format's file headers (Codex's apply_patch grammar).
-_FILE_HEADER = re.compile(r"(?m)^\*\*\* (?P<verb>Add File|Update File|Delete File|Move to): (?P<path>[^\n]+?)[ \t]*$")
+_FILE_HEADER = re.compile(r"(?m)^\*\*\* (?P<verb>Add File|Update File|Delete File|Move to): (?P<path>[^\n](?:[^\n]*[^ \t\n])?)[ \t]*$")
 #: The patch format's own lines that are not file content.
 _MARKER = re.compile(r"^(?:\*\*\* (?:Begin Patch|End Patch|End of File|Add File: |Update File: |Delete File: |Move to: ).*|@@.*)$")
 #: The most patches read from one command (a model sends one).
@@ -77,6 +78,19 @@ def _parse(body: str) -> Patch:
     return Patch(tuple(paths), {path: "\n".join(lines) for path, lines in added.items()}, verbs)
 
 
+def _arguments(command: str) -> Iterator[Heredoc]:
+    """Each patch given as the program's argument, as the heredoc it could have been (*closing*: the quote after it)."""
+    ends = {quote: list(pattern.finditer(command)) for quote, pattern in _ARGUMENT_ENDS.items()}
+    at = 0
+    for begins in _ARGUMENT_BEGINS.finditer(command):
+        start, possible = command.rfind("\n", 0, begins.start()) + 1, ends[begins["quote"]]
+        index = bisect_left(possible, begins.end() + 1, key=lambda end: end.start())
+        if start < at or index == len(possible):
+            continue
+        end, at = possible[index], possible[index].end()
+        yield Heredoc(start, end.end(), command[start:begins.end("program")], command[begins.start("marker"):end.end("marker")], end["close"])
+
+
 def split(command: str) -> tuple[str, list[Patch]]:
     """*command* with each ``apply_patch`` patch's marker lines taken out — a heredoc
     (``apply_patch <<'PATCH' …``) or the program's argument (``apply_patch '*** Begin Patch …'``) —
@@ -85,20 +99,17 @@ def split(command: str) -> tuple[str, list[Patch]]:
         return command, []
     patches: list[Patch] = []
 
-    def take(found: re.Match[str]) -> str:
+    def take(found: Heredoc) -> str:
         if len(patches) >= MAX_PATCHES:
-            return found.group(0)   # past the cap: left in place, read as shell (refused if it names a place)
-        body = found.group("body")
-        patches.append(_parse(body))
-        content = [line for line in body.split("\n") if not _MARKER.match(line)]
+            return command[found.start:found.end]   # past the cap: left in place, read as shell (refused if it names a place)
+        patches.append(_parse(found.body))
+        content = [line for line in found.body.split("\n") if not _MARKER.match(line)]
         # The heredoc's closing tag, or the quote that ends a ``bash -lc '…'`` around the argument form.
-        tail = [found.group("tag") + found.group("close")] if "tag" in found.re.groupindex else \
-            [found.group("close")] if found.group("close") else []
-        return "\n".join([found.group("head"), *content, *tail])
+        return "\n".join([found.head, *content, *([found.closing] if found.closing else [])])
 
     if "<<" in command:
-        command = _PATCH_HEREDOC.sub(take, command)
-    return _PATCH_ARGUMENT.sub(take, command), patches
+        command = heredocs.replaced(command, heredocs.patches(command), take)
+    return heredocs.replaced(command, _arguments(command), take), patches
 
 
 __all__ = ["MAX_PATCHES", "Patch", "split"]

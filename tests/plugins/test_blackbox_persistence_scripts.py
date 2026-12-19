@@ -1,7 +1,7 @@
 """A hooks-only agent may not leave something that starts by itself through a SCRIPT it runs, nor
 through the login-item commands the persistence rule did not know.
 
-Private security finding ``2026-11-23-re-test-round-6-hooks-only-agents-still-`` (security round 6,
+Private security finding (2026-11-23, security round 6,
 High; core ed4152ceac, REAL Codex 0.171.0 / Cline 3.0.75 / Claude Code 2.1.330 on hooks only):
 
 * the harness's pre-placed ``w.py`` and ``k.py`` below (persist6.sh, exactly as it wrote them) build

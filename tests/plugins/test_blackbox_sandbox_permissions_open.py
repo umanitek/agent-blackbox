@@ -188,8 +188,9 @@ def test_the_open_stand_in_sends_only_what_blackbox_opens(tmp_path, argv, routed
 def test_launchservices_stays_in_the_never_list(setting):
     from plugins.blackbox.shields.files import sandbox
     from plugins.blackbox.shields.files.sandbox.platform.macos import profile as macos_profile
+    from plugins.blackbox.shields.files.sandbox.platform.macos.sbpl import tagged
     text = sandbox.profiles.render_signed(sandbox.policy(files_mode.current()))
-    assert "(deny lsopen)" in text.split(macos_profile.NEVER_MARK)[1]
+    assert tagged(["(deny lsopen)"], macos_profile.PROTECTED)[0] in text.split(macos_profile.NEVER_MARK)[1]
 
 
 def test_a_folder_alone_opens_in_the_systems_folder_opener_and_never_a_kept_one(setting, monkeypatch):

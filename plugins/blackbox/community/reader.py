@@ -20,23 +20,29 @@ import time
 from dataclasses import replace, dataclass, field
 from enum import Enum
 from typing import Any, Callable, Iterable, Mapping, Optional
-from ..kernel import constants
+from ..kernel import constants, signing
 from ..kernel.config import BlackboxConfig
 from ..kernel.dkg_client import DkgClient, extract_binding
 from ..kernel import sparql_text
 from ..kernel.sparql_text import page_rows
 from .statements import author_budget, curator_view, digests, disputes, retractions, tombstones
 from . import membership
-from .report_signer import network_environment
 from .trust.authority_read import read_curator_view
 from .verification import ReportVerifier, VerifiedReport, verify_report_rows
 
 logger = logging.getLogger(__name__)
 
-def community_report_count(client: DkgClient, cfg: BlackboxConfig) -> int:
+def community_report_count(client: DkgClient, cfg: BlackboxConfig) -> Optional[int]:
     """Count threat reports in the verified graph's shared memory, sub-graph
-    ``constants.COMMUNITY_SUB_GRAPH`` (B5). Returns 0 when no graph is
-    configured or on any error (fail-open read).
+    ``constants.COMMUNITY_SUB_GRAPH`` (B5).
+
+    Returns the count the node answered; 0 when no graph is configured (there
+    is nothing to count); None when the node could not tell — a failed query
+    (DKG 10.1.4 answers a retryable 503 for a while after a restart), an empty
+    answer after a timeout-length wait (``sparql_text.query_rows``) or a reply
+    without a readable count. WHY: a COUNT always answers one row, so a missing
+    or unreadable row is a failed read, never "no reports" (LES-011,
+    BB-030). Callers show None as "could not tell", never as 0.
     """
     if not cfg.context_graph_id:
         return 0
@@ -44,18 +50,14 @@ def community_report_count(client: DkgClient, cfg: BlackboxConfig) -> int:
         "SELECT (COUNT(DISTINCT ?r) AS ?n) WHERE { "
         f"?r a <{constants.REPORT_TYPE_IRI}> }}"
     )
-    rows = client.query(
-        sparql,
-        cfg.context_graph_id,
-        view=constants.VIEW_SHARED_WORKING_MEMORY,
-        on_error=None,
-    )
+    rows = sparql_text.query_rows(client, sparql, cfg.context_graph_id,
+                                  constants.VIEW_SHARED_WORKING_MEMORY)
     if not rows:
-        return 0
+        return None
     try:
-        return int(extract_binding(rows[0].get("n")) or 0)
+        return int(extract_binding(rows[0].get("n")))
     except (ValueError, TypeError):
-        return 0
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -230,22 +232,24 @@ def read_verified_reports(client: DkgClient, cfg: BlackboxConfig, *, held: Itera
     if rows is None:
         return _unavailable("a page of the community's reports failed or was malformed")
     try:
-        environment = network_environment(client.status())
+        network = signing.NodeNetwork.from_status(client.status())
+        environment = network.environment
     except Exception as exc:  # node unreachable: "cannot verify now"
         return _unavailable(f"node status unavailable ({exc})")
     if not environment:
         return _unavailable("the node reports no network id, so nothing can be verified")
     if not rows:
         if _empty_is_authorised(client, cfg.context_graph_id):
-            return CommunityRead(ReadState.AUTHORISED_EMPTY, curator=_held_verdicts(client, cfg, environment, held))
+            return CommunityRead(ReadState.AUTHORISED_EMPTY, curator=_held_verdicts(client, cfg, network, held))
         return _unavailable("empty read without proof of a synced subscription")
     verifier = ReportVerifier(environment, cfg.context_graph_id)
     reports, _dropped = verify_report_rows(rows, verifier)
-    read = _honour_statements(client, cfg, environment, reports, held)
+    read = _honour_statements(client, cfg, network, reports, held)
     return replace(read, env_mismatch=verifier.drops["env_mismatch"], future_dated=verifier.drops["future_dated"])
 
 
-def _held_verdicts(client: DkgClient, cfg: BlackboxConfig, environment: str, held: Iterable[str]) -> curator_view.CuratorView:
+def _held_verdicts(client: DkgClient, cfg: BlackboxConfig, network: signing.NodeNetwork,
+                   held: Iterable[str]) -> curator_view.CuratorView:
     """What the curators said about threats the caller still holds, for a read
     with no reports (KI-275: a threat may have vanished because it was
     rejected). Nothing held, or the curators' statements unreadable: an empty
@@ -253,7 +257,7 @@ def _held_verdicts(client: DkgClient, cfg: BlackboxConfig, environment: str, hel
     wanted = list(held)
     if not wanted:
         return curator_view.CuratorView()
-    view = read_curator_view(client, cfg, environment, interest=wanted)
+    view = read_curator_view(client, cfg, network.environment, interest=wanted, development=network.development)
     return curator_view.CuratorView() if view.unavailable else view
 
 
@@ -272,7 +276,7 @@ def _trust_interest(reports: list[VerifiedReport], *statement_lists: Any) -> lis
     return [*authors, *threats, *(identifier for identifier in disputed if identifier and identifier not in reported)]
 
 
-def _honour_statements(client: DkgClient, cfg: BlackboxConfig, environment: str,
+def _honour_statements(client: DkgClient, cfg: BlackboxConfig, network: signing.NodeNetwork,
                        reports: list[VerifiedReport], held: Iterable[str] = ()) -> CommunityRead:
     """Honour every reporter statement BEFORE anything is counted (Refine R2).
 
@@ -283,6 +287,7 @@ def _honour_statements(client: DkgClient, cfg: BlackboxConfig, environment: str,
     withdrawn report is never counted again because its retraction could not
     be read.
     """
+    environment = network.environment
     graph = cfg.context_graph_id
     retraction_rows = page_community_rows(client, cfg, retractions.retractions_sparql)
     dispute_rows = page_community_rows(client, cfg, disputes.disputes_sparql)
@@ -296,7 +301,7 @@ def _honour_statements(client: DkgClient, cfg: BlackboxConfig, environment: str,
     statements = [author_budget.Statement(item.author, item.subject)
                   for item in (*reports, *found_retractions, *found_disputes, *found_digests)]
     budget = author_budget.AuthorBudget(author_budget.FirstSeenStore()).admit(statements)
-    curator = read_curator_view(client, cfg, environment,
+    curator = read_curator_view(client, cfg, environment, development=network.development,
                                 interest=[*_trust_interest(reports, found_retractions, found_disputes, found_digests), *held])
     if curator.unavailable:   # KI-228: a failed curator page freezes the last stages, like a failed report page
         return _unavailable("a page of key manifests or curator statements failed or was malformed")

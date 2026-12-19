@@ -16,7 +16,9 @@ fails closed). It reports:
   (``169.254.169.254`` is where a cloud machine hands out its credentials, and an IPv4 address
   written inside IPv6 is judged as the IPv4 it is); they need an ``allow`` entry like any host.
   A call naming more hosts than :data:`MAX_HOSTS_PER_CALL` is a lockdown finding too: the ones
-  past the bound were not checked (lockdown fails closed).
+  past the bound were not checked (lockdown fails closed). So is any call the scan does not read
+  whole (``kernel.scan_windows``: ``FULL_READ_CHARS`` (500,000) in windows plus the last window — from
+  532,001 characters today) — a plain 600 KB file write included, host or not: its unread middle could name one.
 
 All are ``critical`` local findings (category ``network``) (``shields.check`` makes every shield finding local-only),
 so Block mode refuses the call and the agent is told which host and why. Fails open: an
@@ -30,8 +32,9 @@ import re
 from typing import Any, Iterable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
-from ...detection import Finding, injection_scan_text, iter_ioc_candidates
-from ...kernel import public_suffix
+from ...detection import Finding, injection_scan_text, ioc_candidates
+from ...kernel import public_suffix, scan_windows
+from ...kernel.whole_numbers import whole_number
 from ..contract import FindingKind, ShieldMode
 from . import mode as mode_module
 
@@ -79,7 +82,7 @@ def _part_value(part: str) -> Optional[int]:
         return int(part[2:] or "0", 16)
     if len(part) > 1 and part.startswith("0"):
         return int(part, 8) if all(digit in "01234567" for digit in part) else None
-    return int(part)
+    return whole_number(part, 1 << 32)   # a longer number is past every address: no IPv4, so unreadable
 
 
 def numeric_ipv4(name: str) -> Optional[str]:
@@ -132,10 +135,13 @@ def read_hosts(args: Any) -> CallHosts:
         host, readable = _url_host(match.group(0))
         if host:
             (url_hosts if readable else unreadable).append(host)
+    candidates, cut = ioc_candidates(text)
     bare = [value for kind, value in (identifier.partition(":")[2].partition(":")[::2]
-                                      for identifier in iter_ioc_candidates(text)) if kind in ("domain", "ip")]
+                                      for identifier in candidates) if kind in ("domain", "ip")]
     hosts: list[str] = []
-    truncated = False
+    # Not read whole is not checked (LOOP-002 c74, LES-PENDING-d0a9dd): a spent host budget, or a middle the
+    # scan windows skip, may hide a host; lockdown refuses a truncated call.
+    truncated = bool(cut & {"domain", "ip", "url"}) or scan_windows.unread_chars(text) > 0
     for raw, from_url in [(host, True) for host in url_hosts] + [(host, False) for host in bare]:
         host = mode_module.normalise_entry(raw) or ""
         if not host or host in hosts or not (from_url or host in url_hosts or _bare_name_is_host(host)):

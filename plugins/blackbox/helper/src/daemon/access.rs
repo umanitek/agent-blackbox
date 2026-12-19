@@ -8,6 +8,11 @@
 //! is MEASURED: control `in_effect` from sshd's effective configuration, the freeze from the
 //! firewall's own listing — a freeze that can not be confirmed reads as not in effect.
 //!
+//! What was asked and REFUSED is an event too, once per reason (BB-019: the organisation was never
+//! told): `ssh_control_refused` when sshd was not given the level's rules (the lockout guard, or
+//! sshd's own test), `organisation_statement_refused` when the plan's statement did not verify
+//! (tampered, signed by another key, for another machine, older than the one held).
+//!
 //! Pattern: **State** — the freeze record in root's [`State`] is the state; requests are events
 //! that move it, each acted on once (`freeze_seen`, the request ids answered).
 
@@ -15,7 +20,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Map, Value};
 
-use crate::platform::AccessControl;
+use crate::platform::{AccessControl, InEffect};
 use crate::ssh_access::control::CLOSED_EMPTY;
 use crate::ssh_access::{judge, Closing, Control, FreezeRecord, Inventory};
 use crate::ssh_access::organisation::{self, Anchor};
@@ -24,8 +29,8 @@ use crate::State;
 
 use super::freezing::{freeze_requests, fresh_id, keep_freeze, remember, start_freeze};
 
-/// Why control reads not in effect once giving it again did not help.
-pub const UNREAD: &str = "sshd's files are written, but the running sshd could not be shown to have read them (no reload in its logs)";
+/// Why control reads not in effect once giving it again did not help, when sshd could not say why.
+pub const NOT_SHOWN: &str = "sshd's files are written, but whether sshd follows them could not be read";
 
 /// How often the whole cycle runs when nothing was asked (it spawns `sshd -T` and reads every
 /// account's keys files; the freeze firewall check is cheaper and also runs each time).
@@ -38,6 +43,12 @@ pub(super) const MAX_SEEN: usize = 64;
 const MAX_KEYS_SEEN: usize = 4000;
 const MAX_EVENTS: usize = 200;
 const MAX_ANSWERED: usize = 16;
+
+/// The event kinds every plugin with SSH access reads (its first `events.py`, 2026-12-10): what a
+/// plugin that announces no `event_kinds` in its plan is sent. A kind added since is sent only to a
+/// plugin that names it (LES-226: an older plugin refuses the whole report part on an unknown kind).
+pub const FIRST_EVENT_KINDS: &[&str] = &["ssh_unapproved_session", "ssh_unapproved_key", "ssh_config_changed", "ssh_session_ended",
+                                         "freeze_started", "freeze_ended", "freeze_tampered", "freeze_release_refused"];
 
 /// What the running helper keeps between cycles (the durable part is in [`State`]).
 #[derive(Debug, Default)]
@@ -87,6 +98,13 @@ pub struct Access {
     pub organisation_error: Option<String>,
     /// The statement's addresses that stay reachable in an organisation's freeze.
     pub keep: Vec<String>,
+    /// Events held back from the report because the plugin does not read their kind, counted per
+    /// kind since the helper started (each also logged when held back).
+    pub held_back: std::collections::BTreeMap<String, u64>,
+    /// The control refusal last said (`ssh_control_refused`), until a plan is in force again. WHY
+    /// apart from `control_error`: writing sshd's files clears that, and a refusal that still stands
+    /// was said again on every rewrite (review finding).
+    pub refusal_said: Option<String>,
 }
 
 /// One event, with only the fields given that hold text.
@@ -131,7 +149,8 @@ impl Access {
 
     /// What is enforced this cycle: the person's plan as asked, or — where an organisation is
     /// pinned — that plan under the organisation's verified statement (`ssh_access::organisation`).
-    pub fn settle(&mut self, state: &mut State) {
+    /// A statement refused is said once per reason (`organisation_statement_refused`); the one held stays.
+    pub fn settle(&mut self, state: &mut State, now: u64) {
         let (plan, auto) = match self.anchor.clone() {
             None => {
                 state.organisation_held = None;   // unpinned: nothing of the organisation's is kept
@@ -141,6 +160,10 @@ impl Access {
             }
             Some(anchor) => {
                 let (statement, error) = organisation::settle(&anchor, &self.organisation, &mut state.organisation_held);
+                // WHY against the last error: the refused part is offered again every cycle until the plan changes.
+                if let Some(why) = error.as_ref().filter(|why| self.organisation_error.as_ref() != Some(*why)) {
+                    self.note(event("organisation_statement_refused", now, &[("what", why)]));
+                }
                 self.organisation_error = error.or_else(|| statement.is_none().then(|| "no statement from the organisation verified yet".into()));
                 let auto = organisation::merged_auto(&self.asked_auto, &anchor, statement.as_ref());
                 self.keep = auto.keep_reachable.clone();
@@ -170,7 +193,25 @@ impl Access {
                "inventory": self.inventory.as_ref().map(Inventory::report), "freeze": freeze, "answered": answered,
                "organisation": {"pinned": self.anchor.is_some(), "machine_id": self.anchor.as_ref().map(|anchor| anchor.machine_id.clone()),
                                 "issued_at": state.organisation_held.as_ref().map(|held| held.issued_at), "error": self.organisation_error},
-               "events": std::mem::take(&mut self.events)})
+               "events": self.events_the_plugin_reads()})
+    }
+
+    /// The events to report: those whose kind the plugin reads (its plan's `event_kinds`, else
+    /// [`FIRST_EVENT_KINDS`]). Every other one is held back at the source, logged and counted in
+    /// [`Access::held_back`]; one unknown kind must never cost the plugin the whole report part (LES-226).
+    fn events_the_plugin_reads(&mut self) -> Vec<Value> {
+        let reads = |kind: &str| match &self.asked.event_kinds {
+            Some(announced) => announced.iter().any(|known| known == kind),
+            None => FIRST_EVENT_KINDS.contains(&kind),
+        };
+        let (sent, held): (Vec<Value>, Vec<Value>) = std::mem::take(&mut self.events).into_iter()
+            .partition(|event| reads(event["kind"].as_str().unwrap_or("")));
+        for event in held {
+            let kind = event["kind"].as_str().unwrap_or("").to_string();
+            eprintln!("blackbox-netd: ssh_access: a {kind} event was not reported: the plugin does not read that kind (an older plugin)");
+            *self.held_back.entry(kind).or_default() += 1;
+        }
+        sent
     }
 
     /// Puts back what a report could not deliver.
@@ -184,6 +225,16 @@ impl Access {
     }
 }
 
+/// Control not given to sshd: kept as the report's error, and said once per reason while it stands
+/// (see the module doc; [`Access::refusal_said`]).
+fn refused(access: &mut Access, why: String, now: u64) {
+    if access.refusal_said.as_ref() != Some(&why) {
+        access.note(event("ssh_control_refused", now, &[("what", &why), ("level", &access.plan.level)]));
+        access.refusal_said = Some(why.clone());
+    }
+    access.control_error = Some(why);
+}
+
 /// sshd's control for the level (or a freeze); Some(true) when its files were found changed.
 fn control(enforcer: &impl AccessControl, access: &mut Access, state: &mut State, inventory: &Inventory, now: u64) -> bool {
     let wanted = access.plan.controlled() || state.freeze.is_some();
@@ -193,7 +244,13 @@ fn control(enforcer: &impl AccessControl, access: &mut Access, state: &mut State
     if !wanted {
         if let Some(written) = state.sshd_written.clone() {
             match enforcer.ssh_apply(None, &written) {
-                Ok(_) => { state.sshd_written = None; access.control = None; access.control_error = None; }
+                Ok(_) => {
+                    state.sshd_written = None;
+                    state.sshd_given = None;
+                    access.control = None;
+                    access.control_error = None;
+                    access.refusal_said = None;
+                }
                 Err(error) => access.control_error = Some(error),
             }
         }
@@ -201,34 +258,53 @@ fn control(enforcer: &impl AccessControl, access: &mut Access, state: &mut State
     }
     // WHY Held while frozen or already held (live round 1, gaps a and c): the lockout guard only
     // stops sshd being CLOSED with nothing approved. A freeze refuses every login not approved even
-    // with nothing approved, and a held sshd whose last entry expired or was removed must drop it,
-    // not keep the old files (that kept the expired / removed key working).
-    let closing = if state.freeze.is_some() || state.sshd_written.is_some() { Closing::Held } else { Closing::Fresh };
-    let control = match crate::ssh_access::control::build(&access.plan, inventory, now, closing, access.anchor.as_ref().map(|anchor| anchor.machine_id.as_str())) {
-        Ok(control) => control,
-        Err(why) => { access.control_error = Some(why); return false; }   // the lockout guard: sshd stays as it is
+    // with nothing approved, and a held sshd whose last entry expired or was revoked must drop it,
+    // not keep the old files (that kept the expired / revoked key working). A held sshd still
+    // refuses a plain tightening nobody could log in under (BB-024, `control::held`).
+    let machine = access.anchor.as_ref().map(|anchor| anchor.machine_id.clone());
+    let (control, refusal) = if state.freeze.is_none() && state.sshd_written.is_some() {
+        crate::ssh_access::control::held(&access.plan, inventory, now, machine.as_deref(), state.sshd_given.as_ref().or(access.control.as_ref()))
+    } else {
+        let closing = if state.freeze.is_some() { Closing::Held } else { Closing::Fresh };
+        match crate::ssh_access::control::build(&access.plan, inventory, now, closing, machine.as_deref()) {
+            Ok(control) => (control, None),
+            Err(why) => { refused(access, why, now); return false; }   // the lockout guard: sshd stays as it is
+        }
     };
     let changed = state.sshd_written.is_some() && access.control.as_ref() == Some(&control) && enforcer.ssh_intact(&control, state.sshd_written.as_ref().unwrap_or(&Default::default())) == Some(false);
     // Written but the running sshd never read it (a reload that did not reach it): written and
     // reloaded again — the files alone are not protection (LES-166).
     let unread = state.sshd_written.is_some() && access.control.as_ref() == Some(&control) && !changed
-        && !access.unread_retried && enforcer.ssh_in_effect(&control) == Some(false);
+        && !access.unread_retried && matches!(enforcer.ssh_in_effect(&control), InEffect::Not(_));
     let new_control = access.control.as_ref() != Some(&control) || state.sshd_written.is_none();
     if changed || unread || new_control {
         access.unread_retried = unread;
         match enforcer.ssh_apply(Some(&control), &state.sshd_written.clone().unwrap_or_default()) {
-            Ok(written) => { state.sshd_written = Some(written); access.control = Some(control.clone()); access.control_error = None; }
-            Err(error) => access.control_error = Some(error),
+            Ok(written) => {
+                state.sshd_written = Some(written);
+                state.sshd_given = Some(control.clone());
+                access.control = Some(control.clone());
+                access.control_error = None;
+                if refusal.is_none() {
+                    access.refusal_said = None;   // the plan asked is what sshd holds: a new refusal is news
+                }
+            }
+            Err(error) => refused(access, error, now),   // sshd's own test refused it: the files were put back
         }
+    }
+    let refused_now = refusal.is_some();
+    if let Some(why) = refusal {
+        refused(access, why, now);   // what was asked is not what sshd holds: said, and not in effect
     }
     if access.control_error.is_none() && control.is_empty() {
         access.control_error = Some(CLOSED_EMPTY.into());
     }
-    access.in_effect = enforcer.ssh_in_effect(&control) == Some(true);
+    let verdict = enforcer.ssh_in_effect(&control);
+    access.in_effect = verdict == InEffect::Yes && !refused_now;
     if access.in_effect {
         access.unread_retried = false;
     } else if access.unread_retried && access.control_error.is_none() {
-        access.control_error = Some(UNREAD.into());
+        access.control_error = Some(match verdict { InEffect::Not(why) => why, _ => NOT_SHOWN.into() });
     }
     changed
 }
@@ -305,7 +381,7 @@ pub fn cycle(enforcer: &impl AccessControl, access: &mut Access, state: &mut Sta
         keep_freeze(enforcer, access, state, now);
         return;
     }
-    access.settle(state);
+    access.settle(state, now);
     freeze_requests(enforcer, access, state, now);
     // WHY the mark (live round 3): on the pace alone a planted key was judged 10 s late, and a
     // maximum machine left an unapproved login up to ACCESS_EVERY before it froze.

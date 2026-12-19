@@ -21,8 +21,6 @@ thread after the agent has its answer (KI-552); :func:`record_event` does both b
 * keeps a small per-agent record (:data:`STATE_FILE`): last event, events seen, sessions (hashed
   ids only), errors — what tells HOOKED from CONNECTED.
 
-A session id is never stored as given: it is ``<agent>:<sha256 prefix>``.
-
 **Undo:** decides one call at a time with the guard; with protection off no hook calls it.
 Session records stay in Blackbox's own data folder.
 """
@@ -38,18 +36,17 @@ from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 from ... import audit, guard
 from ...kernel import action_context, constants
+from ...kernel.config import one_entry_read
 from ...kernel.bounded_files import read_json_object, write_json_object
-from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, EVENTS
-from ..observe import host_pid
-from . import recorder, sandbox_errors
-from .own_prompt import persons_words
-from .runner import patch_files
+from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
+from ..observe import Sender, acting_event, why_not_sent_by_runner
+from . import recorder, sandbox_errors, unverified
+from .event_fields import validate
+from .tool_shapes import patch_sections
 
 if TYPE_CHECKING:
     from ..tracking import Captured
 
-#: The most text one event carries for the injection check (the runner bounds it the same).
-MAX_CHECK_TEXT = 256 * 1024
 #: Tools whose output is a fetched web page (an injection there names its site).
 _FETCH_TOOLS = ("webfetch", "web_fetch", "fetch", "web_extract", "browse", "read_url", "url")
 _EMPTY = {"findings": [], "blocked": [], "decision": "", "message": "", "notes": []}
@@ -64,7 +61,6 @@ LATE_MARGIN_SECONDS = 0.25
 
 #: Sessions kept per agent (the oldest go first).
 MAX_SESSIONS = 40
-MAX_TEXT = 500
 #: The audit event each hook event is written as (Agent activity's own vocabulary).
 AUDIT_EVENT = {"session_start": "session_start", "prompt": "user_prompt", "pre_tool": "pre_tool_call",
                "post_tool": "post_tool_call", "turn_end": "agent_turn_end", "stop": "session_end",
@@ -117,60 +113,9 @@ def write_state(state: Mapping[str, Any]) -> None:
 
 
 def session_key(agent: str, raw: str, cwd: str) -> str:
-    """``<agent>:<16 hex>`` for the agent's session id (or, when it sends none, its folder + day)."""
+    """``<agent>:<16 hex>`` for the agent's session id (or, when it sends none, its folder + day): never stored as given."""
     seed = raw or f"{cwd}|{time.strftime('%Y-%m-%d')}"
-    return f"{agent}:{hashlib.sha256(f'{agent}|{seed}'.encode()).hexdigest()[:16]}"
-
-
-def _text(value: Any, limit: int = MAX_TEXT) -> str:
-    return value[:limit] if isinstance(value, str) else ""
-
-
-def validate(body: Any) -> dict[str, Any]:
-    """The event as checked fields; raises ValueError (a 400) for anything else."""
-    if not isinstance(body, dict):
-        raise ValueError("the event must be a JSON object")
-    agent, event = body.get("agent"), body.get("event")
-    if agent not in BY_ID:
-        raise ValueError("unknown agent")
-    if event not in EVENTS:
-        raise ValueError("unknown event")
-    tool_name = body.get("tool_name", "")
-    if not isinstance(tool_name, str) or len(tool_name) > 120:
-        raise ValueError("tool_name must be a short string")
-    chars = body.get("prompt_chars", 0)
-    text = body.get("text", "")
-    if not isinstance(text, str):
-        raise ValueError("text must be a string")
-    if event in ("prompt", "session_start"):   # the person's words: the agent's own wrapper and boilerplate set aside (KI-573, KI-579)
-        text = persons_words(agent, text[:MAX_CHECK_TEXT])
-        chars = len(text) if event == "prompt" else 0
-    return {"agent": agent, "event": event, "session": _text(body.get("session"), 200), "cwd": _text(body.get("cwd")),
-            "tool_name": tool_name, "args": body.get("args"), "tool_call_id": _text(body.get("tool_call_id"), 200),
-            "prompt_chars": chars if isinstance(chars, int) and chars >= 0 else 0, "text": text[:MAX_CHECK_TEXT],
-            "sandboxed": body.get("sandboxed") is True, "sandbox_profile": _text(body.get("sandbox_profile"), 600),
-            "answer_by": _answer_by(body.get("answer_by")), **_identity(body)}
-
-
-def _answer_by(value: Any) -> float:
-    """When the hook stops waiting (the runner's ``answer_by``, epoch seconds); 0 when not said."""
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else 0.0
-
-
-def _identity(body: Mapping[str, Any]) -> dict[str, Any]:
-    """Which instance the event belongs to (the runner's ``identity``), as bounded fields."""
-    pid = body.get("pid")
-    pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else 0
-    sandbox_id = _text(body.get("sandbox_id"), 120)
-    reported = pid
-    if pid and sandbox_id and body.get("sandboxed") is True:
-        pid = host_pid(sandbox_id, pid)   # Linux below 6.12: the sandbox's own PID namespace
-    return {"sub": _text(body.get("sub"), 200), "sub_type": _text(body.get("sub_type"), 80), "task": _text(body.get("task"), 200),
-            "parents_named": body.get("parents_named") is True, "parent": _text(body.get("parent"), 200),
-            "model": _text(body.get("model"), 80), "why": _text(body.get("why"), 40), "background": body.get("background") is True,
-            "profile": _text(body.get("profile")), "entry": _text(body.get("entry"), 40), "pid": pid,
-            "pid_namespace": pid != reported,   # NSpid mapped the hook's pid to another: KI-687's "No such process"
-            "prompt_id": _text(body.get("prompt_id"), 80), "agent_turn": body.get("agent_turn") is True}
+    return f"{agent}:{hashlib.sha256(f'{agent}|{seed}'.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}"
 
 
 def _merge(verdicts: list[Mapping[str, Any]]) -> dict[str, Any]:
@@ -191,23 +136,21 @@ def _tool_verdicts(tool_name: str, args: Any, cwd: str = "", agent: str = "") ->
     if tool_name == "read_file" and isinstance(args, dict) and isinstance(args.get("paths"), list):
         # One call that reads several files (Cline's read_files): each file is judged.
         verdicts += [guard.tool_call_verdict(tool_name="read_file", args={"path": str(path)}, cwd=cwd, agent=agent)
-                     for path in args["paths"][1:50]]
+                     for path in args["paths"][1:]]
     if tool_name == "apply_patch" and isinstance(args, dict):
-        patch = str(args.get("patch") or "")
-        for path in patch_files(patch):
-            deleted = f"*** Delete File: {path}" in patch
-            verdicts.append(guard.tool_call_verdict(tool_name="write_file", cwd=cwd, agent=agent,
-                                                    args={"path": path, "content": ""} if deleted else {"path": path, "patch": patch}))
+        verdicts += [guard.tool_call_verdict(tool_name="write_file", cwd=cwd, agent=agent,
+                                             args={"path": path, "content": ""} if deleted else {"path": path, "patch": lines})
+                     for path, lines, deleted in patch_sections(str(args.get("patch") or ""))]
     return verdicts
 
 
 def _verdict(event: Mapping[str, Any]) -> dict[str, Any]:
     kind, text = event["event"], event["text"]
-    if kind == "pre_tool" and event["tool_name"]:
-        with action_context.sandboxed_in(event["sandbox_profile"] if event["sandboxed"] is True else ""):   # FIX-0626
+    if kind == "pre_tool" and (event["tool_name"] or event["args"]):   # a call whose tool is not named is judged too
+        with action_context.sandboxed_in(event["sandbox_profile"] if event["sandboxed"] is True else ""), one_entry_read():   # FIX-0626; the settings once for every file
             verdicts = _tool_verdicts(event["tool_name"], event["args"], event["cwd"], event["agent"])
         if text:   # a file a pre-read hook is about to let the agent read
-            verdicts.append(guard.text_verdict([("in-tool-output", text)]))
+            verdicts.append(guard.text_verdict([("in-tool-output", text)], before_tool=event["tool_name"] or "read_file"))
         return _merge(verdicts)
     if kind in ("prompt", "session_start") and text:   # a task's first message comes with its start (Cline, KI-604)
         return _merge([guard.text_verdict([("in-user-prompt", text)])])
@@ -274,15 +217,38 @@ class Judged:
     notes: tuple[str, ...] = ()               # what could not be checked ("dependencies not checked: …")
 
 
-def judge(body: Any) -> tuple[dict[str, Any], Optional[Judged]]:
-    """The answer to one hook event — and what is left to record (None: nothing). Only what the
-    answer needs runs here: the checks, the guard's verdict, and reading the hook's ancestry
-    while the hook still exists (``tracking.capture``, microseconds). Raises ValueError for a
-    malformed event."""
-    event = validate(body)
+def judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], Optional[Judged]]:
+    """:func:`_judge`'s answer — and, when it did not finish on a tool call while a plain call of the same agent is
+    judged, a refusal: that call was not checked (``guard.refused_unjudged``). Raises when Blackbox itself is broken."""
+    try:
+        return _judge(body, sender)
+    except Exception as exc:
+        agent = body.get("agent") if isinstance(body, dict) else None
+        if not isinstance(agent, str) or agent not in BY_ID or body.get("event") != "pre_tool":
+            raise
+        plain = {"agent": agent, "event": "pre_tool", "tool_name": guard.PLAIN_CALL[0], "args": guard.PLAIN_CALL[1]}
+        refused = guard.refused_unjudged(exc, str(body.get("tool_name") or "")[:120], lambda: _judge(plain))
+        if refused is None:
+            raise
+        return {**unverified.told(refused), "recorded": False}, None
+
+
+def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], Optional[Judged]]:
+    """The answer to one hook event — and what is left to record (None: nothing); a ValueError for a
+    malformed one. Only what the answer needs runs here: the checks, the verdict, the hook's ancestry
+    (``tracking.capture``, microseconds). *sender*: its HTTP connection, recorded only when that agent's
+    runner sent it (DEC-144, :mod:`.unverified`); None for in-process callers (the runner itself)."""
+    event, reported = acting_event(validate(body))   # whose it is: Devin runs Claude Code's hook file too
     state = read_state()["agents"].get(event["agent"], {})
     if state.get("disabled"):
         return {"decision": "allow", "message": "", "recorded": False}, None   # a stale hook after "Stop protecting"
+    if sender is not None and (unproven := why_not_sent_by_runner(sender, event["runner_pid"], event["pid"], event["agent"])):
+        return unverified.answer(event["agent"], _verdict(event), unproven), None
+    if event["broken"]:   # the agent's own hook let a call pass: Blackbox's check crashes there (judge_apart.again)
+        guard.check_broken("the agent's hook", event["broken"])
+        return {"decision": "allow", "message": "", "recorded": True}, None
+    if reported:   # judged here as well, recorded once: by the agent's own hook
+        return {**unverified.told(_verdict(event)), "recorded": False}, None
     session = session_key(event["agent"], event["session"], event["cwd"])
     call_key = (event["tool_call_id"], event["event"])
     if event["tool_call_id"] and event["event"] in ("pre_tool", "post_tool"):
@@ -293,8 +259,7 @@ def judge(body: Any) -> tuple[dict[str, Any], Optional[Judged]]:
     landed = _landed(event)
     findings = [{**finding, "tool_name": event["tool_name"]} for finding in verdict.get("findings") or []]
     blocked = verdict.get("decision") == "block"
-    answer = {"decision": "block" if blocked else "allow", "message": verdict.get("message", "") if blocked else "",
-              "findings": len(findings), "recorded": True}
+    answer = {**unverified.told(verdict), "recorded": True}
     run = sandbox_errors.SandboxRun(event["sandbox_profile"], event["pid_namespace"])
     refused = sandbox_errors.refusals(event["text"], run) if event["event"] == "post_tool" and event["sandboxed"] is True \
         and sandbox_errors.read_output_of(event["tool_name"]) else []
@@ -336,8 +301,8 @@ def bookkeep(judged: Judged) -> None:
     if event["sub"] or event["event"] in ("subagent_start", "subagent_stop"):
         detail["sub_agent"] = hashlib.sha256(event["sub"].encode("utf-8")).hexdigest()[:12] if event["sub"] else ""
         detail["sub_agent_type"] = event["sub_type"]
-    audit.record_for(event["agent"], event=AUDIT_EVENT[event["event"]], workspace=event["cwd"],
-                     findings=judged.findings or None, detail=detail)
+    audit.record_for(event["agent"], event=AUDIT_EVENT[event["event"]], workspace=event["cwd"], findings=judged.findings or None, detail=detail)
+    unverified.note_dashboard(event["agent"], event["unproven"])   # judged here: the dashboard was not proven (DEC-176)
     _record_dependency_results(judged)
     _remember(event, session, decision)
     from .. import tracking   # late: tracking imports this package's editors
@@ -390,11 +355,10 @@ def record_event(body: Any) -> dict[str, Any]:
     return answer
 
 
-def answer_event(body: Any) -> dict[str, Any]:
-    """Answer one hook event now and record it right after, on the recorder thread
-    (:mod:`.recorder`) — what ``POST /api/agent-hooks/event`` calls, so an agent waits only for
-    the verdict (KI-552). Raises ValueError for a malformed event."""
-    answer, judged = judge(body)
+def answer_event(body: Any, sender: Optional[Sender] = None) -> dict[str, Any]:
+    """Answer one hook event now and record it right after, on the recorder thread (:mod:`.recorder`) —
+    what ``POST /api/agent-hooks/event`` calls with its *sender*; a ValueError for a malformed event (KI-552)."""
+    answer, judged = judge(body, sender)
     if judged is not None:
         recorder.submit(lambda: bookkeep(judged))
     return answer

@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:ba1ac2029b34421bfa49f04e857d352d722053cc136a574664f49a3ab256c63d */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:fe48057186a8931615d1980838bff83bf0c5999236561e7f0af78087ad2ff8d8 */
 
 // src/consent.ts
 import { readFileSync } from "node:fs";
@@ -851,7 +851,7 @@ function shellFileArgs(command) {
   return out;
 }
 var NESTED_SHELLS = /* @__PURE__ */ new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
-var NESTING_DEPTH = 3;
+var NESTING_DEPTH = 12;
 var COMMAND_ENDS = /* @__PURE__ */ new Set([";", "&&", "||", "|", "&"]);
 function nestedCode(command) {
   const words = splitWords(command);
@@ -876,9 +876,30 @@ function nestedCode(command) {
   return found.filter((code) => code.trim());
 }
 function withNestedCommands(command, depth = NESTING_DEPTH) {
-  if (depth <= 0 || ![" -c", "c ", "eval"].some((marker2) => command.includes(marker2))) return command;
-  const inner = nestedCode(command).map((code) => withNestedCommands(code, depth - 1));
-  return inner.length ? [command, ...inner].join("\n") : command;
+  return readNested(command, depth).text;
+}
+function nestedPastLimit(command, depth = NESTING_DEPTH) {
+  return readNested(command, depth).cut;
+}
+function readNested(command, depth) {
+  let cut = false;
+  const blocks = [command];
+  const seen = new Set(blocks);
+  const handedOn = (text) => [" -c", "c ", "eval"].some((marker2) => text.includes(marker2)) ? [...new Set(nestedCode(text))] : [];
+  const waiting = depth > 0 ? handedOn(command).reverse().map((code) => [code, 1]) : [];
+  for (let next = waiting.pop(); next; next = waiting.pop()) {
+    const [code, level] = next;
+    if (seen.has(code)) continue;
+    seen.add(code);
+    blocks.push(code);
+    const inner = handedOn(code).filter((each) => !seen.has(each));
+    if (level >= depth) {
+      cut = cut || inner.length > 0;
+      continue;
+    }
+    waiting.push(...inner.reverse().map((each) => [each, level + 1]));
+  }
+  return { text: blocks.length > 1 ? [...new Set(blocks.join("\n").split("\n"))].join("\n") : command, cut };
 }
 function codeFileArgs(code, language = "python") {
   return pathsInCode(language, code || "").map((arg) => fromFolder(arg, ""));
@@ -2756,6 +2777,44 @@ function loadOrCreateReporterKey(blackboxHome) {
 // src/index.ts
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
+// src/localHttp.ts
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+function localFetch(url, init = {}) {
+  return new Promise((resolve2, reject) => {
+    const target = new URL(url);
+    if (target.protocol !== "http:" && target.protocol !== "https:") {
+      reject(new Error("only http or https"));
+      return;
+    }
+    const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+    const req = send(
+      {
+        hostname: target.hostname,
+        port: target.port || 80,
+        path: target.pathname + target.search,
+        method: init.method ?? "GET",
+        headers: init.body === void 0 ? init.headers : { ...init.headers, "content-length": String(Buffer.byteLength(init.body)) },
+        signal: init.signal,
+        agent: false
+      },
+      (res) => {
+        const parts = [];
+        res.on("data", (part) => parts.push(part));
+        res.on("error", reject);
+        res.on("end", () => {
+          const text = Buffer.concat(parts).toString("utf8");
+          const status = res.statusCode ?? 0;
+          resolve2({ ok: status >= 200 && status < 300, status, text: async () => text, json: async () => JSON.parse(text) });
+        });
+      }
+    );
+    req.on("error", reject);
+    if (init.body !== void 0) req.write(init.body);
+    req.end();
+  });
+}
+
 // src/dkgClient.ts
 import { readFileSync as readFileSync3 } from "node:fs";
 import { homedir } from "node:os";
@@ -2834,7 +2893,8 @@ var DkgClient = class {
     try {
       const headers = { "content-type": "application/json" };
       if (this.token) headers.authorization = `Bearer ${this.token}`;
-      const res = await fetch(`${this.url}${path2}`, {
+      const res = await localFetch(`${this.url}${path2}`, {
+        // never through a proxy (localHttp.ts)
         method,
         headers,
         body: body === void 0 ? void 0 : JSON.stringify(body),
@@ -3307,9 +3367,19 @@ var BASIC_RE = /\bBasic[ \t]+(?<value>[A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])
 var USER_OPTION_RE = /(?<opt>(?<![^\s"'])(?:-u|-U|--user|--proxy-user)(?:[ \t]+|=)["']?)(?<user>[^\s"':]{1,128}):(?<pw>[^\s"']{1,256})/g;
 var URL_PASSWORD_RE = /(?<pre>\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/?#@:'"<>]{1,128}):(?<pw>[^\s/?#@'"<>]{1,256})@/gi;
 var COOKIE_HEADER_RE = /(?<head>\b(?:set-)?cookie(?:\\?["'])?[ \t]*:[ \t]*(?:\\?["'])?)(?!\[REDACTED)(?<rest>[^\s"'\\][^\r\n"']{0,4095})/gi;
-var SECRET_OPTION_RE = /(?<opt>(?<![^\s"'])--(?:[a-z0-9]{1,24}-){0,4}(?:password|passwd|passphrase|secret|token|api-?key|cookie)[ \t]+["']?)(?!\[REDACTED)(?<pw>[^\s"'-][^\s"']{0,255})/gi;
+var SECRET_OPTION_RE = /(?<opt>(?<![^\s"'])--(?:[a-z0-9]{1,24}-){0,4}(?:password|passwd|passphrase|secret|token|api-?key|cookie)[ \t]+["']?)(?!\[REDACTED)(?<pw>[^\s"'<-][^\s"']{0,255})/gi;
 var DB_PASSWORD_RE = /(?<pre>\b(?:mysql|mysqldump|mysqladmin|mysqlsh|mariadb|mariadb-dump|mariadb-admin)\b[^\r\n|;&]{0,200}?(?<=[ \t])-p)(?!\[REDACTED)(?<pw>[^\s"'|;&]{1,256})/g;
 var SSHPASS_RE = /(?<pre>\bsshpass[ \t]+-p[ \t]*["']?)(?!\[REDACTED)(?<pw>[^\s"']{1,256})/g;
+var PROGRAM_SECRET_RES = [
+  new RegExp(String.raw`(?<pre>\b(?:docker|podman|nerdctl)[ \t]+(?:[^\r\n|;&]{0,80}?[ \t])?login\b[^\r\n|;&]{0,200}?(?<=[ \t])-p[ \t]*[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&][^\s\"'|;&]{0,255})`, "gi"),
+  new RegExp(String.raw`(?<pre>\bsecurity[ \t]+(?:add|set)-(?:generic|internet)-password\b[^\r\n|;&]{0,300}?(?<=[ \t])-w(?=[ \t]+[\"']?[^\s\"'-])[ \t]*[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&][^\s\"'|;&]{0,255})`, "gi"),
+  new RegExp(String.raw`(?<pre>(?<![^\s\"'])-pass(?:in|out)?[ \t]+[\"']?pass:)(?!\[REDACTED)(?<pw>[^\s\"']{1,256})`, "gi"),
+  new RegExp(String.raw`(?<pre>\bopenssl\b[^\r\n|;&]{0,200}?(?<=[ \t])-k[ \t]*[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&][^\s\"'|;&]{0,255})`, "gi"),
+  new RegExp(String.raw`(?<pre>\b(?:aws[ \t]+configure[ \t]+set|(?:npm|yarn|pnpm)[ \t]+config[ \t]+set|git[ \t]+config(?:[ \t]+--(?:global|local|system))?)[ \t]+[\w.:/@-]*(?:secret|password|passwd|passphrase|token|auth|access_key|api_?key)[\w.:/@-]*[ \t]+[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&]{1,256})`, "gi"),
+  new RegExp(String.raw`(?<pre>\b(?:echo|printf)(?:[ \t]+-[neE]+)*(?:[ \t]+'%s(?:\\n)?')?[ \t]+[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&]{1,256})(?=[\"']?[ \t]*\|[^\r\n;&]{0,200}?--(?:with-token|password-stdin|token-stdin)\b)`, "gi"),
+  new RegExp(String.raw`(?<pre>--(?:with-token|password-stdin|token-stdin)\b[^\r\n|;&]{0,100}?<<<[ \t]*[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&]{1,256})`, "gi"),
+  new RegExp(String.raw`(?<pre>(?<![^\r\n])(?=[^\r\n]*--(?:with-token|password-stdin|token-stdin)\b)[^\r\n]*?<<-?[ \t]*[\"']?(?<tag>[A-Za-z_]\w{0,31})[\"']?[^\r\n]*\r?\n)(?!\[REDACTED)(?<pw>[^\r\n]{1,256}(?:\r?\n(?!\k<tag>\b)[^\r\n]{0,256}){0,8})`, "gi")
+];
 var REDACTED = "[REDACTED]";
 var DIGITS = /^[0-9]+$/;
 function headerValue(whole, head, rest) {
@@ -3328,7 +3398,7 @@ function redactCredentials(text) {
   out = out.replace(BASIC_RE, (whole, value) => basicValue(whole, value));
   out = out.replace(USER_OPTION_RE, (whole, opt, user, pw) => DIGITS.test(user) && DIGITS.test(pw) ? whole : `${opt}${user}:${REDACTED}`);
   out = out.replace(URL_PASSWORD_RE, (_whole, pre) => `${pre}:${REDACTED}@`);
-  for (const kept of [COOKIE_HEADER_RE, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
+  for (const kept of [COOKIE_HEADER_RE, ...PROGRAM_SECRET_RES, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
     out = out.replace(kept, (_whole, first) => first + REDACTED);
   }
   out = out.replace(QUOTED_SECRET_RE, "$<key>$<sep>$<quote>" + REDACTED + "$<quote>");
@@ -3559,9 +3629,14 @@ function trimIfNeeded(path2) {
 }
 
 // src/verdictClient.ts
-var VERDICT_TIMEOUT_MS = 1500;
-var RETRY_AFTER_MS = 15e3;
+var VERDICT_TIMEOUT_MS = 6500;
+var LATE = "late";
+var LATE_MESSAGE = "Blackbox could not check this action in time, so it was refused. The computer may be very busy, or the action takes long to read: try it again, or in smaller steps.";
 var REFUSED = 403;
+var NOT_RUNNING = "ECONNREFUSED";
+var NOT_READ = /* @__PURE__ */ new Set([400, 413]);
+var UNREAD = "unread";
+var UNREAD_MESSAGE = "Blackbox could not read this action in full, so it was refused. Write it more simply, or split it into smaller steps, and try again.";
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -3587,25 +3662,37 @@ function readVerdict(body) {
 var VerdictClient = class {
   baseUrl;
   fetchImpl;
-  now;
   token = "";
-  silentUntil = 0;
-  /** `fetchImpl` and `now` are seams for tests; an empty `baseUrl` means "never ask". */
-  constructor(baseUrl, fetchImpl, now) {
+  timeoutMs;
+  /** `fetchImpl` and `timeoutMs` are seams for tests; an empty `baseUrl` means "never ask". */
+  constructor(baseUrl, fetchImpl, timeoutMs = VERDICT_TIMEOUT_MS) {
     this.baseUrl = (baseUrl || "").replace(/\/+$/, "");
-    this.fetchImpl = fetchImpl ?? globalThis.fetch;
-    this.now = now ?? Date.now;
+    this.fetchImpl = fetchImpl ?? localFetch;
+    this.timeoutMs = timeoutMs;
   }
-  /** Blackbox's verdict for this call, or null when it could not be had in time. */
+  /**
+   * Blackbox's verdict for this call; `LATE` when the service was there and did not answer in time; `UNREAD` when it
+   * did not judge this call while it judges others (or that can not be told); null only when it is not running, or
+   * answers every call with an error (the plugin's own checks then decide). Every call asks again.
+   */
   async ask(toolName, args) {
-    if (!this.baseUrl || typeof this.fetchImpl !== "function" || this.now() < this.silentUntil) return null;
+    if (!this.baseUrl || typeof this.fetchImpl !== "function") return null;
+    const signal = AbortSignal.timeout(this.timeoutMs);
     try {
-      const verdict = await this.askOnce(toolName, args, AbortSignal.timeout(VERDICT_TIMEOUT_MS));
-      if (verdict === null) this.silentUntil = this.now() + RETRY_AFTER_MS;
-      return verdict;
-    } catch {
-      this.silentUntil = this.now() + RETRY_AFTER_MS;
-      return null;
+      return await this.askOnce(toolName, args, signal);
+    } catch (error) {
+      if (signal.aborted) return LATE;
+      if (notRunning(error)) return null;
+    }
+    return this.afterFailure(signal);
+  }
+  /** What a failure for one call means, told by a plain call (see the module doc). */
+  async afterFailure(signal) {
+    try {
+      return await this.plainCall(signal) === "error-status" ? null : UNREAD;
+    } catch (error) {
+      if (signal.aborted) return LATE;
+      return notRunning(error) ? null : UNREAD;
     }
   }
   async askOnce(toolName, args, signal) {
@@ -3622,9 +3709,32 @@ var VerdictClient = class {
         this.token = "";
         continue;
       }
-      return response.ok ? readVerdict(await response.json()) : null;
+      if (NOT_READ.has(response.status)) return UNREAD;
+      const verdict = response.ok ? readVerdict(await response.json()) : null;
+      if (verdict) return verdict;
+      return this.afterFailure(signal);
     }
     return null;
+  }
+  /** "judged" when the service judges a plain, harmless call now; "error-status" when it answers it with an error
+   * status (broken for every call); throws, or "not-a-verdict", when that can not be told. */
+  async plainCall(signal) {
+    for (const attempt of [1, 2]) {
+      if (!this.token) this.token = await this.fetchToken(signal);
+      const response = await this.fetchImpl(`${this.baseUrl}/api/guard/verdict`, {
+        method: "POST",
+        signal,
+        headers: { "content-type": "application/json", accept: "application/json", "x-blackbox-token": this.token },
+        body: JSON.stringify({ tool_name: "exec", args: { command: "ls" } })
+      });
+      if (response.status === REFUSED && attempt === 1) {
+        this.token = "";
+        continue;
+      }
+      if (!response.ok) return "error-status";
+      return readVerdict(await response.json()) !== null ? "judged" : "not-a-verdict";
+    }
+    return "error-status";
   }
   async fetchToken(signal) {
     const response = await this.fetchImpl(`${this.baseUrl}/api/session`, { signal, headers: { accept: "application/json" } });
@@ -3633,6 +3743,10 @@ var VerdictClient = class {
     return isRecord(body) && typeof body.token === "string" ? body.token : "";
   }
 };
+function notRunning(error) {
+  const code = error;
+  return code?.code === NOT_RUNNING || code?.cause?.code === NOT_RUNNING;
+}
 
 // src/selfProtection.ts
 var OWN_RULE = "blackbox-settings";
@@ -4663,13 +4777,19 @@ function findingFromRemote(remote, toolName) {
     fields: remote.fields ?? {}
   };
 }
+var UNREAD_RULE = "unread-call";
 async function judgeToolCall(rt, toolName, params, ruleset) {
   const remote = await rt.verdicts.ask(toolName, params);
+  if (remote === LATE) return refused(toolName, "no answer in time", LATE_MESSAGE);
+  if (remote === UNREAD) return refused(toolName, "could not be read", UNREAD_MESSAGE);
   if (remote) {
     const findings2 = remote.findings.map((row) => findingFromRemote(row, toolName));
     const blocked = new Set(remote.blocked);
     return { findings: findings2, blocking: findings2.filter((f) => blocked.has(f.identifier)), message: remote.message };
   }
+  rt.log("warn", "blackbox: the service did not judge this call; the plugin's own checks did");
+  const command = typeof params.command === "string" ? params.command : "";
+  if (command && nestedPastLimit(command)) return refused(toolName, "nested too deep to read", UNREAD_MESSAGE);
   const raw = detectAll(toolName, params, ruleset, rt.cfg.discover);
   raw.push(...detectCustomFileAccess(toolName, params, rt.cfg.protectedPaths));
   const findings = flagWorthy(rt.cfg, raw);
@@ -4678,6 +4798,33 @@ async function judgeToolCall(rt, toolName, params, ruleset) {
   if (!touched) return { findings, blocking, message: "" };
   const own = ownCoreFinding(toolName, touched);
   return { findings: [...findings, own], blocking: [...blocking, own], message: OUTAGE_MESSAGE };
+}
+function refused(toolName, evidence, message) {
+  const finding = {
+    identifier: `fileaccess:${(toolName || "tool").trim().toLowerCase()}:${UNREAD_RULE}`,
+    category: "escalation",
+    severity: "critical",
+    title: "Blackbox could not read this action in full, so it was not checked",
+    toolName,
+    matched: UNREAD_RULE,
+    evidence,
+    confirmed: false,
+    source: "custom",
+    fields: {}
+  };
+  return { findings: [finding], blocking: [finding], message };
+}
+async function judgedOrRefused(rt, toolName, params) {
+  try {
+    return await judgeToolCall(rt, toolName, params, rt.ruleset.get());
+  } catch (err) {
+    await judgeToolCall(rt, "exec", { command: "ls" }, rt.ruleset.get());
+    return refused(
+      toolName,
+      `the judgement (${err?.name ?? "error"})`,
+      UNREAD_MESSAGE
+    );
+  }
 }
 function ownCoreFinding(toolName, evidence) {
   return {
@@ -4695,9 +4842,11 @@ function ownCoreFinding(toolName, evidence) {
 }
 function makeBeforeToolCall(rt) {
   return async (event, hookCtx = {}) => {
+    let judged;
     try {
       const ruleset = rt.ruleset.get();
       const params = event.params ?? {};
+      judged = await judgedOrRefused(rt, event.toolName, params);
       recordEvent(rt.cfg.blackboxHome, "pre_tool_call", {
         agent: agentOf(event, hookCtx),
         session_id: sessionRefOf(event, hookCtx),
@@ -4707,7 +4856,6 @@ function makeBeforeToolCall(rt) {
         args: params
       });
       recordToolActivity(rt, event, hookCtx, params);
-      const judged = await judgeToolCall(rt, event.toolName, params, ruleset);
       const findings = judged.findings;
       if (rt.cfg.discover && rt.cfg.osvLookup) {
         void discoverDependencyCandidates(event.toolName, params, ruleset, lookup).then((candidates2) => {
@@ -4734,6 +4882,7 @@ function makeBeforeToolCall(rt) {
       return;
     } catch (err) {
       rt.log("debug", `blackbox: before_tool_call error: ${err.message}`);
+      if (judged?.blocking.length) return { block: true, blockReason: judged.message || blockMessage(judged.blocking) };
       return;
     }
   };

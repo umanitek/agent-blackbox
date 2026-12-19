@@ -23,6 +23,25 @@ matched phrase as local evidence, exactly as for a Hermes agent.
 Blocking needs **Block mode**, and only a **verified** pattern blocks. Audit mode, community
 patterns and heuristics only flag.
 
+## When an answer would come too late
+
+Most agents run a tool call when its hook gives no answer, so Blackbox always answers: a tool call it has
+not judged after 6.5 seconds is **refused**, with a message that says so, and the refusal is recorded. The
+judgement runs in a process of its own when the dashboard does not answer, so nothing in a call can hold the
+answer back. A prompt or a tool's output that could not be checked in time is passed on.
+
+If Blackbox itself is broken, the agent keeps working and the person is told. The agents' own "block when a
+hook fails" settings, where they exist, are left off.
+
+| Agent | Waits for Blackbox's hook | What it does with no answer (its own docs or source, read 2026-12-17) |
+|---|---|---|
+| Claude Code, Codex CLI, Copilot CLI, Gemini CLI | 10 s, written by Blackbox | runs the call |
+| Cursor, Devin CLI | 10 s, written by Blackbox | runs the call |
+| Cline | its own: 30 s or 120 s for scripts, 3 s for SDK plugins | runs the call |
+| OpenCode | no limit of its own; Blackbox's plugin file waits 8 s and then refuses | waits |
+| Windsurf | **not known** | **not known** |
+| Hermes | 30 s; Blackbox answers within 20 s | stops the call |
+
 ## Self-protection (every agent, every mode)
 
 An agent's shell and file tools cannot do any of the following:

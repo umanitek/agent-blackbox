@@ -311,7 +311,16 @@ pub fn read_view() -> DnsView {
 
 fn write_atomically(path: &str, bytes: &[u8]) -> std::io::Result<()> {
     let target = Path::new(path);
-    if let Some(folder) = target.parent() { fs::create_dir_all(folder)?; }
+    if let Some(folder) = target.parent() {
+        // Each folder this makes is 0755 whatever the umask (the unit's UMask=0077, G19.3):
+        // systemd-resolved reads its drop-in folder as its own user, so a 0700 one silently
+        // left DNS Shield off.
+        let missing: Vec<&Path> = folder.ancestors().take_while(|level| !level.exists()).collect();
+        fs::create_dir_all(folder)?;
+        for level in missing {
+            fs::set_permissions(level, fs::Permissions::from_mode(0o755))?;
+        }
+    }
     let temporary = format!("{path}.blackbox-new");
     let _ = fs::remove_file(&temporary);
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o644).custom_flags(libc::O_NOFOLLOW).open(&temporary)?;
@@ -472,5 +481,21 @@ mod tests {
         let dhcp = parse_dhcp("IP4.DNS[1]:192.168.1.1\nIP6.DNS[1]:fd00::1\nGENERAL.DEVICE:x\n", "ADDRESS=1\nDNS=10.0.0.1 10.0.0.2\n");
         assert_eq!(dhcp, vec!["192.168.1.1", "fd00::1", "10.0.0.1", "10.0.0.2"]);
         assert_eq!(upstreams(["127.0.0.1".into(), "fe80::1%eth0".into(), "fe80::1".into()]), vec!["[fe80::1]:53".parse().unwrap()]);
+    }
+
+    /// G19.3: under the unit's UMask=0077 a drop-in folder this makes is 0755 (systemd-resolved
+    /// reads it as its own user) and the drop-in 0644.
+    #[test]
+    fn a_new_drop_in_folder_stays_readable_under_a_private_umask() {
+        crate::platform::under_private_umask("platform::linux::enforce::dns::tests::a_new_drop_in_folder_stays_readable_under_a_private_umask", || {
+            let root = std::env::temp_dir().join(format!("bb-dns-umask-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            let file = root.join("resolved.conf.d/blackbox.conf");
+            write_atomically(&file.display().to_string(), b"[Resolve]\n").unwrap();
+            for (path, mode) in [(root.as_path(), 0o755), (file.parent().unwrap(), 0o755), (file.as_path(), 0o644)] {
+                assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, mode, "{}", path.display());
+            }
+            let _ = fs::remove_dir_all(&root);
+        });
     }
 }

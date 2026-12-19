@@ -16,7 +16,7 @@ memory. WHEN THE DASHBOARD DOES NOT ANSWER (stopped, killed, hung, restarting) t
 the call itself, locally and offline (:func:`judge_here`): it loads the installed plugin's own
 judgement (``events.record_event`` — the same guard, ruleset file and local checks) from the
 folder ``agent_hooks`` named in :data:`JUDGE_HERE_FILE`, so stopping the dashboard no longer
-switches the hooks off (private security finding ``2026-11-24-linux-an-agent-stops-blackbox-s-dashboar``,
+switches the hooks off (private security finding (2026-11-24),
 Linux round L1: an agent killed the dashboard and then read a protected file). The dashboard and that judgement
 share ONE deadline (:mod:`.judge_here`: ``BUDGET_SECONDS``, inside the 10 s each agent waits): a tool call
 not judged by then is refused, never left for the agent to run once it stops waiting, and a locally
@@ -38,24 +38,27 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import stat
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 # The runner is run as a script from Blackbox's data folder (its sibling is beside it there) and
 # imported as a module by the plugin and its tests.
 if __package__:
     from .answers import allow_output, deny_output, note_output, post_output, prompt_output
-    from .judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, keep, payload_limit_bytes, process_age
-    from .identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, protection_stopped, transcript_model, workspace
-    from .tool_shapes import READ_MANY_NAMES, cline_tool, many_read, parsed_json
-else:
+    from .judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, ask, keep, payload_limit_bytes
+    from .identity import AGENT_TURN_MARKS, MODEL_EVENTS, identity, inside_sandbox, protection_stopped, transcript_model, workspace
+    from .judge_apart import UNFRAMED, again, framed, possible, process_age
+    from .tool_shapes import READ_MANY_NAMES, cline_tool, edit_shape, first as _first, many_read, parsed_json, patch_text, plain_body
+else:   # run with -I (isolated): its own folder is put first by hand, never PYTHONPATH or the user site
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from answers import allow_output, deny_output, note_output, post_output, prompt_output
-    from judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, keep, payload_limit_bytes, process_age
-    from identity import AGENT_TURN_MARKS, MODEL_EVENTS, effective_agent, identity, inside_sandbox, protection_stopped, transcript_model, workspace
-    from tool_shapes import READ_MANY_NAMES, cline_tool, many_read, parsed_json
+    from judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, ask, keep, payload_limit_bytes
+    from identity import AGENT_TURN_MARKS, MODEL_EVENTS, identity, inside_sandbox, protection_stopped, transcript_model, workspace
+    from judge_apart import UNFRAMED, again, framed, possible, process_age
+    from tool_shapes import READ_MANY_NAMES, cline_tool, edit_shape, first as _first, many_read, parsed_json, patch_text, plain_body
 
 #: The most of stdin read by default (a write tool's whole file, or the file Cursor's beforeReadFile is
 #: about to read, can be in the payload); the person picks 4, 16 or 64 MiB (``hook_payload_limit_mb``,
@@ -64,6 +67,9 @@ MAX_INPUT_BYTES = 16 * 1024 * 1024
 #: The most text (a prompt, a tool's output, a file about to be read) sent for the injection check,
 #: and how much of a longer text's end is kept in it.
 MAX_TEXT_CHARS, TAIL_CHARS = 256 * 1024, 64 * 1024
+#: A file a pre-read hook is about to let the agent read is carried whole up to the text check's full read
+#: (``kernel.scan_windows.FULL_READ_CHARS``, a test holds them equal), one character more so a longer one shows it is longer.
+READ_TEXT_CHARS = 500_000 + 1
 #: Events whose TEXT is checked for prompt injection.
 TEXT_EVENTS = frozenset({"prompt", "post_tool"})
 #: Shell tools, PowerShell too (Copilot CLI's ``powershell``, Claude Code's ``PowerShell``: they once skipped every shell check).
@@ -76,17 +82,6 @@ WRITE_NAMES = frozenset({"write", "write_file", "edit", "multiedit", "replace", 
 #: Gemini, Copilot, Windsurf, Cline, OpenCode — each spells them its own way).
 PATH_KEYS = ("file_path", "path", "absolute_path", "target_file", "notebook_path", "filePath", "filepath")
 CONTENT_KEYS = ("content", "new_string", "new_str", "file_text", "newString", "new_source", "diff")
-#: Codex's patch tool: every file it adds, updates, deletes or moves to.
-PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE)
-
-
-def _first(mapping: object, *keys: str) -> object:
-    if not isinstance(mapping, dict):
-        return None
-    for key in keys:
-        if mapping.get(key) not in (None, ""):
-            return mapping[key]
-    return None
 
 
 def _command_text(command: object) -> str:
@@ -110,7 +105,7 @@ def _canonical(tool_name: str, args: object) -> tuple[str, object]:
         command = _first(args, "command", "cmd", "command_line", "input") if isinstance(args, dict) else args
         return "terminal", {"command": _command_text(command)}
     if lowered == "apply_patch":
-        return "apply_patch", {"patch": _patch_text(args)[:200_000]}
+        return "apply_patch", {"patch": patch_text(args)}
     if lowered in READ_MANY_NAMES:
         return many_read(args)
     if lowered in READ_NAMES:
@@ -118,51 +113,12 @@ def _canonical(tool_name: str, args: object) -> tuple[str, object]:
     if lowered in WRITE_NAMES:
         path = _first(args, *PATH_KEYS)
         content = _first(args, *CONTENT_KEYS)
-        canonical = {"path": str(path or ""), "content": str(content or "")[:200_000]}
-        return "write_file", {**canonical, **_edit_shape(args)}
+        canonical = {"path": str(path or ""), "content": str(content or "")}
+        return "write_file", {**canonical, **edit_shape(args)}
     return name or "tool", args
 
 
-#: An edit tool's replaced text, under each agent's spelling (KI-539: an edit is judged on what the
-#: file becomes, so the guard must see the old text as well as the new — not a whole-file write).
-OLD_KEYS = ("old_string", "old_str", "oldString")
-
-
-def _edit_shape(args: object) -> dict:
-    """The replacements an edit tool asks for, kept as the guard reads them: ``old_string`` /
-    ``new_string`` / ``replace_all``, or ``edits`` for a multi-edit; {} for a whole-file write."""
-    if not isinstance(args, dict):
-        return {}
-    def pair(item: dict) -> dict:
-        old, new = _first(item, *OLD_KEYS), _first(item, "new_string", "new_str", "newString")
-        if not isinstance(old, str) or (new is not None and not isinstance(new, str)):
-            return {}
-        return {"old_string": old[:200_000], "new_string": str(new or "")[:200_000],
-                "replace_all": bool(item.get("replace_all") or item.get("replaceAll"))}
-    if isinstance(args.get("edits"), list):
-        edits = [pair(item) for item in args["edits"][:100] if isinstance(item, dict)]
-        return {"edits": edits} if edits and all(edits) else {}
-    return pair(args)
-
-
-def _patch_text(args: object) -> str:
-    """The patch Codex's ``apply_patch`` carries: as ``input`` / ``patch`` text, or inside its argv."""
-    if isinstance(args, dict):
-        for key in ("input", "patch", "command", "cmd"):
-            value = args.get(key)
-            if isinstance(value, str) and value:
-                return value
-            if isinstance(value, list):
-                return "\n".join(str(part) for part in value)
-    return str(args or "") if not isinstance(args, dict) else ""
-
-
-def patch_files(patch: str) -> list[str]:
-    """Every file path an ``apply_patch`` patch touches (added, updated, deleted or moved to)."""
-    return [(match.group(1) or match.group(2)).strip() for match in PATCH_FILE.finditer(patch or "")][:200]
-
-
-def _text(value: object, depth: int = 0) -> str:
+def _text(value: object, depth: int = 0, limit: int = MAX_TEXT_CHARS) -> str:
     """Any value as text for the injection check, bounded: a dict's or list's strings one per line, their
     own line breaks kept. WHY not ``json.dumps`` (security review 2026-12-03): it writes a line break as
     the two characters backslash-n, so a phrase split over two lines of a tool's output passed unseen."""
@@ -170,13 +126,15 @@ def _text(value: object, depth: int = 0) -> str:
         items = (value.values() if isinstance(value, dict) else value) if depth < 8 else ()
         value = "\n".join(_text(item, depth + 1) for item in items)
     text = "" if value is None else str(value)   # a longer one: its head and tail (the guard notes the unread middle)
+    if limit != MAX_TEXT_CHARS:   # a whole text, cut only past *limit* (the guard then knows it is longer)
+        return text[:limit]
     return text if len(text) <= MAX_TEXT_CHARS else text[:MAX_TEXT_CHARS - TAIL_CHARS - 1] + "\n" + text[-TAIL_CHARS:]
 
 
 def prompt_text(agent: str, payload: dict) -> str:
     """The user's prompt in *agent*'s payload (Windsurf nests it in ``tool_info``, Cline in its
     event) — as the agent sent it: the dashboard sets the agent's own wrapper and boilerplate
-    aside (``protect.own_prompt``, from the agent catalogue)."""
+    aside (``protect.event_fields.own_prompt``, from the agent catalogue)."""
     nested = payload.get("tool_info") if agent == "windsurf" else payload.get("userPromptSubmit") if agent == "cline" else None
     return _text(_first(nested, "user_prompt", "prompt") if isinstance(nested, dict)
                  else _first(payload, "prompt", "user_prompt", "message"))
@@ -216,14 +174,14 @@ def read_text(agent: str, payload: dict) -> str:
     Cursor sends it (``beforeReadFile`` ``content``); Windsurf sends only the path, so the file is
     read here (bounded, a regular file only)."""
     if agent == "cursor" and "file_path" in payload and "tool_name" not in payload:
-        return _text(payload.get("content"))
+        return _text(payload.get("content"), limit=READ_TEXT_CHARS)
     if agent == "windsurf" and str(payload.get("agent_action_name") or "") == "pre_read_code":
         path = str((payload.get("tool_info") or {}).get("file_path") or "")
         try:
             info = os.stat(path)
             if stat.S_ISREG(info.st_mode):
                 with open(path, encoding="utf-8-sig", errors="replace") as handle:
-                    return handle.read(MAX_TEXT_CHARS)
+                    return handle.read(READ_TEXT_CHARS)
         except OSError:
             return ""
     return ""
@@ -332,43 +290,79 @@ def summary(agent: str, event: str, payload: dict) -> dict:
     return body
 
 
-def main(argv: list, detach: bool = False) -> int:
-    """Answer one hook call. *detach*: record a locally judged event in a child process after the
-    answer (the installed script); in-process callers (tests) record it here, after the answer."""
-    started = time.time() - process_age()   # the agent's wait began when it started this process
-    if len(argv) < 4:
-        return 0
-    agent, event, url = effective_agent(argv[1]), argv[2], argv[3].rstrip("/")
-    if not agent:
-        return 0   # Devin's own hook reports this action
-    payload, unread, stopped = {}, False, protection_stopped(STOPPED_MARK)
+class Said(NamedTuple):
+    """One hook call's answer: the exit code, what goes to stdout and stderr, and what :func:`keep` records."""
+
+    code: int
+    out: str
+    err: str
+    verdict: Verdict
+    body: dict
+
+
+def decide(argv: list, raw: bytes, started: float) -> Said:
+    """The answer to one hook call whose payload is *raw*. Never raises: what fails on this payload while an empty one
+    is read was not checked, and a tool call is refused for it; a runner that can not read an empty one is broken
+    (fail open, said on stderr)."""
+    agent, event = argv[1], argv[2]
     try:
-        read = _payload()   # read even when stopped, so the agent's write never meets a closed pipe
-        unread, payload = read is None, read or {}
-        body = {} if stopped else summary(agent, event, payload)
-    except Exception:   # health: allow BLE001 -- fail open: the agent continues without Blackbox's answer
-        body = {}
-    if stopped:   # "off is off": the call passes, nothing is recorded
-        return _respond(agent, event, payload, {})
-    if unread and event == "pre_tool" and body:   # not read whole: refused and kept, as a call not checked in time
+        return _decided(agent, event, argv[3].rstrip("/"), raw, started)
+    except Exception as exc:   # health: allow BLE001 -- told apart here, see above
+        body = plain_body(summary, agent, event)
+        if event != "pre_tool" or not body:
+            return Said(0, allow_output(agent, event), f"Blackbox: its hook failed ({type(exc).__name__}); this was not checked.\n", Verdict({}), {})
+        refused = Verdict({"decision": "block", "message": NOT_READ}, unrecorded=True)
+        return Said(*_answer(agent, event, {}, refused.answer), refused, {**body, "tool_name": "unread", "args": {}})
+
+
+def _decided(agent: str, event: str, url: str, raw: bytes, started: float) -> Said:
+    if protection_stopped(STOPPED_MARK):   # "off is off": the call passes, nothing is recorded
+        return Said(0, allow_output(agent, event), "", Verdict({}), {})
+    payload = _payload(raw)
+    body = summary(agent, event, payload or {})
+    if payload is None and event == "pre_tool" and body:   # not read whole: refused and kept, as a call not checked in time
         body, verdict = {**body, "tool_name": "unread", "args": {}}, Verdict({"decision": "block", "message": NOT_READ}, unrecorded=True)
     else:   # any other event not read whole fails open (it can only flag)
-        verdict = answer_in_time(url, event, body, started) if body and not unread else Verdict({})
-    code = _respond(agent, event, payload, verdict.answer)
-    keep(verdict, body, detach)   # what the dashboard did not record: here, or spooled for it
-    if verdict.late:   # the unfinished judgement holds the interpreter: end without waiting for it
+        verdict = answer_in_time(url, event, body, started) if body and payload is not None else Verdict({})
+    return Said(*_answer(agent, event, payload or {}, verdict.answer), verdict, body)
+
+
+def main(argv: list, detach: bool = False, started: float = 0.0) -> int:
+    """Answer one hook call in this process: the plugin's own callers, Windows, and the events that can not stop
+    anything (a tool call goes through :func:`judge_apart.framed`). *detach*: record a locally judged event in a
+    child process after the answer. *started*: when the agent began to wait — the script the agent starts passes its
+    own process's start; an in-process caller (0) waits from this call, never from when its own process began."""
+    started = started or time.time()
+    if len(argv) < 4:
+        return 0
+    said = decide(argv, sys.stdin.buffer.read(payload_limit_bytes() + 1), started)
+    sys.stdout.write(said.out)
+    sys.stderr.write(said.err)
+    if said.body:   # what the dashboard did not record: here, or spooled for it
+        keep(said.verdict, said.body, detach)
+    if said.verdict.late and detach:   # the script only: the unfinished judgement holds its interpreter, end without it
         sys.stdout.flush()
         sys.stderr.flush()
-        os._exit(code)
-    return code
+        os._exit(said.code)
+    return said.code   # an in-process caller goes on (its own process is not this hook's to end)
 
 
-def _payload() -> dict | None:
-    """The agent's JSON object on stdin ({} when it sent nothing); None when it can not be read
-    whole: larger than the limit (:func:`payload_limit_bytes`), nested too deep to parse, or not a JSON object."""
-    limit = payload_limit_bytes()   # read once per hook call, from the small file beside the runner
-    raw = sys.stdin.buffer.read(limit + 1)
-    if len(raw) > limit:
+def tell_broken(argv: list, why: str, deadline: float) -> bool:
+    """Tell the dashboard, over the hook's own direct connection, that this agent's hook let a call pass because
+    Blackbox's check crashes here (*why*); True when it recorded the finding. WHY the dashboard first: inside an agent's
+    sandbox Blackbox's data folder is read-only and the spool is the agent's to fill or empty, and macOS keeps no
+    journal mark; the dashboard proves the sender is this agent's hook runner (DEC-144)."""
+    try:
+        answer = ask(argv[3].rstrip("/"), {**plain_body(summary, argv[1], "pre_tool"), "broken": why}, deadline)
+    except Exception:   # health: allow BLE001 -- not answered: the direct write, then the spool
+        return False
+    return answer.get("recorded") is True
+
+
+def _payload(raw: bytes) -> dict | None:
+    """The agent's JSON object in *raw* ({} when it sent nothing); None when it can not be read whole: larger than
+    the limit (:func:`payload_limit_bytes`), nested too deep to parse, or not a JSON object."""
+    if len(raw) > payload_limit_bytes():
         return None
     try:
         payload = json.loads(raw.decode("utf-8", "replace") or "{}")
@@ -377,23 +371,19 @@ def _payload() -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
-def _respond(agent: str, event: str, payload: dict, answer: dict) -> int:
-    """Write *answer* in *agent*'s own format; the exit code the agent reads."""
+def _answer(agent: str, event: str, payload: dict, answer: dict) -> tuple[int, str, str]:
+    """*answer* in *agent*'s own format: the exit code the agent reads, its stdout and its stderr."""
     if event in BLOCKING_EVENTS and answer.get("decision") == "block":
         reason = str(answer.get("message") or "Blocked by Blackbox: this action matches a verified threat.")[:1000]
         out, code = (prompt_output if event == "prompt" else post_output if event == "post_tool" else deny_output)(agent, reason)
-        if out:
-            sys.stdout.write(out)
-        sys.stderr.write(reason + "\n")
-        return code
+        return code, out, reason + "\n"
     note = str(answer.get("note") or "")[:1000] if event == "post_tool" else ""
     out = note_output(agent, note, str(payload.get("hook_event_name") or "")) if note else allow_output(agent, event)
-    if note:   # the OS sandbox refused part of the call: said beside the output, never refusing it (KI-590)
-        sys.stderr.write(note + "\n")
-    if out:
-        sys.stdout.write(out)
-    return 0
+    return 0, out, note + "\n" if note else ""   # a note: the OS sandbox refused part of the call, said beside the output (KI-590)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv, detach=True))
+    if len(sys.argv) > 3 and sys.argv[2] == "pre_tool" and possible() and UNFRAMED not in sys.argv[4:]:
+        framed(sys.argv, time.time() - process_age(), decide, keep, lambda reason: _answer(sys.argv[1], "pre_tool", {}, {"decision": "block", "message": reason}),
+               lambda argv, raw, deadline: again(argv, raw, deadline, tell_broken))
+    sys.exit(main(sys.argv, detach=True, started=time.time() - process_age()))   # the agent's wait began when it started this process

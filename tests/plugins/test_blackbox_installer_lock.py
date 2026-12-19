@@ -48,3 +48,32 @@ def test_a_lock_whose_run_is_gone_is_taken_over_and_released_at_the_end(tmp_path
                          capture_output=True, text=True, timeout=30, check=False)
     assert run.returncode == 0 and "TOOK" in run.stdout
     assert not (tmp_path / ".install.lock").exists()                         # released when the run exits
+
+
+def _script_in(blackbox_home: Path, then: str) -> str:
+    functions = functions_with_callees(INSTALL_SH.read_text(encoding="utf-8"), ["take_install_lock", "release_install_lock"],
+                                       provided={"err"})
+    return (f"set -u\nerr() {{ echo \"ERR $1\"; }}\nBLACKBOX_HOME={blackbox_home}\n"
+            f"INSTALL_LOCK_DIR=\"$BLACKBOX_HOME/.install.lock\"\n{functions}\n{then}\n")
+
+
+def test_a_refused_run_leaves_none_of_the_folders_its_lock_made(tmp_path):
+    """BB-027 (live round 6, 2 GB): the memory refusal said "Nothing was changed" but left empty
+    ~/.hermes and ~/.hermes/blackbox: the lock made its parents before the pre-flight refused."""
+    home = tmp_path / "home"
+    home.mkdir()
+    refused = subprocess.run(["bash", "-c", _script_in(home / ".hermes" / "blackbox", "take_install_lock || exit 9; exit 1")],
+                             capture_output=True, text=True, timeout=30, check=False)
+    assert refused.returncode == 1, refused.stderr
+    assert list(home.iterdir()) == [], list(home.rglob("*"))
+
+
+def test_folders_a_run_filled_and_folders_that_were_there_stay(tmp_path):
+    home = tmp_path / "home"
+    (home / ".hermes").mkdir(parents=True)
+    (home / ".hermes" / "config.yaml").write_text("x\n", encoding="utf-8")
+    run = subprocess.run(["bash", "-c", _script_in(home / ".hermes" / "blackbox",
+                                                   "take_install_lock || exit 9; echo kept > \"$BLACKBOX_HOME/state\"")],
+                         capture_output=True, text=True, timeout=30, check=False)
+    assert run.returncode == 0, run.stderr
+    assert (home / ".hermes" / "blackbox" / "state").is_file() and not (home / ".hermes" / "blackbox" / ".install.lock").exists()

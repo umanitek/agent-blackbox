@@ -23,6 +23,11 @@ pub struct AccessPlan {
     /// SSH access always monitors SSH, at flag too (contract A). Followed only where this system
     /// controls sshd (`AccessControl::ssh_supported`).
     pub watch: bool,
+    /// The event kinds the plugin's report reads (its `ssh_access/events.py` KINDS). None: a plugin
+    /// from before it announced them, which reads only `daemon::access::FIRST_EVENT_KINDS`. An
+    /// older plugin refuses the whole `ssh_access` report part on a kind it does not know, so the
+    /// helper sends no other (LES-226).
+    pub event_kinds: Option<Vec<String>>,
 }
 
 impl AccessPlan {

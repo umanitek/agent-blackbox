@@ -3,8 +3,7 @@
 The shell command of a call was read up to its first 8,000 characters only, so
 anything after that — a protected file read, a keychain read, an edit of
 Blackbox's own settings — was outside every command check. A command is now read
-whole up to 100,000 characters, and beyond that by its first and last 50,000 (the
-rule the secret scanners already follow). Each case goes through the hook's real
+whole; one of over a million characters is refused. Each case goes through the hook's real
 check list; nothing is executed.
 """
 
@@ -12,9 +11,9 @@ from __future__ import annotations
 
 import pytest
 
-from plugins.blackbox import shields
+from plugins.blackbox import detection, shields
 from plugins.blackbox.detection import shell_shapes
-from plugins.blackbox.guard import hooks
+from plugins.blackbox.guard import judgement
 from plugins.blackbox.kernel import constants
 from plugins.blackbox.kernel.config import BlackboxConfig
 from plugins.blackbox.ruleset import Ruleset
@@ -28,7 +27,7 @@ PROTECTED = [
 
 
 def _identifiers(command: str) -> set[str]:
-    found = hooks._raw_findings(BlackboxConfig(mode="block"), Ruleset(), "terminal", {"command": command},
+    found = judgement.raw_findings(BlackboxConfig(mode="block"), Ruleset(), "terminal", {"command": command},
                                 shields.ShieldsSnapshot())
     return {finding.identifier for finding in found}
 
@@ -53,13 +52,14 @@ def test_a_long_harmless_command_raises_nothing(monkeypatch, tmp_path, character
     assert _identifiers(_padding(characters) + "ls -la") == set()
 
 
-def test_the_command_read_is_whole_when_short_and_head_plus_tail_when_long():
-    short = "x" * shell_shapes.COMMAND_SCAN_WINDOW * 2
-    assert shell_shapes.command_from_args("terminal", {"command": short}) == short
-    long = "h" * shell_shapes.COMMAND_SCAN_WINDOW + "m" * 10 + "t" * shell_shapes.COMMAND_SCAN_WINDOW
-    read = shell_shapes.command_from_args("terminal", {"command": long})
-    assert read == "h" * shell_shapes.COMMAND_SCAN_WINDOW + "\n" + "t" * shell_shapes.COMMAND_SCAN_WINDOW
-    assert shell_shapes.command_from_args("terminal", long) == read
+def test_a_command_is_read_whole_and_one_too_long_to_read_is_refused():
+    for characters in (100, 100_001, 400_000):
+        command = "x" * characters
+        assert shell_shapes.command_from_args("terminal", {"command": command}) == command == shell_shapes.command_from_args("terminal", command)
+    half = shell_shapes.MAX_COMMAND_CHARS // 2
+    long = "h" * half + "m" * 10 + "t" * half
+    found = detection.refusing_unread("terminal", lambda: [] if shell_shapes.command_from_args("terminal", {"command": long}) == "h" * half + "\n" + "t" * half else None)
+    assert [finding.matched for finding in found] == [detection.UNREAD_CALL]
 
 
 def test_one_check_splits_and_walks_a_command_once_however_many_checks_ask(monkeypatch, tmp_path):
@@ -75,8 +75,6 @@ def test_one_check_splits_and_walks_a_command_once_however_many_checks_ask(monke
     command = _padding(120_000) + "cat ~/.ssh/id_rsa"
     assert "fileaccess:terminal:user-protected" in _identifiers(command)
     assert shell_files._file_args.cache_info().misses == 1 and shell_files._file_args.cache_info().hits >= 1
-    read = shell_shapes.command_from_args("terminal", {"command": command})
-    assert len(read) == 2 * shell_shapes.COMMAND_SCAN_WINDOW + 1          # bounded whatever the length
 
 
 def test_a_remembered_answer_is_a_fresh_list_each_time():

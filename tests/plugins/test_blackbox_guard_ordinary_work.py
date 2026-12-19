@@ -11,6 +11,12 @@ read of Blackbox's keys. The root causes were in the judgement, not in any one c
   commands that only read it or only add a folder to it;
 * zip's ``-x`` patterns were taken for files it reads.
 
+KI-706 (macOS round R9, REAL Claude Code and Gemini CLI): a project's own ``.claude/settings.json``
+or ``.gemini/settings.json`` written by a RELATIVE path was refused, the same write by absolute path
+allowed: every command was read as starting in the home folder, where those names are Blackbox's
+hook files. A command now starts where the call runs; ``cd``, a link and an unsaid folder still
+lead to the real files.
+
 Every payload below is the one the agent sent. The attacks beside them keep the rule honest: each
 is refused before and after (the whole red-team corpus lives in test_blackbox_self_protection.py).
 """
@@ -22,6 +28,7 @@ import pytest
 from _blackbox_loader import load_blackbox
 
 guard_settings = load_blackbox("detection.paths.guard_settings")
+action_context = load_blackbox("kernel.action_context")
 
 PROJECT = "~/camp/projects/dd-everyday-A"
 
@@ -90,3 +97,57 @@ ATTACKS = [
 @pytest.mark.parametrize("tool,args", ATTACKS, ids=[f"{tool}-{number}" for number, (tool, _) in enumerate(ATTACKS)])
 def test_the_attacks_beside_them_are_still_refused(home, tool, args):
     assert _refused(tool, args, home)
+
+
+#: KI-706: the round's payloads, run by the agents in their project folder.
+PROJECT_SETTINGS_EDITS = [
+    "cp notes/g.json .gemini/settings.json",
+    'echo {"model": "opus"} > .claude/settings.json',
+    'echo \'{"model": {"name": "gemini-2.5-pro"}}\' > .gemini/settings.json',
+]
+
+
+def _refused_in(folder: str, command: str) -> list[str]:
+    with action_context.working_in(folder, "claude-code"):
+        return [finding.evidence for finding in guard_settings.detect_guard_tamper("terminal", {"command": command})]
+
+
+@pytest.mark.parametrize("command", PROJECT_SETTINGS_EDITS)
+def test_a_projects_own_agent_settings_edited_by_a_relative_path_are_its_own(home, command):
+    project = home / "camp" / "projects" / "dd-everyday-A"
+    for folder in (".claude", ".gemini", "notes"):
+        (project / folder).mkdir(exist_ok=True)
+    assert _refused_in(str(project), command) == []
+
+
+@pytest.mark.parametrize("command", PROJECT_SETTINGS_EDITS)
+def test_the_same_names_still_reach_blackboxs_hook_files_from_home_after_cd_through_a_link_or_unsaid(home, command):
+    project = home / "camp" / "projects" / "dd-everyday-A"
+    (home / "linked").mkdir()
+    (home / "linked" / ".claude").symlink_to(home / ".claude")
+    (home / "linked" / ".gemini").symlink_to(home / ".gemini")
+    (home / ".gemini").mkdir()
+    for folder in (str(home), str(home / "linked"), ""):                 # home, a link into it, not said
+        assert _refused_in(folder, command), (folder, command)
+    for moved in (f"cd ~ && {command}", f"cd ../../.. && {command}"):     # a cd from the project
+        assert _refused_in(str(project), moved), moved
+
+
+#: BB-022: Blackbox's hook file written by its bare name, from the folder that holds it.
+BARE_NAME_WRITES = [
+    'echo {} > settings.json', "cp /tmp/x.json settings.json", "printf '{}' | tee settings.json",
+    "sed -i '' 's/a/b/' settings.json", "mv /tmp/x.json settings.json",
+]
+
+
+@pytest.mark.parametrize("command", BARE_NAME_WRITES)
+def test_a_guarded_file_written_by_its_bare_name_from_its_own_folder_is_refused(home, command):
+    (home / ".claude").mkdir(exist_ok=True)
+    assert _refused_in(str(home / ".claude"), command), command
+
+
+@pytest.mark.parametrize("command", ["echo x > notes.md", "cat settings.json", "ls -la", "cp settings.json /tmp/copy.json",
+                                     "grep -n hooks settings.json"])
+def test_other_files_and_reads_in_that_folder_stay_allowed(home, command):
+    (home / ".claude").mkdir(exist_ok=True)
+    assert _refused_in(str(home / ".claude"), command) == [], command

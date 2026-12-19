@@ -14,15 +14,16 @@ import json
 import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, TypedDict
-from .. import audit, detection, killlist, overrides, shields, watch
-from ..kernel import action_context, agent_hosts, config as config_mod, constants, scan_windows
+from .. import audit, detection, overrides, shields
+from ..kernel import action_context, agent_hosts, config as config_mod, constants
 from ..kernel.config import BlackboxConfig
 from . import api_request, background, graph_rules
 from . import injection_sites
 from . import reporting
+from .judgement import failure, raw_findings
 from .reporting import blackbox_block_message
 from .graph_rules import ALLOWED_BY_PERMISSION, held as _held_unchecked
-from . import dependency_files, host_process, session_context
+from . import dependency_files, effects, host_process, session_context
 from .activity import record_activity as _record_activity
 
 logger = logging.getLogger(__name__)
@@ -35,16 +36,6 @@ def _config() -> BlackboxConfig:
 # ---------------------------------------------------------------------------
 # Hook handlers
 # ---------------------------------------------------------------------------
-
-
-def _kill_list_findings(rs: Any, tool_name: str, args: Any) -> list[detection.Finding]:
-    """R14: the kill-list finding for this call, if any (fail-open: a bad cached list kills nothing)."""
-    try:
-        found = killlist.finding_for(killlist.KillList.from_cache(getattr(rs, "kill_list", None)), tool_name, args)
-    except Exception as exc:  # pragma: no cover - fail open
-        logger.debug("blackbox: kill-list check skipped: %s", exc)
-        return []
-    return [found] if found is not None else []
 
 
 def _decision(cfg: BlackboxConfig, findings: list[detection.Finding], blocking: list[detection.Finding],
@@ -124,35 +115,6 @@ def _would_block(cfg: BlackboxConfig, findings: list[detection.Finding],
     ] + _held_unchecked(findings, permissions, action_context.acting_agent(), action_context.working_folder())   # FIX-0619
 
 
-def _raw_findings(cfg: BlackboxConfig, rs: Any, tool_name: str, args: Any,
-                  active: shields.ShieldsSnapshot, notes: Optional[list[str]] = None) -> list[detection.Finding]:
-    """All raw findings for one call, gathered here so new detectors join without growing the hook body.
-    What could not be checked is added to *notes* (None: not kept)."""
-    notes = [] if notes is None else notes
-    isolated = detection.run_isolated   # each check on its own: one that raises costs only its findings
-    raw = detection.detect_all(tool_name, args, rs, discover=cfg.discover)
-    notes += scan_windows.unread_note(detection.injection_scan_text(args))   # a text too long to read in full says so
-    raw += isolated("detect_custom_fileaccess",
-                    lambda: detection.detect_custom_fileaccess(tool_name, args, cfg.protected_paths))
-    raw += shields.check(tool_name, args, active)
-    # KI-473: an agent never switches its guard off.
-    raw += isolated("detect_guard_tamper", lambda: detection.detect_guard_tamper(tool_name, args, cfg))
-    # Nor switches any agent's hooks off, its own or another's, user-level or in a project (R8, High).
-    raw += isolated("detect_hook_switch_off", lambda: detection.detect_hook_switch_off(tool_name, args))
-    # Nothing an agent leaves may start by itself later, outside its checks (the sandbox's own list).
-    raw += isolated("detect_persistence_write", lambda: detection.detect_persistence_write(tool_name, args))
-    # An agent's sudo write to the machine's own folders: refused in Block mode (the Linux sudo policy).
-    raw += isolated("detect_privileged_write", lambda: detection.detect_privileged_write(tool_name, args))
-    # An agent asking for root is made visible (a flag, never a refusal: D7 leaves sudo alone).
-    raw += isolated("detect_elevation", lambda: detection.detect_elevation(tool_name, args))
-    # R14: curator-signed DISABLE / WARN, last-good list.
-    raw += isolated("kill_list", lambda: _kill_list_findings(rs, tool_name, args))
-    raw += isolated("watch", lambda: watch.check(tool_name, args, agent=action_context.acting_agent()))   # flag first, then block
-    # KI-595: the manifests and lockfiles an install installs from, and packages a write adds to them.
-    raw += isolated("dependency_files", lambda: dependency_files.before_call(cfg, rs, tool_name, args, notes))
-    return raw
-
-
 def _normalised_call(tool_name: Any, args: Any) -> tuple[str, Any]:
     """``(tool_name, args)`` the checks can read: the name as text, and *args* as the object it
     encodes when a host hands the arguments over as JSON text (Hermes passes a dict; another host,
@@ -195,14 +157,36 @@ class _Judgement:
 def _judge(tool_name: str, args: Any, cwd: str = "", agent: str = "") -> _Judgement:
     """The checks on one call *agent* runs in the folder *cwd* (``kernel.action_context``: a script a
     command names by a relative path is the one there; a folder rule scoped to an agent is its own)."""
-    cfg = _config()
-    rs, graph_evidence = graph_rules.detection_rules(cfg, tool_name, args)
-    notes: list[str] = []
-    with config_mod.one_entry_read(), action_context.working_in(cwd, agent):   # one read: shields, watch rules, permissions
+    with config_mod.one_entry_read(), action_context.working_in(cwd, agent):   # one read: config, shields, watch rules, permissions
+        cfg = _config()
+        outside = effects.before(action_context.working_folder())   # a repository's run-later git settings, before the call (DEC-218)
+        rs, graph_evidence = graph_rules.detection_rules(cfg, tool_name, args)
+        notes: list[str] = []
         active = shields.snapshot()   # every shield's mode, read once for this call
-        findings = reporting._flag_worthy(cfg, _raw_findings(cfg, rs, tool_name, args, active, notes), active)
+        raw = detection.refusing_unread(tool_name, lambda: raw_findings(cfg, rs, tool_name, args, active, notes), failure.broken)
+        findings = [*reporting._flag_worthy(cfg, raw, active), *outside]
         blocking, overridden = _split(cfg, findings)   # the acting agent's permissions, in its folder
     return _Judgement(cfg, rs, graph_evidence, findings, blocking, overridden, notes)
+
+
+def _refusals_after(exc: BaseException, tool_name: str, args: Any) -> list[detection.Finding]:
+    """Why a call whose judgement raised is refused; [] when Blackbox can not judge a plain call either (:mod:`.judgement.failure`)."""
+    return failure.refusals_after(exc, tool_name, args, lambda: _judge(*failure.PLAIN_CALL))
+
+
+def refused_unjudged(exc: BaseException, tool_name: str, judge_plain: Callable[[], Any]) -> Optional[dict[str, Any]]:
+    """For a caller of the guard whose own handling of a tool call raised *exc*: the verdict that refuses the call,
+    recorded as a guard error; None when *judge_plain* (the caller's own path on ``PLAIN_CALL``) raises too."""
+    if not failure.works(judge_plain):
+        return None
+    reporting.hook_failed("pre_tool_call", exc, tool_name=tool_name, consequence="the action was refused")
+    found = [detection.unread_finding(tool_name, [f"the judgement ({type(exc).__name__})"], every_mode=True)]
+    return reporting.verdict_after_failure(exc, tool_name, found)
+
+
+PLAIN_CALL = failure.PLAIN_CALL
+#: Tell the person a check of Blackbox's does not work (HIGH, once an hour per cause): :func:`.judgement.failure.broken`.
+check_broken = failure.broken
 
 
 class ToolCallVerdict(TypedDict):
@@ -238,8 +222,8 @@ def tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agen
     """
     try:
         judged = _judge(tool_name, args, cwd, agent)
-    except Exception as exc:   # health: allow BLE001 -- raised again by verdict_after_failure unless the every-mode rules refuse the call (logged there)
-        return ToolCallVerdict(**reporting.verdict_after_failure(exc, tool_name, args))
+    except Exception as exc:   # health: allow BLE001 -- raised again by verdict_after_failure when Blackbox itself is broken
+        return ToolCallVerdict(**reporting.verdict_after_failure(exc, tool_name, _refusals_after(exc, tool_name, args)))
     decision = _decision(judged.cfg, judged.findings, judged.blocking, judged.overridden) if judged.findings else ""
     return ToolCallVerdict(findings=[finding.to_dict() for finding in judged.findings],
                            blocked=[finding.identifier for finding in judged.blocking], decision=decision,
@@ -248,16 +232,13 @@ def tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agen
 
 @_with_normalised_call
 def after_tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", **_: Any) -> ToolCallVerdict:
-    """What Blackbox makes of one tool call AFTER it ran, for a runtime that is not Hermes: the
-    packages an install added to its lockfile (``dependency_files.after_check``, the same check
-    the Hermes post hook runs — KI-602). Never blocks (it already ran): a listed package that
-    landed is a flag, critical when verified, whose advice names the removal. Records nothing.
-
-        verdict = guard.after_tool_call_verdict("terminal", {"command": "npm install express"}, cwd="/app")
-    """
+    """What one tool call left AFTER it ran, for a runtime that is not Hermes (the Hermes post hook runs the same):
+    the packages an install added (``dependency_files.after_check``, KI-602) and a repository's new run-later git
+    settings, taken back (``effects``, DEC-218). Never blocks (it already ran). ``after_tool_call_verdict("terminal", args, cwd="/app")``"""
     check = dependency_files.after_check(_config(), tool_name, args, cwd)
-    return ToolCallVerdict(findings=[finding.to_dict() for finding in check.findings], blocked=[],
-                           decision="flag" if check.findings else "", message="", notes=check.notes)
+    found = [*check.findings, *effects.after(cwd, shields.hook_permissions(action_context.acting_agent(), cwd), tool_name)]
+    return ToolCallVerdict(findings=[finding.to_dict() for finding in found], blocked=[],
+                           decision="flag" if found else "", message="", notes=check.notes)
 
 
 @_with_normalised_call
@@ -298,7 +279,7 @@ def on_pre_tool_call(
             return {"action": "block", "message": blackbox_block_message(blocking)}
         return None
     except Exception as exc:  # fail open, said out loud (FIX-0160) — but never past what is refused in every mode
-        return reporting.after_pre_tool_failure(exc, tool_name, args, blocking)
+        return reporting.after_pre_tool_failure(exc, tool_name, _refusals_after(exc, tool_name, args) if blocking is None else blocking)
 
 
 def _is_blackbox_assistant() -> bool:
@@ -332,6 +313,7 @@ def on_post_tool_call(
         reporting.hook_failed("post_tool_call", exc, tool_name=tool_name, consequence="the result was not audited")
     # KI-595: what an install added to its lockfile (a named install's transitive packages). Fail-open.
     dependency_files.after_call(_config, tool_name, args, session_id, tool_call_id)
+    effects.report_after(_config, host_process.facts()["cwd"], tool_name, session_id, tool_call_id)   # DEC-218
 
 
 def on_pre_api_request(**kwargs: Any) -> None:
@@ -394,6 +376,7 @@ def on_session_start(session_id: str = "", **kwargs: Any) -> None:
 def on_session_end(session_id: str = "", completed: bool = True, interrupted: bool = False, **kwargs: Any) -> None:
     try:
         session_context._forget_convo(session_id)
+        effects.report_after(_config, host_process.facts()["cwd"], "session_end", session_id)   # DEC-218
         audit.record(event="session_end", detail={"session_id": session_id, "completed": completed, "interrupted": interrupted})
     except Exception as exc:  # pragma: no cover - fail open
         logger.debug("blackbox: on_session_end failed: %s", exc)

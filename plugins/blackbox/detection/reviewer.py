@@ -209,10 +209,10 @@ def _parse_verdict(content: Optional[str]) -> Optional[dict[str, Any]]:
     except Exception:
         pass
     # Model wrapped the JSON in prose/fences — grab the first {...} block.
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if not match:
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
         return None
     try:
-        return json.loads(match.group(0))
+        return json.loads(text[start:end + 1])
     except Exception:
         return None

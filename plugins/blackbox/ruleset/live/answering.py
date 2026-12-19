@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import Any, Iterable, Optional, Sequence
 
 from ...kernel import threat_ids
-from ...kernel.store import StoreClient
+from ...kernel.store import StoreClient, current_store_url
 from . import browse, fallback_index, first_load
 from .lookup import CLEAN, COULD_NOT_TELL, HIT, LookupAnswer, VerifiedLookup
 from .scope import VerifiedScope
@@ -27,6 +27,8 @@ from .scope import VerifiedScope
 #: Why a package lookup could not tell while a verified graph is configured but its rules are not
 #: loaded yet (a fresh install, a start or a restart: FIX-0619) — never "clean".
 NOT_LOADED = "the verified threat rules are still loading"
+#: Why a lookup could not tell with no store to ask (the read front is expected but not usable).
+NO_STORE = "there is no store the verified threat rules can be read from"
 
 
 class LiveAnswering:
@@ -47,7 +49,20 @@ class LiveAnswering:
         scope = self.verified_scope
         if scope is None or not scope.ready:
             return None
-        return VerifiedLookup(scope, StoreClient(scope.store_url), fallback=fallback_index.OnDemandIndex.for_scope(scope))
+        return VerifiedLookup(scope, StoreClient(current_store_url(scope.store_url)), fallback=fallback_index.OnDemandIndex.for_scope(scope))
+
+    def _without_lookup(self) -> LookupAnswer:
+        """The answer beside the compiled rules when no live lookup can run. "Clean" only for a graph
+        that has nothing to look up: no graph, or one whose node has never listed an asset here and is
+        not still on its first download. A
+        scope that lost its assets, or has no store to ask, could not tell."""
+        scope = self.verified_scope
+        if scope is None or not self.context_graph_id:
+            return LookupAnswer({}, CLEAN)
+        reason = scope.listing_problem or ("" if scope.store_url else NO_STORE)
+        if not reason and first_load.still_loading(self.context_graph_id):
+            reason = first_load.STILL_LOADING   # nothing listed yet on a first install: not ready, never "clean"
+        return LookupAnswer({}, COULD_NOT_TELL if reason else CLEAN, reason)
 
     def dependency_rules(self, candidates: Sequence[tuple[str, str, str]]) -> LookupAnswer:
         """Rules for these ``(ecosystem, name, version)`` candidates, keyed as
@@ -56,10 +71,7 @@ class LiveAnswering:
         not answer (community-materialised rules, or a fully compiled tier). Public
         therefore beats community by construction. A lookup that could not tell
         keeps that outcome even when the dict filled a hit. A verified graph that is
-        configured (``context_graph_id``) but no refresh has built a scope for yet (a fresh
-        install, a start) could not tell (:data:`NOT_LOADED`), except the rules of an action-scoped
-        graph read that came back whole (``read_whole_for_action``); a scope that can not run live
-        lookups, or no graph configured, leaves the compiled dict standing alone, as before."""
+        configured and no lookup can run against: :meth:`_without_lookup`."""
         lookup = self.live_lookup()
         if lookup is not None:
             answer = lookup.dependencies(candidates)
@@ -71,7 +83,7 @@ class LiveAnswering:
             # read that came back whole has answered for its packages, and stays "clean".
             answer = LookupAnswer({}, COULD_NOT_TELL, NOT_LOADED)
         else:
-            answer = LookupAnswer({}, CLEAN)
+            answer = self._without_lookup()
         keys = [threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates]
         ranges = threat_ids.version_ranges(candidates)   # a range admits every compiled version it could install
         keys += [key for key in (self.dependency if ranges else ()) if threat_ids.in_version_range(key, ranges)]
@@ -81,7 +93,7 @@ class LiveAnswering:
         """Rules among these ``ioc:type:value`` identifiers (see :meth:`dependency_rules`
         for the live-then-compiled precedence and the outcome)."""
         lookup = self.live_lookup()
-        answer = lookup.iocs(identifiers) if lookup else LookupAnswer({}, CLEAN)
+        answer = lookup.iocs(identifiers) if lookup else self._without_lookup()
         return _fill_from_dict(answer, identifiers, self.ioc)
 
     def verified_subset(self, identifiers: Iterable[str]) -> set:
@@ -121,7 +133,7 @@ class LiveAnswering:
         scope = self.verified_scope
         if scope is None or not scope.ready:
             return None
-        return browse.public_page(scope, StoreClient(scope.store_url), **filters)
+        return browse.public_page(scope, StoreClient(current_store_url(scope.store_url)), **filters)
 
 
 

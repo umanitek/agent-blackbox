@@ -40,8 +40,9 @@ Usage::
     answer.outcome          # HIT | CLEAN | COULD_NOT_TELL
 """
 
-from . import first_load
+from . import asset_listing, first_load
 from .answering import LiveAnswering
+from .asset_integrity import forget_fingerprints as forget_asset_fingerprints
 from .browse import LivePage, public_page
 from .correction_pinning import correction_pin
 from .corrections import NO_PIN, CorrectionPin, signed_identifier_suppressions, signed_suppressions
@@ -52,4 +53,4 @@ from .lookup import CLEAN, COULD_NOT_TELL, HIT, LookupAnswer, VerifiedLookup
 from .network_lists import NetworkIndicators, graph_reachable, network_indicators
 from .scope import VerifiedScope, refresh_scope, scope_for_generation
 
-__all__ = ["CLEAN", "COULD_NOT_TELL", "FALLBACK_INDEX", "FALLBACK_OFF", "HEALTH", "HIT", "NO_PIN", "CorrectionPin", "FallbackIndex", "LiveAnswering", "LivePage", "LookupAnswer", "LookupHealth", "LookupState", "NetworkIndicators", "VerifiedLookup", "VerifiedScope", "correction_pin", "first_load", "graph_reachable", "maintain_fallback_index", "network_indicators", "public_page", "refresh_scope", "scope_for_generation", "signed_identifier_suppressions", "signed_suppressions"]
+__all__ = ["CLEAN", "COULD_NOT_TELL", "FALLBACK_INDEX", "FALLBACK_OFF", "HEALTH", "HIT", "NO_PIN", "CorrectionPin", "FallbackIndex", "LiveAnswering", "LivePage", "LookupAnswer", "LookupHealth", "LookupState", "NetworkIndicators", "VerifiedLookup", "VerifiedScope", "asset_listing", "correction_pin", "first_load", "forget_asset_fingerprints", "graph_reachable", "maintain_fallback_index", "network_indicators", "public_page", "refresh_scope", "scope_for_generation", "signed_identifier_suppressions", "signed_suppressions"]

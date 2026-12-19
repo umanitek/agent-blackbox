@@ -59,12 +59,12 @@ import re
 from dataclasses import replace
 
 # The words of a command (shell_words) and the paths in script code (shell_scripts) live in their own files.
-from ..command_line import git_reads, tar_words
-from .shell_scripts import _HEREDOC, _INTERPRETERS, _paths_in_code, _script_args
+from ..command_line import git_reads, heredocs, tar_words
+from .shell_scripts import _INTERPRETERS, _paths_in_code, _script_args
 from .shell_words import (ShellFileArg, _SEPARATORS, _home_as_tilde, _is_anchored, _looks_like_path,
                           _segment_end, _split, _with_variables, _words)
 
-__all__ = ["_HEREDOC", "_INTERPRETERS", "_SEPARATORS", "ShellFileArg", "_split", "_words", "cd_target", "code_file_args", "inline_runs", "shell_file_args",
+__all__ = ["_INTERPRETERS", "_SEPARATORS", "ShellFileArg", "_split", "_words", "cd_target", "code_file_args", "inline_runs", "shell_file_args",
            "with_base64_decoded"]
 
 #: Commands that read a file's contents.
@@ -149,8 +149,8 @@ def _file_args(command: str) -> tuple[ShellFileArg, ...]:
         else:
             found, index = _command_args(name, words, index, in_known_folder=bool(folder))
         keep(found)
-    for match in _HEREDOC.finditer(command):
-        keep(_paths_in_code(match.group("interpreter"), match.group("body")))
+    for fed in heredocs.interpreted(command):
+        keep(_paths_in_code(fed.program, fed.body))
     return tuple(out)
 
 

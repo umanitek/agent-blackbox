@@ -55,10 +55,9 @@ class Places:
     startup_folders: tuple[str, ...] = ()
     startup_files: tuple[str, ...] = ()
     startup_globs: tuple[str, ...] = ()
-
-    def watched(self) -> tuple[str, ...]:
-        """Every refused place (a denial naming one of these is a File Shield hit)."""
-        return self.denied_folders + self.denied_files
+    #: Folder names refused WHEREVER they are, with everything inside: a ``*`` pattern for one path
+    #: part (``*.photoslibrary``: every Photos library, on any disk) — macOS's private stores.
+    denied_names: tuple[str, ...] = ()
 
 
 def canonical(path: str) -> str:
@@ -91,7 +90,8 @@ def _canonical_glob(pattern: str) -> str:
 def build(items: Iterable[str], key_patterns: Iterable[str], own: Iterable[str], canary: str,
           is_folder=os.path.isdir, startup_files: Iterable[str] = (), keep_in_place: Iterable[str] = (),
           no_write_globs: Iterable[str] = (),
-          startup: tuple[Iterable[str], Iterable[str], Iterable[str]] = ((), (), ())) -> Places:
+          startup: tuple[Iterable[str], Iterable[str], Iterable[str]] = ((), (), ()),
+          closed_stores: Iterable[str] = (), closed_names: Iterable[str] = ()) -> Places:
     """The policy for the person's *items* (as File Shield stores them), Blackbox's *key_patterns*
     (folders, or ``folder/glob``), Blackbox's *own* places, the *canary* file and the shell
     *startup_files* (absolute; they need not exist — every agent's hook config is passed here too:
@@ -99,7 +99,9 @@ def build(items: Iterable[str], key_patterns: Iterable[str], own: Iterable[str],
     folders holding those configs AND every folder above them, so neither ``mv ~/.claude …`` nor
     ``mv ~/Documents/Cline …`` can take a hook away), and
     *no_write_globs* (absolute ``*`` patterns never written: every add-on's manifest), *startup*
-    (``(folders, files, globs)`` of the startup and PATH places, absolute). *is_folder* decides an item's kind (File
+    (``(folders, files, globs)`` of the startup and PATH places, absolute), *closed_stores* (folders refused to
+    reads and writes whether or not they exist yet: the OS's private app stores) and *closed_names* (folder
+    names refused wherever they are, :attr:`Places.denied_names`). *is_folder* decides an item's kind (File
     Shield's own rule, so a not-yet-existing folder is a folder)."""
     startup_folders, startup_paths, startup_globs = startup
     folders: list[str] = []
@@ -112,6 +114,7 @@ def build(items: Iterable[str], key_patterns: Iterable[str], own: Iterable[str],
             globs.append(os.path.join(canonical(os.path.dirname(pattern)), os.path.basename(pattern)))
         else:
             folders.append(canonical(pattern))
+    folders += [canonical(store) for store in closed_stores]
     canary_path = canonical(canary)
     refused = folders + files + [os.path.dirname(glob) for glob in globs]
     above = [parent for place in refused for parent in _ancestors(place)]
@@ -123,4 +126,4 @@ def build(items: Iterable[str], key_patterns: Iterable[str], own: Iterable[str],
                   no_write_files=_unique(startup), no_write_globs=_unique(_canonical_glob(os.path.expanduser(g)) for g in no_write_globs),
                   startup_folders=_unique(form for path in startup_folders for form in (os.path.normpath(path), canonical(path))),
                   startup_files=_unique(form for path in startup_paths for form in (os.path.normpath(path), canonical(path))),
-                  startup_globs=_unique(_canonical_glob(glob) for glob in startup_globs))
+                  startup_globs=_unique(_canonical_glob(glob) for glob in startup_globs), denied_names=_unique(closed_names))

@@ -108,7 +108,7 @@ def _plan_key(mode: ShieldMode, indicators: Optional[Any], cut: tuple[str, ...],
     chosen_lists = tuple(sorted(mode_module.option(mode, mode_module.OPT_LISTS)))
     return (json.dumps(mode.as_json(include_personal=True), sort_keys=True), id(indicators),
             getattr(indicators, "built_at", None), tuple((pack_id, blocklists.version(pack_id)) for pack_id in chosen_lists), cut,
-            remote_lock.version(_remote_on(mode)), ssh_access.plan_key(), syncing)
+            remote_lock.version(remote_lock.in_force(mode)), ssh_access.plan_key(), syncing)
 
 
 def plan(mode: ShieldMode, indicators: Optional[Any], have: str = "", cut_ips: Iterable[str] = (),
@@ -235,17 +235,11 @@ def _build_plan(mode: ShieldMode, indicators: Optional[Any], cut_ips: tuple[str,
         # SSH access and a freeze are not switched off with the shield: the helper watches SSH
         # while either needs it, and brute-force blocking (on at strict and above) is applied.
         "watch": mode.enabled or ssh_access.controlled() or ssh_access.frozen(),
-        "remote": remote_lock.plan_part(_remote_on(mode)),
+        "remote": remote_lock.plan_part(remote_lock.in_force(mode)),
         **ssh_access.plan_part(),
         "allow": sorted(allowed),
     }
     return {"version": _version(content), "unchanged": False, **content}
-
-
-def _remote_on(mode: ShieldMode) -> bool:
-    """Whether the plan's remote part is in force: while the shield is on, or SSH access is strict
-    or maximum (its brute-force blocks must apply with the shield off too)."""
-    return mode.enabled or ssh_access.controlled()
 
 
 def _version(content: Mapping[str, Any]) -> str:

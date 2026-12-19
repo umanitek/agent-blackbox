@@ -30,6 +30,7 @@ Usage (an add-on)::
     ssh_access.freeze("full", "organisation", "incident", release_public_key=key_hex, keep_reachable=("203.0.113.5",))
     ssh_access.unfreeze(by="organisation", signature_hex=sig)
     ssh_access.freeze_state()
+    ssh_access.control_state()       # sshd's control as the helper measured it (in effect, or why not)
 """
 
 from __future__ import annotations
@@ -42,10 +43,11 @@ from .guard import FROZEN_ID
 from .guard import findings as guard_findings
 from .keys import fingerprint_of_blob, key_without_comment, parse_public_key
 from .logins import inventory, sessions
-from .model import (ApprovedEntry, Effective, FreezeLevel, FreezeState, Inventory, KeyEntry, Level, OrganisationAccess,
-                    Session)
+from .model import (ApprovedEntry, ControlState, Effective, FreezeLevel, FreezeState, Inventory, KeyEntry, Level,
+                    OrganisationAccess, Session)
 from .organisation import clear_organisation_access, effective, register_organisation_access
 from .plan_part import controlled, organisation_reachable, plan_key, plan_part
+from .report_part import control_state
 from .report_part import record as record_report_part
 from .report_part import validate as validate_report_part
 from .settings import SettingsRefused, SshSettings, save_settings, settings
@@ -53,6 +55,7 @@ from .settings import SettingsRefused, SshSettings, save_settings, settings
 __all__ = [
     "FROZEN_ID",
     "ApprovedEntry",
+    "ControlState",
     "Effective",
     "FreezeLevel",
     "FreezeState",
@@ -64,6 +67,7 @@ __all__ = [
     "SettingsRefused",
     "SshSettings",
     "clear_organisation_access",
+    "control_state",
     "controlled",
     "effective",
     "fingerprint_of_blob",

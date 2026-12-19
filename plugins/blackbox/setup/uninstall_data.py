@@ -64,10 +64,11 @@ These files are secrets: keep this folder private.
 
 
 #: How the DKG node's Docker provisioner names a managed Blazegraph store: the container
-#: ``dkg-blazegraph-<node name>``, its volume ``<container>-data``, and a too-small one it replaced,
-#: kept stopped as ``<container>-pre-4g-<time>`` (setup/blackbox-blazegraph.mjs).
+#: ``dkg-blazegraph-<node name>``, its volume ``<container>-data``, and the ones it replaced, kept
+#: stopped: too small as ``<container>-pre-4g-<time>`` (setup/blackbox-blazegraph.mjs), on another port
+#: as ``<container>-pre-move-<time>`` until the install is kept (setup/blackbox-blazegraph-move.mjs).
 STORE_PREFIX = "dkg-blazegraph-"
-STORE_BACKUP_INFIX = "-pre-4g-"
+STORE_BACKUP_INFIXES = ("-pre-4g-", "-pre-move-")
 DEFAULT_NODE_NAME = "agent-blackbox"
 
 
@@ -111,7 +112,7 @@ def _remove_store(plan: UninstallPlan, run: Callable[[Sequence[str]], int], repo
         return
     output = run_output or _docker_output
     backups = [name for name in _docker_names(output, ["container", "ls", "--all", "--format", "{{.Names}}"])
-               if name.startswith(store.container + STORE_BACKUP_INFIX)]
+               if name.startswith(tuple(store.container + infix for infix in STORE_BACKUP_INFIXES))]
     failed = [name for name in (store.container, *backups) if run(["docker", "rm", "-f", name]) != 0]
     if run(["docker", "volume", "rm", "-f", store.volume]) != 0:
         failed.append(store.volume)

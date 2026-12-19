@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 use std::ffi::CString;
-use std::fs::File;
+use std::fs::{self, File};
+use std::os::unix::fs::MetadataExt;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::OpenOptionsExt;
@@ -16,6 +17,7 @@ use serde_json::{json, Value};
 use crate::command;
 use crate::inspect::answer::{plain, redact, Section};
 use crate::inspect::files::{self, item_at, Place};
+use crate::inspect::held;
 use crate::inspect::host_keys;
 use crate::inspect::utmp;
 use crate::platform::linux::observe::{persistence, run_later, ssh_sessions};
@@ -148,7 +150,7 @@ pub fn persistence_section(since: u64) -> Section {
     let mut section = Section::of(items.iter().map(|item| {
         let mut out = json!({"kind": item.kind, "path": plain(&item.id, 1024), "label": plain(&item.label, 128),
                              "program": plain(&item.program, 1024)});
-        if let Some(file) = item_at(Path::new(&item.id)) {
+        if let Some(file) = item_in_homes(&homes, &item.id) {
             out["sha256"] = file["sha256"].clone();
             out["size"] = file["size"].clone();
             out["mtime"] = file["mtime"].clone();
@@ -160,21 +162,45 @@ pub fn persistence_section(since: u64) -> Section {
     section
 }
 
-/// The regular files changed at *since* or later in the watched places.
-pub fn recent_files(since: u64) -> Section {
-    let mut places: Vec<Place> = RECENT_SYSTEM.iter().map(|(label, folder, levels)| (label.to_string(), PathBuf::from(folder), *levels)).collect();
-    for home in homes() {
-        for (label, relative, levels) in RECENT_HOME {
-            let folder = if relative.is_empty() { PathBuf::from(&home) } else { Path::new(&home).join(relative) };
-            places.push((label.to_string(), folder, *levels));
-        }
-    }
-    files::recent(&places, since)
+/// The folder *relative* below *home*, opened part by part with a link followed only into the home
+/// owner's own folder (`crate::home_folder`), as a File the readers hold (N32, CWE-59).
+fn home_folder(home: &str, relative: &str) -> Option<File> {
+    let person = fs::metadata(home).ok()?.uid();
+    held::dup_of(&crate::home_folder::open_below(Path::new(home), relative, person).ok()?)
 }
 
-/// Blackbox's findings logs in every home's default place.
+/// *path* as an item ([`item_at`]); one under a home is opened in its folder held by the no-link
+/// home walk, never by its path (a person's link above it is never followed into another's folder).
+fn item_in_homes(homes: &[String], path: &str) -> Option<serde_json::Value> {
+    let Some((home, relative)) = homes.iter().find_map(|home| path.strip_prefix(&format!("{}/", home.trim_end_matches('/'))).map(|rest| (home, rest))) else {
+        return item_at(Path::new(path));
+    };
+    let (folder, name) = relative.rsplit_once('/').unwrap_or(("", relative));
+    let (file, meta) = held::open_file_at(&home_folder(home, folder)?, std::ffi::OsStr::new(name))?;
+    Some(files::file_item(path, file, &meta))
+}
+
+/// The regular files changed at *since* or later in the watched places: the system's opened by
+/// their path (root's own), each home's through the no-link home walk.
+pub fn recent_files(since: u64) -> Section {
+    let mut places: Vec<Place> = RECENT_SYSTEM.iter().filter_map(|(label, folder, levels)| {
+        held::open_root(Path::new(folder)).map(|held| (label.to_string(), PathBuf::from(folder), *levels, held))
+    }).collect();
+    for home in homes() {
+        for (label, relative, levels) in RECENT_HOME {
+            let shown = if relative.is_empty() { PathBuf::from(&home) } else { Path::new(&home).join(relative) };
+            if let Some(held) = home_folder(&home, relative) {
+                places.push((label.to_string(), shown, *levels, held));
+            }
+        }
+    }
+    files::recent(places, since)
+}
+
+/// Blackbox's findings logs in every home's default place, each folder held by the no-link home walk.
 pub fn findings(since: f64) -> Section {
-    let logs: Vec<PathBuf> = homes().iter().map(|home| Path::new(home).join(BLACKBOX_LOGS)).filter(|dir| dir.is_dir()).collect();
+    let logs: Vec<(PathBuf, File)> = homes().iter()
+        .filter_map(|home| home_folder(home, BLACKBOX_LOGS).map(|held| (Path::new(home).join(BLACKBOX_LOGS), held))).collect();
     if logs.is_empty() {
         return Section::unread("no Blackbox findings log was found in the default places (each home's .hermes/blackbox)");
     }

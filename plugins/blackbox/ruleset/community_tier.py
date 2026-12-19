@@ -64,7 +64,8 @@ def apply_community_tier(rs: compiler.Ruleset, client: DkgClient, cfg: BlackboxC
             # always get through (KI-275, LES-016).
             _keep_last_good(rs, prior, withdrawn=withdrawn)
             return
-        rules = community.aggregate_community_reports(read.reports, _first_seen_history(prior))
+        rules = community.aggregate_community_reports(read.reports, _first_seen_history(prior),
+                                                      read.curator.is_counted)
         rs.community = {rule.identifier: {**rule.as_rule(), **_stage_fields(rule, read), "networkLive": "yes"}
                         for rule in rules}
         _carry_kept_locally(rs, previous, time.time(), withdrawn=withdrawn)

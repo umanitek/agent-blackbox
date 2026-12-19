@@ -36,6 +36,7 @@ from typing import Any, Mapping
 
 from ...detection import Finding
 from ...kernel import agent_hosts
+from ...kernel.display_safety import counted
 from ..contract import Capability, Shield, ShieldMode
 from . import alerts, api, changes, events, folder_rules, mode, protect, sandbox, status, watched
 
@@ -91,9 +92,9 @@ def on_refusal(kind: str, name: str, agent: str, instance: str, folder: str, pid
 def describe_change(option: str, values: list[str], added: bool) -> str:
     """The approval dialog's sentence for a File Shield list change that turns protection down."""
     if option in (mode.OPT_SANDBOXED, mode.OPT_DECLINED):
-        names = ", ".join(agent_hosts.BY_ID[value].name if value in agent_hosts.BY_ID else value for value in values[:4])
+        names = ", ".join(agent_hosts.BY_ID[value].name if value in agent_hosts.BY_ID else value for value in values)
         return f"Take {names} out of the agent sandbox (File Shield)"
-    shown = ", ".join(values[:4])
+    shown = counted(values)
     if option == mode.OPT_PROTECTED:
         return f"Stop protecting {shown} (File Shield)"
     if option == mode.OPT_FOLDERS:
@@ -109,5 +110,5 @@ FILES = Shield(
     finding_kinds=FINDING_KINDS, capabilities=CAPABILITIES, packs=HERE / "packs",
     page=HERE / "page" / "files.html", attacks=HERE / "attacks.json", api=api.API,
     prompt_check=protect.prompt_check, describe_change=describe_change, alerts=alerts.shield_alerts,
-    allow_lists=frozenset({mode.OPT_DECLINED}),
+    allow_lists=frozenset({mode.OPT_DECLINED}), stored_lists=mode.stored_lists,
 )

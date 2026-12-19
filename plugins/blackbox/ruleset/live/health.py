@@ -45,7 +45,11 @@ class LookupState:
     ``last_at`` — epoch seconds of the last lookup recorded; ``ended_*`` — the last degraded
     episode that is over (its start, end, reason and failures; ``ended_since`` 0.0: none), kept so
     an outage that began and ended while no dashboard looked is still said once (L8,
-    BB-LINUX-PENDING-7227a5: the store was OOM-killed mid-run and was back before the dashboard)."""
+    BB-LINUX-PENDING-7227a5: the store was OOM-killed mid-run and was back before the dashboard).
+    ``store_answers`` — degraded although the store answers: some verified assets are not believed
+    (gone from the node's list or its store, or changed), so no lookup can CLEAR a package, but every
+    lookup still runs and its hits stand; the breaker is only for a store that does not answer (BB-095);
+    ``ended_store_answers`` — the same for the last episode that is over."""
 
     state: str = UNKNOWN
     reason: str = ""
@@ -56,6 +60,8 @@ class LookupState:
     ended_until: float = 0.0
     ended_reason: str = ""
     ended_failures: int = 0
+    store_answers: bool = False
+    ended_store_answers: bool = False
 
     @property
     def degraded(self) -> bool:
@@ -84,8 +90,9 @@ class LookupHealth:
     def _file(self) -> Path:
         return self._path or constants.blackbox_home() / "verified_lookup_state.json"
 
-    def record(self, known: bool, reason: str = "", now: Optional[float] = None) -> None:
-        """One lookup happened: *known* when the store answered (hit or clean)."""
+    def record(self, known: bool, reason: str = "", now: Optional[float] = None, *, store_answers: bool = False) -> None:
+        """One lookup happened: *known* when the store answered (hit or clean). Not *known* with
+        *store_answers*: the store answered, but the assets named in *reason* are not believed."""
         now = time.time() if now is None else now
         with self._lock:
             current = self._state or self._read_file()
@@ -95,17 +102,24 @@ class LookupHealth:
                     return                                   # steady state: nothing to write
                 ended = (current.since, now, current.reason, current.failures) if current.degraded else \
                     (current.ended_since, current.ended_until, current.ended_reason, current.ended_failures)
-                self._state = LookupState(OK, "", now, 0, now, *ended)
+                answered = current.store_answers if current.degraded else current.ended_store_answers
+                self._state = LookupState(OK, "", now, 0, now, *ended, ended_store_answers=answered)
                 self._write(now, force=True)
                 return
             if current.degraded:
-                self._state = replace(current, reason=reason or current.reason, failures=current.failures + 1, last_at=now)
-                self._write(now, force=False)
+                self._state = replace(current, reason=reason or current.reason, failures=current.failures + 1, last_at=now,
+                                      store_answers=store_answers)
+                self._write(now, force=store_answers != current.store_answers)   # every surface reads which it is
             else:
-                self._state = replace(current, state=DEGRADED, reason=reason, since=now, failures=1, last_at=now)
+                self._state = replace(current, state=DEGRADED, reason=reason, since=now, failures=1, last_at=now,
+                                      store_answers=store_answers)
                 self._write(now, force=True)
-                logger.warning("blackbox: verified lookups degraded — %s; actions pass unchecked by the "
-                               "verified graph until the store answers again", reason or "store did not answer")
+                if store_answers:
+                    logger.warning("blackbox: verified lookups degraded — %s; checks still run and flag what they "
+                                   "match, but clear no package until it ends", reason)
+                else:
+                    logger.warning("blackbox: verified lookups degraded — %s; actions pass unchecked by the "
+                                   "verified graph until the store answers again", reason or "store did not answer")
 
     def read(self) -> LookupState:
         """The recorded state (this process's copy when it has one, else the file)."""
@@ -119,7 +133,8 @@ class LookupHealth:
                                float(data.get("since", 0.0)), int(data.get("failures", 0)),
                                float(data.get("last_at", 0.0)), float(data.get("ended_since", 0.0)),
                                float(data.get("ended_until", 0.0)), str(data.get("ended_reason", "")),
-                               int(data.get("ended_failures", 0)))
+                               int(data.get("ended_failures", 0)), data.get("store_answers") is True,
+                               data.get("ended_store_answers") is True)
         except (OSError, ValueError, TypeError):
             return LookupState()
 

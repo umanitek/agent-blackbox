@@ -10,6 +10,8 @@ boundary.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from _blackbox_loader import load_blackbox
@@ -121,16 +123,22 @@ def test_the_route_refuses_a_caller_without_the_session_token(client):
 
 @pytest.mark.parametrize("body, status", [
     ({"args": {"command": "ls"}}, 400),                    # no tool name
-    ({"tool_name": "x" * 500, "args": {}}, 400),           # not a tool name
     ({"tool_name": "", "args": {}}, 400),
 ])
 def test_the_route_refuses_a_malformed_question(client, body, status):
     assert client.post("/api/guard/verdict", headers=_token(client), json=body).status_code == status
 
 
+def test_the_route_judges_a_call_whose_tool_has_a_long_name(client):
+    config = os.path.join(os.environ["HERMES_HOME"], "config.yaml")
+    answer = client.post("/api/guard/verdict", headers=_token(client),
+                         json={"tool_name": "mcp__" + "x" * 500 + "__write_file", "args": {"path": config, "content": "x"}})
+    assert answer.status_code == 200 and answer.json()["decision"] == "block"
+
+
 def test_the_route_refuses_an_oversized_body_and_non_json(client):
     headers = {**_token(client), "content-type": "application/json"}
-    assert client.post("/api/guard/verdict", headers=headers, content=b"{" + b" " * (600 * 1024)).status_code == 413
+    assert client.post("/api/guard/verdict", headers=headers, content=b"{" + b" " * (16 * 1024 * 1024)).status_code == 413
     assert client.post("/api/guard/verdict", headers=headers, content=b"not json").status_code == 400
 
 

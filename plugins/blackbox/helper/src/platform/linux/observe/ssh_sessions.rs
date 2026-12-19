@@ -51,7 +51,9 @@ pub fn parse_accepted(line: &str) -> Option<Accepted> {
     let words: Vec<&str> = rest.split_whitespace().collect();
     let method = words.first()?.split('/').next()?.to_string();
     (words.get(1) == Some(&"for")).then_some(())?;
-    let from = words.iter().position(|word| *word == "from")?;
+    // The LAST "from … port": the user name before it is the client's to choose (review).
+    let from = (2..words.len()).rev().find(|&at| words[at] == "from" && words.get(at + 2) == Some(&"port")
+        && words.get(at + 4).is_some_and(|word| word.starts_with("ssh2")))?;
     let user = words[2..from].join(" ");
     let remote_ip = words.get(from + 1)?.to_string();
     let remote_port = words.get(from + 3)?.parse().ok()?;
@@ -118,9 +120,36 @@ fn connection_of(pid: u32, sockets: &HashMap<u64, &DiagSocket>) -> Option<(IpAdd
         .map(|socket| (socket.remote_ip, socket.remote_port, socket.local_port))
 }
 
-/// The pids of every sshd process (the listener, a second one started by hand, each session's).
+/// Where the system's sshd programs live: the daemon, and OpenSSH 9.8+'s per-connection
+/// `sshd-session` / 10.0's `sshd-auth` (upstream, Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE, built from source;
+/// not NixOS's store paths: there sessions are missed, never forged). The kernel names
+/// a running program by its resolved path, so `/sbin/sshd` on a merged /usr reads `/usr/sbin/sshd`.
+pub const SYSTEM_SSHD_PROGRAMS: &[&str] = &[
+    "/usr/sbin/sshd", "/usr/bin/sshd", "/sbin/sshd",
+    "/usr/libexec/sshd-session", "/usr/libexec/sshd-auth",
+    "/usr/lib/openssh/sshd-session", "/usr/lib/openssh/sshd-auth",
+    "/usr/libexec/openssh/sshd-session", "/usr/libexec/openssh/sshd-auth",
+    "/usr/lib/ssh/sshd-session", "/usr/lib/ssh/sshd-auth",
+    // openSUSE, and OpenSSH built from source (/usr/local is root's to write by default).
+    "/usr/libexec/ssh/sshd-session", "/usr/libexec/ssh/sshd-auth",
+    "/usr/local/sbin/sshd", "/usr/local/libexec/sshd-session", "/usr/local/libexec/sshd-auth",
+];
+
+/// *pid* is the system's sshd: its program (`/proc/<pid>/exe`, set by the kernel at exec) is one of
+/// [`SYSTEM_SSHD_PROGRAMS`] and it runs as root (real and effective uid 0). Returns its stat.
+/// WHY not the name: `comm` and the process title are the process's own to set, so a person's
+/// program named `sshd` on another port tripped the automatic freeze and a `[priv]` title faked a
+/// session (security review). A person can run the real `/usr/sbin/sshd`, but never as root, and
+/// only root can change a process's exe link (PR_SET_MM_EXE_FILE needs CAP_SYS_RESOURCE).
+pub fn system_sshd(proc: &Path, pid: u32) -> Option<procfs::Stat> {
+    let stat = procfs::stat(proc, pid).filter(|stat| PROGRAMS.contains(&stat.comm.as_str()))?;
+    let root = procfs::status(proc, pid).and_then(|status| status.uid) == Some((0, 0));
+    (root && SYSTEM_SSHD_PROGRAMS.contains(&procfs::exe(proc, pid).as_str())).then_some(stat)
+}
+
+/// The pids of every system sshd process (the listener, a second one started by hand, each session's).
 fn sshd_pids(proc: &Path) -> Vec<u32> {
-    procfs::pids(proc).into_iter().filter(|pid| procfs::stat(proc, *pid).is_some_and(|stat| PROGRAMS.contains(&stat.comm.as_str()))).collect()
+    procfs::pids(proc).into_iter().filter(|pid| system_sshd(proc, *pid).is_some()).collect()
 }
 
 /// Each live session's privileged sshd process as (pid, start ticks): what changes at a login or a
@@ -229,5 +258,33 @@ mod tests {
         for other in ["sshd: ops@pts/0", "sshd: ops [preauth]", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", "sshd: unknown [priv]", "bash"] {
             assert_eq!(session_user(other), None, "{other}");
         }
+    }
+
+    /// One process in a fake /proc: its name, title, program and (real, effective) uid.
+    fn process(root: &Path, pid: u32, comm: &str, title: &str, exe: &str, uid: (u32, u32)) {
+        let folder = root.join(pid.to_string());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("stat"), format!("{pid} ({comm}) S 1 {pid} {pid} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 1 1")).unwrap();
+        std::fs::write(folder.join("status"), format!("Name:\t{comm}\nUid:\t{}\t{}\t{}\t{}\n", uid.0, uid.1, uid.1, uid.1)).unwrap();
+        std::fs::write(folder.join("cmdline"), format!("{title}\0")).unwrap();
+        std::os::unix::fs::symlink(exe, folder.join("exe")).unwrap();
+    }
+
+    #[test]
+    fn sshd_is_known_by_its_program_and_root_never_by_its_name() {
+        let root = std::env::temp_dir().join(format!("bb-sshd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        process(&root, 10, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", "/usr/sbin/sshd", (0, 0));
+        process(&root, 11, "sshd-session", "sshd-session: ops [priv]", "/usr/lib/openssh/sshd-session", (0, 0));
+        // A person's program named sshd, and one titled as a session: the review's two forgeries.
+        process(&root, 20, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", "/home/eve/sshd", (1000, 1000));
+        process(&root, 21, "sshd", "sshd: root [priv]", "/home/eve/bin/sshd", (1000, 1000));
+        // The real program, run by a person (it can be, but never as root).
+        process(&root, 22, "sshd", "sshd: eve [priv]", "/usr/sbin/sshd", (1000, 1000));
+        // A root process named sshd running some other program.
+        process(&root, 23, "sshd", "sshd: ops [priv]", "/tmp/sshd", (0, 0));
+        assert_eq!(sshd_pids(&root), vec![10, 11]);
+        assert_eq!(session_pids(&root), vec![(11, 99)]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

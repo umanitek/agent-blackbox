@@ -290,29 +290,50 @@ def _sequence(body: str) -> list[str] | None:
 
 def _alternatives(word: str) -> list[str] | None:
     """Every word *word*'s brace groups make, at most :data:`MAX_BRACE_WORDS` (None past it)."""
-    groups = _groups(word)
-    start = word.find(_OPEN)
-    while start >= 0:
-        if start not in groups:   # no ``}`` closes it: the rest is literal
-            return [word]
-        end, commas = groups[start]
-        if commas:
-            cuts = [start, *commas, end]
-            choices = [word[cuts[at] + 1:cuts[at + 1]] for at in range(len(cuts) - 1)]
+    return _between(word, _groups(word), 0, len(word), 0)
+
+
+def _between(word: str, groups: dict[int, tuple[int, list[int]]], start: int, stop: int, depth: int) -> list[str] | None:
+    """The words *word* from *start* to *stop* makes, *depth* lists of choices inside each other (each adds a word, so
+    :data:`MAX_BRACE_WORDS` bounds them too). WHY the place and not the rest of the word: handing every choice on with
+    all that follows it read the word again at each group."""
+    if depth > MAX_BRACE_WORDS:
+        return None
+    made: list[list[str]] = [[]]   # each word as its pieces
+    literal = at = start
+    while 0 <= (at := word.find(_OPEN, at, stop)):
+        if at not in groups:   # no ``}`` closes it: the rest is literal
+            break
+        end = groups[at][0]
+        choices = _choices(word, groups, at, depth)
+        if choices is None or len(made) * len(choices) > MAX_BRACE_WORDS:
+            return None
+        if not choices:   # ``{}`` or ``{x}``: a literal brace; look further on
+            at += 1
+            continue
+        ahead = word[literal:at]
+        if len(choices) == 1:
+            for pieces in made:
+                pieces += [ahead, choices[0]]
         else:
-            body = word[start + 1:end] if end - start - 1 <= _MAX_SEQUENCE_BODY else ""
-            choices = _sequence(body.translate(_MARKS)) if body and _OPEN not in body else None
-        if choices is not None:
-            out: list[str] = []
-            prefix, suffix = word[:start], word[end + 1:]
-            for choice in choices:
-                rest = _alternatives(choice + suffix)
-                if rest is None or len(out) + len(rest) > MAX_BRACE_WORDS:
-                    return None
-                out += [prefix + each for each in rest]
-            return out
-        start = word.find(_OPEN, start + 1)   # ``{}`` or ``{x}``: a literal brace; look further on
-    return [word]
+            made = [[*pieces, ahead, choice] for pieces in made for choice in choices]
+        literal = at = end + 1
+    return ["".join([*pieces, word[literal:stop]]) for pieces in made]
+
+
+def _choices(word: str, groups: dict[int, tuple[int, list[int]]], at: int, depth: int) -> list[str] | None:
+    """What the group that opens at *at* stands for: its items, [] when it is no group (``{x}``), None past the bound."""
+    end, commas = groups[at]
+    if not commas:
+        body = word[at + 1:end] if end - at - 1 <= _MAX_SEQUENCE_BODY else ""
+        return (_sequence(body.translate(_MARKS)) if body and _OPEN not in body else None) or []
+    out: list[str] = []
+    for left, right in itertools.pairwise([at, *commas, end]):
+        each = _between(word, groups, left + 1, right, depth + 1)
+        if each is None or len(out) + len(each) > MAX_BRACE_WORDS:
+            return None
+        out += each
+    return out
 
 
 @functools.lru_cache(maxsize=8)

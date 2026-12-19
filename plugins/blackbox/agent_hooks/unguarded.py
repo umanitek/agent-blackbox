@@ -1,7 +1,7 @@
 """The back-stop for an agent run Blackbox does not see: one HIGH finding per agent process that
 runs with no Blackbox session, naming the agent and the folder it works in.
 
-Private security finding ``2026-11-25-hooks-only-an-agent-may-write-a-project-`` (macOS round R8,
+Private security finding (2026-11-25, macOS round R8,
 High): a Claude Code session started in a project whose settings switched every hook off ran
 unseen — Blackbox recorded no session, and the only sign was the generic "running without
 Blackbox" notice, which named neither the project nor the switch. The hook judgement now refuses

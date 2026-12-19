@@ -36,7 +36,7 @@ import threading
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
-from ..detection import Finding
+from ..detection import Finding, run_call_check
 from ..kernel.config import one_entry_read
 from ..kernel.settings import SettingsValidator
 from . import extensions, files, network, trader
@@ -52,13 +52,14 @@ from .contract import (
     ShieldStatus,
 )
 from .extensions import Registrar, ShieldExtension
+from .files.mode import one_resolution
 from .alerting import alerts
 from .json_records import JsonValue
-from .local_only import LOCAL_ONLY_SOURCE, LOCAL_ONLY_SOURCES
-from .local_only import local_only as _local_only
+from .local_only import LOCAL_ONLY_SOURCE, LOCAL_ONLY_SOURCES, local_only as _local_only
 from .network.lockdown import hosts_in   # the hosts a call names, as Network Shield reads them (watch rules)
 from .packs import TABLE_MAX_BYTES, ShieldData, load_shield_data, read_json_file
 from .self_test import SELF_TESTS, SelfTest
+from .setting_lists import removals
 from .shield_api import MAX_WRITE_BYTES as API_MAX_WRITE_BYTES
 from .shield_api import NAME_PATTERN as API_NAME_PATTERN
 from .shield_api import (
@@ -80,23 +81,25 @@ __all__ = [
     "Registrar", "RunningAgent", "SelfTest", "Shield", "ShieldAlert", "ShieldApi", "ShieldApiError", "ShieldContext", "ShieldEvent",
     "ShieldExtension", "ShieldMode", "ShieldStatus", "ShieldsSnapshot", "addon_routes", "agent_sandbox_weakening", "alerts", "all_shields",
     "allow_lists", "allows", "apply_sandbox_default", "ask_once", "attack_table", "browser_roots", "call_api", "check", "describe_change",
-    "enter_hermes_process", "events", "get", "hook_permissions", "hosts_in", "loaded_packs", "pack_logo", "package_installs_weakening",
-    "permission_refused", "prompt_findings", "protection_name", "reload_registry", "remove_sandbox_placeholders", "run_hides_socket",
-    "sandboxed_agents", "self_tests", "settings_validators", "settings_view", "shield_name", "snapshot", "statuses", "unlocked",
+    "enter_hermes_process", "events", "get", "hook_permissions", "hosts_in", "judge_git_config_with", "loaded_packs", "one_resolution", "pack_logo",
+    "package_installs_weakening", "permission_refused", "prompt_findings", "protection_name", "reload_registry", "removals", "remove_sandbox_placeholders", "run_hides_socket",
+    "sandboxed_agents", "self_tests", "settings_validators", "settings_view", "shield_name", "snapshot", "statuses", "sync_sandbox", "unlocked",
     "write_weakening",
 ]
 
 #: File Shield's sandbox for the Hermes agent's own shells, at each Hermes session start (fail-open).
 enter_hermes_process = files.sandbox.enter_hermes_session
 #: Uninstall: the agent sandbox's still-empty startup placeholders taken back (Linux; KI-677).
-remove_sandbox_placeholders = files.sandbox.remove_placeholders
+remove_sandbox_placeholders, judge_git_config_with = files.sandbox.remove_placeholders, network.monitor.system_report.judge_git_config_with   # + the helper's git-config events' judge (the composer's)
 def sandboxed_agents() -> frozenset[str]:
     """The agents File Shield's sandbox starts now: a switch of its own, beside each agent's hooks."""
     return frozenset(files.sandbox.chosen(files.mode.current()))
 
 
-#: File Shield's agent sandbox by default, on install, upgrade and attach (gated: ``sandbox.defaults``).
-apply_sandbox_default = files.sandbox.defaults.apply
+#: File Shield's agent sandbox by default, on install, upgrade and attach (gated: ``sandbox.defaults``); and its
+#: profiles, canary and launchers rendered again from the current settings (``blackbox attach``: a config edit
+#: otherwise left a stale profile until something else re-rendered it).
+apply_sandbox_default, sync_sandbox = files.sandbox.defaults.apply, files.sandbox.sync
 #: ``agent_packages``: Homebrew installs Blackbox makes for sandboxed agents; loosening it waits (approvals).
 PACKAGE_INSTALLS, package_installs_weakening = files.sandbox.packages.SECTION, files.sandbox.packages.setting_weakening
 #: ``agent_sandbox``: the sandbox permissions per agent and project; loosening them waits (approvals).
@@ -221,12 +224,9 @@ def check(tool_name: str, args: Any, active: ShieldsSnapshot) -> list[Finding]:
     for shield, mode in active.entries:
         if not mode.enabled:
             continue
-        try:
-            raised = shield.detect(tool_name, args, mode)
-        except Exception as exc:   # a broken detector contributes nothing (fail-open)
-            logger.warning("blackbox: shield %s detect failed: %s", shield.id, exc)
-            continue
-        for finding in raised:
+        # one that raises contributes nothing; a call File Shield could not read is refused in every mode, as its findings are
+        for finding in run_call_check(f"shield {shield.id}", lambda tool, call, s=shield, m=mode: s.detect(tool, call, m),
+                                      tool_name, args, every_mode=shield.id == files.mode.SHIELD_ID):
             pack = finding.fields.get("pack")
             if pack is not None and pack not in _registry()["pack_ids"].get(shield.id, frozenset()):
                 logger.warning("blackbox: shield %s finding %s names unknown pack %r; dropped",
@@ -305,9 +305,9 @@ def write_weakening(shield_id: str, name: str, body: Mapping[str, Any]) -> Optio
 
 
 def settings_view() -> dict[str, Any]:
-    """``{shield id: {mode, fields}}`` for the Settings page (the one view that shows personal options)."""
+    """``{shield id: {mode, fields, unreadable}}`` for the Settings page (the one view that shows personal options)."""
     return {shield.id: {"mode": _mode_of(shield).as_json(include_personal=True),
-                        "fields": [item.as_json() for item in shield.settings_fields()]}
+                        "fields": [item.as_json() for item in shield.settings_fields()], "unreadable": [entry.as_json() for entry in shield.lists().unreadable()]}
             for shield in all_shields()}
 
 

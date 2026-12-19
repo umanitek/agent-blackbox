@@ -177,6 +177,29 @@ class TestWatchUpdateProgress:
         assert "update finished" in sent[-1].lower()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("way", ["watched", "after a restart"])
+    @pytest.mark.parametrize("finished", [True, False])
+    async def test_the_last_message_follows_the_real_outcome(self, tmp_path, way, finished):
+        """An update whose packages are missing exits 0 because its code is in place; it did not finish."""
+        runner = _make_runner()
+        (tmp_path / ".update_pending.json").write_text(json.dumps(
+            {"platform": "telegram", "chat_id": "111", "user_id": "222", "session_key": "agent:main:telegram:dm:111"}))
+        last = "✓ Update complete!" if finished else (
+            "✗ UPDATE NOT FINISHED. The new code is in place, but its packages are not. Reason: venv: no network")
+        (tmp_path / ".update_output.txt").write_text(f"→ Fetching updates...\n\n{last}\n", encoding="utf-8")
+        (tmp_path / ".update_exit_code").write_text("0")
+        adapter = AsyncMock()
+        runner.adapters = {Platform.TELEGRAM: adapter}
+        with patch("gateway.run._hermes_home", tmp_path):
+            if way == "watched":
+                await runner._watch_update_progress(poll_interval=0.01, stream_interval=0.02, timeout=5.0)
+            else:
+                assert await runner._send_update_notification()
+        final = adapter.send.call_args_list[-1].args[1]
+        assert ("finished" in final.splitlines()[0]) is finished
+        assert final.startswith("✗ UPDATE NOT FINISHED.") is not finished
+
+    @pytest.mark.asyncio
     async def test_detects_and_forwards_prompt(self, tmp_path):
         """Detects .update_prompt.json and sends it to the user."""
         runner = _make_runner()

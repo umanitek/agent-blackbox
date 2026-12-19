@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.waiting import wait_until
+
 from plugins.blackbox import audit
 from plugins.blackbox import ruleset as ruleset_mod
 from plugins.blackbox.agent_hooks import tracking
@@ -205,6 +207,8 @@ def test_a_call_refused_because_it_could_not_be_checked_in_time_is_spooled_and_r
     done = subprocess.run([sys.executable, str(script), "claude-code", "pre_tool", DOWN], input=json.dumps(INSTALL),
                           capture_output=True, text=True, timeout=60, check=False)
     assert "could not check this action in time" in done.stdout
+    # The judging fork records after the agent has its answer (it outlives the hook process by design): wait for it.
+    wait_until(lambda: len(_spooled()) == 1, timeout=20, what="the refused call spooled")
     files = _spooled()
     assert len(files) == 1 and json.loads(files[0].read_text(encoding="utf-8"))["late"] is True
     assert spool.replay() == 1

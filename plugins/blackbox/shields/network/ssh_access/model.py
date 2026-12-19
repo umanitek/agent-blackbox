@@ -138,6 +138,22 @@ NOT_FROZEN = FreezeState(frozen=False, freeze_id="", level="trusted", by="local"
 
 
 @dataclass(frozen=True)
+class ControlState:
+    """sshd's control as the root helper last MEASURED it (LES-166: never read back from what was asked).
+
+    ``controlled``: the helper holds sshd (the level it enforces is strict or maximum, or a freeze);
+    ``in_effect``: True / False as measured, None when no fresh report says (unknown);
+    ``error``: why control is not in force or was refused, "" when none;
+    ``organisation_error``: why the organisation's latest statement was not taken, "" when none.
+    """
+
+    controlled: bool
+    in_effect: Optional[bool]
+    error: str
+    organisation_error: str
+
+
+@dataclass(frozen=True)
 class Session:
     """One live SSH session, into this machine (``direction="in"``) or out of it (``"out"``).
 

@@ -612,7 +612,7 @@ def test_the_registry_views_fan_out_to_every_shield(tmp_path, monkeypatch):
     assert shields.all_shields() == (shield,) and shields.get("trader") is shield and shields.get("x") is None
     assert shields.settings_validators()[0]({}) == ShieldSettings("trader", {}, [])
     assert shields.settings_view() == {"trader": {"mode": {"enabled": True, "addresses": ["0xabc"]},
-                                                  "fields": [SettingField("enabled", "toggle", "On").as_json()]}}
+                                                  "fields": [SettingField("enabled", "toggle", "On").as_json()], "unreadable": []}}
     assert [status.as_json()["mode"] for status in shields.statuses()] == [{"enabled": True}]
     assert shields.events("trader") == [] and shields.events("x") == []
 

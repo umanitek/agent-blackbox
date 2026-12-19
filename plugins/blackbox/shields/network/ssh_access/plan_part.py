@@ -3,7 +3,8 @@
     "ssh_access": {"level": "strict", "approved": [<entry>, ...], "revoked": ["SHA256:…"],
                    "refused": null,                    # or the lockout sentence: the helper leaves sshd as it is
                    "remove": [{"request_id", "user", "fingerprint"}],   # keys the person removes
-                   "watch": true},                     # the remote watch runs whatever the shield says
+                   "watch": true,                      # the remote watch runs whatever the shield says
+                   "event_kinds": ["ssh_unapproved_session", ...]},   # the event kinds this side's report reads
     "freeze": {"request": {...} | null,                # a freeze asked (requests.ask_freeze)
                "unfreeze": {...} | null,               # a one-shot release request
                "auto": {"level": "trusted", "release_public_key": "", "organisation": "",
@@ -30,6 +31,7 @@ import time
 from typing import Any, Optional
 
 from ...shield_api import ShieldApiError
+from .events import KINDS
 from .freezing import reachable_addresses
 from .keys import entry_json
 from .model import CONTROLLED_LEVELS, Effective
@@ -78,7 +80,10 @@ def ssh_part(current: Effective, now: float) -> dict[str, Any]:
             # SSH access always monitors SSH (live sessions, failed logins), at flag and with the shield
             # off too. WHY (live round 3): at flag with the shield off — an organisation's machine's default —
             # an intruder's live session reached neither the engine, the organisation nor the report.
-            "watch": True}
+            "watch": True,
+            # WHY (LES-226): the report check refuses the whole part on a kind it does not know, so the
+            # helper sends only the kinds named here (none named: the first eight, for older plugins).
+            "event_kinds": list(KINDS)}
 
 
 def freeze_part(current: Effective, now: float) -> dict[str, Any]:

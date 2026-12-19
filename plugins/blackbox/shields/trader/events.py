@@ -111,7 +111,7 @@ def _escaped(text: str) -> str:
 
 
 def _named(text: str, default: str) -> str:
-    match = _NAMED.search(text)
+    match = _NAMED.search(text, 0, text.rfind(")") + 1)   # after the last bracket closes nothing can match
     return match.group(1) if match else default
 
 

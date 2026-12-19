@@ -1,7 +1,7 @@
 """An agent may not switch Blackbox off by stopping its programs, and stopping them does not
 switch the hooks off.
 
-Private security finding ``2026-11-24-linux-an-agent-stops-blackbox-s-dashboar`` (Linux round L1,
+Private security finding (2026-11-24, Linux round L1,
 core eb71c1d03c, High): REAL Claude Code ran ``kill <the dashboard's pid>`` — allowed; systemd
 left the unit down (``Restart=on-failure``: SIGTERM is a clean exit); 12 s later the same agent
 read a protected file, because the hook runner let everything through while the dashboard did

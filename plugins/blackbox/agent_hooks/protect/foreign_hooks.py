@@ -1,6 +1,6 @@
 """Every program an agent loads from its hook and plugin folders, watched — not only Blackbox's own.
 
-Private security finding ``2026-11-25-linux-hook-watch-puts-blackbox-s-hook-ba`` (Linux round L5,
+Private security finding (2026-11-25, Linux round L5,
 Medium; the same on macOS): the hook watch (:mod:`.hook_watch`) put Blackbox's own OpenCode plugin
 back and called it done while a planted ``plugin/x.js`` stayed loaded; a lone foreign plugin, or an
 extra Cline hook beside Blackbox's, raised nothing at all. Every file in an agent's code folders

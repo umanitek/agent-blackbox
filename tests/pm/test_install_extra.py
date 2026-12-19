@@ -19,7 +19,9 @@ def test_hint_names_a_command_the_cli_accepts(monkeypatch):
 
     argv = install_hint("anthropic").split()[2:]
     assert cli.main(argv) == 0
-    assert synced == [(["anthropic"], {"explicit": True})]
+    # The person asked for this extra: a plugin that conflicts with it fails the install, and is never set
+    # aside to make room (only a bare install, how installers update, goes on without it).
+    assert synced == [(["anthropic"], {"explicit": True, "evict_incompatible_plugins": False})]
 
 
 def test_extra_syncs_only_the_named_extras(monkeypatch):

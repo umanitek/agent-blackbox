@@ -61,7 +61,7 @@ from typing import Any, Iterable, Mapping, Optional
 from ...kernel import threat_ids
 from .. import extensions
 from ..contract import Pack, SettingField, SettingOption, ShieldMode
-from ..setting_lists import EntryReader, kept, strict
+from ..setting_lists import EVERY_CHOICE, EntryReader, ListRule, StoredLists, full, kept, saved_lists, strict
 
 SHIELD_ID = "network-shield"
 DNS, FIREWALL, LOCKDOWN, CUT, SSH_LOCKDOWN = "dns", "firewall", "lockdown", "cut", "ssh-lockdown"
@@ -287,10 +287,24 @@ def validate(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any], list[str]
                           "IP addresses or networks (like 192.168.1.0/24)")
         else:
             updates[OPT_SSH_ALLOW] = list(sources)
+    errors += _stored_with(raw, updates)
     errors += [f"shields.network-shield.{key} is changed on the SSH access panel, not here" for key in SSH_ACCESS_KEYS if key in raw]
     if errors or not updates:
         return SHIELD_ID, {}, errors
     return SHIELD_ID, complete_section(updates), []
+
+
+def _stored_with(raw: Mapping[str, Any], updates: dict[str, Any]) -> list[str]:
+    """Puts in *updates* each list as it is to be written over the stored one; the refusals, each naming what to remove."""
+    lists, errors = stored_lists(), []
+    for key, rows in saved_lists(raw, {key: value for key, value in updates.items() if key != "enabled"}, lists.stored,
+                                 current().options, lists.rules).items():
+        if rows is None:
+            errors.append(full(f"shields.network-shield.{key}", lists.rules[key].limit,
+                               [entry for entry in lists.unreadable() if entry.option == key]))
+        else:
+            updates[key] = rows
+    return errors
 
 
 def stored_section() -> dict[str, Any]:
@@ -302,18 +316,32 @@ def stored_section() -> dict[str, Any]:
 
 
 def complete_section(updates: Mapping[str, Any]) -> dict[str, Any]:
-    """The whole section to write for *updates*: every option in force now, SSH access's own keys
-    as stored, then *updates* (a section is always written complete)."""
-    now, stored = current(), stored_section()
-    carried = {key: stored[key] for key in SSH_ACCESS_KEYS if key in stored}
-    return {"enabled": now.enabled, **{key: list(option(now, key)) for key in now.options}, **carried, **updates}
+    """The whole section to write for *updates*: every option as it is stored (SSH access's own keys
+    too), or as it is in force when it never was, then *updates* (a section is always written complete)."""
+    now = current()
+    return {"enabled": now.enabled, **{key: list(option(now, key)) for key in now.options}, **stored_section(), **updates}
+
+
+_HOST = "a domain or IP address"
+
+
+def stored_lists() -> StoredLists:
+    """Each list option as stored, with how it is stored (``setting_lists.saved_lists``)."""
+    host, source = (lambda limit, opens=False: ListRule(normalise_entry, limit, opens=opens, what=_HOST)), "an IP address or network"
+    return StoredLists(stored_section(), {
+        OPT_PROTECTIONS: ListRule(_choice_reader(PROTECTIONS), EVERY_CHOICE, what="a protection Network Shield has"),
+        OPT_LISTS: ListRule(_choice_reader(supported_lists()), EVERY_CHOICE, what="a list Network Shield has"),
+        OPT_BLOCK: host(MAX_ENTRIES[OPT_BLOCK]), OPT_ALLOW: host(MAX_ENTRIES[OPT_ALLOW], True),
+        OPT_AGENT_HOSTS: host(MAX_ENTRIES[OPT_AGENT_HOSTS], True),
+        OPT_SSH_ALLOW: ListRule(normalise_source, MAX_SSH_ALLOW, opens=True, what=source)})
 
 
 #: The engage switch's help, as Trader Shield's (Settings draws a shield's first field as its switch;
 #: every other field is greyed out while it is off).
 ENGAGE_HELP = ("Keep AI agents to the hosts you allow and away from the ones you block, in Blackbox's own "
                "guard. With the system protection helper it also refuses the verified threat graph's malicious "
-               "domains and addresses for every app, cuts malicious connections and locks SSH. Off stops all of it.")
+               "addresses for every app and its malicious domains for apps that use this machine's DNS settings, "
+               "cuts malicious connections and locks SSH. Off stops all of it.")
 
 
 def fields() -> list[SettingField]:

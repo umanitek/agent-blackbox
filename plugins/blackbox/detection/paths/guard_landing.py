@@ -38,9 +38,11 @@ from __future__ import annotations
 
 import glob
 import os
+import shlex
 from typing import Optional
 
 from . import guard_places, shell_files
+from ...kernel import path_spelling
 
 #: Commands whose destination is a folder things are dropped into.
 LANDING_COPIES = frozenset({"cp", "rsync", "scp", "ditto", "mv", "ln"})
@@ -55,13 +57,13 @@ MAX_LISTED = 2000
 
 def _joined(word: str, folder: str) -> str:
     """*word* as a path, joined onto *folder* when relative (the same rule :mod:`.guard_paths` uses)."""
-    from .guard_paths import _place   # one joining rule for every check (no cycle: guard_paths imports lazily)
-    return _place(word, folder)
+    from .guard_paths import _judged_path   # one joining rule for every check (no cycle: guard_paths imports lazily)
+    return _judged_path(word, folder)
 
 
 def _on_disk(word: str) -> str:
     """*word* as an absolute path on this machine (``~``/``$HOME`` expanded), or "" when it is not one."""
-    path = os.path.expanduser(os.path.expandvars(shell_files._home_as_tilde(str(word or "").strip())))
+    path = path_spelling.home_expanded(path_spelling.variables_expanded(shell_files._home_as_tilde(str(word or "").strip())))
     return os.path.normpath(path) if os.path.isabs(path) else ""
 
 
@@ -90,7 +92,7 @@ def _landing_names(name: str, source: str, folder: str) -> Optional[list[str]]:
         try:
             with os.scandir(found) as entries:
                 names = [entry.name for _, entry in zip(range(MAX_LISTED + 1), entries)]
-        except OSError:
+        except (OSError, ValueError):   # ValueError: characters no path may hold
             return None
         return None if len(names) > MAX_LISTED else names
     base = os.path.basename(path.rstrip("/").removesuffix("/."))
@@ -112,9 +114,15 @@ def _lands_on_a_place(destination: str, names: list[Optional[list[str]]]) -> boo
     return False
 
 
+def destinations(segment: list[str]) -> list[str]:
+    """The paths the command *segment* (its words, unquoted) writes to. Each word is quoted again before it is
+    read, so a path holding a space (``~/Library/Application Support/…``) stays ONE path."""
+    return [arg.path for arg in shell_files.shell_file_args(shlex.join(segment)) if arg.destination]
+
+
 def copy_writes_a_place(name: str, segment: list[str], folder: str) -> bool:
     """True when one copy/move/link command (*segment*, run in *folder*) writes a guarded place."""
-    args = shell_files.shell_file_args(" ".join(segment))
+    args = shell_files.shell_file_args(shlex.join(segment))
     sources = [arg.path for arg in args if not arg.destination]
     if name in _CHANGES_SOURCE and any(guard_places.reaches(_joined(source, folder)) for source in sources):
         return True

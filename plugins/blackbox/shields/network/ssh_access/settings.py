@@ -21,14 +21,18 @@ Usage::
 
     now = settings()                  # SshSettings(level="flag", entries=(), problems=())
     save_settings("strict", (entry,)) # raises SettingsRefused with the sentence
+    unread_approved()                 # [Unread(...)]: each stored entry out of force, for its Remove button
+    save_settings("strict", (entry,), remove_unreadable=[text])   # one of those taken out on purpose
 """
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
+from ...setting_lists import ListRule, Unread, full, saved, unreadable
 from .. import mode as mode_module
 from .keys import INSPECT_USER, entry_json, read_entry
 from .model import CONTROLLED_LEVELS, DEFAULT_LEVEL, LEVELS, ApprovedEntry, rank
@@ -91,6 +95,32 @@ def _strict_entries(raw: Iterable[ApprovedEntry | Mapping[str, Any]]) -> tuple[A
     return tuple(entries.values())
 
 
+def _listed_text(raw: Any) -> Optional[str]:
+    entry = read_entry(raw, origin="local")
+    return None if entry is None else json.dumps(entry_json(entry), sort_keys=True)
+
+
+#: How ``ssh_approved`` is stored: each entry listed by its whole JSON, read as it is written.
+APPROVED_RULE = ListRule(str, MAX_LOCAL_ENTRIES, name=_listed_text, opens=True, what="an approved key or certificate authority")
+
+
+def unread_approved() -> list[Unread]:
+    """Each stored approved entry out of force (it approves nobody): one that can not be read, one past the limit."""
+    return unreadable(mode_module.OPT_SSH_APPROVED, mode_module.stored_section().get(mode_module.OPT_SSH_APPROVED), APPROVED_RULE)
+
+
+def _rows(entries: tuple[ApprovedEntry, ...], gone: Sequence[str] = ()) -> list[Any]:
+    """The rows to store for *entries*: one stored already as its stored row, and every stored row that
+    can not be read kept as it is (``setting_lists.saved``) — it approves nobody until it reads cleanly —
+    unless *gone* names it."""
+    written = {json.dumps(entry_json(entry), sort_keys=True): entry_json(entry) for entry in entries}
+    rows = saved(list(written), mode_module.stored_section().get(mode_module.OPT_SSH_APPROVED), _listed_text, str, MAX_LOCAL_ENTRIES,
+                 opens=True, gone=gone)
+    if rows is None:
+        raise SettingsRefused(full("ssh_approved", MAX_LOCAL_ENTRIES, unread_approved()).replace("Settings shows", "SSH access shows"))
+    return [written.get(row, row) if isinstance(row, str) else row for row in rows]
+
+
 def _writes_for_a_person(entry: ApprovedEntry, found: frozenset[tuple[str, str]]) -> bool:
     """Whether the helper would write a line for *entry* that lets a person in (not only the
     read-only inspection account) — the same judgement as its ``Control::lets_someone_in``.
@@ -151,8 +181,9 @@ def cut_off_reason(raised: Any, caller: Optional[int] = None) -> Optional[str]:
 
 
 def save_settings(level: str, local_entries: Iterable[ApprovedEntry | Mapping[str, Any]], *,
-                  caller: Optional[int] = None) -> SshSettings:
-    """Stores *level* and the person's *local_entries* (each checked strictly), after the cut-off
+                  caller: Optional[int] = None, remove_unreadable: Sequence[str] = ()) -> SshSettings:
+    """Stores *level* and the person's *local_entries* (each checked strictly, the stored entries out of
+    force that *remove_unreadable* names taken out: :func:`unread_approved`), after the cut-off
     guard (*caller*: the asking request's SSH session, see :func:`cut_off_reason`) and the lockout
     guard: the entries that would count (the organisation's too, :func:`..effective`) must hold
     one valid entry at a controlled level. Raises :class:`SettingsRefused` (nothing stored)."""
@@ -165,7 +196,7 @@ def save_settings(level: str, local_entries: Iterable[ApprovedEntry | Mapping[st
     if reason:
         raise SettingsRefused(reason)
     section = mode_module.complete_section({mode_module.OPT_SSH_LEVEL: level,
-                                            mode_module.OPT_SSH_APPROVED: [entry_json(entry) for entry in entries]})
+                                            mode_module.OPT_SSH_APPROVED: _rows(entries, remove_unreadable)})
     from ....kernel.settings import write_settings
     result = write_settings({"shields": {mode_module.SHIELD_ID: section}},
                             validators=(lambda _payload: (mode_module.SHIELD_ID, section, []),))

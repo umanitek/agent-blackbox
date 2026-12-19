@@ -133,6 +133,9 @@ fn put(path: &Path, bytes: Option<&[u8]>) -> std::io::Result<()> {
     let aside = path.with_extension("blackbox-new");
     let _ = fs::remove_file(&aside);
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(FILE_MODE).open(&aside)?;
+    // WHY set again: `mode()` is filtered by the umask, and the helper's unit runs with UMask=0077.
+    // sshd opens an account's keys file AS THAT ACCOUNT: a 0600 root file would lock everyone out.
+    file.set_permissions(fs::Permissions::from_mode(FILE_MODE))?;
     file.write_all(bytes)?;
     file.sync_all()?;
     fs::rename(&aside, path)

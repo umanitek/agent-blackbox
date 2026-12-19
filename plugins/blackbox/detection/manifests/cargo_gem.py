@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import tomllib
 
-from .model import DependencyGraph, Package, by_name
+from .model import DependencyGraph, Package, by_name, rows
 
 CARGO = "cargo"
 RUBYGEMS = "rubygems"
@@ -24,10 +24,10 @@ def read_cargo_lock(text: str, source: str) -> DependencyGraph:
     wants: dict[str, list[str]] = {}
     project_wants: list[str] = []
     direct = 0
-    for entry in tomllib.loads(text).get("package") or []:
+    for entry in rows(tomllib.loads(text).get("package")):
         if not isinstance(entry, dict) or not entry.get("name") or not entry.get("version"):
             continue
-        dependencies = [str(dep) for dep in entry.get("dependencies") or []]
+        dependencies = [str(dep) for dep in rows(entry.get("dependencies"))]
         origin = str(entry.get("source") or "")
         if not origin:
             project_wants += dependencies

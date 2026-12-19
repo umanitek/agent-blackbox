@@ -22,9 +22,10 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use crate::command;
 use crate::platform::linux::inspect::account;
-use crate::platform::linux::observe::ssh_sessions::auth_log_tail;
+use crate::platform::linux::observe::ssh_sessions::{auth_log_tail, system_sshd};
 use crate::platform::linux::procfs;
 use crate::platform::sshd_files::{self, Root, Written};
+use crate::platform::InEffect;
 use crate::platform::ssh_keys::{self, passwd_accounts};
 use crate::ssh_access::{Control, Inventory};
 
@@ -166,7 +167,9 @@ pub fn reloaded_after(changed: f64) -> Option<bool> {
     let known = confirmed.get_or_insert_with(HashSet::new);
     let mut all = Some(true);
     for pid in procfs::pids(proc) {
-        let Some(stat) = procfs::stat(proc, pid).filter(|stat| stat.comm == "sshd") else { continue };
+        // The system's sshd only (its program and root, never its name: a person's program named
+        // sshd with `-f` made every reload read as refused, security review).
+        let Some(stat) = system_sshd(proc, pid).filter(|stat| stat.comm == "sshd") else { continue };
         let title = procfs::cmdline(proc, pid).join(" ");
         if !is_listener(&title, stat.ppid) {
             continue;
@@ -281,23 +284,34 @@ pub fn accounts_asked(control: &Control) -> Vec<String> {
     accounts
 }
 
+/// Why control is not in force (the report's `control.error`; BB-019: each way names itself).
+pub const OVERRIDDEN: &str = "sshd's effective configuration does not hold Blackbox's rules: a setting in sshd's own files comes first";
+pub const NOT_RELOADED: &str = "the running sshd was not shown to have read Blackbox's rules: no reload in its logs since they were written, or it runs with its own configuration file or options";
+
 /// Whether the control is in force: per `sshd -T`, globally AND for each account a connection from
 /// outside would log in as (`-C`: `Match` blocks are evaluated only per connection, review round
 /// 3 E2); no `Match` block in another file reopens a way in; and the running sshd read it all.
-pub fn in_effect(control: &Control) -> Option<bool> {
+pub fn in_effect(control: &Control) -> InEffect {
     let root = Root::system();
-    if !sshd_files::in_effect(&root, &effective()?) || !sshd_files::foreign_overrides_at(&root).is_empty() {
-        return Some(false);
+    let (Some(effective), Some(sshd)) = (effective(), first(SSHD)) else { return InEffect::Unknown };
+    if !sshd_files::in_effect(&root, &effective) {
+        return InEffect::Not(OVERRIDDEN.into());
     }
-    let sshd = first(SSHD)?;
+    if let overrides @ [_, ..] = sshd_files::foreign_overrides_at(&root).as_slice() {
+        return InEffect::Not(format!("a Match block in sshd's files reopens what Blackbox closes ({})", overrides.join(", ")));
+    }
     for account in accounts_asked(control) {
         let spec = format!("user={account},host=blackbox.invalid,addr={OUTSIDE_ADDRESS}");
-        let answer = run(sshd, &["-T", "-C", &spec]).ok()?;
+        let Ok(answer) = run(sshd, &["-T", "-C", &spec]) else { return InEffect::Unknown };
         if !sshd_files::in_effect(&root, &answer) {
-            return Some(false);
+            return InEffect::Not(format!("for the account {account}, a Match block in sshd's files sets other rules than Blackbox's"));
         }
     }
-    reloaded_after(config_changed_at().unwrap_or(0.0))
+    match reloaded_after(config_changed_at().unwrap_or(0.0)) {
+        Some(true) => InEffect::Yes,
+        Some(false) => InEffect::Not(NOT_RELOADED.into()),
+        None => InEffect::Unknown,
+    }
 }
 
 /// The ports sshd listens on: what its processes really listen on (a second sshd started by hand
@@ -337,8 +351,8 @@ pub fn remove_key(user: &str, fingerprint: &str) -> Result<usize, String> {
     let account = accounts().into_iter().find(|account| account.name == user).ok_or_else(|| format!("no account named {user}"))?;
     let mut gone = 0;
     for pattern in ssh_keys::DEFAULT_FILES {
-        if let Some(path) = ssh_keys::expand(pattern, &account).filter(|path| path.exists()) {
-            gone += ssh_keys::remove_key(&path, fingerprint)?;
+        if let Some(path) = ssh_keys::expand(pattern, &account) {
+            gone += ssh_keys::remove_key(&account, &path, fingerprint)?;
         }
     }
     Ok(gone)

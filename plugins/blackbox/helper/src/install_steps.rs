@@ -2,8 +2,8 @@
 //! `platform/macos/install.rs`, Linux's `platform/linux/install.rs`): the strict command line,
 //! staging the downloaded program into a root-only folder and checking ITS SHA-256 (links never
 //! followed, regular file only, capped), the per-install plan key created once and handed to the
-//! person's key folder AS that person, and the public receipt (`sha256 <hex>`, 0644) the installer
-//! reads without root. Each OS's install adds its own service manager and file places.
+//! person's key folder AS that person, the public receipt (`sha256 <hex>` and `version <x.y.z>`, 0644) the
+//! installer reads without root, and the refusal to put an older helper over a newer one. Each OS's install adds its own service manager and file places.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -28,7 +28,12 @@ pub struct InstallArgs {
     pub team_id: Option<String>,
     pub key_for: Option<PathBuf>,
     pub owner: Option<u32>,
+    /// Put this helper in place even when the installed one is newer (`--allow-downgrade`).
+    pub allow_downgrade: bool,
 }
+
+/// This helper's own version, written into the receipt.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 impl InstallArgs {
     pub fn parse(args: &[String]) -> Result<InstallArgs, String> {
@@ -42,6 +47,7 @@ impl InstallArgs {
                 "--team-id" => parsed.team_id = Some(value()?),
                 "--key-for" => parsed.key_for = Some(PathBuf::from(value()?)),
                 "--owner" => parsed.owner = Some(value()?.parse().map_err(|_| "--owner takes a numeric user id".to_string())?),
+                "--allow-downgrade" => parsed.allow_downgrade = true,
                 other => return Err(format!("unknown option {other}")),
             }
         }
@@ -101,11 +107,74 @@ pub fn ensure_key(home: &Path) -> Result<Vec<u8>, String> {
     Ok(key)
 }
 
-/// The public receipt: `sha256 <hex>`, 0644 — the installer compares it with the helper this
+/// Refuses, before anything changes, to put this helper over a NEWER one (the version in *receipt*), unless
+/// *allow*: an older installer, plugin or branch must never take protection back to an older helper. A receipt
+/// without a version (a helper from before versions were written) or none at all is no reason to refuse.
+pub fn refuse_downgrade(receipt: &Path, allow: bool) -> Result<(), String> {
+    let installed = fs::read_to_string(receipt).ok().and_then(|text| {
+        text.lines().find_map(|line| line.strip_prefix("version ").map(|version| version.trim().to_string()))
+    });
+    match installed {
+        Some(installed) if !allow && version_older(VERSION, &installed) => Err(format!(
+            "the helper installed here ({installed}) is newer than this one ({VERSION}): it was kept, and nothing changed \
+             (--allow-downgrade puts the older one in its place)")),
+        _ => Ok(()),
+    }
+}
+
+/// Whether dotted version *a* is older than *b* (a part that is not a number counts as 0).
+pub fn version_older(a: &str, b: &str) -> bool {
+    let parts = |text: &str| text.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let (a, b) = (parts(a), parts(b));
+    for index in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(index).copied().unwrap_or(0), b.get(index).copied().unwrap_or(0));
+        if x != y {
+            return x < y;
+        }
+    }
+    false
+}
+
+/// The public receipt: `sha256 <hex>` and `version <x.y.z>`, 0644 — the installer compares it with the helper this
 /// release carries, without root (the helper's folder is root-only).
 pub fn write_receipt(path: &Path, sha256: &str) -> Result<(), String> {
     let temporary = path.with_extension("tmp");
-    fs::write(&temporary, format!("sha256 {}\n", sha256.to_ascii_lowercase())).map_err(|error| format!("{}: {error}", path.display()))?;
+    fs::write(&temporary, format!("sha256 {}\nversion {VERSION}\n", sha256.to_ascii_lowercase())).map_err(|error| format!("{}: {error}", path.display()))?;
     fs::set_permissions(&temporary, fs::Permissions::from_mode(0o644)).map_err(|error| error.to_string())?;
     fs::rename(&temporary, path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod downgrade_tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_by_their_numbers() {
+        assert!(version_older("0.9.9", "0.10.0") && version_older("0.2", "0.2.1") && !version_older("1.0.0", "1.0"));
+        assert!(!version_older("2.0.0", "1.9.9") && !version_older("x", "0"));
+    }
+
+    #[test]
+    fn an_older_helper_is_refused_over_a_newer_one_unless_asked_for() {
+        let dir = std::env::temp_dir().join(format!("blackbox-downgrade-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let receipt = dir.join(RECEIPT);
+        assert!(refuse_downgrade(&receipt, false).is_ok(), "no receipt");
+        fs::write(&receipt, "sha256 aa\n").unwrap();
+        assert!(refuse_downgrade(&receipt, false).is_ok(), "a receipt from before versions were written");
+        fs::write(&receipt, "sha256 aa\nversion 9999.0.0\n").unwrap();
+        assert!(refuse_downgrade(&receipt, false).unwrap_err().contains("newer than this one"));
+        assert!(refuse_downgrade(&receipt, true).is_ok());
+        fs::write(&receipt, format!("sha256 aa\nversion {VERSION}\n")).unwrap();
+        assert!(refuse_downgrade(&receipt, false).is_ok(), "the same version is put in again");
+        write_receipt(&receipt, "BB").unwrap();
+        assert_eq!(fs::read_to_string(&receipt).unwrap(), format!("sha256 bb\nversion {VERSION}\n"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_flag_is_read() {
+        let words: Vec<String> = format!("--from /tmp/h --sha256 {} --allow-downgrade", "a".repeat(64)).split(' ').map(String::from).collect();
+        assert!(InstallArgs::parse(&words).unwrap().allow_downgrade);
+    }
 }

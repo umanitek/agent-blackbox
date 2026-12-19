@@ -1,6 +1,6 @@
 [package]
 name = "blackbox-helper"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Blackbox's root helper (blackbox-netd): applies Network Shield's plan — DNS Shield, the Threat Firewall, lockdowns — and observes what needs root"
 license = "MIT"

@@ -68,8 +68,15 @@ last one. A list is cleared only by switching its protection off, or by a comple
 
 ## System plan — `GET /api/shields/network-shield/api/system-plan?nonce=<hex>`
 
-`{"watch": bool, "posture_fixes": ["firewall-on", …], "tamper_guard": bool, "posture_refresh": n}`
-— all off when absent.
+`{"watch": bool, "posture_fixes": ["firewall-on", …], "tamper_guard": bool, "posture_refresh": n,
+"event_kinds": ["listener-new", …]}` — all off when absent. `event_kinds` names every event kind the
+report's reader takes (it refuses a whole report holding another): a kind added after the first ones
+is sent only when named (LES-226). Linux's `journal-dropped` (`observe/journal_drops.rs`) is one:
+`{"kind": "journal-dropped", "ts": n, "dropped": n, "uid": n}`, journald's own message that it dropped
+messages from a person's system unit (`user@UID.service`, `user-UID.slice`, a login session), so a
+refused agent action's journal mark may be lost. `look-timed-out` (`observe/home_looks.rs`): `{"kind": "look-timed-out", "ts": n, "uid": n|null}`,
+a home the root watch could not look at by its deadline (a FUSE or network folder), said once per episode. It runs whatever `watch` says: with the watch off its events go in a
+`{"watching": false, "at": n, "events": [...]}` report.
 
 ## File Shield's watch plan — `GET /api/shields/file-shield/api/watch-plan?nonce=<hex>`
 
@@ -85,7 +92,7 @@ policy's digest — the start of its cgroup scope's name (`blackbox-agent-<diges
 The helper's agent guard (`platform/linux/agent_guard.rs`) keeps one nftables table,
 `inet blackbox_agents`, with a chain per running scope: ssh to this computer refused always, Docker's
 TCP ports while `docker_tcp`, every local TCP port but `allow` and DNS while `local_ports`; then it
-writes `/run/blackbox-netd/agents/<scope>.ready`, which the launcher waits for (at most 500 ms).
+writes `/run/blackbox-netd/agents/<scope>.ready`, which the launcher waits for (at most 2 s: `sandbox/scope.rs` `READY_WAIT`, raised from 500 ms for BB-LINUX-011).
 
 Report — `POST /api/shields/file-shield/api/file-report`, signed like every report, within about a
 second of a change (changes are gathered for 300 ms): `{"at": <unix s>, "events": [{"path": "/abs",
@@ -112,8 +119,15 @@ record and its release check, the judgements) and `src/daemon/access.rs` (the cy
   `sshd -t` must pass before anything is reloaded; on a failure EVERY file is put back. sshd is
   reloaded, never restarted. `refused` set, or no approved entry alive: nothing is applied when
   switching it ON (the lockout guard, on both sides); once sshd is held (written, or frozen) an
-  expired or removed entry still comes out, and with none left sshd stays closed to every key
-  (`control.error` says so) rather than keeping keys no longer approved.
+  expired or revoked entry still comes out, and with none left sshd stays closed to every key
+  (`control.error` says so) rather than keeping keys no longer approved. A held sshd (not frozen)
+  still refuses a new plan that simply names nobody a person could use: sshd keeps what it holds
+  minus the plan's revocations, `ssh_control_refused` carries the same sentence as when switching
+  on, and control reads not in effect (BB-024). To cut the last key off, revoke it.
+- **Event kinds.** The plan's `ssh_access.event_kinds` names the kinds the plugin's report reads;
+  the helper reports no other (LES-226: one unknown kind refuses the whole part). A plugin that
+  names none is sent only the first eight (`FIRST_EVENT_KINDS` in `src/daemon/access.rs`). An event
+  held back is logged (`a <kind> event was not reported`) and counted per kind; nothing else changes.
 - **Sessions.** Live unapproved sessions are flagged once; at `strict`, `maximum` and while frozen
   they are ENDED (a freeze also ends every session it can not prove approved). The plugin refuses
   to raise the level while the asking person's OWN SSH session is unapproved, naming its key.

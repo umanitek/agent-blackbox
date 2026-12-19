@@ -91,4 +91,15 @@ def service_for_unit(_unit: str) -> Optional[NodeService]:
     return None
 
 
-__all__ = ["registered", "service_for_unit"]
+def memory_kills(_pid: int) -> Optional[tuple[str, int]]:
+    """Not supported here: this system keeps no per-service count of out-of-memory kills, so the
+    answer is None ("can not tell"), never 0 ("no kills")."""
+    return None
+
+
+def cgroup_kills(_folder: str) -> Optional[int]:
+    """Not supported here: there is no cgroup to read, so the answer is None ("can not tell")."""
+    return None
+
+
+__all__ = ["cgroup_kills", "memory_kills", "registered", "service_for_unit"]

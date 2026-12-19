@@ -99,7 +99,7 @@ class Node:
 
     # -- identity ------------------------------------------------------------
     def status(self) -> dict[str, Any]:
-        return {"networkId": self.network.network_id, "peerId": self.name}
+        return {"networkId": self.network.network_id, "networkConfig": "testnet", "peerId": self.name}
 
     def agent_identity(self) -> dict[str, Any]:
         return {"agentAddress": self.address}

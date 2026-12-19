@@ -16,10 +16,11 @@ Usage::
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import threading
 import time
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from ....kernel import constants
 from ....kernel.bounded_files import read_json_object, write_json_object
@@ -37,14 +38,51 @@ ITEM_KINDS = ("launch-agent", "launch-daemon", "user-agent", "cron", "periodic",
               # Linux's (helper platform/linux/observe/persistence.rs KINDS)
               "systemd-unit", "user-unit", "autostart", "dbus-service", "session-start", "root-config",
               # what runs later (helper observe/run_later.rs): events only, never in the snapshot
-              "shell-startup", "ssh-login", "at-job", "login-prefs", "path-program")
+              "shell-startup", "ssh-login", "at-job", "login-prefs", "path-program",
+              "keychain",   # a person's keychain whose identity changed (helper observe/keychains.rs)
+              "backup-exclusion",   # an item newly excluded from Time Machine (helper observe/backup_exclusions.rs)
+              # a repository's git settings file the guard lists (helper git-config mirror; judged by the guard, DEC-218)
+              "git-config")
+#: The kind of a git settings file event: judged ONCE as it comes in (:func:`judge_git_config_with`).
+GIT_CONFIG = "git-config"
+#: The judge of a git settings file the helper saw change: ``judge(path) -> [{"key", …}]`` the code-running keys
+#: it gained outside any call. Registered by the composer (the guard's ``git_config_outside_change``: Network
+#: Shield never imports the guard); none registered = the event is kept unjudged.
+_git_config_judge: list[Callable[[str], list[dict[str, Any]]]] = []
+
+
+def judge_git_config_with(judge: Callable[[str], list[dict[str, Any]]]) -> None:
+    """Registers how a git settings file change is judged (one judge; the last wins)."""
+    _git_config_judge[:] = [judge]
+
+
+def _judge_git_config(event: dict[str, Any]) -> None:
+    """Adds ``git_keys`` (the code-running keys the file gained) to a git-config event, judged once here."""
+    if event.get("item_kind") != GIT_CONFIG or event["kind"] == "persistence-removed" or not _git_config_judge:
+        return
+    try:
+        event["git_keys"] = [str(found.get("key", ""))[:120] for found in _git_config_judge[0](event["id"])][:20]
+    except Exception:   # health: allow BLE001 -- a judge's fault leaves the event unjudged, never lost
+        logging.getLogger(__name__).warning("blackbox: the git settings judge failed", exc_info=True)
 PROXIES = ("http", "https", "socks", "auto-config", "auto-discovery")
 STATES = ("on", "off", "unknown", "block-all")
 FIXES = ("firewall-on", "stealth-on", "guest-off", "screen-sharing-off", "file-sharing-off", "remote-login-off",
          "remote-management-off")
 EVENT_KINDS = ("listener-new", "listener-closed", "persistence-new", "persistence-changed", "persistence-removed",
                "dns-changed", "proxy-set", "proxy-removed", "vpn-added", "firewall-changed", "helper-modified",
-               "dns-restored", "dns-restore-failed", "fix-applied", "fix-undone", "fix-failed")
+               "dns-restored", "dns-restore-failed", "fix-applied", "fix-undone", "fix-failed",
+               "user-environment-restored", "user-environment-restore-failed", "user-environment-changed",
+               "user-environment-in-service",
+               # Linux: journald dropped messages from a person's programs, so a refusal mark may be
+               # among them (helper observe/journal_drops.rs; sent only once announced, LES-226)
+               "journal-dropped",
+               # Linux: a home the root watch could not look at in time (a FUSE mount, a hung
+               # network home): could-not-tell for what starts by itself there (home_looks.rs)
+               "look-timed-out")
+#: The user-manager variables the Linux helper puts back (``enforce/user_environment.rs`` WATCHED).
+USER_ENVIRONMENT_KEYS = ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH", "BASH_ENV", "ENV")
+#: The largest count and user id a journal-dropped event may carry.
+MAX_DROPPED, MAX_UID = 1_000_000_000, 2**32 - 1
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _lock = threading.Lock()
 
@@ -193,6 +231,17 @@ def _event(raw: Any, now: float) -> dict[str, Any]:
         event["error"] = _text(raw.get("error", ""), "error", 300)
     elif kind == "dns-restore-failed":
         event["error"] = _text(raw.get("error", ""), "error", 300)
+    elif kind.startswith("user-environment-"):
+        event["user"] = _text(raw.get("user", ""), "user", 64)
+        event["keys"] = [_choice(k, "key", USER_ENVIRONMENT_KEYS) for k in _list(raw.get("keys", []), "keys", len(USER_ENVIRONMENT_KEYS))]
+        if kind == "user-environment-in-service":
+            event["pid"] = _whole(raw.get("pid", 0), "pid", 1 << 22)
+    elif kind == "look-timed-out":
+        uid = raw.get("uid")
+        event["uid"] = None if uid is None else _whole(uid, "uid", MAX_UID)
+    elif kind == "journal-dropped":
+        event["dropped"] = _whole(raw.get("dropped"), "dropped", MAX_DROPPED)
+        event["uid"] = _whole(raw.get("uid"), "uid", MAX_UID)
     return event
 
 
@@ -226,6 +275,7 @@ def record(report: Mapping[str, Any]) -> dict[str, Any]:
         state = read_json_object(_path()) or {}
         first_seen: dict[str, float] = dict(state.get("first_seen") or {})
         for event in report["events"]:
+            _judge_git_config(event)
             if event["kind"] in ("listener-new", "persistence-new"):
                 first_seen.setdefault(_key(event), event["ts"])
         if report["watching"]:

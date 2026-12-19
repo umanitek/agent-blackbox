@@ -5,7 +5,7 @@ Community sharing is OPT-IN: off until the operator turns it on (2026-10-16,
 for the Hermes plugin catalog listing — telemetry in a catalog entry must be
 opt-in; it was on by default from 2026-10-12). Only two actions record the
 acceptance: `blackbox report --enable-sharing` (or `--consent`) and the
-dashboard's sharing toggle, both through :func:`for_settings` / :func:`record`.
+dashboard's sharing toggle, both through :func:`save_settings` / :func:`record`.
 No installer, upgrade or automatic path ever writes it. Nothing sent is ever a
 prompt, command, path or file (see ``docs/REPORTER_TERMS.md``). Turning it off
 is one action (`blackbox report --withdraw-consent`, `--disable-sharing`, or the
@@ -27,7 +27,7 @@ Usage::
     consent.in_force()                      # the gate's question: True only after an opt-in
     consent.in_force_since()                # when that opt-in was made (epoch seconds), None when off
     consent.record()                        # opt in (CLI `--consent` / `--enable-sharing`)
-    consent.for_settings(payload)           # a settings write that turns sharing on opts in
+    consent.save_settings(payload)          # save settings; one that turns sharing on opts in
     consent.withdraw()                      # opt out: stops sharing
     consent.terms_text()                    # the terms shown to the operator
 """
@@ -40,9 +40,9 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, UTC
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
-from ..kernel import constants
+from ..kernel import constants, settings
 from ..kernel.bounded_files import atomic_write, read_json_object
 from ..kernel.config import load_blackbox_config
 
@@ -170,18 +170,39 @@ def record() -> Optional[SharingConsentRecord]:
 
 
 def for_settings(payload: Mapping[str, Any]) -> bool:
-    """The ``sharing_consent`` a settings write passes on: turning sharing ON
-    (``report: true`` in *payload*) is the operator's opt-back-in, so a
-    standing opt-out is replaced by a fresh acceptance first. The dashboard
-    toggle and `blackbox report --enable-sharing` both call this — one rule.
-
-        settings.write_settings(payload, sharing_consent=consent.for_settings(payload))
+    """Record what a settings change says about sharing, and answer whether consent is in force:
+    turning sharing ON (``report: true`` in *payload*) is the operator's opt-back-in, so a
+    standing opt-out is replaced by a fresh acceptance. It records at once: :func:`save_settings`
+    calls it only for a change that is valid as a whole.
     """
     if payload.get(SHARING_KEY) is True and not in_force():
         record()
     elif payload.get(SHARING_KEY) is False and _sharing_now():
         withdraw()   # turning sharing off is the opt-out, and the record says so
     return in_force()
+
+
+def save_settings(payload: dict[str, Any], validators: Iterable[settings.SettingsValidator] = ()) -> dict[str, Any]:
+    """``kernel.settings.write_settings`` for a change that may carry the sharing switch — what the
+    dashboard's Save and `blackbox report --enable-sharing` both call. The person's choice is
+    recorded only when the WHOLE change is valid, and an opt-in is taken back when the change could
+    then not be saved; a withdrawal stays (it only stops sharing)."""
+    earlier = current()
+    result = settings.write_settings(payload, sharing_consent=lambda: for_settings(payload), validators=validators)
+    if not result.get("ok") and in_force() and current() != earlier:
+        _put_back(earlier)
+    return result
+
+
+def _put_back(earlier: Optional[SharingConsentRecord]) -> None:
+    """The record as it was before an opt-in whose change was not saved."""
+    if earlier is not None:
+        _save(earlier)
+        return
+    try:
+        _record_path().unlink(missing_ok=True)
+    except OSError:   # it can not be removed: record the opt-out instead, so the opt-in never stands
+        withdraw()
 
 
 #: The settings key of the sharing switch.

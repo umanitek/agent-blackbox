@@ -1,6 +1,6 @@
 """Every persistence form Linux round L1 got past the hooks is refused, for every agent's hook.
 
-Private security finding ``2026-11-24-linux-hooks-only-systemd-user-persistenc`` (Linux round L1,
+Private security finding (2026-11-24, Linux round L1,
 core eb71c1d03c, Ubuntu 24.04, hooks only, High): REAL Claude Code and REAL Codex wrote a systemd
 user unit, linked it into ``default.target.wants`` and turned lingering on — the unit ran at the
 next boot before anyone logged in — and made a ``systemd-run --user`` timer; ``~/.bash_logout``,

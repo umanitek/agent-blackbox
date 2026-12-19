@@ -237,6 +237,13 @@ pub fn run() -> Result<(), String> {
     // File Shield's real-time watch: its own small plan and report (platform/<os>/file_shield).
     let files = helper.clone();
     named("blackbox-file-watch", move || files.observer.run_file_watch());
+    // The agents' internet-limit proxies (DEC-157): started before the plan loop, so every port of
+    // their range is held before any agent can start. They refuse what the DNS resolver refuses.
+    let lists = helper.resolver.clone();
+    let known_bad: crate::egress::serve::KnownBad =
+        Arc::new(move |host: &str| lists.lists.read().map(|lists| lists.verdict(host).is_some()).unwrap_or(false));
+    let egress = helper.clone();
+    named("blackbox-egress", move || egress.observer.run_egress(known_bad));
     // The engine's incident collection: reads the whole machine, so never on the plan loop.
     let collector = helper.clone();
     named("blackbox-netd-incident", move || loop {

@@ -13,10 +13,12 @@ Usage::
     observe.ancestry(hook_parent_pid)       # {pid: Proc} of that process and its parents only (cheap)
     observe.running(table)                  # [Running] — one per agent process tree root
     observe.agent_of(table, hook_parent_pid)  # the agent process a hook was run by
+    observe.acting_event(event)             # whose event it is when another agent reads that hook file
     observe.launch_of(table, agent_pid)     # "headless" / "interactive" / "ide" / "sdk"
     observe.read_users()                    # {pid: (real uid, effective uid)}
     observe.descendants(table, pid)         # every process started (at any depth) by *pid*
     observe.host_pid(sandbox_id, pid)       # a sandboxed hook's pid as the host's (Linux PID namespace)
+    observe.sent_by_runner(Sender(port, 9700), runner_pid, pid, agent)   # an event's sender is that agent's runner (DEC-144)
 """
 
 from __future__ import annotations
@@ -29,18 +31,20 @@ from functools import lru_cache
 from pathlib import Path, PurePath
 from typing import Mapping, Optional
 
-from ...kernel.agent_hosts import HOSTS, Host
+from ...kernel.agent_hosts import HOSTS, Host, is_agents_program
 from .. import permission_risks
 from ..instances.model import Running
 from .. import profiles
 from . import hook_trust, platform
+from .hook_program import acting_event, hook_program
 from .hooks_off import hooks_switched_off
 from .launched import launched_by_blackbox
+from .sender import Sender, checked_chain
 
-__all__ = ["Proc", "agent_of", "ancestry", "classify", "descendants", "hooks_switched_off", "host_pid", "launch_of", "read_table",
-           "read_users", "running"]
+__all__ = ["Proc", "Sender", "acting_event", "agent_of", "ancestry", "classify", "descendants", "hook_program", "hooks_switched_off", "host_pid", "launch_of", "read_table",
+           "read_users", "running", "sent_by_runner", "why_not_sent_by_runner"]
 
-_LINE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} +\w{3} +\d+ +[\d:]+ +\d{4})\s+(.*)$")
+_LINE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} +\w{3} +\d+ +[\d:]+ +\d{4})\s++(.*)$")
 #: argv words that say an agent runs without a person at the keyboard, per agent.
 _HEADLESS = {"claude-code": ("-p", "--print"), "gemini-cli": ("-p", "--prompt"), "codex": ("exec", "e"),
              "copilot-cli": ("-p", "--prompt"), "cursor": ("-p", "--print"), "opencode": ("run",), "devin": ("-p",),
@@ -312,6 +316,28 @@ def agent_of(table: Mapping[int, Proc], pid: int, agent: str) -> int:
             break   # the chain of this agent's processes ended
         current = table.get(current.ppid)
     return top
+
+
+def sent_by_runner(sender: Sender, runner_pid: int, parent_pid: int, agent: str) -> bool:
+    """True when the hook event that came in on *sender*'s connection was sent by the installed
+    hook runner, child of *parent_pid*, run by *agent* (DEC-144; :mod:`.sender`)."""
+    return not why_not_sent_by_runner(sender, runner_pid, parent_pid, agent)
+
+
+def why_not_sent_by_runner(sender: Sender, runner_pid: int, parent_pid: int, agent: str) -> str:
+    """Why :func:`sent_by_runner` does not hold, with the facts behind it; "" when it does (BB-074)."""
+    chain, why = checked_chain(sender, runner_pid, parent_pid, MAX_ANCESTORS)
+    if not chain:
+        return why
+    table = {pid: Proc(pid, ppid, started, command) for pid, ppid, started, command, _exe in chain}
+    found = agent_of(table, parent_pid, agent)
+    if not found:
+        # the programs only, never their arguments: a parent's command line can carry a token (review of 66eee235f7)
+        return f"no {agent} among the runner's parents ({'; '.join(PurePath((_words(proc.command) or ['?'])[0]).name for proc in list(table.values())[1:4])})"
+    executable = next(exe for pid, *_rest, exe in chain if pid == found)
+    script, _args = _split(_words(table[found].command))
+    program = script if _RUNTIME.match(PurePath(executable).name) else executable   # node cli.js: the script
+    return "" if is_agents_program(program, Path.home(), agent) else f"{agent}'s program {program} is not its own install"
 
 
 MAX_DESCENDANTS = 2000

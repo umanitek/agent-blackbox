@@ -118,8 +118,16 @@ def test_the_page_explains_each_control_and_shows_what_is_always_on(entry, tmp_p
     text = _flat(drawn["hosts"]["sec-perms"]).replace(": \n", ": ")
     user_apps = catalogue.BY_ID["user-apps"]
     for words in ("While blocked: ", user_apps.when_blocked, "If you relax it: ", user_apps.cost, "Strict default: Block",
-                  "When it applies: Applies at once", "after restart", "not controllable yet"):
+                  "When it applies: Applies at once", "after restart"):
         assert words in text
+    # The tag shows exactly when this OS has a permission it cannot enforce yet: on macOS none since
+    # the keychain and camera/microphone rules were proven (2026-12-12), on Linux the keychain.
+    unproven = [row for row in view["permissions"] if not row["controllable"]]
+    assert text.count("not controllable yet") == len(unproven), [row["id"] for row in unproven]
+    marked = {**view, "permissions": [{**row, "controllable": False} if row["id"] == "docker" else row
+                                      for row in view["permissions"]]}
+    shown = _flat(_render(tmp_path, {"answers": _answers(marked)})["hosts"]["sec-perms"])
+    assert shown.count("not controllable yet") == len(unproven) + 1, "an unproven permission must say so"
     always = "\n".join(drawn["hosts"]["sec-always"])
     assert all(each.name in always and each.why in always for each in catalogue.ALWAYS_ON)
     assert not any(line.lstrip().startswith("button") for line in drawn["hosts"]["sec-always"])   # read-only

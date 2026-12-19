@@ -11,6 +11,15 @@ from plugins.blackbox.attach import plugin_copy as attach_plugin_copy
 from plugins.blackbox.dashboard import server
 from plugins.blackbox.dashboard.assistant import runner as assistant_runner
 
+
+@pytest.fixture(autouse=True)
+def _a_paired_browser(monkeypatch):
+    """These tests read the change token from /api/session as the page does: they stand for a browser
+    the person paired (``dashboard.session_gate``; its own tests meet the real check)."""
+    from plugins.blackbox.dashboard import session_gate
+    monkeypatch.setattr(session_gate, "paired_browser", lambda _request: True)
+
+
 #: A child `hermes` is the Hermes that is running: this Python, never whichever `hermes` is on PATH.
 THIS_HERMES = [sys.executable, "-m", "hermes_cli.main"]
 

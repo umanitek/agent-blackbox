@@ -36,6 +36,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from ..whole_numbers import whole_number
 from . import base58
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ _JSON_KEY = re.compile(r"\[\s*(?:\d{1,3}\s*,\s*){63}\d{1,3}\s*\]")
 #: A cut run must start a token (no letter or digit before it) and hold a non-hex letter:
 #: a hash, or the tail of one, at the end of a line is not a key.
 _CUT_BASE58 = re.compile(r"(?<![0-9A-Za-z])(?=[0-9A-Za-z]{0,107}[g-km-zG-HJ-NP-Z])[1-9A-HJ-NP-Za-km-z]{45,89}\Z")
-_CUT_JSON = re.compile(r"\[\s*(?:\d{1,3}\s*,\s*){31,63}\d{0,3}\s*\Z")
+_CUT_JSON = re.compile(r"\[\s*+(?:\d{1,3}\s*+,\s*+){31,63}\d{0,3}\s*+\Z")
 #: …and the hex form cut off (65+ hex: a lone 64-hex value is a hash, left alone). A cut
 #: base64 key is NOT removed: its alphabet is a URL path's, so the rule would eat the end
 #: of ordinary log lines (a known gap; whole base64 keys are verified and removed).
@@ -65,8 +66,8 @@ _SEED_BYTES = 32
 
 
 def _json_bytes(text: str) -> Optional[bytes]:
-    values = [int(part) for part in re.findall(r"\d+", text)]
-    return bytes(values) if all(value < 256 for value in values) else None
+    values = [whole_number(part, 256) for part in re.findall(r"\d+", text)]   # 256: no byte, however long
+    return bytes(values) if all(value is not None and value < 256 for value in values) else None
 
 
 def _public_key(seed: bytes) -> Optional[bytes]:

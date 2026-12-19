@@ -354,3 +354,62 @@ def test_the_readiness_poll_counts_the_rules_once_per_reading_and_keeps_readings
     readiness.readiness_payload(count, None, run=run_b)
     assert len(counted) == 2          # another run: its own reading, not run_a's
     readiness._cache.clear()
+
+
+# -- why setup stopped ------------------------------------------------------------------------------
+
+def _stopped_setup(tmp_path: Path, log: str) -> SetupRun:
+    run = SetupRun(folder=lambda: tmp_path)
+    (tmp_path / "setup.log").write_text(log, encoding="utf-8")
+    (tmp_path / "run.json").write_text(json.dumps({"started": 1.0, "finished": 2.0, "exitCode": 1}), encoding="utf-8")
+    return run
+
+
+def _error_shown(monkeypatch, tmp_path: Path, log: str) -> str:
+    _payload(monkeypatch, tmp_path, node_reachable=None, node_installed=False, rules=0, link=None)   # the stand-ins
+    readiness._cache.clear()
+    return readiness.readiness_payload(0, None, run=_stopped_setup(tmp_path, log))["setup"]["error"]
+
+
+def test_the_page_gets_the_whole_reason_and_what_to_do_not_the_undo_line(monkeypatch, tmp_path):
+    """Setup from the page has no terminal, so a first one stops at the helper's password. The installer then
+    prints that it puts the machine back, which says nothing to the person. The words are the installer's own."""
+    from tests.plugins._blackbox_installer_shell import functions_with_callees
+    installer = (PLUGIN / "setup" / "blackbox-install.sh").read_text(encoding="utf-8")
+    script = tmp_path / "stop.sh"
+    script.write_text("\n".join([
+        'GREEN="" YELLOW="" CYAN=$(printf "\\033[36m") RED=$(printf "\\033[31m") NC=$(printf "\\033[0m") MINT="" BOLD=""',
+        functions_with_callees(installer, ["helper_unavailable", "rollback_install"],
+                               provided={name for name in ("rollback_system_protection rollback_stop_started rollback_services "
+                                                           "rollback_docker_store rollback_docker_desktop rollback_launchers rollback_files "
+                                                           "rollback_repo_head rollback_checkout_layout rollback_restart_previous "
+                                                           "rollback_restart_dashboard rollback_leftovers").split()}),
+        *(f"{name}() {{ :; }}" for name in ("rollback_system_protection rollback_stop_started rollback_services rollback_docker_store "
+                                            "rollback_docker_desktop rollback_launchers rollback_files rollback_repo_head "
+                                            "rollback_checkout_layout rollback_restart_previous rollback_restart_dashboard rollback_leftovers").split()),
+        "BLACKBOX_NEW_INSTALL=true BLACKBOX_SETUP_ONLY=true BLACKBOX_HELPER_DAEMON=/nonexistent/x",
+        "trap rollback_install EXIT", 'helper_unavailable "nobody is at a terminal to type the administrator password"',
+    ]), encoding="utf-8")
+    import subprocess
+    said = subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, check=False, timeout=60)
+    assert said.returncode == 1 and "Putting this machine back" in said.stdout, said.stdout + said.stderr
+
+    assert _error_shown(monkeypatch, tmp_path, said.stdout) == (
+        "Blackbox was not installed: its system protection helper is a required part, and nobody is at a terminal to type the "
+        "administrator password. Open a terminal and run: hermes blackbox setup")
+
+
+def test_a_reason_without_the_undo_line_is_still_the_last_one(monkeypatch, tmp_path):
+    assert _error_shown(monkeypatch, tmp_path, "✗ first\n→ a step\n✓ fine\n✗ npm failed\n") == "npm failed"
+
+
+def test_the_page_offers_the_command_to_copy_when_setup_stopped():
+    page = (PLUGIN / "desktop" / "plugin.js").read_text(encoding="utf-8")
+    assert "const SETUP_COMMAND = 'hermes blackbox setup'" in page and "jsx(CopyCommand, { text: SETUP_COMMAND })" in page
+    assert "r.stage === 'setup-needed' || r.stage === 'setup-failed'" in page
+
+
+def test_the_text_shown_after_a_catalog_install_says_the_one_step_left():
+    """Hermes prints a plugin's after-install.md when `hermes plugins install` is done."""
+    text = (PLUGIN / "after-install.md").read_text(encoding="utf-8")
+    assert "one step left" in text and "hermes blackbox setup" in text and "administrator password once" in text

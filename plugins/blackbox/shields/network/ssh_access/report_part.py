@@ -37,7 +37,7 @@ from ...shield_api import ShieldApiError
 from . import frozen_mark, removals, requests
 from .events import EVENT_FIELDS, KINDS, MAX_EVENTS, keep
 from .keys import FINGERPRINT, KEY_TYPES
-from .model import FREEZE_BY, FREEZE_LEVELS, LEVELS, FreezeState
+from .model import CONTROLLED_LEVELS, FREEZE_BY, FREEZE_LEVELS, LEVELS, ControlState, FreezeState
 
 MAX_KEYS = 2000
 MAX_EVENTS_PER_REPORT = 200
@@ -216,6 +216,19 @@ def freeze(now: Optional[float] = None) -> Optional[FreezeState]:
     return FreezeState(frozen=True, freeze_id=raw["freeze_id"], level=raw["level"], by=raw["by"], reason=raw.get("reason", ""),
                        trigger=raw.get("trigger", ""), since=float(raw.get("since") or 0), auto_release_at=float(raw.get("auto_release_at") or 0),
                        organisation=raw.get("organisation", ""), in_effect=bool(raw.get("in_effect")) and kept["fresh"])
+
+
+def control_state(now: Optional[float] = None) -> ControlState:
+    """sshd's control as the helper last reported it; ``in_effect`` None once that report is stale
+    or when none came yet (unknown, never "in effect": LES-159, LES-166)."""
+    kept = state(now)
+    control: Mapping[str, Any] = kept.get("control") or {}
+    frozen = bool((kept.get("freeze") or {}).get("frozen"))
+    measured = kept["fresh"] and bool(control)
+    return ControlState(controlled=kept.get("level") in CONTROLLED_LEVELS or frozen,
+                        in_effect=bool(control.get("in_effect")) if measured else None,
+                        error=str(control.get("error") or ""),
+                        organisation_error=str((kept.get("organisation") or {}).get("error") or ""))
 
 
 def helper_holds(freeze_id: str, now: Optional[float] = None) -> bool:

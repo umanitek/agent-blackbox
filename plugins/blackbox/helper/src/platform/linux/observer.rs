@@ -46,6 +46,11 @@ impl Observer for LinuxObserver {
     const SYSTEM_WATCH_STACK: usize = super::system_guard::STACK_BYTES;
 
     fn look(&self, _watching: bool) -> bool { false }
+
+    /// The agents' internet-limit proxies (N3): the agent guard confines a limited agent to its port.
+    fn run_egress(&self, known_bad: crate::egress::serve::KnownBad) {
+        super::egress_ports::run(known_bad);
+    }
     fn look_remote(&self, watching: bool) -> bool {
         let Ok(mut remote) = self.remote.lock() else { return false };
         if !watching {

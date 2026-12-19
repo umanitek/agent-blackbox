@@ -16,7 +16,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
-from . import posture_fix, remote_lock, tamper_guard
+from . import blocklists, posture_fix, remote_lock, tamper_guard
+from .. import mode as mode_module
 
 #: Brute-force rules where a HIGHER value lets more guessing through (raising weakens) and where
 #: a LOWER value does (shrinking weakens): more failures allowed, a shorter window, shorter blocks.
@@ -60,7 +61,18 @@ def posture_fix_write(body: Mapping[str, Any]) -> list[str]:
     return []
 
 
+def list_accept_size(body: Mapping[str, Any]) -> list[str]:
+    """Taking a public list's smaller download always asks: fewer names is less protection."""
+    pack = next((pack for pack in mode_module.list_packs() if pack.id == body.get("list")), None)
+    if pack is None:
+        return ["Accept a public list's new size"]   # refused by the write itself; asking costs nothing
+    now = blocklists.state(pack)
+    why = f" ({now.refused})" if now.refused else ""
+    return [f"Accept {pack.name}'s new, smaller size{why}: it blocks fewer names from now on"]
+
+
 JUDGES: dict[str, Callable[[Mapping[str, Any]], list[str]]] = {
+    "list-accept-size": list_accept_size,
     "remote-settings": remote_settings,
     "unblock-address": unblock_address,
     "tamper-guard": tamper_guard_write,

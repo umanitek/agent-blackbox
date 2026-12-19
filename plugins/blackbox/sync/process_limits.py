@@ -137,13 +137,15 @@ def resolve_dkg_heap_mb(default_mb: int = 8192) -> int:
     Oxigraph store is a second process on the same machine that grows to
     2–2.5 GB during a first sync, and a 4 GB bench whose node was allowed 75%
     was killed by the kernel twice before the sync finished (2026-10-22).
+    Below :data:`CAPPED_BELOW_MB` it is a THIRD (:data:`CAPPED_HEAP_DIVISOR`): the node, its store
+    and the person's programs share under 7 GB, and the node peaked at 959 MB on 4 GB (round 6).
     """
     if default_mb <= 0:
         raise ProcessLimitsError("default DKG heap must be positive")
     limit_mb = effective_memory_mb()
     if limit_mb is None:
         return default_mb
-    sized = limit_mb // 2
+    sized = limit_mb // (CAPPED_HEAP_DIVISOR if limit_mb < CAPPED_BELOW_MB else 2)
     if sized <= 0:
         raise ProcessLimitsError("effective memory limit is too small for DKG")
     return min(default_mb, sized)
@@ -151,9 +153,12 @@ def resolve_dkg_heap_mb(default_mb: int = 8192) -> int:
 
 #: Sync transfers the node runs at once and its queue: the node's own defaults (10, 20)
 #: from SMALL_MACHINE_MB up; below that (4, 8) — every transfer in flight is store work,
-#: and on a 4 GB machine the store's peak at 10 slots was what the kernel killed.
+#: and on a 4 GB machine the store's peak at 10 slots was what the kernel killed. Below
+#: CAPPED_BELOW_MB (2, 4): at 4 slots the store still reached 2,371 MB on 4 GB (round 6); a
+#: slower first sync that finishes beats a faster one the memory cap stops.
 SYNC_SLOTS_FULL = (10, 20)
 SYNC_SLOTS_SMALL = (4, 8)
+SYNC_SLOTS_CAPPED = (2, 4)
 SMALL_MACHINE_MB = 8192
 
 
@@ -163,7 +168,43 @@ def sync_slots(memory_mb: Optional[int] = None) -> tuple[int, int]:
     limit = effective_memory_mb() if memory_mb is None else memory_mb
     if limit is None or limit >= SMALL_MACHINE_MB:
         return SYNC_SLOTS_FULL
-    return SYNC_SLOTS_SMALL
+    return SYNC_SLOTS_CAPPED if limit < CAPPED_BELOW_MB else SYNC_SLOTS_SMALL
+
+
+#: The node's memory cap (Linux: the systemd unit's ``MemoryHigh=`` / ``MemoryMax=``; the node's
+#: Oxigraph store runs as its child, in the same cgroup) on machines below CAPPED_BELOW_MB — the
+#: installer's "needs about 8 GB" line (7 GiB reported). Live round 6 (BB-PENDING-980c58, 4 GB):
+#: the first sync took the store to 2,371 MB RSS (2,492 MB anonymous) beside a 959 MB node, the
+#: machine's available memory fell to 40 MB and the kernel killed the store at +437 s. The 4 GB
+#: floor alone does not protect the person's own programs; a cap keeps the pressure, and any
+#: kill, inside Blackbox's cgroup. MemoryHigh makes the kernel reclaim from it first, MemoryMax
+#: is the hard line. The cap is the BACKSTOP; the node and store are made smaller first (a third
+#: of the memory for the heap, SYNC_SLOTS_CAPPED, and the installer's glibc arena limit for the
+#: store). Values (DEC-124, superseding DEC-123): 55% / 65% — 2,142 / 2,532 MB on the 3,896 MB bench
+#: machine, so even at the hard line the person keeps the 800 MB round 7 asks for beside the
+#: dashboard. MemoryHigh stays near the line: without swap, anonymous memory over it can only be
+#: throttled, and a low one would stall the sync instead of protecting anything.
+CAPPED_BELOW_MB = 7 * 1024
+CAPPED_HEAP_DIVISOR = 3
+MEMORY_HIGH_PERCENT = 55
+MEMORY_MAX_PERCENT = 65
+
+
+@dataclass(frozen=True)
+class MemoryCap:
+    """The node's cgroup memory cap in MB: ``high_mb`` (reclaim from here) <= ``max_mb`` (hard)."""
+
+    high_mb: int
+    max_mb: int
+
+
+def memory_cap(memory_mb: Optional[int] = None) -> Optional[MemoryCap]:
+    """The cap for a machine with *memory_mb* (default: this machine's effective memory), or None:
+    a machine of CAPPED_BELOW_MB or more, or one whose memory could not be read, runs uncapped."""
+    limit = effective_memory_mb() if memory_mb is None else memory_mb
+    if limit is None or limit <= 0 or limit >= CAPPED_BELOW_MB:
+        return None
+    return MemoryCap(limit * MEMORY_HIGH_PERCENT // 100, limit * MEMORY_MAX_PERCENT // 100)
 
 
 def merge_node_options(node_options: str, heap_mb: int) -> str:

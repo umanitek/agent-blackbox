@@ -13,12 +13,12 @@ turn would otherwise raise. Split out of ``hooks.py`` on 2026-10-22 (it stood at
 
 from __future__ import annotations
 
-import json
 
 import time
 from typing import Any, Optional
 
 from .. import detection
+from ..kernel.whole_numbers import load_json
 from . import session_context
 
 _seen_api_findings: dict[tuple, float] = {}
@@ -134,7 +134,7 @@ def _readable(text: str) -> str:
     if text[:1] not in "{[":
         return text
     try:
-        return detection.injection_scan_text(json.loads(text))
+        return detection.injection_scan_text(load_json(text))
     except (ValueError, RecursionError):
         return text
 

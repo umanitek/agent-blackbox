@@ -77,7 +77,7 @@ async function callRest(path, opts) {
   } catch (error) {
     const text = String((error && error.message) || error || '')
     const refusal = serverRefusal(text)
-    return { ...refusal, error: refusal.error || text, dashboardDown: /dashboard is not running|503/.test(text) }
+    return { ...refusal, error: refusalWords(refusal) || text, dashboardDown: /dashboard is not running|503/.test(text) }
   }
 }
 
@@ -91,6 +91,12 @@ function serverRefusal(text) {
   } catch {
     return {}
   }
+}
+
+// Why the dashboard refused, in its own words: its error, its errors, or each agent's.
+function refusalWords(refusal) {
+  const rows = asList(refusal.targets).map(row => asObject(row).error)
+  return [refusal.error, ...asList(refusal.errors), ...rows].filter(Boolean).join(' · ')
 }
 
 // enabled=false keeps the hook (hooks run in a fixed order) but sends nothing, e.g. a lookup with no identifier.

@@ -26,6 +26,7 @@
 pub mod answer;
 pub mod files;
 pub mod grammar;
+pub mod held;
 pub mod host_keys;
 pub mod utmp;
 

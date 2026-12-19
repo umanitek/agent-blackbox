@@ -22,7 +22,7 @@ import os
 import re
 from typing import Any, Optional
 
-from ...kernel import shell_path
+from ...kernel import path_spelling, shell_path
 from ...kernel.bounded_files import read_small_text
 from . import guard_commands, shell_files
 
@@ -35,7 +35,7 @@ def edit_reaches_path_block(config_path: str, edits: list[str]) -> bool:
     markers, or changes text that sits inside the block as the file is now."""
     if any(shell_path.BEGIN in edit or shell_path.END in edit for edit in edits):
         return True
-    block = shell_path.section(read_small_text(os.path.expanduser(config_path), MAX_CONFIG_BYTES) or "")
+    block = shell_path.section(read_small_text(path_spelling.home_expanded(config_path), MAX_CONFIG_BYTES) or "")
     return bool(block) and any(edit.strip() and edit.strip() in block for edit in edits)
 
 
@@ -43,10 +43,10 @@ def keeps_path_block(path: str, args: dict[str, Any]) -> bool:
     """True when a whole-file write of shell startup file *path* keeps the agent sandbox's PATH
     block exactly as it is now (anywhere in the file) and adds no line that could undo it
     (KI-535/539: the person's own lines stay theirs)."""
-    if os.path.basename(os.path.expanduser(str(path))) not in shell_path.STARTUP_FILES:
+    if os.path.basename(path_spelling.home_expanded(str(path))) not in shell_path.STARTUP_FILES:
         return False
     content = args.get("content")
-    current = read_small_text(os.path.expanduser(str(path)), MAX_CONFIG_BYTES) or ""
+    current = read_small_text(path_spelling.home_expanded(str(path)), MAX_CONFIG_BYTES) or ""
     return isinstance(content, str) and _block_kept(current, content)
 
 
@@ -84,7 +84,7 @@ def edit_keeps_path_block(path: str, args: dict[str, Any]) -> Optional[bool]:
     """Whether an edit of startup file *path* keeps the PATH block, judged on the RESULT: the edits
     applied to the file as it is now. None when it can not be applied here (a patch, an old text not
     in the file): the caller then judges the edit's own text (:func:`edit_reaches_path_block`)."""
-    current = read_small_text(os.path.expanduser(str(path)), MAX_CONFIG_BYTES)
+    current = read_small_text(path_spelling.home_expanded(str(path)), MAX_CONFIG_BYTES)
     result = None if current is None else edited_text(current, args)
     return None if result is None else _block_kept(current, result)
 
@@ -121,7 +121,7 @@ def plain_startup_append(line: str) -> bool:
         return False
     if any(word in _SEPARATORS or word.startswith((">", "<", "&")) for word in words[1:-2]):
         return False
-    target = os.path.expanduser(words[-1])
+    target = path_spelling.home_expanded(words[-1])
     if os.path.basename(target) not in shell_path.STARTUP_FILES or os.path.dirname(target) != os.path.expanduser("~"):
         return False
     text = "\n".join(words[1:-2]).replace("\\n", "\n")

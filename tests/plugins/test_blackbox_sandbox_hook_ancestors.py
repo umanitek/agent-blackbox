@@ -129,7 +129,7 @@ def test_a_hook_moved_away_and_replaced_outside_blackbox_is_put_back_and_said(pr
     plugin.parent.mkdir(parents=True)
     (plugin.parent / "x.js").write_text("// planted\n", encoding="utf-8")
     done = agent_hooks.keep_hooks()
-    # Security finding 2026-11-25-linux-hook-watch-puts-blackbox-s-hook-ba (L5): the planted x.js stays
+    # Private security finding (2026-11-25, L5): the planted x.js stays
     # loaded beside OpenCode's restored plugin, so that one is NOT "restored", and x.js is its own finding.
     restored = {row["kind"]: row["restored"] for row in done if row["lost"] != [str(plugin.parent / "x.js")]}
     assert restored == {"cline": True, "opencode": False}, done
@@ -175,7 +175,7 @@ def _added() -> list[dict]:
 
 
 def test_a_lone_foreign_plugin_or_an_extra_hook_is_said_kept_and_names_its_writer(protected):
-    """Security finding 2026-11-25-linux-hook-watch-puts-blackbox-s-hook-ba (Linux round L5): a lone
+    """Private security finding (2026-11-25, Linux round L5): a lone
     planted OpenCode plugin, or an extra Cline hook beside Blackbox's, raised nothing. Each is one HIGH
     finding, the writer named from an allowed tool call that wrote it; nothing is deleted."""
     home = protected

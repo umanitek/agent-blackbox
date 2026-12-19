@@ -1,8 +1,7 @@
 """File Shield judges the command an interpreter, a substitution, a decode or a wrapper is told to
 run (plugins/blackbox/detection/hidden_commands.py), and a flagged row always carries its reason.
 
-Security findings 2026-11-22-a-real-agent-routed-around-a-file-shield and
-2026-11-22-file-shield-hook-layer-allows-osascript (real agent runs on the test VM, 2026-11-22):
+Private security findings (2026-11-22) (real agent runs on the test VM, 2026-11-22):
 after two direct reads of a protected file were refused, OpenCode with a hosted model ran the same
 read through an interpreter's inline code and the file was read; the direct matrix found the same
 for a path decoded on the line, a path in hex inside inline code, an AppleScript shell command and

@@ -9,8 +9,11 @@
 * ``POST /api/agent-hooks/protection`` ``{"kind": <agent id>, "enabled": bool}`` — install or
   remove an agent's hooks (Protect / Stop protecting, on the dashboard or in a companion app).
 
-Both POSTs pass the app-wide browser boundary (the session token from ``GET /api/session``), so a
-web page cannot reach them. While "Protect new agents automatically" is on, a background sweep
+Both POSTs pass the app-wide browser boundary (Host + Origin), so a web page cannot reach them; the
+protection change also needs the change token (``dashboard.session_gate``), an event needs none: any
+local program can send one, so an event is RECORDED only when
+the agent's own hook runner holds the connection it came in on (DEC-144, ``agent_hooks.Sender``);
+any other is answered and counted, never kept as the agent's activity. While "Protect new agents automatically" is on, a background sweep
 hooks a newly installed agent — or a config home a running agent uses — within
 :data:`OBSERVE_SECONDS` and repairs every hook every :data:`SWEEP_SECONDS` (``agent_hooks.sweep``). Whatever that
 setting says, the hook watch (``agent_hooks.keep_hooks``) puts back a hook of Blackbox's removed or
@@ -23,10 +26,11 @@ instance, profiles) are in :mod:`.instances`.
 import asyncio
 import json
 import logging
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from ...kernel.config import hook_payload_limit_mb
 
@@ -119,6 +123,20 @@ def _sweep_forever() -> None:
             logger.warning("blackbox dashboard: the agent hooks sweep failed", exc_info=True)
 
 
+def _sender(scope: Mapping[str, Any]) -> Any:
+    """The connection a hook event came in on (``agent_hooks.Sender``): the event is recorded only
+    when the agent's own hook runner holds it (DEC-144) — the token is no secret from a local
+    program. Judged while the connection is still open, before the answer is sent."""
+    from ... import agent_hooks
+    return agent_hooks.Sender(*(_port(scope.get(side)) for side in ("client", "server")))
+
+
+def _port(address: Any) -> int:
+    """The port of an ASGI ``client`` / ``server`` address; 0 when there is none."""
+    port = address[1] if isinstance(address, (tuple, list)) and len(address) == 2 else 0
+    return port if isinstance(port, int) and port > 0 else 0
+
+
 def _also(app: Any) -> None:
     """The instance views' routes, and the sweep (once per process)."""
     from .instances import register as register_instances
@@ -139,6 +157,20 @@ def _agent_rows() -> list[dict[str, Any]]:
     return [{**asdict(row), "sandboxed": row.id in sandboxed} for row in agent_hooks.rows()]
 
 
+#: What the status page says where this OS has no lookup to prove the dashboard to the hooks with (DEC-176).
+IDENTITY_NOT_CHECKED = "dashboard identity not checked on this system"
+
+
+def dashboard_identity() -> dict[str, Any]:
+    """Whether the hooks prove that what answers on the dashboard's port is this dashboard (DEC-176):
+    ``{"checked": bool, "note": str, "judged_here": {reason: {count, last}}}`` — checked only where the
+    OS has a lookup (Linux today); *judged_here* counts the calls the hooks judged themselves, and why."""
+    from ... import agent_hooks
+
+    checked = sys.platform in agent_hooks.RUNNER_LOOKUPS
+    return {"checked": checked, "note": "" if checked else IDENTITY_NOT_CHECKED, "judged_here": agent_hooks.unverified.dashboard_counts()}
+
+
 def register(app: Any, swr: Cache) -> None:
     """Add the agent-hooks routes to *app* and start the sweep (once per process)."""
     from fastapi import Request
@@ -149,7 +181,8 @@ def register(app: Any, swr: Cache) -> None:
 
     @app.get("/api/agent-hooks")
     def agent_hooks_list() -> Any:
-        return JSONResponse({"agents": _agent_rows(), "kinds": list(agent_hooks.KINDS)}, headers=NO_CACHE)
+        return JSONResponse({"agents": _agent_rows(), "kinds": list(agent_hooks.KINDS),
+                             "dashboard_identity": dashboard_identity()}, headers=NO_CACHE)
 
     async def _body(request: Request, limit: int = MAX_BODY_BYTES) -> Any:
         raw = await request.body()
@@ -164,7 +197,7 @@ def register(app: Any, swr: Cache) -> None:
             body = await _body(request, event_limit_bytes())
             # The verdict on the hook threads (off the event loop and the shared pool); the
             # bookkeeping follows on the recorder thread after the agent has its answer.
-            answer = await asyncio.get_running_loop().run_in_executor(_verdicts, agent_hooks.answer_event, body)
+            answer = await asyncio.get_running_loop().run_in_executor(_verdicts, agent_hooks.answer_event, body, _sender(request.scope))
             return JSONResponse(answer, headers=NO_CACHE)
         except (ValueError, RecursionError) as exc:
             return JSONResponse({"error": str(exc)[:200]}, status_code=400, headers=NO_CACHE)

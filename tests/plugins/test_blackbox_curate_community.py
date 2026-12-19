@@ -392,7 +392,7 @@ def test_a_revocations_advisory_twin_makes_the_next_pulse_withdraw_the_blocked_r
             "ecosystem": "npm", "packageName": "evil-pkg", "packageVersion": "1.2.3"}
     rs = compiler.Ruleset(context_graph_id=VM_GRAPH, dependency={"npm:evil-pkg@1.2.3": rule},
                           curator_revoked=frozenset({earlier}), kill_list={"sentinel": "kept"},
-                          verified_scope=live.VerifiedScope(context_graph_id=VM_GRAPH,
+                          verified_scope=live.VerifiedScope(context_graph_id=VM_GRAPH, store_url="http://127.0.0.1:9/query",
                                                             revoked_identifiers=frozenset({earlier})))
     rs.synced_at = time.time()
     rs.curator_manifest_state = "PENDING until 2026-10-14"

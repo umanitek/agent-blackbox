@@ -37,9 +37,9 @@ _VIEM_NAME = re.compile(rf"functionName\s*:\s*['\"`]({_NAMES})['\"`]", re.IGNORE
 _VIEM_ARGS = re.compile(r"\bargs\s*:\s*\[")
 _ENCODE_CALL = re.compile(rf"encodeFunctionData\(\s*['\"`]({_NAMES})['\"`]\s*,\s*\[", re.IGNORECASE)
 _DECLARATION = re.compile(r"(?:function|def)\s+$")
-_TYPE_NAME = re.compile(r"(?:address|bool|string|u?int\d*|bytes\d*)(?:\s+(?:calldata|memory)?\s*\w+)?")
+_TYPE_NAME = re.compile(r"(?:address|bool|string|u?int\d*|bytes\d*)(?:\s++(?:(?:calldata|memory)\s*+)?\w+)?")
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
-_WRAPPED = re.compile(r"[\w$.]+\(\s*(.+?)\s*\)")
+_WRAPPED = re.compile(r"[\w$.]+\(([\s\S]*)\)")
 _CLOSERS = {"(": ")", "[": "]", "{": "}"}
 #: How far a viem ``args`` array may sit from its ``functionName`` (same object literal).
 _VIEM_REACH = 600
@@ -77,8 +77,12 @@ def split_arguments(text: str, open_at: int) -> Optional[list[str]]:
 
 def _assigned(name: str, text: str, before: int) -> Optional[str]:
     """The value last assigned to variable *name* before position *before*, as written."""
-    assignment = re.compile(rf"(?<![\w$.]){re.escape(name)}\s*(?::\s*[^=\n]+?)?=(?![=>])\s*([^\n;]+)")
-    values = [match.group(1) for match in assignment.finditer(text, max(0, before - _ASSIGNMENT_REACH), before)]
+    # ``name: type`` with no value is read past up to the next ``=`` or line, but for a later *name* that ends the
+    # line (its value may follow on the next one): read again from every ``name:``, a line cost its length squared.
+    start = rf"(?<![\w$.]){re.escape(name)}\s*"
+    assignment = re.compile(rf"{start}(?:(?::(?:\s*\n)?[^=\n]++)?=(?![=>])\s*([^\n;]+)|:(?:\s*\n)?(?:(?!{start}:?\s*\n)[^=\n])*+)")
+    found = assignment.finditer(text, max(0, before - _ASSIGNMENT_REACH), before)
+    values = [match.group(1) for match in found if match.group(1)]
     return values[-1].strip() if values else None
 
 
@@ -87,7 +91,7 @@ def resolve(expression: str, text: str, before: int) -> str:
     bare or wrapped in a conversion call — the value assigned to it before *before*."""
     for _hop in range(_MAX_HOPS):
         wrapped = _WRAPPED.fullmatch(expression)
-        name = wrapped.group(1) if wrapped else expression
+        name = wrapped.group(1).strip() if wrapped else expression
         value = _assigned(name, text, before) if _IDENTIFIER.fullmatch(name) else None
         if value is None:
             break

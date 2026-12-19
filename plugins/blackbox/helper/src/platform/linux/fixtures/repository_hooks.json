@@ -1,0 +1,10 @@
+{
+ "plugin": [
+  "*/.git/hooks",
+  "*/.git/modules/*/hooks"
+ ],
+ "launcher": [
+  "hooks",
+  "modules/*/hooks"
+ ]
+}

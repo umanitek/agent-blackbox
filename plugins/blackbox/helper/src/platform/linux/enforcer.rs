@@ -10,7 +10,7 @@ use super::enforce::{dns, freeze, nft, ssh};
 use super::observe::{ssh_mark, ssh_sessions};
 use super::{procfs, NOT_YET};
 use crate::platform::sshd_files::Written;
-use crate::platform::{AccessControl, Enforcer, Filter, Pointed, SavedDns};
+use crate::platform::{AccessControl, Enforcer, Filter, InEffect, Pointed, SavedDns};
 use crate::ssh_access::judge::SessionSeen;
 use crate::ssh_access::{Control, FreezeRecord, Inventory};
 
@@ -97,7 +97,7 @@ impl AccessControl for LinuxEnforcer {
     fn ssh_intact(&self, control: &Control, written: &Written) -> Option<bool> {
         ssh::intact(control, written)
     }
-    fn ssh_in_effect(&self, control: &Control) -> Option<bool> {
+    fn ssh_in_effect(&self, control: &Control) -> InEffect {
         ssh::in_effect(control)
     }
     fn ssh_ports(&self) -> Option<Vec<u16>> {

@@ -22,6 +22,7 @@ use std::process::Command;
 use serde_json::{json, Value};
 
 use crate::command;
+use crate::platform::report_user;
 use crate::ssh_access::judge::SessionSeen;
 
 use super::ssh_sessions::{AUTH_LOGS, JOURNALCTL};
@@ -43,7 +44,11 @@ const METHODS: &[&str] = &["publickey", "password", "keyboard-interactive"];
 pub struct Failed {
     pub method: String,
     pub user: String,
-    pub remote_ip: IpAddr,
+    /// The address the failure is charged to — None when it can not be: the line names more than
+    /// one "from <ip> port <n>" (client text can hold one), or its sender could not be checked
+    /// (the journal is not being written). A failure without an address is reported, never counted
+    /// toward an auto-block (the plugin counts only failures with an address).
+    pub remote_ip: Option<IpAddr>,
     /// The sshd process of that connection (one connection, one count when it logged no "Failed").
     pub pid: u32,
 }
@@ -56,28 +61,48 @@ fn method_of(word: &str) -> String {
 /// What one sshd log message says about a failed login: `Some((failed, counts_alone))` — a
 /// "Failed …" line counts alone; a "closed/disconnected by authenticating|invalid user … [preauth]"
 /// line counts only when its connection logged no "Failed" line.
+/// An address as sshd writes it: an IPv4 or IPv6 address, an IPv6 one with its "%scope" (the
+/// interface of a link-local address, fe80::1%eth0) taken off.
+fn address(word: &str) -> Option<IpAddr> {
+    word.split_once('%').map_or(word, |(address, _scope)| address).parse().ok()
+}
+
 pub fn parse_failure(message: &str, pid: u32) -> Option<(Failed, bool)> {
     let words: Vec<&str> = message.split_whitespace().collect();
-    let ip_after = |position: usize| words.get(position).and_then(|word| word.parse::<IpAddr>().ok());
+    let is_number = |at: usize| words.get(at).is_some_and(|word| word.trim_end_matches(':').parse::<u16>().is_ok());
+    // Every "<anything> port <n>" in the line counts as an address position, whether or not the
+    // word before "port" reads as an address (review): a link-local fe80::1%eth0 did not parse, so
+    // a client on the same link that put "from 10.9.9.9 port 1" in its user name had the ONE
+    // parseable address on the line charged. An address that can not be read makes the line
+    // ambiguous, never leaves the injected one alone.
+    let addresses: Vec<usize> = (0..words.len()).filter(|&at| words.get(at + 1) == Some(&"port") && is_number(at + 2)).collect();
+    // WHY only an UNAMBIGUOUS address (review, twice): the client chooses the user name, written
+    // BEFORE the address, and a certificate's ID, written AFTER it, and either can hold a whole
+    // "from <ip> port <n> ssh2", so no choice of "first" or "last" is safe. With more than one the
+    // failure is reported without an address and never counted: an attacker may avoid being
+    // counted by its choice of name, but can never charge another address (an auto-block steered
+    // onto the organisation's own server, LES-212).
+    let only = |positions: &[usize]| -> Option<IpAddr> {
+        match positions { [at] => address(words[*at]), _ => None }
+    };
     if words.first() == Some(&"Failed") && words.get(2) == Some(&"for") {
-        let from = words.iter().position(|word| *word == "from")?;
-        let user = words[3..from].iter().copied().filter(|word| !matches!(*word, "invalid" | "user")).collect::<Vec<_>>().join(" ");
-        return Some((Failed { method: method_of(words[1]), user, remote_ip: ip_after(from + 1)?, pid }, true));
+        let froms: Vec<usize> = addresses.iter().copied().filter(|&at| at >= 1 && words[at - 1] == "from").collect();
+        let first = *froms.first()? - 1;
+        let user = words[3..first].iter().copied().filter(|word| !matches!(*word, "invalid" | "user")).collect::<Vec<_>>().join(" ");
+        return Some((Failed { method: method_of(words[1]), user, remote_ip: only(&froms), pid }, true));
     }
     let closing = (message.starts_with("Connection closed by ") || message.starts_with("Disconnected from "))
         && message.ends_with("[preauth]");
     let who = words.iter().position(|word| *word == "authenticating" || *word == "invalid")?;
-    if !closing || words.get(who + 1) != Some(&"user") {
+    if !closing || words.get(who + 1) != Some(&"user") || addresses.is_empty() {
         return None;
     }
-    let port = words.iter().position(|word| *word == "port")?;
-    let ip = ip_after(port.checked_sub(1)?)?;
-    let user = words[who + 2..port - 1].join(" ");
-    Some((Failed { method: String::new(), user, remote_ip: ip, pid }, false))
+    let user = words.get(who + 2..addresses[0]).map(|part| part.join(" ")).unwrap_or_default();
+    Some((Failed { method: String::new(), user, remote_ip: only(&addresses), pid }, false))
 }
 
 /// sshd's failed logins since the last read: the journal by its cursor and the auth log by its
-/// offset, both followed ([`newest`]). The first read only finds where "now" is (old failures are
+/// offset, both followed ([`source`]). The first read only finds where "now" is (old failures are
 /// not news).
 #[derive(Debug, Default)]
 pub struct Failures {
@@ -88,6 +113,35 @@ pub struct Failures {
     /// The last lines taken, whichever source brought them: a line rsyslog wrote a moment after
     /// the journal gave it is not counted twice.
     seen: VecDeque<(u32, String)>,
+    /// The nonce of the last probe line sent to journald, and when ([`Failures::journal_written`]).
+    probe: Option<String>,
+    probed: Option<std::time::Instant>,
+    journal_live: bool,
+}
+
+/// How often the journal is proven written, and the tag of the probe line.
+pub const PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+pub const PROBE_TAG: &str = "blackbox-netd-probe";
+const JOURNAL_SOCKET: &str = "/run/systemd/journal/socket";
+
+/// The journalctl arguments that find the probe line holding *nonce* sent by process *pid* as root:
+/// matches on journald's own fields (`_UID`, `_PID`, set from the sender's credentials) and on the
+/// message itself, never on the last lines under a tag.
+pub fn probe_readback(nonce: &str, pid: u32) -> Vec<String> {
+    vec!["--no-pager".into(), "-o".into(), "cat".into(), "_UID=0".into(), format!("_PID={pid}"),
+         format!("SYSLOG_IDENTIFIER={PROBE_TAG}"), format!("MESSAGE={nonce}")]
+}
+
+/// Sends journald one line tagged [`PROBE_TAG`] holding a fresh random nonce, by its native
+/// socket (no program run); the nonce, None when it could not be sent.
+fn send_probe() -> Option<String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 12];
+    std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut bytes).ok()?;
+    let nonce: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let socket = std::os::unix::net::UnixDatagram::unbound().ok()?;
+    socket.send_to(format!("SYSLOG_IDENTIFIER={PROBE_TAG}\nPRIORITY=7\nMESSAGE={nonce}\n").as_bytes(), JOURNAL_SOCKET).ok()?;
+    Some(nonce)
 }
 
 /// `(message, pid)` of each journal entry in `journalctl -o json` *output*, and the last cursor.
@@ -98,6 +152,10 @@ pub fn journal_entries(output: &str) -> (Vec<(String, u32)>, Option<String>) {
         let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
         cursor = entry["__CURSOR"].as_str().map(str::to_string).or(cursor);
         let pid = entry["_PID"].as_str().and_then(|pid| pid.parse().ok()).unwrap_or(0);
+        // Belt and braces for the query's own `_UID=0`: an entry not from root is never counted.
+        if entry["_UID"].as_str() != Some("0") {
+            continue;
+        }
         if let Some(message) = entry["MESSAGE"].as_str() {
             entries.push((message.to_string(), pid));
         }
@@ -116,15 +174,18 @@ pub fn log_entries(text: &str) -> Vec<(String, u32)> {
     }).collect()
 }
 
-/// Which source's new lines to count this read: the journal's when it has any, else the auth
-/// log's. Both are followed every read (the auth log's offset always moves on, so no line is
-/// counted twice: journald hands sshd's lines to syslog, never the other way round). WHY: a
-/// journal that STOPPED keeping (`Storage=none`, live round 1) still answers from its old files,
-/// so "the journal answered" never meant it is still written — failed logins went uncounted.
-pub fn newest(journal: Option<Vec<(String, u32)>>, auth_log: Vec<(String, u32)>) -> Vec<(String, u32)> {
-    match journal {
-        Some(entries) if !entries.is_empty() => entries,
-        _ => auth_log,
+/// Which source's new lines to count this read, and whether their senders were checked. The
+/// journal's alone whenever the journal is being WRITTEN (*journal_live*, proven by the helper's
+/// own probe line coming back — LES-211: a journal that stopped keeping, `Storage=none`, still
+/// answers from its old files), even on a read with no new lines; else the auth log's, unchecked.
+/// WHY never fall back on an empty read (review: proven): a person's `logger -t 'sshd[<pid>]'` is
+/// dropped by the journal's `_UID=0` but lands in the auth log, and the fallback then counted it.
+/// The auth log can not say who wrote a line, so its failures are reported, never counted.
+pub fn source(journal_live: bool, journal: Option<Vec<(String, u32)>>, auth_log: Vec<(String, u32)>) -> (Vec<(String, u32)>, bool) {
+    if journal_live {
+        (journal.unwrap_or_default(), true)
+    } else {
+        (auth_log, false)
     }
 }
 
@@ -132,7 +193,12 @@ impl Failures {
     fn journal(&mut self) -> Option<Vec<(String, u32)>> {
         // The first read asks only for the newest entry: its cursor is where "now" is.
         let count = if self.cursor.is_some() { MAX_ENTRIES } else { "1" };
-        let mut args: Vec<String> = ["--no-pager", "-o", "json", "-n", count, "_COMM=sshd", "_COMM=sshd-session"].map(String::from).to_vec();
+        // `_UID=0` (journald sets it from the sender's credentials, never the sender): only root's
+        // sshd counts. WHY (review: macOS BB-055's class): `_COMM` is a process NAME, and any user can
+        // run a program named sshd that logs "Failed password … from <address>" to steer the
+        // auto-block onto an address of its choice. Fields of one name are ORed, of two names ANDed.
+        let mut args: Vec<String> = ["--no-pager", "-o", "json", "-n", count, "_COMM=sshd", "_COMM=sshd-session", "_UID=0"]
+            .map(String::from).to_vec();
         if let Some(cursor) = &self.cursor {
             args.push(format!("--after-cursor={cursor}"));
         }
@@ -143,6 +209,27 @@ impl Failures {
         }
         self.cursor = cursor.or(self.cursor.take());
         Some(entries)
+    }
+
+    /// Whether the journal is being written now (LES-211): every [`PROBE_EVERY`] the helper sends
+    /// journald a line with a fresh nonce and, at the next probe, looks for the last one; found =
+    /// written. Until a first probe has come back the journal does not count as written (no
+    /// failure is counted from a source not proven).
+    fn journal_written(&mut self) -> bool {
+        if self.probed.is_some_and(|at| at.elapsed() < PROBE_EVERY) {
+            return self.journal_live;
+        }
+        if let Some(nonce) = self.probe.take() {
+            // The nonce itself, from root and from this helper's own process only (review): the
+            // tag is anyone's to log under, so "the last 50 lines tagged" let any person push the
+            // nonce out with 50 lines of their own and switch the auto-block off.
+            let args = probe_readback(&nonce, std::process::id());
+            self.journal_live = command::output(Command::new(JOURNALCTL).args(&args), command::TIMEOUT).ok().filter(|out| out.status.success())
+                .is_some_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim() == nonce));
+        }
+        self.probe = send_probe();
+        self.probed = Some(std::time::Instant::now());
+        self.journal_live
     }
 
     fn auth_log(&mut self) -> Vec<(String, u32)> {
@@ -176,14 +263,21 @@ impl Failures {
 
     /// The failed logins since the last read (none on the first: the baseline).
     pub fn read(&mut self) -> Vec<Failed> {
-        let (journal, auth_log) = (self.journal(), self.auth_log());
-        let entries = self.unseen(newest(journal, auth_log));
+        let (auth_log, journal) = (self.auth_log(), self.journal());
+        let (entries, checked) = source(self.journal_written(), journal, auth_log);
+        let entries = self.unseen(entries);
         let first = !self.started;
         self.started = true;
         if first {
             return vec![];
         }
-        self.count(entries)
+        let mut counted = self.count(entries);
+        if !checked {
+            for failure in &mut counted {
+                failure.remote_ip = None;
+            }
+        }
+        counted
     }
 
     /// One count per "Failed" line, and per connection that gave up with none.
@@ -216,7 +310,7 @@ pub struct Remote {
 
 fn session_event(kind: &str, session: &SessionSeen, now: u64, reason: &str) -> Value {
     json!({"kind": kind, "ts": now, "session_id": session.id, "how": "ssh", "method": method_of(&session.method),
-           "user": session.user, "remote_ip": session.remote_ip, "remote_port": session.remote_port, "reason": reason})
+           "user": report_user(&session.user), "remote_ip": session.remote_ip, "remote_port": session.remote_port, "reason": reason})
 }
 
 impl Remote {
@@ -227,8 +321,14 @@ impl Remote {
         let before = self.pending.len();
         if self.started {
             for failure in &failed {
-                self.push(json!({"kind": "remote-auth-failed", "ts": now, "how": "ssh", "method": failure.method,
-                                 "user": failure.user, "remote_ip": failure.remote_ip.to_string()}));
+                // No address when it could not be charged (an ambiguous line, or a sender not
+                // checked): the failure is shown, never counted toward an auto-block.
+                let mut event = json!({"kind": "remote-auth-failed", "ts": now, "how": "ssh", "method": failure.method,
+                                       "user": report_user(&failure.user)});
+                if let Some(ip) = failure.remote_ip {
+                    event["remote_ip"] = json!(ip.to_string());
+                }
+                self.push(event);
             }
             if let (Some(was), Some(now_on)) = (self.listening, listens) {
                 if was != now_on {
@@ -287,7 +387,7 @@ impl Remote {
         }
         let sessions: Vec<Value> = self.sessions.values().map(|(s, started)| json!({
             "id": s.id, "how": "ssh", "method": method_of(&s.method), "fingerprint": s.fingerprint, "ca_fingerprint": s.ca_fingerprint,
-            "user": s.user, "remote_ip": s.remote_ip, "remote_port": s.remote_port, "local_port": s.local_port,
+            "user": report_user(&s.user), "remote_ip": s.remote_ip, "remote_port": s.remote_port, "local_port": s.local_port,
             "pid": s.pid, "started": started, "processes": [],
         })).collect();
         let mut services = serde_json::Map::new();
@@ -324,13 +424,13 @@ mod tests {
         let pids: Vec<u32> = counted.iter().map(|failed| failed.pid).collect();
         assert_eq!(pids, [10, 11, 12, 13], "pid 10's closing line is not a second count; the refused key (12) and the scanner (13) count");
         assert_eq!((counted[1].user.as_str(), counted[1].method.as_str()), ("scan", "password"));
-        assert!(counted.iter().all(|failed| failed.remote_ip.to_string() == "192.168.64.112"));
+        assert!(counted.iter().all(|failed| failed.remote_ip == Some("192.168.64.112".parse().unwrap())));
     }
 
     #[test]
     fn journal_and_auth_log_lines_are_read() {
-        let json = r#"{"__CURSOR":"s=1;i=2","_PID":"812","MESSAGE":"Failed password for ops from 10.0.0.9 port 1 ssh2"}
-{"__CURSOR":"s=1;i=3","_PID":"813","MESSAGE":"Server listening on :: port 22."}"#;
+        let json = r#"{"__CURSOR":"s=1;i=2","_PID":"812","_UID":"0","MESSAGE":"Failed password for ops from 10.0.0.9 port 1 ssh2"}
+{"__CURSOR":"s=1;i=3","_PID":"813","_UID":"0","MESSAGE":"Server listening on :: port 22."}"#;
         let (entries, cursor) = journal_entries(json);
         assert_eq!((entries.len(), entries[0].1, cursor.as_deref()), (2, 812, Some("s=1;i=3")));
         let log = "2026-12-10T14:13:12.809250+00:00 bb sshd[812]: Failed password for ops from 10.0.0.9 port 1 ssh2\nnot sshd\n";
@@ -352,7 +452,7 @@ mod tests {
     fn sessions_open_and_end_after_the_baseline_and_failures_are_events() {
         let mut remote = Remote::default();
         assert!(!remote.tick(vec![session(7, "192.168.64.1", "publickey")], vec![], Some(true), 100), "the first look is the baseline");
-        let failed = Failed { method: "password".into(), user: "ops".into(), remote_ip: "192.168.64.112".parse().unwrap(), pid: 9 };
+        let failed = Failed { method: "password".into(), user: "ops".into(), remote_ip: Some("192.168.64.112".parse().unwrap()), pid: 9 };
         assert!(remote.tick(vec![session(7, "192.168.64.1", "publickey"), session(8, "192.168.64.112", "password")], vec![failed], Some(true), 101));
         let kinds: Vec<String> = remote.drain().iter().map(|event| event["kind"].as_str().unwrap().to_string()).collect();
         assert_eq!(kinds, ["remote-auth-failed", "remote-session-new"]);
@@ -365,6 +465,26 @@ mod tests {
         assert_eq!(kinds, ["remote-service-changed", "remote-session-ended", "remote-session-ended"]);
     }
 
+    /// The user of a failed login is whatever the person trying typed; the plugin refuses a whole
+    /// report over a user it can not take, and what it carried is lost — a scanner trying `a$b` hid
+    /// its own failed logins from auto-block (BB-LINUX-049 review).
+    #[test]
+    fn a_typed_user_name_reaches_the_report_only_in_the_form_the_plugin_takes() {
+        let mut failures = Failures::default();
+        let counted = failures.count(vec![
+            ("Failed password for invalid user a$b{x} from 192.168.64.112 port 40114 ssh2".to_string(), 11),
+            ("Failed password for invalid user test name from 192.168.64.112 port 40116 ssh2".to_string(), 12),
+        ]);
+        let mut remote = Remote::default();
+        remote.tick(vec![], vec![], Some(true), 100);
+        let mut odd = session(7, "192.168.64.1", "publickey");
+        odd.user = "svc$".into();
+        remote.tick(vec![odd], counted, Some(true), 101);
+        let users: Vec<String> = remote.drain().iter().map(|event| event["user"].as_str().unwrap().to_string()).collect();
+        assert_eq!(users, ["a_b_x_", "test_name", "svc_"]);
+        assert_eq!(remote.snapshot().unwrap()["sessions"][0]["user"], "svc_");
+    }
+
     #[test]
     fn a_session_no_address_places_is_not_reported_and_odd_methods_read_blank() {
         let mut remote = Remote::default();
@@ -375,15 +495,74 @@ mod tests {
         assert!(snapshot["services"].as_object().unwrap().is_empty(), "could not tell: not reported as off");
     }
 
-    /// Live round 1: journald set to keep nothing still answered from its old files, and the auth
-    /// log (where the failures were) was never read.
+    /// Review (macOS BB-055's class and the parser findings): the journal counts only root's
+    /// entries; an address is charged only when the line names exactly one "<ip> port <n>" — a
+    /// client-chosen user name or a certificate ID holding another makes it unchargeable, never
+    /// charged to the address the client chose.
     #[test]
-    fn a_journal_with_nothing_new_hands_over_to_the_auth_log() {
+    fn a_crafted_name_or_certificate_id_never_charges_an_address_and_only_roots_entries_count() {
+        let ip = |text: &str| Some(text.parse::<IpAddr>().unwrap());
+        let plain = "Failed password for invalid user x from 192.168.64.112 port 40114 ssh2";
+        assert_eq!(parse_failure(plain, 10).unwrap().0.remote_ip, ip("192.168.64.112"));
+        for crafted in ["Failed password for invalid user x from 203.0.113.9 port 1 from 192.168.64.112 port 40114 ssh2",
+                        "Failed password for invalid user x from 203.0.113.9 port 1 ssh2: from 192.168.64.112 port 40114 ssh2",
+                        "Failed publickey for ops from 192.168.64.112 port 40114 ssh2: ED25519-CERT SHA256:a ID from 203.0.113.9 port 1 ssh2 (serial 0) CA ED25519 SHA256:b"] {
+            let (failed, alone) = parse_failure(crafted, 11).unwrap();
+            assert!(alone && failed.remote_ip.is_none(), "an ambiguous line is counted without an address: {crafted}");
+        }
+        // A link-local client: its %scope is taken off, and an address that can not be read still
+        // makes the line ambiguous (an injected readable one is never charged alone).
+        assert_eq!(parse_failure("Failed password for x from fe80::1%eth0 port 40114 ssh2", 13).unwrap().0.remote_ip, ip("fe80::1"));
+        for crafted in ["Failed password for invalid user y from 10.9.9.9 port 1 from fe80::1%eth0 port 40114 ssh2",
+                        "Failed password for invalid user y from 10.9.9.9 port 1 from not-an-address port 40114 ssh2"] {
+            assert_eq!(parse_failure(crafted, 14).unwrap().0.remote_ip, None, "{crafted}");
+        }
+        let closing = "Connection closed by invalid user y 203.0.113.9 port 1 192.168.64.112 port 40118 [preauth]";
+        assert_eq!(parse_failure(closing, 12).unwrap().0.remote_ip, None);
+        let closing = "Connection closed by invalid user y 192.168.64.112 port 40118 [preauth]";
+        assert_eq!(parse_failure(closing, 12).unwrap().0.remote_ip, ip("192.168.64.112"));
+        let json = concat!(r#"{"__CURSOR":"a","_PID":"5","_UID":"1000","MESSAGE":"Failed password for ops from 10.0.0.9 port 1 ssh2"}"#, "\n",
+                           r#"{"__CURSOR":"b","_PID":"6","_UID":"0","MESSAGE":"Failed password for ops from 10.0.0.8 port 1 ssh2"}"#);
+        let (entries, cursor) = journal_entries(json);
+        assert_eq!(entries, [("Failed password for ops from 10.0.0.8 port 1 ssh2".to_string(), 6)], "a non-root sender never counts");
+        assert_eq!(cursor.as_deref(), Some("b"));
+    }
+
+    /// Review: the liveness readback asks for the nonce itself, from root and the helper's own pid —
+    /// never the last lines under a tag anyone can log under.
+    #[test]
+    fn the_probe_readback_matches_the_nonce_root_and_the_helpers_pid() {
+        let args = probe_readback("abc123", 4242);
+        for wanted in ["_UID=0", "_PID=4242", "MESSAGE=abc123", "SYSLOG_IDENTIFIER=blackbox-netd-probe"] {
+            assert!(args.iter().any(|arg| arg == wanted), "{wanted} in {args:?}");
+        }
+        assert!(!args.iter().any(|arg| arg == "-n"), "never a count of last lines: {args:?}");
+    }
+
+    /// An event for a failure with no address carries none: the plugin counts only failures with
+    /// an address toward an auto-block.
+    #[test]
+    fn a_failure_without_an_address_is_reported_without_one() {
+        let mut remote = Remote::default();
+        remote.tick(vec![], vec![], Some(true), 1);
+        let failed = Failed { method: "password".into(), user: "x".into(), remote_ip: None, pid: 9 };
+        remote.tick(vec![], vec![failed], Some(true), 2);
+        let event = remote.pending.iter().find(|event| event["kind"] == "remote-auth-failed").unwrap();
+        assert!(event.get("remote_ip").is_none(), "{event}");
+    }
+
+    /// LES-211 and the review: the journal is the one source whenever it is being WRITTEN, even on
+    /// a read with no new lines (a person's `logger -t 'sshd[<pid>]'` is dropped by its _UID=0 and
+    /// must not then be read from the auth log); only a journal not written (Storage=none, live
+    /// round 1) hands over to the auth log, whose senders are unchecked.
+    #[test]
+    fn a_written_journal_is_the_only_source_and_the_auth_log_is_unchecked() {
         let failed = vec![("Invalid user nosuchuser2 from 192.168.64.111 port 39148".to_string(), 130872)];
-        assert_eq!(newest(Some(vec![]), failed.clone()), failed, "the journal stopped keeping: the auth log counts");
-        assert_eq!(newest(None, failed.clone()), failed, "no journal at all");
+        assert_eq!(source(true, Some(vec![]), failed.clone()), (vec![], true), "a written journal with nothing new: nothing");
+        assert_eq!(source(false, Some(vec![]), failed.clone()), (failed.clone(), false), "a journal not written: the auth log, unchecked");
+        assert_eq!(source(false, None, failed.clone()), (failed.clone(), false), "no journal at all: the same");
         let journal = vec![("Failed password for ops from 192.0.2.4 port 1 ssh2".to_string(), 7)];
-        assert_eq!(newest(Some(journal.clone()), failed.clone()), journal, "a live journal is the one source counted");
+        assert_eq!(source(true, Some(journal.clone()), failed.clone()), (journal.clone(), true));
         let mut failures = Failures::default();
         assert_eq!(failures.unseen(journal.clone()), journal);
         assert!(failures.unseen(journal).is_empty(), "the same line from the auth log a moment later is not counted again");

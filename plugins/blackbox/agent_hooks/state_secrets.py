@@ -45,7 +45,7 @@ MAX_FILE_BYTES = 512 * 1024
 MAX_LINE_CHARS = 4096
 #: A value given to a secret-named variable counts from this length (shorter ones are flags, ports, booleans).
 MIN_NAMED_VALUE_CHARS = 16
-_ASSIGNMENT = re.compile(r"^\s*(?:export\s+|declare\s+-x\s+|set\s+-x\s+)?([A-Za-z_][A-Za-z0-9_]{0,80})=[\"']?([^\s\"']*)", re.MULTILINE)
+_ASSIGNMENT = re.compile(r"^[^\S\n]*(?:export\s+|declare\s+-x\s+|set\s+-x\s+)?([A-Za-z_][A-Za-z0-9_]{0,80})=[\"']?([^\s\"']*)", re.MULTILINE)
 IDENTIFIER, MATCHED = "agent-state:secret", "agent-state-secret"
 _lock = threading.Lock()
 

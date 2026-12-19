@@ -28,7 +28,7 @@ __all__ = ["Installed", "installed", "parse"]
 
 TIMEOUT_SECONDS = 4.0
 CACHE_SECONDS = 600.0
-_VERSION = re.compile(r"\d+(?:\.\d+){1,3}")
+_VERSION = re.compile(r"(?<!\d)\d+(?:\.\d+){1,3}")
 _lock = threading.Lock()
 _cache: dict[str, object] = {"at": 0.0, "found": {}}
 

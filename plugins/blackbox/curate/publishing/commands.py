@@ -42,7 +42,7 @@ from .. import keys
 from ..proposals import consent, transport
 from ..context import CORRECTION_STATEMENT, CorrectionDraft, CurateContext, build_context
 from ..proposals import Proposal, ProposalState, ProposalStore
-from . import never_flag, row_builders
+from . import correction_rows, never_flag, row_builders
 from .errors import VerbError, guarded
 from .publish import require_effective_manifest
 from .sequences import next_sequence
@@ -191,7 +191,7 @@ def _sign_after_consent(ctx: CurateContext, store: ProposalStore, payloads: list
                         args: argparse.Namespace, *, review: list[str]) -> int:
     """Show *payloads* and their code; with the matching code, sign each one
     (first signature), store it as a proposal and send it when ``--to`` names a peer."""
-    content = signing.canonical_json(payloads)
+    content = signing.canonical_json([correction_rows.reviewed(payload) for payload in payloads])   # BB-017
     ledger = consent.ConsentLedger()
     code = (consent.confirmation_code(content) if args.code or args.yes   # never re-shown right before its check
             else ledger.show(content, f"{CORRECTION_STATEMENT} × {len(payloads)} · graph {ctx.verified_graph}"))

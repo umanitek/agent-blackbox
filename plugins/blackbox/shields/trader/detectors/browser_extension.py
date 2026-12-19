@@ -42,6 +42,7 @@ import os
 import re
 from typing import Any, Iterable, NamedTuple, Optional
 
+from ....kernel import path_spelling
 from ...contract import Pack
 from . import firefox_map
 
@@ -72,7 +73,7 @@ def _expanded(path: str) -> str:
     and ``.``/``..`` resolved — case kept."""
     text = str(path or "").strip()
     text = re.sub(r"%([A-Za-z_]+)%", lambda m: os.environ.get(m.group(1), m.group(0)), text)
-    text = os.path.expanduser(os.path.expandvars(text)).replace("\\", "/")
+    text = path_spelling.home_expanded(path_spelling.variables_expanded(text)).replace("\\", "/")
     return os.path.normpath(text).replace("\\", "/") if text else ""
 
 

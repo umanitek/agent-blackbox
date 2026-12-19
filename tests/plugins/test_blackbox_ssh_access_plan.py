@@ -179,3 +179,15 @@ def test_a_name_that_stops_resolving_keeps_its_last_addresses(monkeypatch):
     assert part._reachable(("core.example.test",), 1000.0) == ["198.51.100.7"]
     answers.clear()
     assert part._reachable(("core.example.test",), 1000.0 + part.RESOLVE_SECONDS + 1) == ["198.51.100.7"]
+
+
+def test_the_plan_names_every_event_kind_its_report_reads_and_only_those():
+    """LES-226 (review finding): the report check refuses the whole ``ssh_access`` part on a kind it does
+    not know, so the root helper sends only the kinds the plan names (an older plugin names none and is
+    sent only the first eight). Every kind named is one this side's report takes."""
+    named = enforcement.plan(network_mode.current(), None)["ssh_access"]["event_kinds"]
+    assert named and len(set(named)) == len(named)
+    now = time.time()
+    for kind in named:
+        report_part.validate({"level": "strict", "freeze": None, "events": [{"kind": kind, "ts": now - 1}]}, now)
+    assert "ssh_control_refused" in named and "organisation_statement_refused" in named

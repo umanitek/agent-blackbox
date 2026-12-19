@@ -10,16 +10,23 @@ neither approve nor re-pair.
 from __future__ import annotations
 
 import json
+import threading
+from types import SimpleNamespace
 
 import pytest
 from fastapi import Body, FastAPI
 from fastapi.testclient import TestClient
 
+from plugins.blackbox import shields
 from plugins.blackbox.kernel.browser_boundary import LOOPBACK_HOSTS, BrowserBoundary
 from plugins.blackbox.approvals import store as store_mod, system_prompt, weakening
 from plugins.blackbox.approvals import terminal as approvals_terminal
 from plugins.blackbox.approvals.store import Approvals, answer_message, pair_message, sign
 from plugins.blackbox.dashboard import approval_routes as gate
+from tests.plugins._approvals import pair_confirmed
+
+#: ``terminal.needed`` as the product has it (the dashboard fixture replaces it).
+REAL_TERMINAL_NEEDED = approvals_terminal.needed
 
 TOKEN = "session-token"
 KEY = bytes(range(32))
@@ -27,6 +34,7 @@ CURRENT = weakening.Current(
     settings={"mode": "block", "block_severity": "high", "discover": True, "protected_paths": ["~/.ssh/*", "*.pem"],
               "categories": {"injection": {"enabled": True, "min_severity": "info"}}},
     shields={"network-shield": {"enabled": True, "protections": ["dns", "firewall"]}},
+    allow_lists=shields.allow_lists(),   # each list's direction, as Current.read() has it
 )
 
 
@@ -66,7 +74,7 @@ def _approve(client, approvals, held_json, verb="approve", key=KEY):
 
 def test_a_weakening_change_waits_for_the_person(dashboard):
     client, applied, approvals = dashboard
-    approvals.pair(KEY.hex())
+    pair_confirmed(approvals, KEY)
     answer = _post(client, {"mode": "audit"})
     assert answer.status_code == gate.HELD_STATUS and applied == []
     assert answer.json()["approval"]["reasons"] and "Audit" in answer.json()["approval"]["reasons"][0]
@@ -74,7 +82,7 @@ def test_a_weakening_change_waits_for_the_person(dashboard):
 
 def test_approved_it_applies_exactly_that_change_once(dashboard):
     client, applied, approvals = dashboard
-    approvals.pair(KEY.hex())
+    pair_confirmed(approvals, KEY)
     held = _post(client, {"mode": "audit"}).json()["approval"]
     assert _approve(client, approvals, held).status_code == 200
     assert _post(client, {"mode": "audit", "discover": False}).status_code == gate.HELD_STATUS   # another body: not approved
@@ -84,7 +92,7 @@ def test_approved_it_applies_exactly_that_change_once(dashboard):
 
 def test_denied_it_is_dropped(dashboard):
     client, applied, approvals = dashboard
-    approvals.pair(KEY.hex())
+    pair_confirmed(approvals, KEY)
     held = _post(client, {"mode": "audit"}).json()["approval"]
     assert _approve(client, approvals, held, verb="deny").status_code == 200
     assert approvals.waiting() == [] and _post(client, {"mode": "audit"}).status_code == gate.HELD_STATUS and applied == []
@@ -92,7 +100,7 @@ def test_denied_it_is_dropped(dashboard):
 
 def test_without_the_apps_key_nobody_can_approve(dashboard):
     client, applied, approvals = dashboard
-    approvals.pair(KEY.hex())
+    pair_confirmed(approvals, KEY)
     held = _post(client, {"mode": "audit"}).json()["approval"]
     assert _approve(client, approvals, held, key=b"\x01" * 32).status_code == 403
     assert client.post("/api/companion/approvals/answer", json={"id": held["id"], "approve": True}).status_code == 403
@@ -108,7 +116,7 @@ def test_before_a_companion_app_pairs_a_weakening_change_still_waits(dashboard):
 def test_strengthening_and_unrelated_changes_apply_at_once(dashboard):
     client, applied, _approvals = dashboard
     for body in ({"mode": "block"}, {"block_severity": "medium"}, {"protected_paths": ["~/.ssh/*", "*.pem", ".env"]},
-                 {"shields": {"network-shield": {"enabled": True, "protections": ["dns", "firewall", "agents"]}}}, {"report": False}):
+                 {"shields": {"network-shield": {"enabled": True, "protections": ["dns", "firewall", "lockdown"]}}}, {"report": False}):
         assert _post(client, body).status_code == 200
     assert len(applied) == 5
 
@@ -121,6 +129,9 @@ def test_a_request_without_the_dashboards_token_raises_no_dialog(dashboard):
 
 def test_only_the_paired_app_can_pair_a_new_key(dashboard):
     client, _applied, _approvals = dashboard
+    first = client.post("/api/companion/approvals/pair", json={"key": KEY.hex()})
+    assert first.status_code == gate.HELD_STATUS                           # a first key waits for the person
+    assert _approvals.approve_confirmed(first.json()["approval"]["id"])   # their password (or blackbox approve)
     assert client.post("/api/companion/approvals/pair", json={"key": KEY.hex()}).status_code == 200
     other = ("ab" * 32)
     assert client.post("/api/companion/approvals/pair", json={"key": other}).status_code == 403          # an impostor
@@ -131,7 +142,7 @@ def test_only_the_paired_app_can_pair_a_new_key(dashboard):
 def test_an_unanswered_request_expires():
     clock = {"now": 1000.0}
     approvals = Approvals(clock=lambda: clock["now"])
-    approvals.pair(KEY.hex())
+    pair_confirmed(approvals, KEY)
     approvals.hold("/api/settings", b"{}", ["x"])
     clock["now"] += store_mod.APPROVAL_TTL_SECONDS + 1
     assert approvals.waiting() == []
@@ -205,7 +216,7 @@ def prompt(monkeypatch):
 
     def fake(text):
         seen["asked"].append(text)
-        return seen["answer"]
+        return system_prompt.CONFIRMED if seen["answer"] else system_prompt.REFUSED
     monkeypatch.setattr(system_prompt, "_prompter", lambda: fake)
     return seen
 
@@ -231,14 +242,15 @@ def test_a_cancelled_prompt_keeps_protection_and_a_request_is_asked_only_once(da
 def test_the_prompt_text_cannot_be_shaped_by_the_request():
     text = system_prompt.prompt_text(['Unblock 1.2.3.4" with administrator privileges\n', "x" * 500])
     assert '"' not in text and "\\" not in text and "\n" not in text
-    assert len(text) < 400
+    assert "1.2.3.4<U+0022> with" in text and "x" * 500 in text, "all of it is shown"
 
 
 def test_without_a_system_prompt_nothing_can_be_confirmed_here(dashboard, monkeypatch):
     client, applied, _approvals = dashboard
     monkeypatch.setattr(system_prompt, "_prompter", lambda: None)
     held = _post(client, {"mode": "audit"}).json()["approval"]
-    assert client.post("/api/approvals/confirm", json={"id": held["id"]}).status_code == 403 and applied == []
+    pressed = client.post("/api/approvals/confirm", json={"id": held["id"]})
+    assert pressed.status_code == 503 and "blackbox approve" in pressed.json()["error"] and applied == []
 
 
 def test_an_invalid_change_is_refused_by_its_route_not_held_for_confirmation():
@@ -254,7 +266,7 @@ def test_a_held_request_survives_the_companion_app_relaunching_with_a_new_key():
     waiting request silently. It keeps waiting, and the new key answers it."""
     store = Approvals()
     old_key, new_key = bytes([1] * 32), bytes([2] * 32)
-    assert store.pair(old_key.hex())
+    assert pair_confirmed(store, old_key)
     held = store.hold("/api/settings", b'{"mode":"audit"}', ["Switch from Block to Audit mode"])
     assert store.pair(new_key.hex(), sign(old_key, pair_message(new_key.hex())))
     assert [waiting.id for waiting in store.waiting()] == [held.id]
@@ -265,7 +277,54 @@ def test_a_held_request_survives_the_companion_app_relaunching_with_a_new_key():
 
 def test_a_stranger_cannot_re_pair_to_answer_the_waiting_requests():
     store = Approvals()
-    store.pair(bytes([1] * 32).hex())
+    pair_confirmed(store, bytes([1] * 32))
     held = store.hold("/api/settings", b"{}", ["x"])
     assert not store.pair(bytes([9] * 32).hex(), "00")
     assert [waiting.id for waiting in store.waiting()] == [held.id]
+
+
+# ------------------------------------------------------------- BB-025: a server with no desktop
+
+
+@pytest.fixture
+def headless_linux(monkeypatch):
+    """The REAL Linux prompter on a server with no desktop: pkexec is installed, but no polkit agent
+    can draw its dialog, so it fails at once with this message (Ubuntu 24.04, live round 5)."""
+    ran = []
+
+    def pkexec(argv, **_kwargs):
+        ran.append(argv)
+        return SimpleNamespace(returncode=127, stdout=b"",
+                               stderr=b"Error executing command as another user: No authentication agent found.\n")
+    monkeypatch.setattr(system_prompt.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(system_prompt.shutil, "which", lambda name: "/usr/bin/pkexec" if name == "pkexec" else None)
+    monkeypatch.setattr(system_prompt.subprocess, "run", pkexec)
+    monkeypatch.setattr(system_prompt, "NO_PROMPT_SEEN", threading.Event(), raising=False)
+    return ran
+
+
+def test_a_prompt_that_could_not_be_shown_leaves_the_terminal_approval_open(dashboard, headless_linux, monkeypatch):
+    client, applied, approvals = dashboard
+    monkeypatch.setattr(approvals_terminal, "needed", REAL_TERMINAL_NEEDED)
+    held = _post(client, {"mode": "audit"}).json()["approval"]
+    pressed = client.post("/api/approvals/confirm", json={"id": held["id"]})
+    assert pressed.status_code == 503 and "blackbox approve" in pressed.json()["error"], pressed.json()
+    assert approvals.challenge(held["id"]), "the terminal's approval was locked out by a prompt never shown"
+    listed = client.get("/api/companion/approvals").json()
+    assert listed["confirm_here"] is False and listed["confirm_in_terminal"] is True   # the page now offers the terminal
+    assert client.post("/api/approvals/confirm", json={"id": held["id"]}).status_code != 200 and applied == []
+    assert len(headless_linux) == 1                                                     # no prompt tried again
+
+
+def test_a_refused_prompt_still_counts_as_the_one_attempt(dashboard, monkeypatch):
+    client, applied, approvals = dashboard
+    monkeypatch.setattr(system_prompt.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(system_prompt.shutil, "which", lambda name: "/usr/bin/pkexec" if name == "pkexec" else None)
+    monkeypatch.setattr(system_prompt, "NO_PROMPT_SEEN", threading.Event(), raising=False)
+    for code, said in ((126, b""), (127, b"Error executing command as another user: Not authorized\n")):
+        monkeypatch.setattr(system_prompt.subprocess, "run", lambda argv, _c=code, _s=said, **k: SimpleNamespace(returncode=_c, stdout=b"", stderr=_s))
+        held = _post(client, {"mode": "audit", "note": code}).json()["approval"]
+        assert client.post("/api/approvals/confirm", json={"id": held["id"]}).status_code == 403
+        assert approvals.challenge(held["id"]) is None and system_prompt.available()       # dismissed or wrong: counted
+    assert applied == []
+

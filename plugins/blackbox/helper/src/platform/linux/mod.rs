@@ -7,6 +7,7 @@
 //! Compiled only for Linux (`super`'s `#[cfg(target_os)]`).
 
 pub mod agent_guard;
+pub mod egress_ports;
 pub mod enforce;
 mod enforcer;
 pub mod inspect;
@@ -36,3 +37,4 @@ pub const BINARY: &str = "/usr/local/libexec/blackbox/blackbox-netd";
 pub const NOT_YET: &str = "Blackbox's system protection helper is not ready on Linux yet";
 
 pub use install::subcommand;
+

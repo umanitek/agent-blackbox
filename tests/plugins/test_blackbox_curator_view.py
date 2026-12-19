@@ -86,7 +86,7 @@ class _Node:
         self.community = {"curator": list(community_statements), "report": list(reports), "dispute": list(disputes)}
 
     def status(self):
-        return {"networkId": NETWORK}
+        return {"networkId": NETWORK, "networkConfig": "testnet"}
 
     def context_graphs(self):
         return []
@@ -110,7 +110,7 @@ def test_a_pinned_network_cannot_be_overridden_from_the_environment(monkeypatch)
     monkeypatch.setattr(constants, "CURATOR_ROOT_KEYS", {NETWORK: {1: (pinned,)}})
     env = {"BLACKBOX_CURATOR_ROOT_KEYS": sandbox}
     assert trust_anchors.trusted_roots(NETWORK, env) == {pinned}
-    assert trust_anchors.trusted_roots("sandbox-network", env) == {sandbox}
+    assert trust_anchors.trusted_roots("sandbox-network", env, development=True) == {sandbox}
     assert trust_anchors.trusted_roots("sandbox-network", {"BLACKBOX_CURATOR_ROOT_KEYS": "not-a-key, ,"}) == frozenset()
 
 

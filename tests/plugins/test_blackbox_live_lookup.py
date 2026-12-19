@@ -361,13 +361,19 @@ def test_ruleset_counts_add_the_live_tiers_to_the_compiled_rules():
 
 
 class FactStore(FakeStore):
-    """Answers the per-asset fact queries from fixed rows keyed by query kind; counts the queries."""
+    """Answers the per-asset fact queries from fixed rows keyed by query kind; counts the queries.
+    The content fingerprint (``asset_integrity``, re-checked every refresh by design) is kept apart
+    in ``fingerprints`` and answered with no rows: ``queries`` are the fact reads alone."""
 
     def __init__(self, rows):
         super().__init__({})
         self.rows = rows
+        self.fingerprints = []
 
     def select(self, sparql, *, timeout=None):
+        if "MD5(" in sparql or "{ ?t ?p ?o . } } GROUP BY ?g" in sparql:   # the fingerprint reads (count first, then the hash)
+            self.fingerprints.append(sparql)
+            return StoreAnswer([])
         self.queries.append(sparql)
         if "?pkg" in sparql:
             kind = "aliases"
@@ -432,11 +438,15 @@ def test_a_failed_read_keeps_known_facts_and_retries_the_rest_later(monkeypatch)
 
 
 def test_an_asset_no_longer_confirmed_drops_out_of_the_totals(monkeypatch):
-    from plugins.blackbox.ruleset.live import asset_facts
+    """Once the drop is proven: here the person accepted it (``asset_listing``; review 2026-12-18)."""
+    from plugins.blackbox.ruleset.live import asset_facts, asset_listing
     monkeypatch.setattr(asset_facts, "PAUSE_SECONDS", 0)
     node = _Node({"storeUrl": "http://127.0.0.1:7878/query"})
     both = live.refresh_scope(node, CG, previous=None, confirmed=[PART_A, PART_B], suppressed=set(), revoked=set(),
                               store=FactStore(FACT_ROWS))
+    assert live.refresh_scope(node, CG, previous=both, confirmed=[PART_A], suppressed=set(), revoked=set(),
+                              store=FactStore(FACT_ROWS)).listing_problem, "not before it is proven"
+    asset_listing.accept_all()
     one = live.refresh_scope(node, CG, previous=both, confirmed=[PART_A], suppressed=set(), revoked=set(),
                              store=FactStore(FACT_ROWS))
     assert one.verified_counts["dependency"] == 3 and set(one.asset_facts) == {PART_A}

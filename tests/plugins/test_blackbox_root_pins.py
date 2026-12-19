@@ -44,10 +44,10 @@ def _manifest(*, root_epoch=1, version=1, environment=MAINNET, author="1"):
                           promotion_author="0x" + author * 40, legacy_assets_hash=km.legacy_assets_hash(["ual"]))
 
 
-def _verify(manifest, root, environment=MAINNET, env=None):
+def _verify(manifest, root, environment=MAINNET, env=None, development=False):
     envelope = signing.from_text(km.sign_manifest(manifest, root).to_text())
     return km.verify_manifest(envelope, environment=environment, graph=VM_GRAPH,
-                              roots=RootPins.for_environment(environment, env or {}))
+                              roots=RootPins.for_environment(environment, env or {}, development=development))
 
 
 def _row(manifest, root):
@@ -104,7 +104,7 @@ def test_the_environment_override_is_ignored_once_pinned(roots):
     assert pinned.pinned and sandbox_root not in pinned.keys
     assert pinned.keys == {signing.public_key_hex(root_a), signing.public_key_hex(root_b)}
     assert trust_anchors.trusted_roots(MAINNET, env) == pinned.keys
-    unpinned = RootPins.for_environment(SANDBOX, env)          # an unlisted network still takes the variable
+    unpinned = RootPins.for_environment(SANDBOX, env, development=True)   # an unpinned development network takes it
     assert not unpinned.pinned and unpinned.keys == {sandbox_root}
     assert unpinned.may_sign(sandbox_root, 1) and unpinned.may_sign(sandbox_root, 7)
 
@@ -113,7 +113,7 @@ def test_an_unpinned_network_root_signs_any_epoch():
     root = Ed25519PrivateKey.generate()
     env = {ROOT_ENV: signing.public_key_hex(root)}
     manifest = _manifest(root_epoch=5, environment=SANDBOX)
-    assert _verify(manifest, root, environment=SANDBOX, env=env) == ManifestVerdict(manifest, freeze_only=False)
+    assert _verify(manifest, root, environment=SANDBOX, env=env, development=True) == ManifestVerdict(manifest, freeze_only=False)
 
 
 def test_root_pins_ignore_malformed_keys_and_empty_epochs(monkeypatch):

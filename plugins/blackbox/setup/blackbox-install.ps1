@@ -114,6 +114,15 @@ $script:DkgDurableSyncEnabled = if ($env:BLACKBOX_DKG_DURABLE_SYNC_ENABLED) { $e
 $DkgCatchupMaxConcurrentPeers = "1"
 $DkgStoreQueueWaitTimeoutMs = "300000"
 $script:DkgNodeOptions = ""
+# The memory floor and warning line, the same as the macOS/Linux installer's (blackbox-install.sh
+# BLACKBOX_MINIMUM_MEMORY_GB / BLACKBOX_RECOMMENDED_MEMORY_GB, BB-011 / BB-021): below the floor
+# the threat-graph node and its store never fit (out-of-memory kills, every install or update
+# rolled back), so the node is not set up at all; below the line the install goes on with a
+# warning. WHY 3.5 GiB for "4 GB" and 7 GiB for "8 GB": what such machines report.
+$MinimumMemoryGB = 4
+$MemoryRefuseBelowKB = 7 * 1024 * 1024 / 2
+$RecommendedMemoryGB = 8
+$MemoryWarnBelowKB = 7 * 1024 * 1024
 $NodeMajor   = if ($env:BLACKBOX_NODE_MAJOR)  { [int]$env:BLACKBOX_NODE_MAJOR } else { 22 }
 # Node for this user only, from nodejs.org's zip (KI-656: winget's Node is a machine-wide MSI whose
 # administrator prompt nobody may be there to answer - the install waited on it forever). The zip
@@ -323,6 +332,63 @@ function Install-NodeForUser {
 }
 
 # True when this PowerShell runs as an administrator (False where Windows' identity API is absent).
+# This machine's memory in KB, or $null when it can not be read.
+function Get-MachineMemoryKB {
+    try {
+        $bytes = (Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory
+        if ($bytes -gt 0) { return [long]($bytes / 1024) }
+    } catch {}
+    return $null
+}
+
+# The 4 GB floor (BB-021, as preflight_memory in the .sh, BB-011). Main runs it before anything is
+# changed, and every install and update goes through Main: a fresh install, `hermes blackbox setup`
+# (setup-only) and an install into an existing Hermes (which runs that setup). -NodeRequired: the
+# run will set the threat-graph node up (not -SkipDkg, or setup-only / existing Hermes, which set it
+# up whatever -SkipDkg says). An unreadable size is not a refusal. Below the floor a machine that
+# already has the node is updated WITHOUT it, as -SkipDkg would (DEC-127, supersedes DEC-125): a
+# machine left on old protection is worse than a node that keeps failing; only a fresh install is refused.
+# The folder of the threat-graph node already installed here, or $null: this run's own ($DkgHome) or
+# the one `hermes blackbox setup` keeps ($BlackboxHome\node\.dkg). WHY both (as installed_node_home in
+# the .sh): an install into an existing Hermes checks the floor from the checkout's folder, which is
+# empty there; looking only in it refused a machine that had the node (review finding, against DEC-127).
+function Get-InstalledNodeHome {
+    foreach ($candidate in @($DkgHome, $(if ($BlackboxHome) { Join-Path (Join-Path $BlackboxHome "node") ".dkg" }))) {
+        if ($candidate -and (Test-Path -LiteralPath (Join-Path $candidate "config.json"))) { return $candidate }
+    }
+    return $null
+}
+
+function Test-MachineMemory([bool]$NodeRequired) {
+    $memoryKB = Get-MachineMemoryKB
+    if ($null -eq $memoryKB) { return }
+    $gb = [math]::Round($memoryKB / 1024 / 1024)
+    $nodeHome = Get-InstalledNodeHome
+    if ($memoryKB -lt $MemoryRefuseBelowKB -and $nodeHome) {
+        $script:SkipDkg = [switch]$true
+        Write-Warn2 "Memory: this machine has $gb GB; Blackbox's threat-graph node needs at least $MinimumMemoryGB GB. The node already installed here can not run in this memory: the system stops it again and again."
+        Write-Step "Blackbox and its protections are updated now; the node ($nodeHome) is left as it is."
+        Write-Step "To stop the node: Disable-ScheduledTask -TaskName '$DkgTaskName' — or remove Blackbox: blackbox uninstall. With $MinimumMemoryGB GB or more it runs again."
+        return
+    }
+    if ($NodeRequired -and $memoryKB -lt $MemoryRefuseBelowKB) {
+        Write-Err2 "Memory: this machine has $gb GB; Blackbox's threat-graph node needs at least $MinimumMemoryGB GB."
+        Write-Step "With less, the system stops the node again and again while it downloads the threat graph, and the machine slows down for everything else. Nothing was changed."
+        if ($SkipDkg -or $SetupOnly) {
+            Write-Step "Run the installer on a machine with $MinimumMemoryGB GB or more."
+        } else {
+            Write-Step "Run the installer on a machine with $MinimumMemoryGB GB or more, or install without the threat graph: add -SkipDkg."
+        }
+        exit 1
+    }
+    if ($memoryKB -lt $MemoryWarnBelowKB) {
+        Write-Warn2 "Memory: this machine has $gb GB; Blackbox's threat-graph node needs about $RecommendedMemoryGB GB with everything else you run."
+        Write-Step "The install goes on. With less, the system may stop the node during a sync; it restarts by itself and your agents keep working."
+        return
+    }
+    Write-Ok "Memory: $gb GB"
+}
+
 function Test-IsAdministrator {
     try {
         $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -2735,10 +2801,10 @@ function Main {
     Write-Heading "Checking your system"
     Write-Ok "Detected Windows ($env:PROCESSOR_ARCHITECTURE)"
     if (-not $SetupOnly) { Start-InstallManifest }
-    if (-not $SetupOnly -and -not (Test-RunsFromBlackboxCheckout)) {
-        $existingHermes = Find-ExistingForeignHermes
-        if ($existingHermes) { Install-IntoExistingHermes $existingHermes }
-    }
+    $existingHermes = $null
+    if (-not $SetupOnly -and -not (Test-RunsFromBlackboxCheckout)) { $existingHermes = Find-ExistingForeignHermes }
+    Test-MachineMemory -NodeRequired ($SetupOnly -or -not $SkipDkg -or [bool]$existingHermes)   # before any change (BB-021)
+    if ($existingHermes) { Install-IntoExistingHermes $existingHermes }
     Start-InstallRecord   # before the first change (KI-436)
     if ($SetupOnly) {
         Test-NodeJs

@@ -27,7 +27,6 @@ from plugins.blackbox import approvals, audit, shields
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.kernel.os_layout import machine_words
 from plugins.blackbox.shields.files import api, mode as files_mode, sandbox
-from plugins.blackbox.shields.files.sandbox import permissions
 
 PAGE = Path(__file__).resolve().parents[2] / "plugins" / "blackbox" / "shields" / "files" / "page" / "files.html"
 RENDER = Path(__file__).with_name("files_page_render.mjs")
@@ -70,8 +69,8 @@ def test_the_read_lists_the_catalogue_the_never_list_and_the_agents(entry):
     docker = next(row for row in view["permissions"] if row["id"] == "docker")
     assert docker["mode"] == "ask" and docker["modes"] == ["block", "ask", "allow"] and docker["applies"] == "after restart"
     assert next(row for row in view["permissions"] if row["id"] == "homebrew")["applies"] == "now"
-    # Linux hides the camera's and the microphone's devices inside the sandbox; macOS has no proven check yet
-    assert next(row for row in view["permissions"] if row["id"] == "camera-mic")["controllable"] is sys.platform.startswith("linux")
+    # Linux hides the camera's and the microphone's devices inside the sandbox; macOS refuses them in Seatbelt
+    assert next(row for row in view["permissions"] if row["id"] == "camera-mic")["controllable"] is True
     assert any(row["id"] == "ssh-self" for row in view["never"])
     assert [agent["id"] for agent in view["agents"]] == ["claude-code"]
 
@@ -124,7 +123,14 @@ def test_the_page_draws_the_list_and_posts_the_persons_choice(entry, tmp_path):
                                "clicks": [["permissions", "Block"], ["permission-rules", "Remove"]]})
     assert drawn["errors"] == []
     text = "\n".join(drawn["hosts"]["permissions"])
-    assert "Docker" in text and "after restart" in text and "not controllable yet" in text
+    assert "Docker" in text and "after restart" in text
+    # The keychain was the last permission macOS could not enforce (LOOP-001 cycle 10): none is now.
+    # The page tags every permission this system can not control: an unproven one, or another OS's
+    # (the Linux-only nested-sandboxes seen on macOS, DEC-165).
+    # Exactly one tag per permission THIS system can not control (G4.4: "any tag at all" held on every
+    # OS once each one always has such a permission, so a missing or extra tag passed).
+    unproven = [row["id"] for row in view["permissions"] if not row["controllable"]]
+    assert text.count("not controllable yet") == len(unproven), unproven
     applescript = text[text.index("AppleScript"):text.index("Stopping your programs")]
     assert "Allow" not in applescript and "Ask" in applescript   # only the modes it allows
     assert "Docker · Allow · claude-code in ~/work/shop" in "\n".join(drawn["hosts"]["permission-rules"])

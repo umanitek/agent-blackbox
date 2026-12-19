@@ -25,13 +25,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, Iterable, Mapping, Optional, Sequence, Tuple
 
-from ...kernel import threat_ids
+from ...kernel import signing, threat_ids
 from ...kernel.config import BlackboxConfig
 from ...kernel.dkg_client import DkgClient, DkgError
 from ...kernel.signing import GraphMigration
-from ...kernel.store import StoreClient, loopback_store_url
-from .asset_facts import (ECOSYSTEM_COUNT_PREFIX, AssetFacts, AssetTier,
-                          read_new_asset_facts, tier_assets, totals)
+from ...kernel.store import StoreClient, reader_endpoint
+from . import asset_integrity, asset_listing, health
+from .asset_facts import AssetFacts, AssetTier, read_new_asset_facts, tier_assets, totals
 from .envelope_tier import decide_by_envelope, rule_disagrees
 from ... import community
 from .. import anchors, fetching, graph_queries, row_adapters
@@ -48,8 +48,9 @@ FLAG_ONLY_SOURCE = row_adapters.FLAG_ONLY_SOURCE
 class VerifiedScope:
     """One refresh's view of the verified graph, for the lookup to filter by.
 
-    ``store_url`` — the node's local store endpoint (loopback only; empty when
-    the node did not report one). ``assertion_graphs`` — the confirmed,
+    ``store_url`` — the endpoint every read of this scope asks: the store read
+    front while it is in service, else the node's local store (loopback only;
+    empty when the node did not report one) — ``kernel.store.reader_url``, DEC-140. ``assertion_graphs`` — the confirmed,
     owner-pinned VM assertion graphs: a row from any other graph is ignored.
     ``suppressed_subjects`` — threats a public CorrectionSignal withdrew.
     ``revoked_identifiers`` — rules the curator revoked (reduction: always applies).
@@ -79,6 +80,13 @@ class VerifiedScope:
     asset_facts: Mapping[str, AssetFacts] = field(default_factory=dict)
     legacy_refused: str = ""
     built_at: float = 0.0
+    #: In-scope assets whose content no longer matches their fingerprint (:mod:`.asset_integrity`):
+    #: their rows are never served and every lookup could not tell while any is here. Derived from
+    #: ``asset_facts`` (one set, so the hot path pays one emptiness test).
+    changed_assets: frozenset[str] = frozenset()
+    #: Epoch seconds the last catch-up was asked because an asset changed (rate limit).
+    refetch_at: float = 0.0
+    listing_problem: str = ""   #: why the node's last asset list was not believed (asset_listing), "" = it was
 
     @property
     def ready(self) -> bool:
@@ -143,6 +151,8 @@ class VerifiedScope:
             "asset_facts": {graph: fact.to_json() for graph, fact in sorted(self.asset_facts.items())},
             "legacy_refused": self.legacy_refused,
             "built_at": self.built_at,
+            "refetch_at": self.refetch_at,
+            "listing_problem": self.listing_problem,
         }
 
     @classmethod
@@ -151,10 +161,13 @@ class VerifiedScope:
         if not isinstance(data, dict):
             return cls()
         aliases = data.get("package_aliases")
+        graphs = _strings(data.get("assertion_graphs"))
+        facts = {str(graph): fact for graph, raw in raw_facts.items() if (fact := AssetFacts.from_json(raw))} \
+            if isinstance(raw_facts := data.get("asset_facts"), dict) else {}
         return cls(
             context_graph_id=str(data.get("context_graph_id") or ""),
             store_url=str(data.get("store_url") or ""),
-            assertion_graphs=_strings(data.get("assertion_graphs")),
+            assertion_graphs=graphs,
             suppressed_subjects=_strings(data.get("suppressed_subjects")),
             revoked_identifiers=_strings(data.get("revoked_identifiers")),
             package_aliases={str(k): tuple(str(v) for v in vs) for k, vs in aliases.items()
@@ -162,10 +175,12 @@ class VerifiedScope:
             verified_counts={str(k): int(v) for k, v in counts.items() if isinstance(v, (int, float))}
             if isinstance(counts := data.get("verified_counts"), dict) else {},
             fallback=str(data.get("fallback") or "off"),
-            asset_facts={str(graph): fact for graph, raw in facts.items() if (fact := AssetFacts.from_json(raw))}
-            if isinstance(facts := data.get("asset_facts"), dict) else {},
+            asset_facts=facts,
             legacy_refused=str(data.get("legacy_refused") or ""),
             built_at=float(data.get("built_at") or 0.0),
+            changed_assets=asset_integrity.changed_assets(facts, graphs),
+            refetch_at=float(data.get("refetch_at") or 0.0) if isinstance(data.get("refetch_at"), (int, float)) else 0.0,
+            listing_problem=str(data.get("listing_problem") or ""),
         )
 
 
@@ -185,7 +200,7 @@ def refresh_scope(
     fallback: str = "off",
     legacy_assets_hash: Optional[str] = None,
     migration: Optional[GraphMigration] = None,
-    successor_confirmed: Optional[Sequence[str]] = None,
+    successor_confirmed: Optional[Sequence[str]] = None, listed: Optional[Iterable[str]] = None,
 ) -> VerifiedScope:
     """The next scope. Every part that could not be read this time keeps the
     previous scope's value (fail-open, but never "could not read" → "nothing").
@@ -196,20 +211,19 @@ def refresh_scope(
     manifest; None = the curator read could not tell, the last verdict stands):
     the shipped legacy list is loaded and checked against it once per refresh;
     while it is verified, undecided assets are tiered (:func:`_tier_new_assets`).
-    *migration* — the graph migration followed (None: no successor, scoped as
-    before R5); *successor_confirmed* — the successor's confirmed assets (None =
-    not read: the last ones stay). *confirmed* always lists the configured graph.
+    *migration* — the graph migration followed (None: no successor, scoped as before R5); *successor_confirmed* — the
+    successor's confirmed assets (None = not read: the last ones stay). *confirmed* always lists the configured graph;
+    *listed* — every asset either graph's node lists, under any status: never proven gone while there (BB-097).
     """
     previous = previous or VerifiedScope()
-    store_url = _store_url(client) or previous.store_url
-    old_graphs, new_graphs = _listed_assets(previous, confirmed, migration, successor_confirmed)
+    store_url, store = _store(client, previous, store)
+    old_graphs, new_graphs, problem = _listed_assets(context_graph_id, previous, confirmed, migration, successor_confirmed, frozenset(listed or ()))
     legacy = anchors.verified_legacy_assets(legacy_assets_hash) if legacy_assets_hash is not None else None
-    graphs, facts = _scoped_assets(client, context_graph_id, (store or StoreClient(store_url)) if store_url else None,
-                                   old_graphs, new_graphs, dict(previous.asset_facts),
+    graphs, facts = _scoped_assets(client, context_graph_id, store, old_graphs, new_graphs, dict(previous.asset_facts),
                                    legacy.uals if legacy is not None else None, migration)
-    counts, aliases = totals(facts, graphs)
-    if not facts:                                         # nothing read yet: keep what the last scope said
-        counts, aliases = dict(previous.verified_counts), dict(previous.package_aliases)
+    facts, changed, refetch_at = asset_integrity.after_refresh(client, context_graph_id, store, facts, graphs,
+                                                                previous.changed_assets, previous.refetch_at)
+    counts, aliases = _totals(facts, graphs, previous)
     return VerifiedScope(
         context_graph_id=context_graph_id,
         store_url=store_url,
@@ -222,7 +236,22 @@ def refresh_scope(
         asset_facts=facts,
         legacy_refused=legacy.refused if legacy is not None else previous.legacy_refused,
         built_at=time.time(),
+        changed_assets=changed, refetch_at=refetch_at, listing_problem=problem,
     )
+
+
+def _store(client: DkgClient, previous: VerifiedScope, store: Optional[StoreClient]) -> tuple[str, Optional[StoreClient]]:
+    """(the store endpoint this refresh reads, a client for it — *store* when given; None without an endpoint)."""
+    store_url = _store_url(client, previous)   # "" when an expected read front can not be used (DEC-140)
+    return store_url, ((store or StoreClient(store_url)) if store_url else None)
+
+
+def _totals(facts: Mapping[str, AssetFacts], graphs: frozenset[str],
+            previous: VerifiedScope) -> tuple[dict[str, int], dict[str, tuple[str, ...]]]:
+    """The counts and spellings over *graphs*; with no facts read yet, what the last scope said."""
+    if not facts:
+        return dict(previous.verified_counts), dict(previous.package_aliases)
+    return totals(facts, graphs)
 
 
 def _scoped_assets(client: DkgClient, context_graph_id: str, store: Optional[StoreClient],
@@ -248,16 +277,18 @@ def _scoped_assets(client: DkgClient, context_graph_id: str, store: Optional[Sto
     return graphs, facts
 
 
-def _listed_assets(previous: VerifiedScope, confirmed: Optional[Sequence[str]], migration: Optional[GraphMigration],
-                   successor_confirmed: Optional[Sequence[str]]) -> tuple[frozenset[str], frozenset[str]]:
-    """(the configured graph's listed assets, the successor's). A listing that
+def _listed_assets(graph_id: str, previous: VerifiedScope, confirmed: Optional[Sequence[str]], migration: Optional[GraphMigration],
+                   successor_confirmed: Optional[Sequence[str]], listed: frozenset[str]) -> tuple[frozenset[str], frozenset[str], str]:
+    """(the configured graph's listed assets, the successor's, why a list was not believed). A listing that
     could not be read (None) takes what the previous scope knew of: its
     in-scope assets — and, with a migration, also those it held facts for
     (assets left out by the cut-off), so their facts are carried, not re-read."""
     known = previous.assertion_graphs | (frozenset(previous.asset_facts) if migration is not None else frozenset())
-    old_graphs, new_graphs = _by_graph(known, migration.to_graph if migration is not None else "")
-    return (frozenset(confirmed) if confirmed is not None else old_graphs,
-            frozenset(successor_confirmed) if successor_confirmed is not None else new_graphs)
+    successor = migration.to_graph if migration is not None else ""
+    had, had_new = _by_graph(known, successor)
+    graphs, problem = asset_listing.believed(graph_id, had, confirmed, still_listed=listed)
+    new_graphs, new_problem = asset_listing.believed(successor, had_new, successor_confirmed, still_listed=listed)
+    return graphs, new_graphs, problem or new_problem
 
 
 def _by_graph(assets: frozenset[str], successor: str) -> tuple[frozenset[str], frozenset[str]]:
@@ -312,19 +343,27 @@ def _tier_new_assets(client: DkgClient, context_graph_id: str, store: StoreClien
 def _manifest_history(client: DkgClient, context_graph_id: str) -> Optional[tuple[Any, ...]]:
     """The verified graph's root-signed manifests (None = unreadable or none)."""
     try:
-        environment = community.network_environment(client.status(timeout=5.0))
+        node = signing.NodeNetwork.from_status(client.status(timeout=5.0))
     except DkgError as exc:
         logger.debug("blackbox: node status unavailable for the asset tiers: %s", exc)
         return None
-    return community.verified_manifest_history(client, context_graph_id, environment) or None
+    return community.verified_manifest_history(client, context_graph_id, node.environment,
+                                               development=node.development) or None
 
 
-def _store_url(client: DkgClient) -> str:
+def _store_url(client: DkgClient, previous: VerifiedScope) -> str:
+    """The endpoint this scope's reads ask; the last scope's when the node did not answer. A read
+    front that is expected but cannot be used is "" (no endpoint), never the last one, and raises the
+    lookup alarm (DEC-140, review 2026-12-12)."""
     try:
-        return loopback_store_url(client.status(timeout=5.0))
+        endpoint = reader_endpoint(client.status(timeout=5.0))
     except DkgError as exc:
         logger.debug("blackbox: node status unavailable for the store endpoint: %s", exc)
+        return previous.store_url
+    if endpoint.problem:
+        health.HEALTH.record(False, endpoint.problem)
         return ""
+    return endpoint.url or previous.store_url
 
 
 def scope_for_generation(
@@ -353,7 +392,7 @@ def scope_for_generation(
             confirmed=listing.confirmed if listing is not None else None,
             suppressed=suppressed, revoked=revoked, fallback=fallback, legacy_assets_hash=legacy_assets_hash,
             migration=migration, successor_confirmed=successor.confirmed if successor is not None else None,
-        )
+            listed=(listing.graphs if listing is not None else frozenset()) | (successor.graphs if successor is not None else frozenset()))
     except Exception as exc:  # pragma: no cover - fail open (an outer boundary)
         logger.warning("blackbox: verified scope not refreshed: %s", exc)
         return previous

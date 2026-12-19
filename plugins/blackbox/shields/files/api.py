@@ -24,7 +24,8 @@ Writes (POST):
   sandbox's refusals the helper reads from the system log;
 * ``open-protected`` ``{"app": "cursor"}`` — relaunches a GUI editor inside the sandbox (stricter,
   never asks);
-* ``permission-set`` / ``permission-clear`` / ``folder-set`` / ``folder-clear`` — the sandbox
+* ``permission-set`` / ``permission-clear`` / ``folder-set`` / ``folder-clear`` / ``open-place-accept`` /
+  ``open-place-clear`` — the sandbox
   permissions; a loosening waits for the person (``sandbox.permissions.API_WEAKENING``), and the
   profiles are brought in step after each write;
 * ``permission-answer`` ``{"id", "choice"}`` — Allow once / Always for this agent here (both wait for
@@ -40,14 +41,15 @@ Shield's own validator — never a second path into the config.
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Optional
 
 from ...kernel import agent_hosts
 from ...kernel.config import load_blackbox_config
+from ...kernel.display_safety import Worded, named
 from ...kernel.settings import write_settings
 from .. import helper_link
 from ..shield_api import ShieldApi, ShieldApiError, ShieldContext
-from . import alerts, changes, events, mode as mode_module, sandbox, status
+from . import alerts, changes, events, mode as mode_module, refusals, sandbox, status
 from .sandbox import brokered, packages, permissions
 from .protect import is_folder
 
@@ -62,7 +64,7 @@ def _item(body: Mapping[str, Any]) -> str:
 
 
 def _write(items: list[str]) -> dict[str, Any]:
-    result = write_settings({"shields": {mode_module.SHIELD_ID: {mode_module.OPT_PROTECTED: items}}},
+    result = write_settings({"shields": {mode_module.SHIELD_ID: {mode_module.OPT_PROTECTED: [str(item) for item in items]}}},
                             validators=(mode_module.validate,))
     if not result.get("ok"):
         raise ShieldApiError(400, "; ".join(result.get("errors") or ["File Shield's list could not be saved"]))
@@ -78,8 +80,19 @@ def _sync_sandbox() -> dict[str, Any]:
         return {"unavailable": f"The agent sandbox could not be updated: {type(error).__name__}"}
 
 
-def _stored() -> list[str]:
+def _listed() -> list[str]:
+    """The protected list as it is listed (``mode.StoredItem`` each)."""
     return list(mode_module.current().options.get(mode_module.OPT_PROTECTED, ()))
+
+
+def _named(path: Any) -> Optional[str]:
+    """The listed item *path* means: the one listed by that very text, else the one listed by, or
+    protecting, the place *path* names. None when it is on no list."""
+    items, text = _listed(), mode_module.listed_text(path)
+    if text in items:
+        return items[items.index(text)]
+    place = mode_module.canonical_item(path)
+    return None if place is None else next((item for item in items if place in (item, getattr(item, "place", item))), None)
 
 
 def protected_view(_context: Any, _params: Mapping[str, str] | None = None) -> dict[str, Any]:
@@ -95,7 +108,7 @@ def protected_view(_context: Any, _params: Mapping[str, str] | None = None) -> d
     current = mode_module.current()
     return {"enabled": current.enabled,
             "items": [{"item": item, "kind": "folder" if is_folder(item) else "file",
-                       "exists": os.path.lexists(os.path.expanduser(item)), "hits": counts.get(item, 0)}
+                       "exists": os.path.lexists(os.path.expanduser(item)), "hits": counts.get(getattr(item, "place", item), 0)}
                       for item in current.options.get(mode_module.OPT_PROTECTED, ())] + built_in_items()}
 
 
@@ -106,8 +119,8 @@ def built_in_items() -> list[dict[str, Any]]:
 
 
 def protect(_context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:
-    item = _item(body)
-    items = _stored()
+    item = _item(body)   # only the item being added is resolved; the others are written back as stored
+    items = _listed()
     if item not in items:
         if len(items) >= mode_module.MAX_PROTECTED:
             raise ShieldApiError(400, f"File Shield protects at most {mode_module.MAX_PROTECTED} items.")
@@ -116,21 +129,25 @@ def protect(_context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def unprotect(_context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:
-    item = _item(body)
-    items = _stored()
-    if item not in items:
+    """Take one item off the list: the item :func:`unprotect_weakens` judged for this request, because the
+    gate holds one ``mode.one_resolution`` block around both (the path is resolved once)."""
+    named = _named(body.get("path"))
+    if named is None:
+        item = _item(body)
         if any(row["item"] == item for row in built_in_items()):
             raise ShieldApiError(400, f"{item} is protected by default; it is not on File Shield's own list (the engine's protected_paths setting holds it).")
         raise ShieldApiError(404, f"{item} is not on File Shield's protected list.")
-    return _write([each for each in items if each != item])
+    return _write([each for each in _listed() if each != named])
 
 
 def unprotect_weakens(body: Mapping[str, Any]) -> list[str]:
     """Why ``unprotect`` turns protection down: always — unless it names nothing on the list."""
-    item = mode_module.canonical_item(body.get("path"))
-    if item is None or item not in _stored():
+    item = _named(body.get("path"))
+    if item is None:
         return []
-    return [f"Stop protecting {item} from AI agents (File Shield)"]
+    place = getattr(item, "place", item)
+    now = "" if place == item else f", which protects {named(place)} now" if place else ", which protects nothing now"
+    return [Worded(f"Stop protecting {named(item)}{now} from AI agents (File Shield)", [item, place])]
 
 
 def hits(context: ShieldContext, params: Mapping[str, str]) -> dict[str, Any]:
@@ -179,6 +196,9 @@ def watch_plan(_context: ShieldContext, params: Mapping[str, str]) -> Any:
     agents = sandbox.network_rules()   # Linux: each sandboxed agent's network rules, keyed by its policy's digest
     if agents:
         plan["agents"] = agents
+    plan["egress"] = sandbox.egress_rules(current)   # each sandboxed agent's own proxy port (DEC-157)
+    plan["started"] = str(sandbox.started_dir())   # the launches a reported refusal must name (DEC-171)
+    plan["event_kinds"] = list(refusals.KINDS)   # read by file_report (G21.1; LES-226: announced, then sent)
     return helper_link.signed(plan, params)
 
 

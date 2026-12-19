@@ -15,8 +15,9 @@ listeners are this test's own sockets), proven before the permission is offered:
   why the never-list's ``localhost:22`` already refuses ``ssh <this Mac's LAN IP>`` (KI-621;
   Seatbelt itself refuses any other host: "host must be * or localhost");
 * clipboard blocked: ``pbpaste`` fails at once (no hang) — the clipboard is never read here;
-* keychain and camera/microphone are NOT offered until their effect is proven on a real service
-  (round-7 VM): no rule is accepted, nothing is rendered for them;
+* a permission not yet proven on a real service is NOT offered: no rule is accepted, nothing is
+  rendered for it (the keychain was the last on macOS, proven in test_blackbox_sandbox_macos_keychain.py;
+  camera and microphone: test_blackbox_sandbox_macos_camera_mic.py);
 * the hook reads a refused connect to this Mac as the local-ports refusal.
 
 Red on the base ed4152ceac: no local-ports or clipboard permission existed.
@@ -107,7 +108,11 @@ def _own_addresses() -> list[tuple[str, int]]:
 
 @REAL
 def test_a_localhost_rule_covers_every_address_of_this_mac(home):
-    """KI-621: why ``ssh <this Mac's LAN IP>`` is refused by the never-list's ``localhost:22``."""
+    """KI-621: why ``ssh <this Mac's LAN IP>`` is refused by the never-list's ``localhost:22``. VM only:
+    a server on every address makes the macOS firewall ask the person (it asked the founder,
+    2026-12-13; LES-120), so it runs only where BLACKBOX_LIVE_PROBES=1 (the test VMs)."""
+    if os.environ.get("BLACKBOX_LIVE_PROBES") != "1":
+        pytest.skip("listens on every address of this Mac (the firewall asks): runs in the test VM (BLACKBOX_LIVE_PROBES=1)")
     server = _listen("::", socket.AF_INET6)
     try:
         port = server.getsockname()[1]
@@ -145,13 +150,16 @@ def test_port_22_can_never_be_listed():
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="the Seatbelt profile is rendered on macOS")
 def test_unproven_permissions_are_neither_accepted_nor_rendered(home):
-    for permission in ("keychain", "camera-mic"):
-        assert catalogue.BY_ID[permission].controllable is False
+    for each in (permission for permission in catalogue.PERMISSIONS if not permission.controllable):
         errors: list = []
-        permissions.validate_section({"permissions": [{"permission": permission, "mode": "block"}]}, errors)
-        assert errors
-    allowed = permissions.allowances(Settings(rules=(Rule("docker", Mode.ALLOW), Rule("tool-folders", Mode.ALLOW))))
-    assert allowed.refused == frozenset() and macos_profile.permission_lines(allowed, str(home)) == []
+        permissions.validate_section({"permissions": [{"permission": each.id, "mode": "block"}]}, errors)
+        assert errors, each.id
+    allowed = permissions.allowances(Settings(rules=(Rule("docker", Mode.ALLOW), Rule("tool-folders", Mode.ALLOW),
+                                                     Rule("camera-mic", Mode.ALLOW), Rule("internet", Mode.ALLOW),
+                                                     Rule("terminal-permissions", Mode.ALLOW), Rule("tool-sign-ins", Mode.ALLOW),
+                                                     Rule("dev-tokens", Mode.ALLOW))))
+    # Only the proxy range's bind refusal stays: every sandboxed profile carries it (BB-047).
+    assert allowed.refused == frozenset() and macos_profile.permission_lines(allowed, str(home)) == macos_profile.egress_bind_lines()
 
 
 def test_the_hook_reads_a_refused_connect_to_this_mac_as_local_ports():

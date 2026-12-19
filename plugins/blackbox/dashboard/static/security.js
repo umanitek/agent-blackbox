@@ -199,6 +199,11 @@
   $("sec-mode-block").addEventListener("click", () => save({ mode: "block" }, "sec-mode-note"));
   $("sec-block-severity").addEventListener("change", (event) => save({ block_severity: event.target.value }, "sec-mode-note"));
   $("sec-hook-limit").addEventListener("change", (event) => save({ hook_payload_limit_mb: Number(event.target.value) }, "sec-limits-note"));
+  // DEC-176: where this system has no lookup, the hooks can not prove the dashboard they ask is this one.
+  getJSON("/api/agent-hooks").then((hooks) => {
+    const identity = hooks.dashboard_identity || {};
+    if (identity.checked === false) { $("sec-identity").textContent = identity.note; $("sec-identity").hidden = false; }
+  }).catch(() => {});
   loadSettings();
   card.read();
 })();

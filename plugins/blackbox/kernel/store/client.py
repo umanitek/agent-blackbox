@@ -86,7 +86,9 @@ class StoreClient:
             return StoreAnswer(None, "no store endpoint")
         request = urllib.request.Request(
             self.url,
-            data=urllib.parse.urlencode({"query": sparql}).encode("utf-8"),
+            # "replace": half of a surrogate pair is in no stored value, and raising here would lose the
+            # answer for every other value the same query asks about.
+            data=urllib.parse.urlencode({"query": sparql}, errors="replace").encode("ascii"),
             headers={
                 "Accept": "application/sparql-results+json",
                 "Content-Type": "application/x-www-form-urlencoded",

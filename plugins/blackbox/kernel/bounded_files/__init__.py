@@ -43,8 +43,8 @@ def read_small_text(path: str, max_bytes: int, *, nofollow: bool = False) -> Opt
     flags = _BASE_FLAGS | (getattr(os, "O_NOFOLLOW", 0) if nofollow else 0)
     try:
         descriptor = os.open(path, flags)
-    except OSError as exc:
-        logger.debug("blackbox: cannot open %s: %s", path, exc)
+    except (OSError, ValueError) as exc:   # ValueError: characters no path may hold (NUL, half of a surrogate pair)
+        logger.debug("blackbox: cannot open %r: %s", path, exc)
         return None
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):

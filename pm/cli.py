@@ -319,7 +319,9 @@ def _install_python_environments(extras: list[str], *, sync: bool, test_environm
             # the installers' old `--extra all` did. sync_venv unions, so
             # any lazy extras already recorded survive this; it only makes
             # a fresh bootstrap match what the first update would do.
-            sync_venv(extras or ["all"], explicit=True)
+            # A bare install is how installers update, so like `hermes update` it goes on without a
+            # plugin that cannot be built. Naming an extra is a person's choice and still refuses.
+            sync_venv(extras or ["all"], explicit=True, evict_incompatible_plugins=not extras)
             print(f"✓ venv{' +' + ' +'.join(extras) if extras else ''}")
         except InstallError as e:
             print(f"✗ {e}")

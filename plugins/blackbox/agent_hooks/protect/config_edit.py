@@ -99,9 +99,8 @@ def _entry(host: Host, command: str, kind: str = "pre_tool", event: str = "") ->
         if host.matcher and kind in TOOL_KINDS:   # a lifecycle group carries no tool matcher
             group = {"matcher": host.matcher, **group}
         return group
-    if host.id == "windsurf":
-        return {"command": command, "show_output": False}
-    return {"command": command}
+    limit = {host.hook_timeout.key: host.hook_timeout.value(event)} if host.hook_timeout is not None else {}
+    return {"command": command, **({"show_output": False} if host.id == "windsurf" else {}), **limit}
 
 
 def install(host: Host, home: Path, commands: dict[str, str]) -> EditResult:

@@ -118,6 +118,8 @@ def register(app: Any) -> None:
     # A sandboxed run's refused Docker connect is judged by the profile it started with: this
     # process runs OUTSIDE the sandbox and sees the live socket, never the mask (KI-685).
     agent_hooks.answer_hidden_sockets_with(shields.run_hides_socket)
+    # The root helper's git-config events are judged by the guard's .git/config watch, against its snapshot (DEC-218).
+    shields.judge_git_config_with(guard.git_config_outside_change)
     from fastapi import Request
     from fastapi.responses import JSONResponse, Response
     from starlette.concurrency import run_in_threadpool

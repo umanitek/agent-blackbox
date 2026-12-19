@@ -130,6 +130,22 @@ def _later_credential_cases() -> list[str]:
         "tool --password " + pw + " --token " + _ALNUM[:10] + " --api-key " + _ALNUM[:9] + " --cookie a=b --db-password " + pw,
         "parity only: docker login --password-stdin and --token-file f and --password --next",
         "gitlab " + "glpat-" + _ALNUM[:20] + " hub " + "hf_" + _ALNUM[:34] + " sts " + "ASIA" + "ABCDEFGHIJKLMNOP",
+    ] + _separate_argument_cases(pw)
+
+
+def _separate_argument_cases(pw: str) -> list[str]:
+    """Secrets given as a separate argument (LOOP-004 cycle 12, the per-program table), and the same
+    flags and words elsewhere, which both runtimes keep."""
+    return [
+        "aws configure set aws_secret_access_key " + _ALNUM[:20] + " && aws configure set region eu-west-1",
+        "openssl enc -aes256 -pass pass:" + pw + " -in f; openssl enc -k " + pw + " -in g; openssl enc -pass env:V",
+        "security add-generic-password -a me -s svc -w " + pw + "; security find-generic-password -s svc -w",
+        "docker login -u me -p " + pw + " r.example; podman login -p" + pw + " r; docker run -p 8080:80 nginx",
+        "echo " + pw + " | gh auth login --with-token; printf '%s' " + pw + " | docker login --password-stdin r",
+        "gh auth login --with-token <<< " + pw,
+        "cat <<EOF | docker login -u me --password-stdin r.example\n" + pw + "\nEOF\necho done",
+        "npm config set //r.example/:_authToken " + pw + "; git config user.name Someone",
+        "parity only: cat <<EOF > notes.txt\nnothing here\nEOF",
     ]
 
 

@@ -6,6 +6,7 @@
 <title>Agent Blackbox</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='8' width='48' height='48' rx='13' fill='%230B0B0D' stroke='%23F1EFE9' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%23FF4F00'/%3E%3C/svg%3E" />
 <meta name="theme-color" content="#0B0B0D" id="theme-color" />
+<script src="/browser-pair.js"></script>
 <script>
   // Apply the saved appearance before CSS paints to prevent a light/dark flash.
   (function () {
@@ -639,8 +640,9 @@
   .vs-lookups { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted-strong); overflow-wrap: anywhere; }
   .vs-lookups-mark { font-weight: 700; flex: 0 0 auto; }
   .vs-lookups[data-state="live"] .vs-lookups-mark { color: var(--graph-mint); }
-  .vs-lookups[data-state="fallback"] { color: var(--text); }
-  .vs-lookups[data-state="fallback"] .vs-lookups-mark { color: var(--signal); }
+  .vs-lookups[data-state="loading"], .vs-lookups[data-state="fallback"], .vs-lookups[data-state="partial"] { color: var(--text); }
+  .vs-lookups[data-state="loading"] .vs-lookups-mark { color: var(--signal); }
+  .vs-lookups[data-state="fallback"] .vs-lookups-mark, .vs-lookups[data-state="partial"] .vs-lookups-mark { color: var(--signal); }
   .vs-lookups[data-state="paused"] { color: var(--text); }
   .vs-lookups[data-state="paused"] .vs-lookups-mark { color: var(--red, #e5484d); }
   .vs-bar-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 12px; }
@@ -4253,7 +4255,7 @@
 
   // Where verified answers come from right now: live (the graph store), fallback (the
   // local index while the store is down), paused (store down, no fallback), not-live.
-  var LOOKUP_MARKS = { live: "\u2713", fallback: "\u26A0", paused: "\u2715", "not-live": "\u00B7", unknown: "\u00B7" };
+  var LOOKUP_MARKS = { live: "\u2713", loading: "\u26A0", fallback: "\u26A0", partial: "\u26A0", paused: "\u2715", "not-live": "\u00B7", unknown: "\u00B7" };
   function renderLookups(lk) {
     var box = document.getElementById("vs-lookups");
     if (!box) return;
@@ -4381,6 +4383,15 @@
       .catch(function () { renderAttachTargets([], "Could not scan local agents."); });
   }
 
+  // Why the server refused a change, in its own words: its errors, its error, or each agent's.
+  function saveRefusal(body) {
+    body = body || {};
+    var why = (Array.isArray(body.errors) ? body.errors : []).concat(body.error || [],
+      (Array.isArray(body.targets) ? body.targets : []).filter(function (row) { return row && row.error; })
+        .map(function (row) { return (row.target || row.kind || "") + ": " + row.error; }));
+    return why.length ? "Not saved. " + why.join(" · ") : "Save failed.";
+  }
+
   function attachSelected() {
     var checks = document.querySelectorAll(".attach-enabled");
     var targets = Array.prototype.map.call(checks, function (c) {
@@ -4396,7 +4407,7 @@
         closeAttachModal();
         poll();
       } else if (note) {
-        note.textContent = "Save failed.";
+        note.textContent = saveRefusal(res.body);
       }
     }).catch(function (err) {
       if (note) note.textContent = err && err.readOnly ? err.message : "Save failed.";

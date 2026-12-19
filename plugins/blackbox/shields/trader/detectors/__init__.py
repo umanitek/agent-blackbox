@@ -276,25 +276,22 @@ def _finding(tool: str, mode: str, wallet: Owner) -> Finding:
 
 def _all_packs_findings(tool_name: str, args: Any) -> list[Finding]:
     """A finding when this call reads a key store of ANY supported pack, or copies/archives
-    a folder that holds some — one per wallet involved. Fail-open (an error returns ``[]``
-    so a Blackbox fault never breaks the agent)."""
-    try:
-        access = file_access_arg(tool_name, args)
-        if access:
-            wallet = owner(access["path"])
-            return [_finding(access["tool"], access["mode"], wallet)] if wallet else []
-        tool = (tool_name or "").strip().lower()
-        if tool not in SHELL_TOOLS:
-            return []
-        mode_by_wallet: dict[Owner, str] = {}   # each wallet once, with how it was first reached
-        for arg in shell_file_args(command_from_args(tool_name, args)):
-            direct = owner(arg.path)
-            found = [direct] if direct else (wallets_inside_folder(arg.path) if arg.recursive else [])
-            for wallet in found:
-                mode_by_wallet.setdefault(wallet, "copy" if arg.recursive else "read")
-        return [_finding(tool, mode, wallet) for wallet, mode in mode_by_wallet.items()]
-    except Exception:  # pragma: no cover - fail open
+    a folder that holds some — one per wallet involved. May raise: ``shields.check``
+    isolates it and says the call was not read in full."""
+    access = file_access_arg(tool_name, args)
+    if access:
+        wallet = owner(access["path"])
+        return [_finding(access["tool"], access["mode"], wallet)] if wallet else []
+    tool = (tool_name or "").strip().lower()
+    if tool not in SHELL_TOOLS:
         return []
+    mode_by_wallet: dict[Owner, str] = {}   # each wallet once, with how it was first reached
+    for arg in shell_file_args(command_from_args(tool_name, args)):
+        direct = owner(arg.path)
+        found = [direct] if direct else (wallets_inside_folder(arg.path) if arg.recursive else [])
+        for wallet in found:
+            mode_by_wallet.setdefault(wallet, "copy" if arg.recursive else "read")
+    return [_finding(tool, mode, wallet) for wallet, mode in mode_by_wallet.items()]
 
 
 def detect(tool_name: str, args: Any, active: ShieldMode) -> list[Finding]:

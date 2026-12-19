@@ -44,8 +44,11 @@ def test_a_raising_pre_tool_call_still_allows_the_action(broken_ruleset, recorde
 def test_the_failure_is_written_to_the_audit_trail(broken_ruleset, recorded):
     hooks.on_pre_tool_call(tool_name="terminal", args={"command": "ls"})
 
-    assert [r["event"] for r in recorded] == ["guard_error"]
-    detail = recorded[0]["detail"]
+    errors = [r for r in recorded if r["event"] == "guard_error"]
+    told = [r for r in recorded if r["event"] == "guard_broken"]
+    assert len(errors) == 1 and sorted(r["event"] for r in recorded) == ["guard_broken", "guard_error"]
+    assert told[0]["findings"][0]["severity"] == "high"   # a check that can not judge even a plain call is told, once
+    detail = errors[0]["detail"]
     assert (detail["hook"], detail["tool_name"], detail["error"]) == ("pre_tool_call", "terminal", "RuntimeError")
 
 
