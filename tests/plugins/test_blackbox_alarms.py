@@ -56,7 +56,7 @@ def _by_class(items):
 
 
 @pytest.mark.parametrize("over, klass, needle", [
-    ({"curators_last_day": "2026-09-01"}, health.HealthClass.INFO, "have not published since 2026-09-01"),
+    ({"curators_last_day": "2026-09-01"}, health.HealthClass.ACTION, "statement since 2026-09-01"),   # G29.1: may be a freeze
     ({"heartbeat_missing_keys": 2}, health.HealthClass.INFO, "heartbeat missing for 2 key(s)"),
     ({"manifest_conflict": True}, health.HealthClass.SECURITY, "manifest CONFLICT"),
     ({"min_reader_version": "2.0.0"}, health.HealthClass.ACTION, "require Blackbox 2.0.0"),

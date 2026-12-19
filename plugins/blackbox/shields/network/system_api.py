@@ -40,8 +40,14 @@ def _require_on() -> None:
 
 
 def system_plan(_context: ShieldContext, params: Mapping[str, str]) -> Any:
+    """The helper's system plan. ``watch`` and the network parts follow Network Shield; the user
+    managers' environment is kept clean whenever the helper asks (round 8 cce30e, LES-225): the helper
+    being installed is what puts that protection in force, never the shield's switch."""
     on = _shield_on()
-    return helper_link.signed({"watch": on, **posture_fix.plan_part(on), **tamper_guard.plan_part(on)}, params)
+    # event_kinds and item_kinds (LES-226): the helper sends a kind added since only to a plugin that reads it — an
+    # item kind too (git-config inside a persistence event): an older plugin refuses a whole report on an unknown one.
+    return helper_link.signed({"watch": on, "user_environment": True, **posture_fix.plan_part(on), **tamper_guard.plan_part(on),
+                               "event_kinds": list(system_report.EVENT_KINDS), "item_kinds": list(system_report.ITEM_KINDS)}, params)
 
 
 def system_report_write(context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:

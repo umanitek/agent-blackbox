@@ -13,9 +13,11 @@ use super::system;
 /// Blackbox's resolver address.
 pub const RESOLVER: &str = "127.0.0.1";
 
-/// True when *servers* (the Mac's first resolver) no longer point at Blackbox's resolver.
+/// True when *servers* (the Mac's first resolver's name servers) are anything but Blackbox's resolver alone.
+/// WHY every server, not the first: macOS falls back to a second server whenever the first is slow or fails,
+/// so `127.0.0.1 1.1.1.1` lets queries past DNS Shield (the red test 9219b1675c).
 pub fn drifted(servers: &[String]) -> bool {
-    servers.first().map(String::as_str) != Some(RESOLVER)
+    servers.iter().any(|server| server != RESOLVER)
 }
 
 /// Puts DNS back when *guard* and *dns_active* and the servers drifted; answers an event.
@@ -39,6 +41,15 @@ mod tests {
         assert!(guard_dns(false, true, &["8.8.8.8".into()], 1).is_none(), "the guard is opt-in");
         assert!(guard_dns(true, false, &["8.8.8.8".into()], 1).is_none(), "DNS Shield off: nothing to guard");
         assert!(guard_dns(true, true, &["127.0.0.1".into()], 1).is_none(), "not drifted");
-        assert!(drifted(&["8.8.8.8".into()]) && !drifted(&["127.0.0.1".into(), "1.1.1.1".into()]));
+        assert!(drifted(&["8.8.8.8".into()]) && !drifted(&["127.0.0.1".into()]));
+    }
+
+    /// The red test 9219b1675c (N39 depth 2): `networksetup -setdnsservers Wi-Fi 127.0.0.1 1.1.1.1` kept reading
+    /// as on, because only the first server was compared; macOS falls back to the second whenever Blackbox's
+    /// resolver is slow or fails, which an agent can make happen.
+    #[test]
+    fn a_public_resolver_behind_blackboxs_is_drift() {
+        assert!(drifted(&["127.0.0.1".into(), "1.1.1.1".into()]));
+        assert!(drifted(&["1.1.1.1".into(), "127.0.0.1".into()]));
     }
 }

@@ -30,7 +30,7 @@ class _Store:
 
 def _lookup(tmp_path, store):
     scope = SimpleNamespace(ready=True, spellings=lambda eco, name: [name],
-                            assertion_graphs=set(), suppressed_subjects=set())
+                            assertion_graphs=set(), suppressed_subjects=set(), store_url="", changed_assets=frozenset(), asset_facts={}, listing_problem="")
     return live_lookup.VerifiedLookup(scope, store, LookupHealth(tmp_path / "state.json"))
 
 
@@ -91,3 +91,33 @@ def test_a_steady_ok_state_is_read_from_disk_once_per_process(tmp_path, monkeypa
         health.record(True)
         health.read()
     assert len(reads) == 1 and health.read().state == "ok"
+
+
+# ------------------------------------------------ the store answers, some assets are not believed (BB-095)
+
+MISSING = "264 verified asset(s) the node listed before are no longer in its list (…/212 and 263 more)"
+
+
+def test_assets_missing_from_the_list_never_trip_the_breaker(tmp_path, clock):
+    """BB-095: a list that lost assets raised the store's alarm on every lookup, and the breaker then
+    skipped every lookup for 10 s after each one, so status read "verified checks PAUSED" over a store
+    that answered. Every lookup now asks the store; each still could not tell, naming the missing assets."""
+    store = _Store([StoreAnswer([]), StoreAnswer([]), StoreAnswer([])])
+    lookup = _lookup(tmp_path, store)
+    lookup.scope.listing_problem = MISSING
+    answers = [lookup.dependencies([("npm", "a", "1")]) for _ in range(3)]
+    assert store.asked == 3, "a lookup was skipped while the store answers"
+    assert all(answer.outcome == live_lookup.COULD_NOT_TELL and answer.reason == MISSING for answer in answers)
+    state = lookup.health.read()
+    assert state.degraded and state.store_answers and MISSING in state.problem()
+
+
+def test_a_store_that_stops_answering_under_a_lost_list_still_trips_the_breaker(tmp_path, clock):
+    store = _Store([StoreAnswer([]), StoreAnswer(None, "timeout")])
+    lookup = _lookup(tmp_path, store)
+    lookup.scope.listing_problem = MISSING
+    lookup.dependencies([("npm", "a", "1")])
+    lookup.dependencies([("npm", "a", "1")])
+    third = lookup.dependencies([("npm", "a", "1")])
+    assert store.asked == 2 and third.outcome == live_lookup.COULD_NOT_TELL
+    assert not lookup.health.read().store_answers

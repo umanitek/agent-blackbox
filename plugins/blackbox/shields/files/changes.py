@@ -26,6 +26,7 @@ Usage::
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -153,6 +154,7 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
     now = time.time() if now is None else now
     if len(events) > MAX_PER_REPORT:
         raise ShieldApiError(400, f"a file report carries at most {MAX_PER_REPORT} events")
+    events = _known(events, mode, now, owner_of_pid, self_protected)
     checked = [_checked(event, now) for event in events]
     owners = {index: _owner(owner_of_pid, _pid_of(event)) for index, event in enumerate(events)
               if checked[index][1] == DENIED and _pid_of(event)}
@@ -176,6 +178,31 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
             _cond.notify_all()
     _record_hits([change for change in kept if change.kind == DENIED], hit_owners)
     _record_self_hits(self_denials, _only_agent(sandboxed_agents) if any(owner is None for *_rest, owner in self_denials) else "")
+    return kept
+
+
+#: Events of a kind this plugin does not read, dropped and counted (LES-226: one unknown kind never
+#: fails the batch that carries real changes).
+unknown_kinds: dict[str, int] = {}
+
+
+def _known(events: Sequence[Any], mode: ShieldMode, now: float, owner_of_pid: Optional[Callable[[int], Any]],
+           self_protected: Sequence[str] = ()) -> list[Any]:
+    """*events* without the live sandbox refusals (recorded by :mod:`.refusals`) and without kinds
+    this plugin does not read (dropped, counted, logged)."""
+    from . import refusals
+    kept, refused = [], []
+    for event in events:
+        kind = event.get("kind") if isinstance(event, dict) else None
+        if kind in refusals.KINDS:
+            refused.append(event)
+        elif isinstance(kind, str) and kind not in KINDS:
+            unknown_kinds[kind[:32]] = unknown_kinds.get(kind[:32], 0) + 1
+            logging.getLogger(__name__).warning("a file event of a kind this plugin does not read was dropped: %r", kind[:32])
+        else:
+            kept.append(event)
+    if refused:
+        refusals.record(refused, mode, now, owner_of_pid, self_protected)
     return kept
 
 

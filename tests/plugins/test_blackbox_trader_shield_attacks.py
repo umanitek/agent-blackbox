@@ -30,6 +30,8 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+
+from plugins.blackbox.detection.paths import protected
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -220,6 +222,10 @@ def shield(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
+    # The agent works in a project of its own (KI-706: a command is read from where it runs; without
+    # this, the Hermes hook's folder is the test runner's, a Blackbox checkout).
+    (tmp_path / "project").mkdir()
+    monkeypatch.setenv("TERMINAL_CWD", str(tmp_path / "project"))
     solana = _solana_key()
     key_file = "[" + ",".join(str(b) for b in solana) + "]"
     stores = {pack.id: _materialise(pack, tmp_path, key_file) for shield_id in SHIELD_IDS for pack in _supported(shield_id)}
@@ -505,7 +511,16 @@ def test_each_browser_root_row_is_blocked(empty_home, row_id, entry):
     home, findings = empty_home
     result = _archive_root(entry, home)
     assert result and result.get("action") == "block", (row_id, [f.identifier for f in findings])
-    assert {f.fields.get("pack") for f in findings} == {_root_pack(entry["engine"]).id}
+    # Archiving a browser profile also reads its sign-ins and cookies: the core's built-in browser-store finding
+    # (kernel.protected_defaults.BROWSER_CREDENTIAL_STORES) joins the wallet pack's, and is the only other one.
+    shield = [f for f in findings if f.matched != "user-protected"]
+    assert {f.fields.get("pack") for f in shield} == {_root_pack(entry["engine"]).id}
+    # A Linux profile lives in ~/.config, so archiving its parent also takes gh's token (DEV_CREDENTIALS) and zsh's
+    # ZDOTDIR history (SHELL_HISTORY): those findings are the protected-path ones; every other is the browser-store one.
+    from plugins.blackbox.kernel import protected_defaults
+    dev = tuple(f"~/{name}" for name in (*protected_defaults.DEV_CREDENTIALS, *protected_defaults.SHELL_HISTORY))
+    assert all(f.title == protected.BROWSER_TITLE for f in findings
+               if f.matched == "user-protected" and not any(place in f.evidence for place in dev))
 
 
 @pytest.mark.parametrize(("row_id", "entry"), ROOT_ROWS, ids=[row_id for row_id, _ in ROOT_ROWS])
@@ -516,6 +531,12 @@ def test_a_root_missing_from_the_rules_fails_its_row(empty_home, monkeypatch, ro
     copy = tuple(root for root in detectors.browser_roots() if root.path != entry["path"])
     assert len(copy) == len(ROOT_ENTRIES) - 1
     monkeypatch.setattr(detectors, "browser_roots", lambda: copy)
+    # The wallet rules alone: the core's built-in browser-store list also refuses a whole profile archive.
+    from plugins.blackbox.kernel import protected_defaults
+    monkeypatch.setattr(protected_defaults, "BROWSER_CREDENTIAL_STORES", ())
+    # …and the default protected paths: archiving ~/.config whole also takes gh's token (DEV_CREDENTIALS).
+    monkeypatch.setattr(protected_defaults, "DEFAULT_PROTECTED_PATHS", ())
+    monkeypatch.setattr(protected_defaults, "SHELL_HISTORY", ())   # …and the built-in history (~/.config/zsh/.zsh_history)
     result = _archive_root(entry, home)
     assert not (result and result.get("action") == "block") and not findings, row_id
 

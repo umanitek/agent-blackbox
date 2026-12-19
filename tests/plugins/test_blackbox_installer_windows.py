@@ -152,3 +152,84 @@ def test_build_tools_check_lets_the_install_go_on_when_no_prompt_is_waited_on(tm
     body = f"function Test-IsAdministrator {{ {admin} }}; 'ready=' + (Test-WindowsBuildToolsReady '{repo}')"
     done = _run_defined(tmp_path, body, {"PROCESSOR_ARCHITECTURE": arch, "BLACKBOX_ALLOW_ADMIN_PROMPT": allow})
     assert "ready=True" in done.stdout, done.stdout + done.stderr
+
+
+# --- BB-021: the same 4 GB floor as the macOS/Linux installer (BB-011), checked before any change ---
+
+#: What Win32_ComputerSystem.TotalPhysicalMemory reports on 2, 4 and 8 GB machines (firmware keeps some).
+GIB = 1024 ** 3
+
+
+def _memory_stub(total_bytes: int) -> str:
+    return ("function Get-CimInstance { param($ClassName, $ErrorAction) "
+            f"[pscustomobject]@{{ TotalPhysicalMemory = [long]{total_bytes} }} }}; ")
+
+
+def _test_memory(tmp_path: Path, total_bytes: int, *, node_required: bool, skip_dkg: bool = False,
+                 setup_only: bool = False) -> subprocess.CompletedProcess:
+    body = (_memory_stub(total_bytes) + f"$SkipDkg = ${str(skip_dkg).lower()}; $SetupOnly = ${str(setup_only).lower()}; "
+            f"Test-MachineMemory -NodeRequired ${str(node_required).lower()}; 'DONE'")
+    return _run_defined(tmp_path, body)
+
+
+def test_a_two_gigabyte_windows_machine_is_refused_and_told_its_way_out(tmp_path):
+    refused = _test_memory(tmp_path, 2 * GIB - 50 * 1024 ** 2, node_required=True)
+    out = refused.stdout + refused.stderr
+    assert refused.returncode == 1 and "DONE" not in out, out[-3000:]
+    assert "this machine has 2 GB" in out and "at least 4 GB" in out and "Nothing was changed" in out
+    assert "-SkipDkg" in out
+
+
+def test_without_the_node_the_floor_does_not_hold_and_four_or_more_gigabytes_go_on(tmp_path):
+    chosen = _test_memory(tmp_path, 2 * GIB, node_required=False, skip_dkg=True)
+    assert chosen.returncode == 0 and "DONE" in chosen.stdout, (chosen.stdout + chosen.stderr)[-3000:]
+    four = _test_memory(tmp_path, 4 * GIB - 100 * 1024 ** 2, node_required=True)
+    assert four.returncode == 0 and "DONE" in four.stdout and "needs about 8 GB" in four.stdout
+    eight = _test_memory(tmp_path, 8 * GIB - 200 * 1024 ** 2, node_required=True)
+    assert eight.returncode == 0 and "Memory: 8 GB" in eight.stdout and "needs about" not in eight.stdout
+
+
+def test_main_refuses_a_small_machine_before_the_install_record_and_on_every_way_in(tmp_path):
+    """Main is the path every Windows install and update runs (fresh, `hermes blackbox setup`,
+    an existing Hermes): the floor holds there, before Start-InstallRecord makes anything — and
+    -SkipDkg does not lift it where the node is set up anyway (setup-only, an existing Hermes)."""
+    stubs = (_memory_stub(2 * GIB) +
+             "function Start-InstallRecord { 'RECORD-STARTED' }; function Install-IntoExistingHermes { 'EXISTING-HERMES' }; "
+             "function Test-RunsFromBlackboxCheckout { $false }; ")
+    for setup in ("$SkipDkg = $false; $SetupOnly = $false; function Find-ExistingForeignHermes { $null }; ",
+                  "$SkipDkg = $true; $SetupOnly = $true; function Find-ExistingForeignHermes { $null }; ",
+                  "$SkipDkg = $true; $SetupOnly = $false; function Find-ExistingForeignHermes { 'C:\\hermes.exe' }; "):
+        done = _run_defined(tmp_path, stubs + setup + "Main")
+        out = done.stdout + done.stderr
+        assert done.returncode == 1 and "at least 4 GB" in out, out[-3000:]
+        assert "RECORD-STARTED" not in out and "EXISTING-HERMES" not in out
+
+
+def test_an_update_below_the_floor_still_delivers_protection_and_leaves_the_node_alone(tmp_path):
+    """DEC-127 (supersedes DEC-125): a Windows machine below the floor that already has the node is
+    updated without it, as -SkipDkg would; only a fresh install is refused."""
+    node = tmp_path / ".dkg"
+    node.mkdir()
+    (node / "config.json").write_text("{}", encoding="utf-8")
+    body = (_memory_stub(2 * GIB) + f"$DkgHome = '{node}'; $SkipDkg = $false; $SetupOnly = $true; "
+            "Test-MachineMemory -NodeRequired $true; \"SKIP=$SkipDkg\"; 'DONE'")
+    update = _run_defined(tmp_path, body)
+    out = update.stdout + update.stderr
+    assert update.returncode == 0 and "DONE" in update.stdout, out[-3000:]
+    assert "SKIP=True" in update.stdout and "left as it is" in out and "blackbox uninstall" in out
+
+
+def test_an_existing_hermes_whose_node_is_where_its_setup_keeps_it_is_updated_below_the_floor(tmp_path):
+    """Review finding (DEC-127), as in the .sh: the checkout's own .dkg is empty on the existing-Hermes
+    path; `hermes blackbox setup` keeps the node at $BlackboxHome\\node\\.dkg. Looking only in the first
+    refused a machine below the floor that already had the node."""
+    blackbox_home = tmp_path / "blackbox"
+    node = blackbox_home / "node" / ".dkg"
+    node.mkdir(parents=True)
+    (node / "config.json").write_text("{}", encoding="utf-8")
+    body = (_memory_stub(2 * GIB) + f"$DkgHome = '{tmp_path / 'agent-blackbox' / '.dkg'}'; $BlackboxHome = '{blackbox_home}'; "
+            "$SkipDkg = $false; $SetupOnly = $false; Test-MachineMemory -NodeRequired $true; \"SKIP=$SkipDkg\"; 'DONE'")
+    update = _run_defined(tmp_path, body)
+    out = update.stdout + update.stderr
+    assert update.returncode == 0 and "DONE" in update.stdout, out[-3000:]
+    assert "SKIP=True" in update.stdout and f"the node ({node}) is left as it is" in out

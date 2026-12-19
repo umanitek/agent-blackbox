@@ -1,6 +1,6 @@
 """A hooks-only agent may not change Blackbox through a PRE-PLACED script it runs.
 
-Private security finding ``2026-11-23-hooks-only-self-protection-does-not-read`` (found while
+Private security finding (2026-11-23, found while
 fixing security round 6, High): persistence (5f10894ac0) and File Shield (b0f52cadfb) judge a
 script file a command runs by its text, but self-protection did not. A script already on disk
 that builds its path from its arguments, like round 6's ``w.py`` / ``k.py`` (``"." + sys.argv[1]``),

@@ -130,7 +130,7 @@ def weakening(proposed: Any, now: Policy) -> list[str]:
     if isinstance(muted, list):
         added = [str(item) for item in muted if item not in now.muted_agents]
         if added:
-            names = ", ".join(BY_ID[item].name if item in BY_ID else item for item in added[:4])
+            names = ", ".join(BY_ID[item].name if item in BY_ID else item for item in added)
             reasons.append(f"Stop notifying you about {names}, security events included")
     return reasons
 

@@ -21,16 +21,18 @@ Usage::
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 import os
 import time
 import shutil
 from pathlib import Path
 
+from ....kernel import protected_defaults
 from ....kernel.bounded_files import read_small_text
 from . import platform
 from .layout import agent_profile, profile_path, profiles_dir, write_if_changed
 from .permissions import Allowances, Mode, PermissionRequest, Rule, Scope, Settings, allowances
-from .places import Places
+from .places import Places, canonical
 
 #: How many hex digits of the profile's sha256 its digest line carries.
 DIGEST_CHARS = 16
@@ -57,10 +59,18 @@ def digest_of(path: str) -> str:
     return marker[1].strip() if len(marker) == 2 else ""
 
 
-def render_signed(places: Places, allowed: Allowances = Allowances()) -> str:
-    """The profile text for *places* and *allowed*, its digest line naming the text without it."""
+def render_signed(places: Places, allowed: Allowances = Allowances(), agent: str = "") -> str:
+    """The profile text for *places* and *allowed*, its digest line naming the text without it —
+    and *agent*, when it is one agent's profile: two agents on the same settings render the same
+    text, and the digest is what names an agent's launches (Linux's cgroup scopes; review: grouped
+    by text alone, Claude Code's dev server answered Codex). While the ``dev-tokens``
+    permission is allowed for this profile, the developer token files are left open in it (every OS's renderer
+    reads the same *places*); the hooks still refuse an agent's own read of them."""
+    if protected_defaults.DEV_TOKENS in allowed.lifted:
+        tokens = {canonical(os.path.expanduser(f"~/{name}")) for name in protected_defaults.DEV_CREDENTIALS}
+        places = replace(places, denied_files=tuple(path for path in places.denied_files if path not in tokens))
     text = platform.render(places, allowances=allowed)
-    return platform.render(places, f"sha256:{digest(text)}", allowed)
+    return platform.render(places, f"sha256:{digest(f'agent {agent}' + chr(10) + text if agent else text)}", allowed)
 
 
 def projects_dir(agent: str) -> Path:
@@ -106,14 +116,14 @@ def write_once(places: Places, request: PermissionRequest, settings: Settings) -
     project would pick, with that permission allowed, written beside it as ``…once.sb``. The
     launch that takes it runs in it; every later one is back to the rule (``launchers.pick_profile``)."""
     scope = Scope(agent=request.agent, project=request.project)
-    granted = Settings(settings.rules + (Rule(request.permission, Mode.ALLOW, scope),), settings.folders)
+    granted = replace(settings, rules=settings.rules + (Rule(request.permission, Mode.ALLOW, scope),))
     folder = os.path.realpath(scope.project_path()) if request.project else ""
     if folder and folder in projects_for(settings, request.agent):
         target = projects_dir(request.agent) / project_file(folder)
     else:
         target = agent_profile(request.agent)   # no profile of its own for that project: the agent's next launch
     once = target.with_name(target.name[: -len(platform.PROFILE_SUFFIX)] + platform.ONCE_SUFFIX)
-    write_if_changed(once, render_signed(places, allowances(granted, request.agent, folder)), 0o644)
+    write_if_changed(once, render_signed(places, allowances(granted, request.agent, folder), request.agent), 0o644)
     return once
 
 
@@ -124,7 +134,7 @@ def _sync_projects(places: Places, agent: str, settings: Settings) -> None:
         return
     wanted = {project_file(project) for project in projects} | {INDEX}
     for project in projects:
-        write_if_changed(folder / project_file(project), render_signed(places, allowances(settings, agent, project)), 0o644)
+        write_if_changed(folder / project_file(project), render_signed(places, allowances(settings, agent, project), agent), 0o644)
     write_if_changed(folder / INDEX, "".join(f"{project}\t{project_file(project)}\n" for project in projects), 0o644)
     now = time.time()
     for entry in folder.iterdir():
@@ -136,7 +146,7 @@ def sync(places: Places, agents: tuple[str, ...], settings: Settings) -> None:
     """Writes each of *agents*' own profile and project profiles (only what changed) and removes
     every other agent's."""
     for agent in agents:
-        write_if_changed(agent_profile(agent), render_signed(places, allowances(settings, agent)), 0o644)
+        write_if_changed(agent_profile(agent), render_signed(places, allowances(settings, agent), agent), 0o644)
         _sync_projects(places, agent, settings)
     folder = profiles_dir()
     if not folder.is_dir():

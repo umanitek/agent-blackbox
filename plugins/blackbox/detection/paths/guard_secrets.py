@@ -31,8 +31,9 @@ import os
 import re
 from typing import Any
 
-from ...kernel import constants, system_helper
-from . import guard_places, protected, shell_files
+from ..command_line import heredocs
+from ...kernel import config, constants, system_helper
+from . import guard_places, protected
 
 EVIDENCE = "a read of Blackbox's keys"
 #: The refusal's title and what the agent can do instead. WHY (2026-11-21): a whole-folder read
@@ -63,9 +64,9 @@ def builtin_patterns() -> tuple[str, ...]:
 def _read_patterns() -> tuple[str, ...]:
     """Only folders that exist: a Mac with no helper has no key to keep, and archiving its
     ``Application Support`` must not be refused for a key that is not there."""
-    key_folder = str(system_helper.user_key_folder())
-    folders = (str(constants.blackbox_home()), str(constants.blackbox_dkg_home()))
-    return (*([key_folder] if os.path.isdir(key_folder) else []),
+    key_folders = [str(folder) for folder in system_helper.user_key_folders()]
+    folders = (str(constants.blackbox_home()), *config.node_homes())
+    return (*(folder for folder in key_folders if os.path.isdir(folder)),
             *(os.path.join(folder, name) for folder in dict.fromkeys(folders) if os.path.isdir(folder) for name in KEY_FILES))
 
 
@@ -80,8 +81,7 @@ def _code_of(tool: str, args: Any) -> list[str]:
         return [args["code"]]
     command = next((value for key, value in args.items() if key in ("command", "cmd") and isinstance(value, str)), "")
     from .guard_settings import _inline_code   # the one reader of ``-c`` code on a command line
-    heredocs = [found.group("body") for found in shell_files._HEREDOC.finditer(command)] if "<<" in command else []
-    return [*(_inline_code(command) if command else []), *heredocs]
+    return [*(_inline_code(command) if command else []), *(found.body for found in heredocs.interpreted(command))]
 
 
 def reads_a_secret(tool_name: str, args: Any) -> str:

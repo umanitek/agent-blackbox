@@ -19,21 +19,33 @@ from __future__ import annotations
 import json
 import re
 
-from .. import constants
+from .. import config, constants
 from ..bounded_files import read_small_text
+from .blocked_ports import BROWSER_BLOCKED_PORTS
 
 #: The port the node's managed Oxigraph takes when its config names none.
 DEFAULT_OXIGRAPH_PORT = 7878
+#: Every port the node's own store may be on, for a config that can not say which.
+_ANY_STORE_PORT = tuple(sorted({DEFAULT_OXIGRAPH_PORT, *BROWSER_BLOCKED_PORTS}))
 _MAX_CONFIG_BYTES = 256 * 1024
 
 
 def configured_ports() -> tuple[int, ...]:
     """The loopback ports the node's store answers on, per the node's own config: the port or
     address it names, or the node-managed default when it names an Oxigraph store and no port.
-    () when there is no node config here (no Blackbox node, nothing to guard)."""
+    () when there is no node config here (no Blackbox node, nothing to guard).
+
+    A config that is THERE but can not be read or parsed (too large, unreadable, not JSON, the wrong
+    shape) gives every port the store may be on, never (): WHY (security finding, Linux store ports reopen):
+    the sandbox closes exactly these ports, so "no port" from a spoilt file reopened the store to
+    every sandboxed agent — fail closed (LES-159)."""
+    path = config.dkg_home() / "config.json"
     ports: set[int] = set()
     try:
-        data = json.loads(read_small_text(str(constants.blackbox_dkg_home() / "config.json"), _MAX_CONFIG_BYTES) or "{}")
+        text = read_small_text(str(path), _MAX_CONFIG_BYTES)
+        if not text:
+            return _ANY_STORE_PORT if path.exists() or path.is_symlink() else ()
+        data = json.loads(text)
         store = data.get("store") or {}
         options = store.get("options") or {}
         if str(options.get("port") or "").isdigit():
@@ -43,6 +55,6 @@ def configured_ports() -> tuple[int, ...]:
             ports.add(int(named.group(1)))
         if not ports and str(store.get("backend") or "").startswith("oxigraph"):
             ports.add(DEFAULT_OXIGRAPH_PORT)
-    except (ValueError, AttributeError, TypeError):
-        return ()   # an unreadable node config names no port
+    except (ValueError, AttributeError, TypeError, OSError):
+        return _ANY_STORE_PORT   # a config that is there but unreadable: all of them, never none
     return tuple(sorted(port for port in ports if 0 < port < 65536))

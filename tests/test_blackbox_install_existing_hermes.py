@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.plugins._blackbox_installer_shell import functions_with_callees
+
 INSTALL_SH = Path(__file__).resolve().parents[1] / "scripts" / "blackbox-install.sh"
 TEXT = INSTALL_SH.read_text(encoding="utf-8")
 BASHES = [b for b in dict.fromkeys(["/bin/bash", shutil.which("bash") or ""]) if b and Path(b).exists()]
@@ -67,12 +69,8 @@ def _run(tmp_path: Path, bash: str, call: str, *, env: str = "") -> subprocess.C
     script = f"""set -euo pipefail
 ok() {{ echo "OK $*"; }}; warn() {{ echo "WARN $*"; }}; step() {{ echo "STEP $*"; }}
 err() {{ echo "ERR $*"; }}; heading() {{ echo "== $*"; }}
-existing_foreign_hermes() {{
-{_body("existing_foreign_hermes")}
-}}
-install_into_existing_hermes() {{
-{_body("install_into_existing_hermes")}
-}}
+{functions_with_callees(TEXT, ["existing_foreign_hermes", "install_into_existing_hermes"],
+                        provided={"ok", "warn", "step", "err", "heading"})}
 HOME={shlex.quote(str(tmp_path / "home"))}
 PATH={shlex.quote(str(tmp_path / "home" / ".local" / "bin"))}:/usr/bin:/bin
 BLACKBOX_DKG_STORE_BACKEND=auto

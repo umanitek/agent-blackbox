@@ -46,7 +46,7 @@ from ...kernel.config import BlackboxConfig
 from ...kernel.dkg_client import DkgClient, DkgError, extract_binding
 from ...kernel.signing import promotion_statement as statement
 from ...kernel.sparql_text import page_rows
-from ...kernel.store import StoreClient, loopback_store_url
+from ...kernel.store import StoreClient, reader_url
 from .. import row_adapters
 
 logger = logging.getLogger(__name__)
@@ -90,9 +90,18 @@ def promoted_rules(client: DkgClient, graph: str, view: Any) -> Optional[list[tu
     (see the module doc); None when a read could not tell."""
     if view.manifest is None:
         return None if view.unavailable else []
-    environment = view.manifest.environment
+    try:
+        node = signing.NodeNetwork.from_status(client.status())
+    except DkgError as exc:
+        logger.debug("blackbox: node status unavailable for the promoted reports: %s", exc)
+        return None
+    if view.manifest.environment != node.environment:   # not this node's network: nothing it signed is ours
+        logger.warning("blackbox: promoted reports not read — the key manifest names network %r, this node %r",
+                       view.manifest.environment, node.environment)
+        return []
     rows = page_rows(client, graph, constants.VIEW_VERIFIABLE_MEMORY, statement.statements_sparql)
-    history = community.verified_manifest_history(client, graph, environment) if rows else ()
+    history = (community.verified_manifest_history(client, graph, node.environment, development=node.development)
+               if rows else ())
     if rows is None or history is None:
         return None
     promotions = _quorum_promotions(rows, history, graph, community.curator_today())
@@ -102,7 +111,7 @@ def promoted_rules(client: DkgClient, graph: str, view: Any) -> Optional[list[tu
     served: dict[str, tuple[str, str, dict[str, Any]]] = {}
     for found in sorted(promotions, key=lambda found: found.sequence, reverse=True):
         if found.identifier not in served:
-            rule = _rule(found, copies.get(found.report, ()), environment, graph)
+            rule = _rule(found, copies.get(found.report, ()), node.environment, graph)
             if rule is not None:
                 served[found.identifier] = rule
     return list(served.values())
@@ -132,7 +141,7 @@ def _verified_copies(client: DkgClient, graph: str, subjects: set[str]) -> Optio
     if not subjects:
         return {}
     try:
-        url = loopback_store_url(client.status(timeout=5.0))
+        url = reader_url(client.status(timeout=5.0))
     except DkgError:
         return None
     if not url:

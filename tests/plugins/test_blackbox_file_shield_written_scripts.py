@@ -1,7 +1,7 @@
 """File Shield judges a script an agent writes by its text, when written and again when run
 (plugins/blackbox/detection/script_files.py; Layer 1 within its limits).
 
-Security finding 2026-11-22-hooks-only-file-shield-an-agent-written (real runs on the test VM,
+Private security finding (2026-11-22, real runs on the test VM,
 2026-11-22): Claude Code, Gemini CLI and the Hermes agent each wrote ``r.py`` — the protected
 file's path built with ``Path.home().joinpath("Documents", "Secret", "change-N.txt")`` — and ran
 ``python3 r.py``; both calls were allowed and the file was read. The payloads below are the REAL

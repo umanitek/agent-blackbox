@@ -26,10 +26,15 @@ PLUGIN = Path(__file__).resolve().parents[2] / "plugins" / "blackbox"
 MAY_REPLACE = {
     "kernel/bounded_files/atomic_write.py",
     "sync/process_limits.py",
+    "sync/store_port/port.py",   # the installer runs it by path too, before the plugin can be imported
     "setup/blackbox-dkg-runtime-fingerprint.py",
     # The hook runner's own copy is standard library only (it runs before, or without, the plugin
     # loading): its spool file is written whole by O_EXCL + rename there (L8, BB-LINUX-PENDING-e6e905).
     "agent_hooks/protect/judge_here.py",
+    # The macOS launcher's terminal-grants check is a script run as ``python -I -S -c`` before, and without, the plugin
+    # (it can not import kernel.bounded_files): its one-line record is written to a per-process temporary file and
+    # renamed into place there (platform/macos/launch/grants.py CODE).
+    "shields/files/sandbox/platform/macos/launch/grants.py",
 }
 
 

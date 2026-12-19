@@ -5,9 +5,34 @@
 //! with a chain per running scope that refuses, for that agent only:
 //!
 //! * ssh back into this computer (TCP 22 to any local address) — always: the never-list;
+//! * the node's writable-store ports on this computer — always, once the plan names them (DEC-140,
+//!   BB-039): the store takes SPARQL updates with no authentication and its SERVICE feature can not
+//!   be switched off (DEC-161), so reaching it is the boundary. The plan names them only while the
+//!   read front is in service (no Blackbox reader asks the store then); they are refused before any
+//!   other rule, so no allowed local port reopens them, and a scope the plan does not name yet gets
+//!   them too (they are the machine's, not a policy's: [`store_ports`]);
 //! * Docker's TCP ports (2375, 2376) to this computer — while its policy refuses Docker;
-//! * every other local TCP port but the ones its policy lists, DNS (53) and the dashboard's — while
-//!   its policy blocks `local-ports`.
+//! * every other local TCP and UDP port but the ones its policy lists, DNS (53), the dashboard's (the
+//!   agent's own hook runner reports there) AND ANY PORT A PROGRAM OF THE SAME AGENT LISTENS ON, in
+//!   any of its launches' scopes (the
+//!   "smart" local ports, DEC-PENDING-89ac18: the agent's own dev server, test database or
+//!   language server answers; every other program's — the node, the person's databases, other
+//!   apps — does not) — while its policy blocks `local-ports`;
+//! * any NEW connection from ANOTHER computer to a program in its scope (L-S-72): a server the agent
+//!   starts on 0.0.0.0 is reachable from this computer only; replies to its own outbound connections
+//!   still arrive — while its policy blocks `local-ports`.
+//!
+//! Residual (stated, audit #2): a socket keeps the cgroup of the process that MADE it, so one made
+//! outside the sandbox and handed in over SCM_RIGHTS is not matched by these rules. The sandbox keeps
+//! every channel that could hand one in closed — the session and system buses, the portals, the
+//! user manager, the person's runtime folder — and abstract sockets are refused only from kernel 6.12
+//! (Landlock's scope); below it an outside program the agent can reach on one could pass a socket in.
+//!
+//! WHY the input hook for those two: the output hook knows only the SENDING socket, never which
+//! program a connection reaches. The agent's chain in the output hook tags its connections in
+//! conntrack (its own bits of the ct mark: [`MARK_MASK`]); the input hook, where `socket cgroupv2`
+//! looks up the RECEIVING socket, lets a tagged connection reach a socket in the agent's own scope
+//! and refuses the rest (TCP with a reset, so the connect fails at once: LES-156).
 //!
 //! The rules come from File Shield's watch plan (`agents`, keyed by the policy digest a scope's
 //! name carries); a scope whose digest the plan does not name gets the never-list rule only.
@@ -21,7 +46,7 @@
 //! Finding the scopes: every folder below each user manager's cgroup is walked (bounded:
 //! [`MAX_DEPTH`], [`MAX_FOLDERS`]) for a name [`scope::digest_of_unit`] reads, so a scope is found
 //! wherever systemd nests its slice (Linux round L2: it was looked for one level too high, and no
-//! agent's rules ever loaded — security Critical 2026-11-24-linux-sandbox-the-helper-never-finds-an-).
+//! agent's rules ever loaded — private security finding (2026-11-24, Critical)).
 //! A folder named like a scope anywhere else only ever gets refusals, never fewer.
 //!
 //! After a table holding a scope WITH its own policy's rules is loaded ([`ready_scopes`]),
@@ -32,6 +57,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -59,8 +85,21 @@ pub const MAX_DEPTH: usize = 8;
 pub const MAX_FOLDERS: usize = 4096;
 /// What a refused connect gets (see the module doc).
 pub const REFUSE: &str = "counter reject with icmpx admin-prohibited";
+/// The ct-mark bits that name an agent's scope for its own connections (scope index + 1, shifted):
+/// bits 20-29, room for every one of [`MAX_SCOPES`]; other bits of the ct mark are never touched.
+pub const MARK_MASK: u32 = 0x3ff0_0000;
+const MARK_SHIFT: u32 = 20;
+/// A refusal in the input hook: a TCP reset (an ICMP reject waits out a SYN retransmit, LES-156),
+/// an ICMP refusal for everything else.
+const REFUSE_IN: [&str; 2] = ["meta l4proto tcp counter reject with tcp reset", "counter reject with icmpx admin-prohibited"];
+
+fn scope_mark(index: usize) -> u32 {
+    ((index as u32 + 1) << MARK_SHIFT) & MARK_MASK
+}
 /// Docker's TCP ports (plain and TLS).
 pub const DOCKER_PORTS: [u16; 2] = [2375, 2376];
+/// The most store ports one plan names (a node has one or two; the bound keeps any plan's rule small).
+pub const MAX_STORE_PORTS: usize = 16;
 const SSH_PORT: u16 = 22;
 const DNS_PORT: u16 = 53;
 
@@ -72,6 +111,20 @@ pub struct AgentRule {
     pub local_ports: bool,
     pub allow: Vec<u16>,
     pub docker_tcp: bool,
+    /// The node's writable-store ports (the plugin's `network.store_ports_closed`): refused always.
+    pub store_ports: Vec<u16>,
+    /// N3: the agent's own egress proxy port (0: none). With it, nothing off this computer is reached
+    /// but through the proxy, whose allow-list and refusals decide (`crate::egress`).
+    pub egress_port: u16,
+    /// N3: no internet at all (no proxy port was free for it).
+    pub internet_closed: bool,
+}
+
+impl AgentRule {
+    /// Whether this policy confines the agent's internet (to its proxy, or to nothing).
+    pub fn confined(&self) -> bool {
+        self.egress_port > 0 || self.internet_closed
+    }
 }
 
 /// The part of the watch plan this guard reads.
@@ -93,6 +146,15 @@ impl Plan {
         }
         found
     }
+}
+
+/// The store ports every scope is refused: those any of *rules* names, at most [`MAX_STORE_PORTS`]
+/// (port 0 is no port). WHY the union, not each policy's own: they are the machine's node, the same
+/// for every policy, and a scope whose policy the plan does not name yet must not reach the store
+/// meanwhile.
+pub fn store_ports(rules: &BTreeMap<String, AgentRule>) -> Vec<u16> {
+    let all: BTreeSet<u16> = rules.values().flat_map(|rule| rule.store_ports.iter().copied()).filter(|port| *port > 0).collect();
+    all.into_iter().take(MAX_STORE_PORTS).collect()
 }
 
 /// One running agent's scope: its unit name and its path below the cgroup root.
@@ -173,6 +235,13 @@ fn ports(list: &[u16]) -> String {
 /// The whole table for *scopes* under *rules*, as one `nft -f` script (see the module doc);
 /// *dashboard*: the dashboard's port, always reachable.
 pub fn ruleset(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>, dashboard: u16) -> String {
+    ruleset_held(scopes, rules, dashboard, &[])
+}
+
+/// [`ruleset`], with *unheld*: the proxy ports the helper does not hold (`egress_ports::unheld`),
+/// refused to EVERY agent, its own included: whatever holds such a port is not Blackbox's proxy and
+/// would relay the agent everywhere.
+pub fn ruleset_held(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>, dashboard: u16, unheld: &[u16]) -> String {
     let mut text = format!("table {TABLE}\ndelete table {TABLE}\n");
     // Belt and braces: a path that could close the quote never reaches the script, wherever it came from.
     let scopes: Vec<&Scope> = scopes.iter().filter(|scope| scope.path.split('/').all(safe_name)).collect();
@@ -186,30 +255,120 @@ pub fn ruleset(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>, dashboard:
         text.push_str(&format!("\t\tsocket cgroupv2 level {level} \"{}\" jump agent_{index}\n", scope.path));
     }
     text.push_str("\t}\n");
+    let store = store_ports(rules);
+    // Every agent's proxy port: an agent may use only its own (another's allow-list is not its policy).
+    let proxies: BTreeSet<u16> = rules.values().map(|rule| rule.egress_port).filter(|port| *port > 0).take(MAX_SCOPES).collect();
+    let rule_of = |scope: &Scope| scope::digest_of_unit(&scope.unit).and_then(|digest| rules.get(digest)).cloned().unwrap_or_default();
+    text.push_str(&input_chains(&scopes, &rule_of, &store, dashboard, unheld));
     for (index, scope) in scopes.iter().enumerate() {
-        let rule = scope::digest_of_unit(&scope.unit).and_then(|digest| rules.get(digest)).cloned().unwrap_or_default();
+        let rule = rule_of(scope);
         text.push_str(&format!("\tchain agent_{index} {{\n"));
         text.push_str(&format!("\t\tfib daddr type local tcp dport {SSH_PORT} {REFUSE}\n"));
+        if !store.is_empty() {
+            text.push_str(&format!("\t\tfib daddr type local tcp dport {} {REFUSE}\n", ports(&store)));
+        }
         if rule.docker_tcp {
             text.push_str(&format!("\t\tfib daddr type local tcp dport {} {REFUSE}\n", ports(&DOCKER_PORTS)));
         }
+        let others: Vec<u16> = proxies.iter().copied().filter(|port| *port != rule.egress_port)
+            .chain(unheld.iter().copied().filter(|port| *port > 0)).take(MAX_SCOPES).collect();
+        if !others.is_empty() {
+            text.push_str(&format!("\t\tfib daddr type local tcp dport {} {REFUSE}\n", ports(&others)));
+        }
+        if rule.confined() {
+            // N3: nothing off this computer (TCP, UDP, ICMP alike), and not the local resolver: a
+            // confined agent's names are looked up by its proxy (as on macOS, where it is refused too).
+            text.push_str(&format!("\t\tfib daddr type != local {REFUSE}\n"));
+            text.push_str(&format!("\t\tfib daddr type local meta l4proto {{ tcp, udp }} th dport {DNS_PORT} {REFUSE}\n"));
+        }
         if rule.local_ports {
-            let mut open: Vec<u16> = rule.allow.iter().copied().filter(|port| *port != SSH_PORT).take(MAX_ALLOWED_PORTS).collect();
-            open.push(DNS_PORT);
-            if dashboard > 0 {
-                open.push(dashboard);
-            }
-            if rule.docker_tcp {
-                open.retain(|port| !DOCKER_PORTS.contains(port));
-            }
-            text.push_str(&format!("\t\tfib daddr type local tcp dport != {} {REFUSE}\n", ports(&open)));
-            // UDP too: "local ports blocked" left every local UDP service reachable (pentest 2026-12-03).
-            text.push_str(&format!("\t\tfib daddr type local udp dport != {} {REFUSE}\n", ports(&open)));
+            // Tagged here, judged in the input hook (see the module doc): its own scope's servers answer.
+            let mark = scope_mark(index);
+            text.push_str(&format!("\t\tct mark set ct mark and 0x{:08x} or 0x{mark:08x}\n", !MARK_MASK));
         }
         text.push_str("\t}\n");
     }
     text.push_str("}\n");
     text
+}
+
+/// The local ports always open to an agent whose local ports are blocked: its listed ones (never
+/// ssh, a store port or, while Docker is refused, Docker's), DNS and the dashboard's.
+fn open_ports(rule: &AgentRule, store: &[u16], dashboard: u16, unheld: &[u16]) -> Vec<u16> {
+    let mut open: Vec<u16> = rule.allow.iter().copied().filter(|port| *port != SSH_PORT && !store.contains(port))
+        .take(MAX_ALLOWED_PORTS).collect();
+    // Agent egress (N3): a confined agent's names are looked up by its proxy, never the local
+    // resolver (the output chain refuses it before this), and its OWN proxy port is open while the
+    // helper holds it — the proxy is the helper's socket, never the agent's own scope.
+    if !rule.confined() {
+        open.push(DNS_PORT);
+    }
+    if rule.egress_port > 0 && !unheld.contains(&rule.egress_port) {
+        open.push(rule.egress_port);
+    }
+    if dashboard > 0 {
+        open.push(dashboard);
+    }
+    if rule.docker_tcp {
+        open.retain(|port| !DOCKER_PORTS.contains(port));
+    }
+    open
+}
+
+/// The input hook's part (see the module doc): for each scope whose local ports are blocked, its
+/// tagged connections reach only its own scope's sockets and the open ports, over TCP and UDP;
+/// and nothing from another computer reaches a socket in its scope (L-S-72). Empty when no scope
+/// blocks local ports.
+fn input_chains(scopes: &[&Scope], rule_of: &dyn Fn(&Scope) -> AgentRule, store: &[u16], dashboard: u16, unheld: &[u16]) -> String {
+    let blocked: Vec<(usize, &Scope, AgentRule)> = scopes.iter().enumerate()
+        .map(|(index, scope)| (index, *scope, rule_of(scope))).filter(|(_, _, rule)| rule.local_ports).collect();
+    if blocked.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("\tchain input {\n\t\ttype filter hook input priority filter - 5; policy accept;\n");
+    for (index, scope, _) in &blocked {
+        let level = scope.path.matches('/').count() + 1;
+        for refuse in REFUSE_IN {
+            // NEW connections only (review): a reply to the agent's own outbound connection arrives
+            // from another interface too, and refusing it cut the agent off the internet.
+            text.push_str(&format!("\t\tiifname != \"lo\" ct state new socket cgroupv2 level {level} \"{}\" {refuse}\n", scope.path));
+        }
+        text.push_str(&format!("\t\tct mark and 0x{MARK_MASK:08x} == 0x{:08x} jump agent_in_{index}\n", scope_mark(*index)));
+    }
+    text.push_str("\t}\n");
+    for (index, scope, rule) in &blocked {
+        let open = ports(&open_ports(rule, store, dashboard, unheld));
+        text.push_str(&format!("\tchain agent_in_{index} {{\n"));
+        // Only a connection's FIRST packet is judged (round 8, functional regression): the
+        // handshake's last ACK finds the half-open request socket, which `socket cgroupv2` never
+        // matches (not a full socket), so judging it reset the agent's connection to its own server.
+        // Nothing is established here unless its first packet passed this chain.
+        text.push_str("\t\tct state { established, related } return\n");
+        // A socket of the SAME agent (a server it started, or its own end of a reply) is not ours to
+        // refuse — in ANY of its scopes (review: Hermes starts a fresh shell, so a new launch and
+        // scope, for every tool call; a dev server started in one call is in another scope at the next).
+        for same in same_agent(scopes, scope) {
+            let level = same.path.matches('/').count() + 1;
+            text.push_str(&format!("\t\tsocket cgroupv2 level {level} \"{}\" return\n", same.path));
+        }
+        text.push_str(&format!("\t\tfib daddr type local tcp dport != {open} {}\n", REFUSE_IN[0]));
+        text.push_str(&format!("\t\tfib daddr type local udp dport != {open} {}\n", REFUSE_IN[1]));
+        text.push_str("\t}\n");
+    }
+    text
+}
+
+/// Every scope of the agent *scope* belongs to: the ones whose unit carries the same policy digest
+/// (one per launch), itself first; only itself when its name carries none. The digest names ONE
+/// agent: the plugin folds the agent's id into each agent's profile digest (`profiles.render_signed`),
+/// so two agents on identical settings never share it (review: Claude Code's server answered Codex).
+fn same_agent<'a>(scopes: &[&'a Scope], scope: &'a Scope) -> Vec<&'a Scope> {
+    let digest = scope::digest_of_unit(&scope.unit);
+    let mut found = vec![scope];
+    if digest.is_some() {
+        found.extend(scopes.iter().copied().filter(|other| other.path != scope.path && scope::digest_of_unit(&other.unit) == digest));
+    }
+    found
 }
 
 /// The scopes whose OWN policy's rules are in *rules*: only these are marked ready. WHY (review
@@ -224,6 +383,9 @@ pub fn ready_scopes(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>) -> Ve
 /// Writes a readiness mark in *folder* for each of *scopes* and removes every other one.
 pub fn mark_ready(folder: &Path, scopes: &[Scope]) -> std::io::Result<()> {
     fs::create_dir_all(folder)?;
+    // WHY an explicit mode: the helper's unit runs with UMask=0077 (G19.3), and the launcher, run
+    // as the person, must enter this folder to see its mark: a 0700 one left every agent waiting.
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o755))?;
     let wanted: BTreeSet<String> = scopes.iter().map(|scope| format!("{}.ready", scope.unit)).collect();
     for (name, path) in fs::read_dir(folder)?.filter_map(Result::ok).filter_map(|e| e.file_name().to_str().map(|n| (n.to_string(), e.path()))) {
         if name.ends_with(".ready") && !wanted.contains(&name) {
@@ -255,7 +417,7 @@ pub fn run() {
     let mut inline = spawn_plan_fetch(link, Arc::clone(&latest)).err();
     let mut rules: BTreeMap<String, AgentRule> = BTreeMap::new();
     let mut last_plan: Option<Instant> = None;
-    let mut loaded: Option<(Vec<Scope>, BTreeMap<String, AgentRule>)> = None;
+    let mut loaded: Option<(Vec<Scope>, BTreeMap<String, AgentRule>, Vec<u16>)> = None;
     loop {
         if let Some(link) = inline.as_mut() {   // no thread could be made: fetched here, as before
             if last_plan.is_none_or(|at| at.elapsed() >= PLAN_EVERY) {
@@ -268,11 +430,12 @@ pub fn run() {
             rules = fresh;
         }
         let now = scopes(Path::new(CGROUP_ROOT));
-        if loaded.as_ref() != Some(&(now.clone(), rules.clone())) {
-            match super::enforce::nft::load(&ruleset(&now, &rules, 0)) {
+        let unheld = super::egress_ports::unheld();
+        if loaded.as_ref() != Some(&(now.clone(), rules.clone(), unheld.clone())) {
+            match super::enforce::nft::load(&ruleset_held(&now, &rules, 0, &unheld)) {
                 Ok(()) => {
                     let _ = mark_ready(Path::new(scope::READY_FOLDER), &ready_scopes(&now, &rules));
-                    loaded = Some((now, rules.clone()));
+                    loaded = Some((now, rules.clone(), unheld));
                 }
                 Err(_) => {
                     let _ = mark_ready(Path::new(scope::READY_FOLDER), &[]);
@@ -337,7 +500,7 @@ mod tests {
         path
     }
 
-    /// Security Critical 2026-11-24-linux-sandbox-the-helper-never-finds-an-: the scope is found
+    /// Private security finding (2026-11-24, Critical): the scope is found
     /// where systemd REALLY put it (`blackbox.slice/blackbox-agents.slice/…`, recorded), and only
     /// the sandbox's own names count.
     #[test]
@@ -468,10 +631,109 @@ mod tests {
         let mine = chain(0);
         assert!(mine.contains(&format!("tcp dport 22 {REFUSE}")));
         assert!(mine.contains(&format!("tcp dport {{ 2375, 2376 }} {REFUSE}")));
-        assert!(mine.contains(&format!("tcp dport != {{ 53, 5432, 9700 }} {REFUSE}")), "listed ports, DNS and the dashboard stay open — never 22 or Docker's: {mine}");
+        assert!(mine.contains(&format!("ct mark set ct mark and 0x{:08x} or 0x{:08x}", !MARK_MASK, scope_mark(0))), "{mine}");
+        let judged = text.split("chain agent_in_0 {").nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        assert!(judged.contains(&format!("tcp dport != {{ 53, 5432, 9700 }} {}", REFUSE_IN[0])), "listed ports, DNS and the dashboard stay open — never 22 or Docker's: {judged}");
+        assert!(judged.contains(&format!("udp dport != {{ 53, 5432, 9700 }} {}", REFUSE_IN[1])), "UDP too: {judged}");
         let other = chain(1);
-        assert!(other.contains(&format!("tcp dport 22 {REFUSE}")) && !other.contains("!="), "an unknown policy: the never-list only");
-        assert_eq!(text.matches("accept").count(), 1, "only the hook chain's policy says accept: no rule ever accepts");
+        assert!(other.contains(&format!("tcp dport 22 {REFUSE}")) && !other.contains("!=") && !other.contains("ct mark"), "an unknown policy: the never-list only");
+        assert!(!text.contains("agent_in_1"), "a scope with local ports open is never judged in the input hook");
+        assert_eq!(text.matches("accept").count(), 2, "only the two hook chains' policies say accept: no rule ever accepts");
+    }
+
+    /// N3: an agent confined to its egress proxy reaches nothing off this computer, not the local DNS
+    /// resolver (macOS refuses it too: names would leak through it), and no other agent's proxy; its
+    /// own proxy port stays open even with local ports blocked. Closed internet without a proxy:
+    /// the same, with no port open for it. An unconfined agent gets none of it.
+    #[test]
+    fn a_confined_agent_reaches_only_its_own_egress_proxy() {
+        let plan: Plan = serde_json::from_str(r#"{"agents": [
+            {"digest": "0123456789ab", "local_ports": true, "allow": [5432], "egress_port": 47800},
+            {"digest": "aaaaaaaaaaaa", "egress_port": 47801},
+            {"digest": "bbbbbbbbbbbb", "internet_closed": true},
+            {"digest": "cccccccccccc"}]}"#).unwrap();
+        let scope = |digest: &str| Scope { unit: format!("blackbox-agent-{digest}-1.scope"),
+                                           path: format!("user.slice/u/user@1/blackbox-agents.slice/blackbox-agent-{digest}-1.scope") };
+        let text = ruleset(&[scope("0123456789ab"), scope("aaaaaaaaaaaa"), scope("bbbbbbbbbbbb"), scope("cccccccccccc")], &plan.by_digest(), 9700);
+        let chain = |index: usize| text.split(&format!("chain agent_{index} {{")).nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        let off_machine = format!("fib daddr type != local {REFUSE}");
+        let dns = format!("fib daddr type local meta l4proto {{ tcp, udp }} th dport 53 {REFUSE}");
+        let (first, second, closed, open) = (chain(0), chain(1), chain(2), chain(3));
+        for confined in [&first, &second, &closed] {
+            assert!(confined.contains(&off_machine) && confined.contains(&dns), "{confined}");
+        }
+        assert!(first.contains(&format!("fib daddr type local tcp dport {{ 47801 }} {REFUSE}")), "another agent's proxy: {first}");
+        // The open ports are judged in the input hook now (smart local ports): its own proxy open, DNS not.
+        let judged = text.split("chain agent_in_0 {").nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        assert!(judged.contains(&format!("tcp dport != {{ 5432, 9700, 47800 }} {}", REFUSE_IN[0])), "its own proxy open, DNS not: {judged}");
+        assert!(second.contains(&format!("fib daddr type local tcp dport {{ 47800 }} {REFUSE}")) && !second.contains("47801"));
+        assert!(closed.contains(&format!("tcp dport {{ 47800, 47801 }} {REFUSE}")), "closed internet: no proxy at all: {closed}");
+        assert!(!open.contains("!= local") && !open.contains("th dport 53"), "an unconfined agent keeps its internet: {open}");
+        assert_eq!(text.matches("accept").count(), 2, "still only refusals (the two hook chains' policies)");
+    }
+
+    /// N3: a proxy port the helper could not hold is refused to every agent, its own included (a
+    /// squatter holding it would relay the agent everywhere); its own port is then not opened either.
+    #[test]
+    fn a_proxy_port_the_helper_could_not_hold_is_refused_to_every_agent() {
+        let plan: Plan = serde_json::from_str(r#"{"agents": [
+            {"digest": "0123456789ab", "local_ports": true, "egress_port": 47800},
+            {"digest": "cccccccccccc"}]}"#).unwrap();
+        let scope = |digest: &str| Scope { unit: format!("blackbox-agent-{digest}-1.scope"),
+                                           path: format!("user.slice/u/user@1/blackbox-agents.slice/blackbox-agent-{digest}-1.scope") };
+        let text = ruleset_held(&[scope("0123456789ab"), scope("cccccccccccc")], &plan.by_digest(), 9700, &[47800]);
+        let chain = |index: usize| text.split(&format!("chain agent_{index} {{")).nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        assert!(chain(0).contains(&format!("fib daddr type local tcp dport {{ 47800 }} {REFUSE}")), "its own unheld port: {}", chain(0));
+        let judged = text.split("chain agent_in_0 {").nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        assert!(judged.contains(&format!("tcp dport != {{ 9700 }} {}", REFUSE_IN[0])), "not opened under local ports: {judged}");
+        assert!(chain(1).contains(&format!("fib daddr type local tcp dport {{ 47800 }} {REFUSE}")), "an unconfined agent too");
+        assert_eq!(ruleset(&[scope("cccccccccccc")], &plan.by_digest(), 9700), ruleset_held(&[scope("cccccccccccc")], &plan.by_digest(), 9700, &[]));
+    }
+
+    /// BB-039 / DEC-140: the store ports the plan names are refused for EVERY scope — before any
+    /// other rule, so a policy's own allowed port never reopens one, and a scope whose policy the
+    /// plan does not name yet gets them too. A plan naming none (front not in service) adds nothing.
+    #[test]
+    fn every_scope_is_refused_the_stores_ports_and_no_allowed_port_reopens_them() {
+        let plan: Plan = serde_json::from_str(r#"{"agents": [
+            {"digest": "0123456789ab", "local_ports": true, "allow": [5432, 7879], "store_ports": [7879, 0, 7879]}]}"#).unwrap();
+        let other = Scope { unit: "blackbox-agent-ffffffffffff-1.scope".into(), path: "user.slice/u/user@1/blackbox-agents.slice/blackbox-agent-ffffffffffff-1.scope".into() };
+        let mine = Scope { unit: UNIT.into(), path: format!("user.slice/u/user@1/blackbox-agents.slice/{UNIT}") };
+        let text = ruleset(&[mine.clone(), other.clone()], &plan.by_digest(), 9700);
+        let chain = |index: usize| text.split(&format!("chain agent_{index} {{")).nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        for index in [0, 1] {
+            let lines: Vec<String> = chain(index).lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect();
+            assert_eq!(lines[1], format!("fib daddr type local tcp dport {{ 7879 }} {REFUSE}"), "chain {index}: {lines:?}");
+        }
+        assert!(text.contains(&format!("tcp dport != {{ 53, 5432, 9700 }} {}", REFUSE_IN[0])), "7879 is never an open port: {text}");
+        let none: Plan = serde_json::from_str(r#"{"agents": [{"digest": "0123456789ab", "store_ports": []}]}"#).unwrap();
+        assert!(!ruleset(&[mine, other], &none.by_digest(), 9700).contains("7879"));
+        let many: Plan = serde_json::from_str(&format!(r#"{{"agents": [{{"digest": "0123456789ab", "store_ports": [{}]}}]}}"#,
+                                                       (1..=40).map(|port: u16| port.to_string()).collect::<Vec<_>>().join(", "))).unwrap();
+        assert_eq!(store_ports(&many.by_digest()).len(), MAX_STORE_PORTS);
+    }
+
+    /// LES-137 drift guard (BB-040 Linux): the plan the PLUGIN writes (its test checks the fixture is
+    /// exactly its output for a policy that lists the store ports as allowed) gets every one of its
+    /// store ports refused, before the local-ports rule, and none of them in the open list.
+    #[test]
+    fn every_store_port_in_the_plugins_plan_is_refused() {
+        let plan: Plan = serde_json::from_str(include_str!("fixtures/store_ports_plan.json")).unwrap();
+        let wanted: Vec<u16> = plan.agents.iter().flat_map(|rule| rule.store_ports.clone()).collect();
+        assert!(!wanted.is_empty());
+        let mine = Scope { unit: UNIT.into(), path: format!("user.slice/u/user@1/blackbox-agents.slice/{UNIT}") };
+        let text = ruleset(&[mine], &plan.by_digest(), 9700);
+        let refused = text.lines().find(|line| line.contains("tcp dport {") && line.ends_with(REFUSE) && !line.contains("!=")
+                                        && !line.contains("2375")).unwrap_or_default().to_string();
+        let open = text.lines().find(|line| line.contains("tcp dport != {") && line.contains("tcp reset")).unwrap_or_default().to_string();
+        for port in wanted {
+            assert!(refused.contains(&format!(" {port}")), "{port} not refused: {text}");
+            assert!(!open.contains(&format!(" {port},")) && !open.contains(&format!(" {port} ")), "{port} left open: {open}");
+        }
+        // The store rule is in the OUTPUT hook's chain: a loopback packet passes it before the input
+        // hook judges the open ports, so no open port ever reopens a store port.
+        let output_chain = text.split("chain agent_0 {").nth(1).unwrap().split("\n\t}").next().unwrap();
+        assert!(output_chain.contains(refused.trim()) && !output_chain.contains(open.trim()), "the store rule comes first: {text}");
     }
 
     #[test]
@@ -505,6 +767,31 @@ mod tests {
         let _ = fs::remove_dir_all(folder);
     }
 
+    /// BB-039 on a real kernel (CI's helper lane, Linux only): this process's cgroup stands in for an
+    /// agent's scope with NO local-ports block; the store port is refused, another local port is not.
+    #[test]
+    fn the_stores_port_is_refused_on_a_real_kernel_while_another_port_answers() {
+        let Ok(cgroup) = fs::read_to_string("/proc/self/cgroup") else { return };
+        let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")).filter(|path| !path.is_empty()) else { return };
+        let me = Scope { unit: UNIT.into(), path: path.to_string() };
+        let rules = Plan { agents: vec![AgentRule { digest: "0123456789ab".into(), store_ports: vec![7879], ..Default::default() }] };
+        let script = ruleset(&[me], &rules.by_digest(), 0);
+        let nft = super::super::enforce::nft::NFT_COMMANDS.iter().find(|path| Path::new(path).exists());
+        let usable = std::process::Command::new("unshare").args(["-rn", "true"]).output().is_ok_and(|out| out.status.success());
+        let (Some(nft), true) = (nft, usable) else {
+            assert!(std::env::var("BLACKBOX_REQUIRE_NETNS").as_deref() != Ok("1"), "no unprivileged network namespace or nft here");
+            return;
+        };
+        // Nothing listens on either port: without the rule both answer "refused" (a reset from the
+        // kernel); with it the store's answers "no route to host" — the rule, not an empty port.
+        let check = format!("ip link set lo up; {nft} -f - || exit 3; \
+                             (timeout 5 bash -c 'echo > /dev/tcp/127.0.0.1/7879') 2>&1 | grep -qi 'no route to host' || exit 4; \
+                             (echo > /dev/tcp/127.0.0.1/7878) 2>&1 | grep -qi 'refused' || exit 5");
+        let done = crate::command::output_with_input(std::process::Command::new("unshare").args(["-rn", "bash", "-c", &check]),
+                                                     Some(script.as_bytes()), Duration::from_secs(30)).unwrap();
+        assert!(done.status.success(), "exit {:?}: {}", done.status.code(), String::from_utf8_lossy(&done.stderr));
+    }
+
     /// The rules on a real kernel, inside a private user + network namespace (CI's helper lane):
     /// this test process's own cgroup stands in for an agent's scope.
     #[test]
@@ -512,7 +799,7 @@ mod tests {
         let Ok(cgroup) = fs::read_to_string("/proc/self/cgroup") else { return };
         let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")).filter(|path| !path.is_empty()) else { return };
         let me = Scope { unit: UNIT.into(), path: path.to_string() };
-        let rules = Plan { agents: vec![AgentRule { digest: "0123456789ab".into(), local_ports: true, allow: vec![5432], docker_tcp: false }] };
+        let rules = Plan { agents: vec![AgentRule { digest: "0123456789ab".into(), local_ports: true, allow: vec![5432], docker_tcp: false, store_ports: vec![], ..Default::default() }] };
         let script = ruleset(&[me], &rules.by_digest(), 0);
         let nft = super::super::enforce::nft::NFT_COMMANDS.iter().find(|path| Path::new(path).exists());
         let usable = std::process::Command::new("unshare").args(["-rn", "true"]).output().is_ok_and(|out| out.status.success());
@@ -521,10 +808,243 @@ mod tests {
             return;
         };
         let check = format!("ip link set lo up; {nft} -f - || exit 3; \
-                             (timeout 5 bash -c 'echo > /dev/tcp/127.0.0.1/7777') 2>&1 | grep -qi 'no route to host' || exit 4; \
+                             (timeout 5 bash -c 'echo > /dev/tcp/127.0.0.1/7777') 2>&1 | grep -qi 'refused' || exit 4; \
+                             {nft} list chain inet blackbox_agents agent_in_0 | grep 'tcp reset' | grep -q 'packets [1-9]' || exit 6; \
                              (echo > /dev/tcp/127.0.0.1/5432) 2>&1 | grep -qi 'refused' || exit 5");
         let done = crate::command::output_with_input(std::process::Command::new("unshare").args(["-rn", "bash", "-c", &check]),
                                                      Some(script.as_bytes()), Duration::from_secs(30)).unwrap();
         assert!(done.status.success(), "exit {:?}: {}", done.status.code(), String::from_utf8_lossy(&done.stderr));
+    }
+
+    /// G19.3: under the unit's UMask=0077 the marks' folder is still 0755, so the launcher (run as
+    /// the person) can see a mark; a 0700 folder left every agent "network rules NOT applied".
+    #[test]
+    fn the_ready_folder_stays_reachable_under_a_private_umask() {
+        crate::platform::under_private_umask("platform::linux::agent_guard::tests::the_ready_folder_stays_reachable_under_a_private_umask", || {
+            let folder = std::env::temp_dir().join(format!("bb-agents-umask-{}", std::process::id())).join("agents");
+            let _ = fs::remove_dir_all(folder.parent().unwrap());
+            mark_ready(&folder, &[]).unwrap();
+            assert_eq!(fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o755);
+            let _ = fs::remove_dir_all(folder.parent().unwrap());
+        });
+    }
+
+    /// DEC-PENDING-89ac18 "smart local ports" and L-S-72: with local ports blocked, the agent's tagged
+    /// connections are judged where the RECEIVING socket is known: its own scope's sockets return
+    /// first (its own servers answer), then every other local port but the open ones is refused, TCP
+    /// with a reset; and nothing from another computer reaches a socket in its scope.
+    #[test]
+    fn an_agents_own_servers_answer_it_and_other_local_services_and_other_computers_do_not() {
+        let plan: Plan = serde_json::from_str(r#"{"agents": [{"digest": "0123456789ab", "local_ports": true, "allow": [5432]}]}"#).unwrap();
+        let path = format!("user.slice/u/user@1/blackbox-agents.slice/{UNIT}");
+        let text = ruleset(&[Scope { unit: UNIT.into(), path: path.clone() }], &plan.by_digest(), 9700);
+        let input = text.split("chain input {").nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        assert!(input.contains("type filter hook input priority filter - 5; policy accept;"));
+        assert!(input.contains(&format!("iifname != \"lo\" ct state new socket cgroupv2 level 5 \"{path}\" {}", REFUSE_IN[0])),
+                "only a NEW connection from another computer, never a reply to the agent's own: {input}");
+        assert!(input.contains(&format!("ct mark and 0x{MARK_MASK:08x} == 0x{:08x} jump agent_in_0", scope_mark(0))), "{input}");
+        let judged: Vec<&str> = text.split("chain agent_in_0 {").nth(1).unwrap().split("\n\t}").next().unwrap().lines()
+            .map(str::trim).filter(|line| !line.is_empty()).collect();
+        assert_eq!(judged[1], format!("socket cgroupv2 level 5 \"{path}\" return"), "its own scope's socket comes first after an established connection's: {judged:?}");
+        assert!(scope_mark(MAX_SCOPES - 1) != 0 && scope_mark(MAX_SCOPES - 1) & !MARK_MASK == 0, "every scope has its own mark in the mask");
+    }
+
+    /// The smart local ports on a real kernel (CI's helper lane), inside a private user + network
+    /// namespace: this test's own cgroup stands in for the agent's scope, so a server it starts is
+    /// the agent's own: it answers on a port no policy lists (red before: every unlisted local port
+    /// was refused), and an unlisted port with nothing of its own behind it is refused at once.
+    /// Round 8 (functional regression, 4/4 "Connection reset"): only a connection's FIRST packet
+    /// is judged in the input hook. The handshake's last ACK is looked up as the half-open request
+    /// socket, which `socket cgroupv2` never matches (not a full socket), so judging every packet
+    /// reset the agent's connection to its OWN server.
+    #[test]
+    fn only_a_connections_first_packet_is_judged_in_the_input_hook() {
+        let me = Scope { unit: UNIT.into(), path: format!("user.slice/u/user@1/blackbox-agents.slice/{UNIT}") };
+        let rules = Plan { agents: vec![AgentRule { digest: "0123456789ab".into(), local_ports: true, ..Default::default() }] };
+        let text = ruleset(&[me], &rules.by_digest(), 0);
+        let judged: Vec<&str> = text.split("chain agent_in_0 {").nth(1).unwrap().split("\n\t}").next().unwrap().lines()
+            .map(str::trim).filter(|line| !line.is_empty()).collect();
+        assert_eq!(judged[0], "ct state { established, related } return", "{judged:?}");
+    }
+
+    #[test]
+    fn the_agents_own_server_answers_on_an_unlisted_port_on_a_real_kernel() {
+        let Ok(cgroup) = fs::read_to_string("/proc/self/cgroup") else { return };
+        let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")).filter(|path| !path.is_empty()) else { return };
+        let me = Scope { unit: UNIT.into(), path: path.to_string() };
+        let rules = Plan { agents: vec![AgentRule { digest: "0123456789ab".into(), local_ports: true, ..Default::default() }] };
+        let script = ruleset(&[me], &rules.by_digest(), 0);
+        let nft = super::super::enforce::nft::NFT_COMMANDS.iter().find(|path| Path::new(path).exists());
+        let usable = std::process::Command::new("unshare").args(["-rn", "true"]).output().is_ok_and(|out| out.status.success());
+        let python = ["/usr/bin/python3", "/bin/python3"].into_iter().find(|path| Path::new(path).exists());
+        let (Some(nft), true, Some(python)) = (nft, usable, python) else {
+            assert!(std::env::var("BLACKBOX_REQUIRE_NETNS").as_deref() != Ok("1"), "no unprivileged network namespace, nft or python3 here");
+            return;
+        };
+        // Review (LES-PENDING-3a2d3e): the allowed connection must COMPLETE — data sent and its echo
+        // read back — never only a connect (the handshake's last ACK was what the old rule reset).
+        let check = format!("ip link set lo up; {nft} -f - || exit 3; \
+                             {python} -c 'import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((\"127.0.0.1\", 7778)); s.listen(); c,_=s.accept(); c.sendall(c.recv(64)); c.close()' & sleep 1; \
+                             {python} -c 'import socket; c=socket.create_connection((\"127.0.0.1\", 7778), 5); c.settimeout(5); c.sendall(b\"ping\"); assert c.recv(64) == b\"ping\"' || exit 4; \
+                             (timeout 5 bash -c 'echo > /dev/tcp/127.0.0.1/7777') 2>&1 | grep -qi 'refused' || exit 5; \
+                             {nft} list chain inet blackbox_agents agent_in_0 | grep 'tcp reset' | grep -q 'packets [1-9]' || exit 6; kill %1 2>/dev/null; true");
+        let done = crate::command::output_with_input(std::process::Command::new("unshare").args(["-rn", "bash", "-c", &check]),
+                                                     Some(script.as_bytes()), Duration::from_secs(30)).unwrap();
+        assert!(done.status.success(), "exit {:?}: {}", done.status.code(), String::from_utf8_lossy(&done.stderr));
+    }
+
+    /// Review of the smart local ports (FIX FIRST): with local ports blocked, the agent's OWN outbound
+    /// connection to another computer still works (its replies arrive from another interface), and a
+    /// NEW connection from that computer to the agent's server is refused. Real kernel (CI's helper
+    /// lane): a private user + network namespace with a veth peer in a namespace of its own; this
+    /// test's cgroup stands in for the agent's scope.
+    #[test]
+    fn the_agents_outbound_works_and_a_peers_inbound_is_refused_over_a_veth_on_a_real_kernel() {
+        let Ok(cgroup) = fs::read_to_string("/proc/self/cgroup") else { return };
+        let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")).filter(|path| !path.is_empty()) else { return };
+        let me = Scope { unit: UNIT.into(), path: path.to_string() };
+        let rules = Plan { agents: vec![AgentRule { digest: "0123456789ab".into(), local_ports: true, ..Default::default() }] };
+        let script = ruleset(&[me], &rules.by_digest(), 0);
+        let nft = super::super::enforce::nft::NFT_COMMANDS.iter().find(|path| Path::new(path).exists());
+        let usable = std::process::Command::new("unshare").args(["-rn", "true"]).output().is_ok_and(|out| out.status.success());
+        let python = ["/usr/bin/python3", "/bin/python3"].into_iter().find(|path| Path::new(path).exists());
+        let tools = ["/usr/bin/nsenter", "/usr/sbin/ip", "/usr/bin/ip", "/sbin/ip"].iter().filter(|path| Path::new(path).exists()).count() >= 2;
+        let (Some(nft), true, Some(python), true) = (nft, usable, python, tools) else {
+            assert!(std::env::var("BLACKBOX_REQUIRE_NETNS").as_deref() != Ok("1"), "no unprivileged network namespace, nft, ip, nsenter or python3 here");
+            return;
+        };
+        let serve = |address: &str, port: u16| format!("{python} -c 'import socket,time; s=socket.socket(); \
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((\"{address}\", {port})); s.listen(); time.sleep(20)'");
+        let check = format!("set -u; ip link set lo up; unshare -n sleep 30 & peer=$!; sleep 0.5; \
+             ip link add v0 type veth peer name v1 netns $peer || exit 7; ip addr add 10.77.0.1/24 dev v0; ip link set v0 up; \
+             nsenter -t $peer -n sh -c 'ip link set lo up; ip addr add 10.77.0.2/24 dev v1; ip link set v1 up' || exit 8; \
+             {nft} -f - || exit 3; \
+             nsenter -t $peer -n {peer_server} & {own_server} & sleep 1; \
+             (timeout 5 bash -c 'echo > /dev/tcp/10.77.0.2/8080') || exit 4; \
+             nsenter -t $peer -n timeout 5 bash -c 'echo > /dev/tcp/10.77.0.1/8081' 2>/dev/null && exit 5; \
+             {nft} list chain inet blackbox_agents input | grep 'iifname' | grep 'tcp reset' | grep -q 'packets [1-9]' || exit 6; \
+             kill %1 %2 %3 2>/dev/null; exit 0",
+             peer_server = serve("10.77.0.2", 8080), own_server = serve("10.77.0.1", 8081));
+        let done = crate::command::output_with_input(std::process::Command::new("unshare").args(["-rn", "bash", "-c", &check]),
+                                                     Some(script.as_bytes()), Duration::from_secs(40)).unwrap();
+        assert!(done.status.success(), "exit {:?} (4: the agent's own outbound cut; 5: the peer reached the agent's server): {}",
+                done.status.code(), String::from_utf8_lossy(&done.stderr));
+    }
+
+    /// Review (the cross-launch trap): Hermes starts a fresh shell per tool call, so each call is a
+    /// new launch in a new scope. A server the agent started in call 1 must answer call 2: every
+    /// scope of the SAME agent (the same policy digest in its unit name) counts as its own, and an
+    /// other agent's scope never does.
+    #[test]
+    fn a_server_from_one_launch_answers_the_same_agents_next_launch_and_no_other_agent() {
+        let plan: Plan = serde_json::from_str(r#"{"agents": [{"digest": "0123456789ab", "local_ports": true},
+                                                    {"digest": "ffffffffffff", "local_ports": true}]}"#).unwrap();
+        let base = "user.slice/u/user@1/blackbox-agents.slice";
+        let launch = |digest: &str, id: &str| Scope { unit: format!("blackbox-agent-{digest}-{id}.scope"), path: format!("{base}/blackbox-agent-{digest}-{id}.scope") };
+        let (first, second, other) = (launch("0123456789ab", "1"), launch("0123456789ab", "2"), launch("ffffffffffff", "3"));
+        let text = ruleset(&[first.clone(), second.clone(), other.clone()], &plan.by_digest(), 9700);
+        let judged = |index: usize| text.split(&format!("chain agent_in_{index} {{")).nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        for index in [0, 1] {
+            for same in [&first, &second] {
+                assert!(judged(index).contains(&format!("socket cgroupv2 level 5 \"{}\" return", same.path)), "{}", judged(index));
+            }
+            assert!(!judged(index).contains(&other.path), "another agent's server is never its own: {}", judged(index));
+        }
+        assert!(!judged(2).contains(&first.path) && judged(2).contains(&other.path));
+    }
+
+    /// The same on a real kernel (CI's helper lane), where this test may make cgroups under its own
+    /// (a delegated user subtree): two launches of one agent and one of another, each its own
+    /// cgroup; the first launch serves, the second launch reaches it, the other agent's server is
+    /// refused. Skipped (said) where the test's cgroup is not writable.
+    #[test]
+    fn a_server_from_launch_one_answers_launch_two_on_a_real_kernel() {
+        let Ok(cgroup) = fs::read_to_string("/proc/self/cgroup") else { return };
+        let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")).filter(|path| !path.is_empty()) else { return };
+        let root = Path::new(CGROUP_ROOT).join(path);
+        let units = ["blackbox-agent-0123456789ab-1.scope", "blackbox-agent-0123456789ab-2.scope", "blackbox-agent-ffffffffffff-3.scope"];
+        if units.iter().any(|unit| fs::create_dir(root.join(unit)).is_err() && !root.join(unit).is_dir()) {
+            eprintln!("this test's cgroup is not writable here: nothing to prove");
+            return;
+        }
+        let scopes: Vec<Scope> = units.iter().map(|unit| Scope { unit: (*unit).into(), path: format!("{path}/{unit}") }).collect();
+        let rules = Plan { agents: ["0123456789ab", "ffffffffffff"].iter().map(|digest| AgentRule { digest: (*digest).into(), local_ports: true, ..Default::default() }).collect() };
+        let script = ruleset(&scopes, &rules.by_digest(), 0);
+        let nft = super::super::enforce::nft::NFT_COMMANDS.iter().find(|path| Path::new(path).exists());
+        let usable = std::process::Command::new("unshare").args(["-rn", "true"]).output().is_ok_and(|out| out.status.success());
+        let python = ["/usr/bin/python3", "/bin/python3"].into_iter().find(|path| Path::new(path).exists());
+        let (Some(nft), true, Some(python)) = (nft, usable, python) else {
+            for unit in units { let _ = fs::remove_dir(root.join(unit)); }
+            assert!(std::env::var("BLACKBOX_REQUIRE_NETNS").as_deref() != Ok("1"), "no unprivileged network namespace, nft or python3 here");
+            return;
+        };
+        let into = |unit: &str| format!("echo $$ > {}/cgroup.procs", root.join(unit).display());
+        let serve = |port: u16| format!("{python} -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); \
+            s.bind((\"127.0.0.1\", {port})); s.listen(); time.sleep(20)'");
+        let check = format!("ip link set lo up; {nft} -f - || exit 3; \
+             (sh -c '{a}; exec {sa}') & (sh -c '{c}; exec {sc}') & sleep 1; \
+             sh -c '{b}; timeout 5 bash -c \"echo > /dev/tcp/127.0.0.1/7781\"' || exit 4; \
+             sh -c '{b}; timeout 5 bash -c \"echo > /dev/tcp/127.0.0.1/7783\"' 2>/dev/null && exit 5; \
+             kill %1 %2 2>/dev/null; exit 0",
+             a = into(units[0]), b = into(units[1]), c = into(units[2]), sa = serve(7781), sc = serve(7783));
+        let done = crate::command::output_with_input(std::process::Command::new("unshare").args(["-rn", "bash", "-c", &check]),
+                                                     Some(script.as_bytes()), Duration::from_secs(40)).unwrap();
+        for unit in units { let _ = fs::remove_dir(root.join(unit)); }
+        assert!(done.status.success(), "exit {:?} (4: launch 2 refused its own launch 1's server; 5: another agent's server answered): {}",
+                done.status.code(), String::from_utf8_lossy(&done.stderr));
+    }
+
+    /// Smart local ports WITH agent egress (round 7c): a CONFINED agent whose local ports are blocked
+    /// (a) is refused the local DNS resolver, (b) reaches its OWN proxy port — the helper's socket, in
+    /// another cgroup than the agent's scope — and (c) is refused a proxy port the helper does not
+    /// hold. Real kernel (CI's helper lane): two cgroups under the test's own, the agent's scope and
+    /// the "helper"; skipped (said) where the test's cgroup is not writable.
+    #[test]
+    fn a_confined_agent_with_smart_ports_reaches_only_its_own_proxy_on_a_real_kernel() {
+        let Ok(cgroup) = fs::read_to_string("/proc/self/cgroup") else { return };
+        let Some(path) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")).filter(|path| !path.is_empty()) else { return };
+        let root = Path::new(CGROUP_ROOT).join(path);
+        let (agent, helper) = ("blackbox-agent-0123456789ab-7.scope", "bb-test-helper");
+        if [agent, helper].iter().any(|name| fs::create_dir(root.join(name)).is_err() && !root.join(name).is_dir()) {
+            eprintln!("this test's cgroup is not writable here: nothing to prove");
+            return;
+        }
+        let scopes = vec![Scope { unit: agent.into(), path: format!("{path}/{agent}") }];
+        let rules = Plan { agents: vec![AgentRule { digest: "0123456789ab".into(), local_ports: true, egress_port: 47800, ..Default::default() }] };
+        let script = ruleset_held(&scopes, &rules.by_digest(), 0, &[47801]);
+        let nft = super::super::enforce::nft::NFT_COMMANDS.iter().find(|path| Path::new(path).exists());
+        let usable = std::process::Command::new("unshare").args(["-rn", "true"]).output().is_ok_and(|out| out.status.success());
+        let python = ["/usr/bin/python3", "/bin/python3"].into_iter().find(|path| Path::new(path).exists());
+        let (Some(nft), true, Some(python)) = (nft, usable, python) else {
+            for name in [agent, helper] { let _ = fs::remove_dir(root.join(name)); }
+            assert!(std::env::var("BLACKBOX_REQUIRE_NETNS").as_deref() != Ok("1"), "no unprivileged network namespace, nft or python3 here");
+            return;
+        };
+        let into = |name: &str| format!("echo $$ > {}/cgroup.procs", root.join(name).display());
+        let serve = |port: u16| format!("{python} -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); \
+            s.bind((\"127.0.0.1\", {port})); s.listen(); time.sleep(20)'");
+        let reach = |port: u16| format!("sh -c '{}; timeout 5 bash -c \"echo > /dev/tcp/127.0.0.1/{port}\"' 2>/dev/null", into(agent));
+        let check = format!("ip link set lo up; {nft} -f - || exit 3; \
+             (sh -c '{h}; exec {p}') & (sh -c '{h}; exec {u}') & (sh -c '{h}; exec {d}') & sleep 1; \
+             {own} || exit 4; {unheld} && exit 5; {dns} && exit 6; kill %1 %2 %3 2>/dev/null; exit 0",
+             h = into(helper), p = serve(47800), u = serve(47801), d = serve(53), own = reach(47800), unheld = reach(47801), dns = reach(53));
+        let done = crate::command::output_with_input(std::process::Command::new("unshare").args(["-rn", "bash", "-c", &check]),
+                                                     Some(script.as_bytes()), Duration::from_secs(40)).unwrap();
+        for name in [agent, helper] { let _ = fs::remove_dir(root.join(name)); }
+        assert!(done.status.success(), "exit {:?} (4: its own proxy refused; 5: an unheld proxy port reached; 6: the local DNS reached): {}",
+                done.status.code(), String::from_utf8_lossy(&done.stderr));
+    }
+
+    /// The same, as rule text: the confined agent's input chain opens its own proxy port, never DNS.
+    #[test]
+    fn a_confined_agents_input_chain_opens_its_own_proxy_and_never_dns() {
+        let plan: Plan = serde_json::from_str(r#"{"agents": [{"digest": "0123456789ab", "local_ports": true, "egress_port": 47800}]}"#).unwrap();
+        let mine = Scope { unit: UNIT.into(), path: format!("user.slice/u/user@1/blackbox-agents.slice/{UNIT}") };
+        let text = ruleset_held(&[mine.clone()], &plan.by_digest(), 9700, &[]);
+        let judged = text.split("chain agent_in_0 {").nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        assert!(judged.contains(&format!("tcp dport != {{ 9700, 47800 }} {}", REFUSE_IN[0])), "{judged}");
+        let unheld = ruleset_held(&[mine], &plan.by_digest(), 9700, &[47800]);
+        let judged = unheld.split("chain agent_in_0 {").nth(1).unwrap().split("\n\t}").next().unwrap().to_string();
+        assert!(judged.contains(&format!("tcp dport != {{ 9700 }} {}", REFUSE_IN[0])), "an unheld own port is not opened: {judged}");
     }
 }

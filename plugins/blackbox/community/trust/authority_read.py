@@ -45,9 +45,8 @@ from ...kernel.dkg_client import DkgClient
 from ...kernel.signing import key_manifest, trust_anchors
 from ...kernel.signing import Authority, allowed_kinds
 from ...kernel.sparql_text import page_rows
-from ..report_signer import network_environment
 from ..statements import curator_statements, curator_view
-from . import bounded_read, raising_budget, trust_store
+from . import bounded_read, node_network, raising_budget, trust_store
 from . import manifests as manifest_policy
 from .combine import combine
 
@@ -81,13 +80,13 @@ class _Resolved:
 
 
 def read_curator_view(client: DkgClient, cfg: BlackboxConfig, environment: str = "", *,
-                      interest: Iterable[str] = ()) -> curator_view.CuratorView:
+                      interest: Iterable[str] = (), development: Optional[bool] = None) -> curator_view.CuratorView:
     """What the curators have said, verified — both authorities combined under
     the most-restrictive-wins rule (:mod:`.combine`).
 
-    *interest* — the identifiers the caller needs statements about
-    (``author:<reporter key>`` and threat identifiers, most important first);
-    the ``curator`` notices and everything already stored are always included.
+    *interest* — the identifiers the caller needs statements about (``author:<reporter key>``
+    and threat identifiers, most important first); the ``curator`` notices and everything
+    already stored are always included. *development*: see :func:`.node_network.read`.
 
     An empty view unless a root is trusted and a root-signed key manifest is
     found. Fail-open: an unreadable read contributes nothing that could raise
@@ -95,11 +94,12 @@ def read_curator_view(client: DkgClient, cfg: BlackboxConfig, environment: str =
     whose status cannot be read gives an UNAVAILABLE view (could not tell), never
     an empty available one — readers then keep what they last verified."""
     try:
-        environment = environment or network_environment(client.status())
+        network = node_network.read(client, environment, development)
     except Exception as exc:  # node unreachable: this node cannot tell what the curators said (LES-011)
         logger.debug("blackbox: curator view unavailable (%s)", exc)
         return curator_view.CuratorView(unavailable=True)
-    verified_roots = trust_anchors.RootPins.for_environment(environment) if environment else trust_anchors.RootPins()
+    environment = network.environment
+    verified_roots = trust_anchors.RootPins.for_environment(environment, development=network.development)
     community_roots = _community_roots(cfg) if environment else trust_anchors.RootPins()
     if not verified_roots and not community_roots:
         return curator_view.CuratorView()   # no root, no manifest, no curator statement counts

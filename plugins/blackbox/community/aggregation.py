@@ -17,15 +17,17 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, Optional
 
 from ..kernel import constants, threat_ids
 from .verification import VerifiedReport
 
 logger = logging.getLogger(__name__)
 
-#: Bounded ingest (KI-010): a spammer can invent unlimited identifiers; we
-#: keep the corroborated head (reporter count, then oldest observation), never the tail.
+#: Bounded ingest (KI-010): a spammer can invent unlimited identifiers; we keep the
+#: corroborated head, never the tail — signers on the curator's trusted list first, then
+#: every signer, then the oldest observation. WHY trusted first: signing keys are free, so
+#: N sybil keys co-signing the same junk outranked any honest threat with fewer signers.
 _COMMUNITY_MAX_RULES = 5000
 
 #: Most threats one verified signer may contribute to a compile (KI-100/111).
@@ -117,7 +119,8 @@ def _fold(slot: dict[str, Any], report: VerifiedReport) -> None:
 
 
 def aggregate_community_reports(
-    reports: Iterable[VerifiedReport], prior_first_seen: dict[str, float]
+    reports: Iterable[VerifiedReport], prior_first_seen: dict[str, float],
+    is_counted: Optional[Callable[[str], bool]] = None,
 ) -> list[CommunityRule]:
     """Fold VERIFIED reports into per-identifier CommunityRules.
 
@@ -127,6 +130,8 @@ def aggregate_community_reports(
     self-described reporter string never counts, KI-067/110); severity is the
     max seen; evidence comes from the signed payload; first_seen carries over
     from this node's previous cache, never a reporter-supplied date (KI-012).
+    *is_counted* (the curator view's ``is_counted``) ranks the cut: threats with
+    more trusted-list signers are kept first (KI-010); None ranks by all signers.
     """
     now = time.time()
     grouped: dict[str, dict[str, Any]] = {}
@@ -150,10 +155,17 @@ def aggregate_community_reports(
         )
         for identifier, slot in grouped.items()
     ]
-    # Bounded ingest: corroboration first, then the OLDEST observation (KI-111 —
-    # newest-first let a flood of fresh singletons evict honest older ones),
-    # then the identifier, so the cut is deterministic.
-    rules.sort(key=lambda r: (-r.reporter_count, r.first_seen, r.identifier))
+    return _bounded(rules, is_counted)
+
+
+def _bounded(rules: list[CommunityRule], is_counted: Optional[Callable[[str], bool]]) -> list[CommunityRule]:
+    """At most _COMMUNITY_MAX_RULES rules, keeping the corroborated head: trusted-list
+    signers, then all signers, then the OLDEST observation (KI-111 — newest-first let a
+    flood of fresh singletons evict honest older ones), then the identifier, so the cut
+    is deterministic (KI-010)."""
+    counted = is_counted or (lambda _author: False)
+    rules.sort(key=lambda r: (-sum(1 for author in r.authors if counted(author)), -r.reporter_count,
+                              r.first_seen, r.identifier))
     if len(rules) > _COMMUNITY_MAX_RULES:
         logger.warning(
             "blackbox: community ingest capped at %d rules (%d dropped — corroborated head kept)",

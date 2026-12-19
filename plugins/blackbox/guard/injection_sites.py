@@ -15,10 +15,10 @@ Usage (from the pre-API hook)::
 
 from __future__ import annotations
 
-import json
 from typing import Any, Iterator, Mapping
 
 from .. import community, detection
+from ..kernel.whole_numbers import load_json
 from . import api_request, session_context
 
 _URL_KEYS = ("url", "uri", "href", "link")
@@ -49,7 +49,7 @@ def _call_urls(messages: list[Any]) -> dict[str, tuple[str, str]]:
             continue
         if isinstance(args, str):
             try:
-                args = json.loads(args)
+                args = load_json(args)
             except (ValueError, RecursionError):
                 args = {}
         url = next((str(args[k]) for k in _URL_KEYS if isinstance(args, Mapping) and args.get(k)), "")

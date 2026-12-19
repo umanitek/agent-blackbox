@@ -27,15 +27,21 @@ from ...kernel import constants
 from ...kernel.signing import key_manifest
 from ...kernel.signing import RootPins
 from ...kernel.sparql_text import page_rows
-from . import manifests
+from . import manifests, node_network
 
 
-def verified_manifest_history(client: Any, graph: str, environment: str) -> Optional[tuple[key_manifest.ManifestVerdict, ...]]:
+def verified_manifest_history(client: Any, graph: str, environment: str, *,
+                              development: Optional[bool] = None) -> Optional[tuple[key_manifest.ManifestVerdict, ...]]:
     """Every manifest a pinned root signed for *environment* and the verified
     *graph*, freeze-only verdicts included (they can still conflict); () when
     no root is pinned for *environment*; None when the read failed (LES-011:
-    could not tell — the caller decides nothing)."""
-    roots = RootPins.for_environment(environment) if environment else RootPins()
+    could not tell — the caller decides nothing). *development* — the node reported a
+    development network (None: asked here, :func:`.node_network.read`): only then may an
+    unpinned one take roots from the environment."""
+    if not environment:
+        return ()
+    network = node_network.read(client, environment, development)
+    roots = RootPins.for_environment(environment, development=network.development)
     if not roots or not graph:
         return ()
     rows = page_rows(client, graph, constants.VIEW_VERIFIABLE_MEMORY, manifests.key_manifests_sparql)

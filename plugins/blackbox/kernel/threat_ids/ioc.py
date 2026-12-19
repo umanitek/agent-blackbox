@@ -19,7 +19,9 @@ import ipaddress
 import re
 from typing import Optional
 
-__all__ = ['ADDRESS_TYPES', 'EVM_ADDRESS_RE', 'IOC_TYPES', 'MAX_IOC_VALUE_CHARS', 'OWN_NETWORKS', 'entity_iri', 'ioc_identifier', 'ioc_value_is_well_formed', 'is_rule_value', 'normalize_ioc_value', 'parse_ioc_identifier']
+from ..whole_numbers import whole_number
+
+__all__ = ['ADDRESS_TYPES', 'EVM_ADDRESS_RE', 'EVM_ADDRESS_WRITTEN_RE', 'IOC_TYPES', 'MAX_IOC_VALUE_CHARS', 'OWN_NETWORKS', 'entity_iri', 'ioc_identifier', 'ioc_value_is_well_formed', 'is_rule_value', 'normalize_ioc_value', 'parse_ioc_identifier']
 
 
 #: The indicator types a published ``ioc:`` threat can carry. ``domain``/``url``/
@@ -30,7 +32,11 @@ IOC_TYPES = ("domain", "url", "ip", "endpoint", "hash", "wallet", "contract")
 #: The ports an endpoint may name.
 PORT_RANGE = range(1, 65536)
 
+#: An EVM address in its canonical prefix (a graph value, an agent address): ``0x`` + 40 hex digits.
 EVM_ADDRESS_RE = re.compile(r"0x[a-fA-F0-9]{40}")
+#: An EVM address as it may be WRITTEN in text an agent sends: the prefix in either case (``0X`` is the same address).
+#: Found with this, stored lower-case (:func:`normalize_ioc_value`), so it meets the graph's one spelling (LES-105).
+EVM_ADDRESS_WRITTEN_RE = re.compile(r"0[xX][a-fA-F0-9]{40}")
 
 
 def _idna_host(host: str) -> str:
@@ -81,7 +87,7 @@ def normalize_ioc_value(ioc_type: str, value: str) -> str:
     if t == "hash":
         return raw.lower()
     if t in ("wallet", "contract"):
-        return raw.lower() if EVM_ADDRESS_RE.fullmatch(raw) else raw
+        return raw.lower() if EVM_ADDRESS_WRITTEN_RE.fullmatch(raw) else raw
     return raw
 
 
@@ -110,7 +116,8 @@ def _endpoint_text(raw: str) -> Optional[str]:
     inside ``[ ]``), the port a plain number in :data:`PORT_RANGE` — or None when *raw* is not
     an IP address with such a port (a host name, a bare IP, an IPv6 address without brackets)."""
     host, sep, port = raw.rpartition(":")
-    if not sep or not port.isdigit() or int(port) not in PORT_RANGE:
+    number = whole_number(port, PORT_RANGE.stop)   # a longer number is the ceiling: no port
+    if not sep or number is None or number not in PORT_RANGE:
         return None
     bracketed = host.startswith("[") and host.endswith("]")
     try:
@@ -119,7 +126,7 @@ def _endpoint_text(raw: str) -> Optional[str]:
         return None
     if (address.version == 6) != bracketed:
         return None
-    return f"[{_ipv6_text(address)}]:{int(port)}" if bracketed else f"{address}:{int(port)}"
+    return f"[{_ipv6_text(address)}]:{number}" if bracketed else f"{address}:{number}"
 
 
 def _canonical_endpoint(raw: str) -> str:
@@ -195,7 +202,7 @@ def entity_iri(canonical_type: str, normalized_value: str) -> str:
     exactly as the publisher mints ``bb:observes``, so every source that lists the threat (and a
     correction naming it) points at the same entity. *normalized_value* is the canonical value."""
     kind = (canonical_type or "").strip().lower()
-    return f"urn:blackbox:entity:{kind}:" + hashlib.sha256(f"{kind}\x00{normalized_value}".encode()).hexdigest()
+    return f"urn:blackbox:entity:{kind}:" + hashlib.sha256(f"{kind}\x00{normalized_value}".encode("utf-8", "surrogatepass")).hexdigest()
 
 
 #: The indicator types that name a network address.

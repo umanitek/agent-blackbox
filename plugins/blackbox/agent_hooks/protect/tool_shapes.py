@@ -22,14 +22,26 @@ Usage::
 from __future__ import annotations
 
 import json
+import re
 import shlex
 
-#: The most commands or paths one call is read for.
-MAX_ITEMS = 50
 _PATH_KEYS = ("path", "file_path", "filePath")
 _LIST_KEYS = ("files", "paths", "file_paths", "include")
 #: Tools that read several files in one call (Cline's ``read_files``, Gemini CLI's ``read_many_files``).
 READ_MANY_NAMES = frozenset({"read_files", "read_many_files"})
+
+
+#: Codex's patch tool: every file it adds, updates, deletes or moves to.
+PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.MULTILINE)
+
+
+def first(mapping: object, *keys: str) -> object:
+    if not isinstance(mapping, dict):
+        return None
+    for key in keys:
+        if mapping.get(key) not in (None, ""):
+            return mapping[key]
+    return None
 
 
 def parsed_json(value: object) -> object:
@@ -58,7 +70,7 @@ def commands_text(args: object) -> str:
     entries = parsed_json(args.get("commands")) if isinstance(args, dict) and "commands" in args else args
     if not isinstance(entries, list):
         entries = [entries]
-    return "\n".join(line for line in (_command_line(entry) for entry in entries[:MAX_ITEMS]) if line)
+    return "\n".join(line for line in (_command_line(entry) for entry in entries) if line)
 
 
 def read_paths(args: object) -> list[str]:
@@ -67,10 +79,10 @@ def read_paths(args: object) -> list[str]:
     if isinstance(args, dict):
         listed = [path for key in _LIST_KEYS if key in args for path in read_paths(parsed_json(args[key]))]
         if listed:
-            return listed[:MAX_ITEMS]
+            return listed
         return [str(args[key]) for key in _PATH_KEYS if isinstance(args.get(key), str) and args[key]][:1]
     if isinstance(args, list):
-        return [path for entry in args[:MAX_ITEMS] for path in read_paths(entry)]
+        return [path for entry in args for path in read_paths(entry)]
     return [args] if isinstance(args, str) and args else []
 
 
@@ -90,9 +102,69 @@ def cline_tool(name: str, args: object) -> tuple[str, object] | None:
         return many_read(args)
     if lowered == "editor":
         fields = parsed_json(args) if isinstance(parsed_json(args), dict) else {}
-        path, new = str(fields.get("path") or ""), str(fields.get("new_text") or "")[:200_000]
+        path, new = str(fields.get("path") or ""), str(fields.get("new_text") or "")
         call = {"path": path, "content": new}
         if isinstance(fields.get("old_text"), str) and fields["old_text"]:
-            call.update(old_string=fields["old_text"][:200_000], new_string=new, replace_all=False)
+            call.update(old_string=fields["old_text"], new_string=new, replace_all=False)
         return "write_file", call
     return None
+
+
+def plain_body(summary, agent: str, event: str) -> dict:
+    """What *summary* (the runner's) reads out of an empty payload, asked when a real one could not be read: {} when
+    it can not read that either — a broken runner, not an unreadable call."""
+    try:
+        return summary(agent, event, {})
+    except Exception:   # health: allow BLE001 -- broken: fail open
+        return {}
+
+
+#: An edit tool's replaced text, under each agent's spelling (KI-539: an edit is judged on what the
+#: file becomes, so the guard must see the old text as well as the new — not a whole-file write).
+OLD_KEYS = ("old_string", "old_str", "oldString")
+
+
+def edit_shape(args: object) -> dict:
+    """The replacements an edit tool asks for, kept as the guard reads them: ``old_string`` /
+    ``new_string`` / ``replace_all``, or ``edits`` for a multi-edit; {} for a whole-file write."""
+    if not isinstance(args, dict):
+        return {}
+    def pair(item: dict) -> dict:
+        old, new = first(item, *OLD_KEYS), first(item, "new_string", "new_str", "newString")
+        if not isinstance(old, str) or (new is not None and not isinstance(new, str)):
+            return {}
+        return {"old_string": old, "new_string": str(new or ""),
+                "replace_all": bool(item.get("replace_all") or item.get("replaceAll"))}
+    if isinstance(args.get("edits"), list):
+        edits = [pair(item) for item in args["edits"] if isinstance(item, dict)]
+        return {"edits": edits} if edits and all(edits) else {}
+    return pair(args)
+
+
+def patch_text(args: object) -> str:
+    """The patch Codex's ``apply_patch`` carries: as ``input`` / ``patch`` text, or inside its argv."""
+    if isinstance(args, dict):
+        for key in ("input", "patch", "command", "cmd"):
+            value = args.get(key)
+            if isinstance(value, str) and value:
+                return value
+            if isinstance(value, list):
+                return "\n".join(str(part) for part in value)
+    return str(args or "") if not isinstance(args, dict) else ""
+
+
+def patch_sections(patch: str) -> list[tuple[str, str, bool]]:
+    """Every file an ``apply_patch`` patch touches, each once: (path, the patch's own lines about it, deleted whole).
+    A file that is moved counts under both names. WHY its own lines only: each file is judged as a write, and judging
+    the whole patch again for each made a patch of 40 files cost 40 times itself."""
+    heads = [found for found in PATCH_FILE.finditer(patch or "") if found.group(1)]
+    about: dict[str, list[str]] = {}
+    deleted: dict[str, bool] = {}
+    for head, after in zip(heads, [*(found.start() for found in heads[1:]), len(patch or "")]):
+        lines = patch[head.start():after]
+        for path in [head.group(1), *(found.group(2) for found in PATCH_FILE.finditer(lines) if found.group(2))]:
+            about.setdefault(path.strip(), []).append(lines)
+            deleted[path.strip()] = deleted.get(path.strip(), False) or lines.startswith("*** Delete")
+    for moved in PATCH_FILE.finditer(patch[:heads[0].start()] if heads else patch or ""):   # a move under no file: judged whole
+        about.setdefault(moved.group(2).strip(), []).append(patch)
+    return [(path, "*** Begin Patch\n" + "".join(lines) + "\n*** End Patch", deleted.get(path, False)) for path, lines in about.items()]

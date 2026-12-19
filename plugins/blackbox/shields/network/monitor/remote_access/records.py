@@ -4,6 +4,7 @@ In the enforcer report, under its own key (so an older add-on ignores it)::
 
     "remote": {"snapshot": {"sessions": [{"id": "ssh-812-192.168.64.1-52344", "how": "ssh",
                                           "method": "publickey", "fingerprint": "SHA256:…",
+                                          "ca_fingerprint": "",   # a certificate login: its authority
                                           "user": "admin", "remote_ip": "192.168.64.1",
                                           "remote_port": 52344, "local_port": 22, "pid": 812,
                                           "started": 1795219000,
@@ -103,6 +104,8 @@ def _session(raw: Any, now: float) -> dict[str, Any]:
     return {"id": _match(_SESSION_ID, raw.get("id"), "a session id"), "how": _one_of(raw.get("how"), HOWS, "how"),
             "method": _one_of(raw.get("method", ""), METHODS, "method"),
             "fingerprint": _match(_FINGERPRINT, raw.get("fingerprint", ""), "a key fingerprint"),
+            # A certificate login: the fingerprint of the authority that signed it (SSH access judges by it).
+            "ca_fingerprint": _match(_FINGERPRINT, raw.get("ca_fingerprint", ""), "a certificate authority's fingerprint"),
             "user": _match(_USER, raw.get("user", ""), "a user"), "remote_ip": _ip(raw.get("remote_ip")),
             "remote_port": _whole(raw.get("remote_port", 0), "remote_port", 65535),
             "local_port": _whole(raw.get("local_port", 0), "local_port", 65535),
@@ -211,7 +214,7 @@ SERVICE_LABELS = {"remote_login": "Remote Login (SSH)", "screen_sharing": "Scree
                   "file_sharing": "File Sharing", "remote_apple_events": "Remote Apple Events"}
 SEVERITY = {"remote-session-new": "high", "remote-session-ended": "info", "remote-auth-failed": "medium",
             "remote-service-changed": "medium", "remote-end-refused": "medium", "remote-auto-blocked": "high",
-            "remote-gateway-not-blocked": "high"}
+            "remote-gateway-not-blocked": "high", "remote-organisation-not-blocked": "high"}
 
 
 def text_of(event: Mapping[str, Any]) -> str:
@@ -233,6 +236,9 @@ def text_of(event: Mapping[str, Any]) -> str:
     if kind == "remote-gateway-not-blocked":   # made on this side only (protect/remote_lock), never by the helper
         return (f"Repeated failed logins came through your router ({event.get('remote_ip')}). It was not blocked — that "
                 "would cut off every remote connection. Turn off the port forward or lock remote access.")
+    if kind == "remote-organisation-not-blocked":   # made on this side only (protect/remote_lock), never by the helper
+        return (f"Repeated failed logins came from your organisation's server ({event.get('remote_ip')}). It was not "
+                "blocked — that would cut this machine off from its organisation. Tell your organisation's admin.")
     return f"Could not end that session: {event.get('reason') or 'it changed'}."
 
 

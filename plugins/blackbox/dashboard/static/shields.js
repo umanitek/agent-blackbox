@@ -416,8 +416,53 @@
         state.drafts[id] = draft;
         state.read[id] = read;
       });
+      readUnread(state.view);
       state.started = JSON.parse(JSON.stringify(state.drafts));
     }
+    // Stored entries out of force (not valid, or past a list's limit): each by its text, shown safely by the
+    // server, with why and a Remove button. The removal names the entry as stored; approvals.js asks when it weakens.
+    function readUnread(view) {
+      state.unread = {};
+      Object.keys(obj(view)).forEach(function (id) { state.unread[id] = list(obj(view[id]).unreadable).map(obj); });
+    }
+    function unreadHTML(id) {
+      var rows = list(obj(state.unread)[id]);
+      if (!rows.length) return "";
+      var labels = {};
+      fieldsOf(id).forEach(function (field) { labels[field.key] = field.label; });
+      return '<div class="set-row"><div class="set-rl"><div class="set-rt">Stored entries not in force</div>' +
+        '<div class="set-rh">Kept as they are in your settings, protecting nothing until removed or corrected.</div>' +
+        rows.map(function (row, index) {
+          return '<div class="path-row"><code>' + esc(str(row.shown)) + '</code><span class="pick-note">' + esc((labels[row.option] || str(row.option)) + " · " + str(row.why)) +
+            '</span><button type="button" class="ts-btn" data-unread-shield="' + esc(id) + '" data-unread-index="' + index + '">Remove</button></div>';
+        }).join("") + "</div></div>";
+    }
+    function removeUnread(id, index, button) {
+      var row = list(obj(state.unread)[id])[index];
+      if (!row) return;
+      var gone = {}, body = { shields: {} };
+      gone[str(row.option)] = [str(row.text)];
+      body.shields[id] = { remove_unreadable: gone };
+      button.disabled = true;
+      deps.postJSON("/api/settings", body).then(function (res) {
+        var result = obj(res && res.body), errors = list(result.errors);
+        if (res && res.ok && result.ok) {
+          readUnread(obj(obj(result.settings).shields));
+          renderSettings();
+          deps.toast("Removed.", "ok");
+        } else {
+          button.disabled = false;
+          deps.toast(errors.length ? errors.join(" · ") : "Couldn't remove it.", "err");
+        }
+      }).catch(function (err) {
+        button.disabled = false;
+        deps.toast(err && err.readOnly ? err.message : "Couldn't remove it.", "err");
+      });
+    }
+    document.addEventListener("click", function (event) {
+      var button = event.target && event.target.closest && event.target.closest("[data-unread-shield]");
+      if (button) removeUnread(button.getAttribute("data-unread-shield"), Number(button.getAttribute("data-unread-index")), button);
+    });
     function linesOf(id, field) {   // [kept, left out]: a line the field's pattern refuses is never sent
       var regex = field.pattern ? new RegExp(field.pattern) : null, kept = [], refused = 0;
       list(state.drafts[id][field.key]).forEach(function (line) {
@@ -467,7 +512,7 @@
       host.innerHTML = Object.keys(state.drafts).map(function (id) {
         var card = cardOf(id) || asCard({ shield_id: id }), on = state.drafts[id].enabled === true;
         return '<div class="set-group" data-shield-settings="' + esc(id) + '"><div class="set-glabel">' + esc(card.name) + (card.beta ? " · Beta" : "") + "</div>" +
-          fieldsOf(id).map(function (field, i) { return fieldHTML(id, card, field, on, i === 0); }).join("") + "</div>";
+          fieldsOf(id).map(function (field, i) { return fieldHTML(id, card, field, on, i === 0); }).join("") + unreadHTML(id) + "</div>";
       }).join("");
       Object.keys(state.drafts).forEach(function (id) {
         var group = host.querySelector('[data-shield-settings="' + id + '"]');
@@ -484,7 +529,9 @@
         if (input.checked) chosen.push(option);
         state.drafts[id][key] = chosen;
       } else if (field.kind === "lines") {
-        state.drafts[id][key] = input.value.split(/[\s,]+/);
+        // A field whose entries may hold a space (a path) is read line by line, so "~/My Taxes" stays one entry.
+        var spaces = field.pattern && new RegExp(field.pattern).test("~/a b");
+        state.drafts[id][key] = input.value.split(spaces ? /\n+/ : /[\s,]+/);
         renderLinesNote(input.closest("[data-shield-settings]"), id, field);
       }
       deps.onSettingsChange();

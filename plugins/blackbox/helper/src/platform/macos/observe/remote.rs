@@ -35,6 +35,18 @@ const MAX_SESSIONS: usize = 100;
 const MAX_PROCESSES: usize = 20;
 /// How long a login event waits to be matched with its connection.
 const MATCH_SECONDS: u64 = 120;
+/// How long a new session waits for its login line before it is announced without a user. WHY:
+/// sshd's "Accepted" line reaches the log stream a moment after the connection is in the socket
+/// table; announced at once, a real login read as having no user (BB-013).
+const ANNOUNCE_WAIT_SECONDS: u64 = 5;
+
+/// Whether *user* can be the person behind a session: not root, and not one of macOS's system
+/// accounts (`_sshd`, `_accessoryupdater` … all begin with `_`; `daemon`, `nobody`). A session's
+/// user is guessed from the processes under it only when the login line did not say; such a guess
+/// never names a system account (BB-013).
+fn is_person(user: &str) -> bool {
+    !user.is_empty() && !user.starts_with('_') && !matches!(user, "root" | "daemon" | "nobody")
+}
 
 /// One socket, as the watch needs it.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +86,8 @@ pub struct Remote {
     services: BTreeMap<&'static str, bool>,
     logins: Vec<(u64, LogEvent)>,
     pending: Vec<Value>,
+    /// The sessions whose "new" event was queued (only those get an "ended" one).
+    announced: std::collections::BTreeSet<String>,
 }
 
 fn is_tailnet(ip: &IpAddr) -> bool {
@@ -116,16 +130,21 @@ impl Remote {
         let current = self.sessions_now(sockets, procs, now);
         if self.started {
             for (id, session) in &current {
-                if !self.sessions.contains_key(id) {
+                let due = !session.user.is_empty() || now.saturating_sub(session.started) >= ANNOUNCE_WAIT_SECONDS;
+                if !self.announced.contains(id) && due {
                     self.push(session_event("remote-session-new", session, now, ""));
+                    self.announced.insert(id.clone());
                 }
             }
             for (id, session) in &self.sessions.clone() {
-                if !current.contains_key(id) {
+                if !current.contains_key(id) && self.announced.remove(id) {
                     self.push(session_event("remote-session-ended", session, now, "closed"));
                 }
             }
+        } else {
+            self.announced = current.keys().cloned().collect();   // the baseline: already open, not news
         }
+        self.announced.retain(|id| current.contains_key(id));
         self.sessions = current;
         self.services = services;
         self.started = true;
@@ -151,7 +170,10 @@ impl Remote {
             }
         }
         let mut sessions = BTreeMap::new();
-        for socket in by_connection.values().take(MAX_SESSIONS) {
+        // A connection only launchd holds is not a session yet (accepted, not handed to its server)
+        // or no longer one (closing): named after pid 1, its "processes" were every daemon on the
+        // Mac and its user the first of them that was not root (BB-013: `_accessoryupdater`).
+        for socket in by_connection.values().filter(|socket| socket.pid > 1).take(MAX_SESSIONS) {
             let owner = procs.get(&socket.pid);
             let how = how_of(socket.local_port, owner.map(|p| p.name.as_str()).unwrap_or(""), &socket.local_ip);
             let id = format!("{how}-{}-{}-{}", socket.pid, socket.remote_ip, socket.remote_port);
@@ -159,11 +181,12 @@ impl Remote {
                 && l.remote_port.is_none_or(|port| port == socket.remote_port)
                 && (l.how == how || (l.how == "ssh" && how == "tailscale-ssh")));
             let under = descendants(procs, socket.pid, MAX_PROCESSES);
-            let user = login.map(|l| l.user.clone()).filter(|u| !u.is_empty())
-                .or_else(|| under.iter().map(|p| p.user.clone()).find(|u| !u.is_empty() && u != "root"))
-                .or_else(|| owner.map(|p| p.user.clone()).filter(|u| !u.is_empty() && u != "root"))
-                .unwrap_or_default();
             let previous = self.sessions.get(&id);
+            let user = login.map(|l| l.user.clone()).filter(|u| !u.is_empty())
+                .or_else(|| previous.map(|p| p.user.clone()).filter(|u| !u.is_empty()))
+                .or_else(|| under.iter().map(|p| p.user.clone()).find(|u| is_person(u)))
+                .or_else(|| owner.map(|p| p.user.clone()).filter(|u| is_person(u)))
+                .unwrap_or_default();
             sessions.insert(id.clone(), Session {
                 id, how, method: login.map(|l| l.method).or(previous.map(|p| p.method)).unwrap_or(""),
                 fingerprint: login.map(|l| l.fingerprint.clone()).or(previous.map(|p| p.fingerprint.clone())).unwrap_or_default(),
@@ -282,6 +305,60 @@ mod tests {
         let snap = remote.snapshot().unwrap();
         assert_eq!(snap["sessions"].as_array().unwrap().len(), 1);
         assert_eq!(snap["sessions"][0]["pid"], 800, "the serving sshd-session, not launchd");
+    }
+
+    /// BB-013 (Mac VM 2026-12-03): beside real logins as admin, sessions were reported as the system
+    /// account `_accessoryupdater` and with no user.
+    #[test]
+    fn a_connection_only_launchd_holds_is_no_session_and_never_names_a_system_account() {
+        let mut table = procs();
+        table.insert(120, Proc { pid: 120, ppid: 1, name: "SoftwareUpdateNotificationManager".into(), path: "/x".into(), user: "_accessoryupdater".into(), start: 1 });
+        let mut remote = Remote::default();
+        remote.tick(&[listening(22)], &table, vec![], 100);
+        let accepted = Inbound { pid: 1, ..inbound(800, 22, "192.168.64.1", 52350) };
+        assert!(!remote.tick(&[listening(22), accepted], &table, vec![], 101));
+        assert!(remote.snapshot().unwrap()["sessions"].as_array().unwrap().is_empty());
+        assert!(remote.drain().is_empty());
+    }
+
+    #[test]
+    fn a_session_waits_briefly_for_its_login_line_and_its_user_is_never_a_system_account() {
+        let mut table = Procs::new();
+        for (pid, ppid, name, user) in [(800, 1, "sshd-session", "root"), (801, 800, "sshd-auth", "_sshd")] {
+            table.insert(pid, Proc { pid, ppid, name: name.into(), path: format!("/usr/libexec/{name}"), user: user.into(), start: 1 });
+        }
+        let socket = inbound(800, 22, "192.168.64.1", 52344);
+        let mut remote = Remote::default();
+        remote.tick(&[listening(22)], &table, vec![], 100);
+        remote.tick(&[listening(22), socket.clone()], &table, vec![], 101);
+        assert!(remote.drain().is_empty(), "no user yet: not announced");
+        assert_eq!(remote.snapshot().unwrap()["sessions"][0]["user"], "", "the privilege-separation account is not the user");
+        remote.tick(&[listening(22), socket.clone()], &table, vec![login(LogKind::Accepted, "ssh", "192.168.64.1", Some(52344))], 102);
+        let events = remote.drain();
+        assert_eq!((events.len(), events[0]["kind"].as_str(), events[0]["user"].as_str()), (1, Some("remote-session-new"), Some("admin")));
+        remote.tick(&[listening(22), socket.clone()], &table, vec![], 102 + MATCH_SECONDS + 1);
+        assert_eq!(remote.snapshot().unwrap()["sessions"][0]["user"], "admin", "kept after the login line is forgotten");
+
+        let mut quiet = Remote::default();
+        let other = inbound(800, 22, "192.168.64.7", 40000);
+        quiet.tick(&[listening(22)], &table, vec![], 100);
+        quiet.tick(&[listening(22), other.clone()], &table, vec![], 101);
+        quiet.tick(&[listening(22), other.clone()], &table, vec![], 101 + ANNOUNCE_WAIT_SECONDS);
+        let events = quiet.drain();
+        assert_eq!((events.len(), events[0]["user"].as_str()), (1, Some("")), "announced without a user when none comes");
+        quiet.tick(&[listening(22)], &table, vec![], 200);
+        assert_eq!(quiet.drain()[0]["kind"], "remote-session-ended");
+    }
+
+    #[test]
+    fn a_connection_that_closes_before_it_is_announced_leaves_no_event() {
+        let mut table = Procs::new();
+        table.insert(800, Proc { pid: 800, ppid: 1, name: "sshd-session".into(), path: "/usr/libexec/sshd-session".into(), user: "root".into(), start: 1 });
+        let mut remote = Remote::default();
+        remote.tick(&[listening(22)], &table, vec![], 100);
+        remote.tick(&[listening(22), inbound(800, 22, "203.0.113.9", 40000)], &table, vec![], 101);
+        remote.tick(&[listening(22)], &table, vec![], 102);
+        assert!(remote.drain().is_empty(), "a scanner's connection is not a login");
     }
 
     #[test]

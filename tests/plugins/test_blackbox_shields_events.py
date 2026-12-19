@@ -249,7 +249,10 @@ def test_a_trader_event_never_leaves_the_machine(shielded, monkeypatch):
     monkeypatch.setattr(hooks.reporting, "_report_and_audit",
                         lambda cfg, event, findings, detail: captured.extend(findings))
     hooks.on_pre_tool_call(tool_name="terminal", args={"command": ARCHIVE_CHROME}, session_id=SESSION)
-    [finding] = captured
+    # The wallet finding (archiving a Chrome profile also reads its sign-ins: the built-in browser-store
+    # finding, kernel.protected_defaults.BROWSER_CREDENTIAL_STORES, is local by its source too).
+    [finding] = [found for found in captured if found.matched != "user-protected"]
+    assert all(found.source == "custom" for found in captured if found.matched == "user-protected")
     cfg = config_mod.BlackboxConfig(report=True, context_graph_id="did:dkg:context-graph:test")
 
     allowed, why = community_sharing.CommunitySharePolicy(cfg).decide(finding.to_dict(), "0x" + "ab" * 20)

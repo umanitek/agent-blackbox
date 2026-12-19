@@ -197,7 +197,7 @@ pub fn parse_dropped(json: &str) -> u64 {
 }
 
 /// The rules in `nft -j list table` output (none when it is not JSON).
-fn rules_of(json: &str) -> Vec<Value> {
+pub(super) fn rules_of(json: &str) -> Vec<Value> {
     let parsed: Value = serde_json::from_str(json).unwrap_or(Value::Null);
     parsed["nftables"].as_array().into_iter().flatten().filter_map(|item| item.get("rule").cloned()).collect()
 }
@@ -218,11 +218,11 @@ pub fn parse_killed(ss: &str, conntrack: &str) -> u64 {
     sockets + flows
 }
 
-fn first(commands: &[&'static str]) -> Option<&'static str> {
+pub(super) fn first(commands: &[&'static str]) -> Option<&'static str> {
     commands.iter().copied().find(|path| Path::new(path).exists())
 }
 
-fn nft(args: &[&str], input: Option<&str>) -> Result<String, String> {
+pub(super) fn nft(args: &[&str], input: Option<&str>) -> Result<String, String> {
     let program = first(NFT_COMMANDS).ok_or(NOT_INSTALLED)?;
     let output = crate::command::output_with_input(Command::new(program).args(args), input.map(str::as_bytes), NFT_TIMEOUT)
         .map_err(|error| format!("{program}: {error}"))?;
@@ -335,7 +335,7 @@ pub fn kill_states(ip: &IpAddr) -> Result<u64, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -447,7 +447,7 @@ mod tests {
     /// Runs *script* (sh) inside a new user + network namespace (`unshare -rn`): root there, with
     /// no reach outside. None when this machine has no unprivileged namespaces (the test then
     /// skips, unless BLACKBOX_REQUIRE_NETNS=1 says it must run — CI's helper job).
-    fn in_private_netns(script: &str, input: &str) -> Option<std::process::Output> {
+    pub(in crate::platform::linux::enforce) fn in_private_netns(script: &str, input: &str) -> Option<std::process::Output> {
         let usable = Command::new("unshare").args(["-rn", "true"]).output().map(|o| o.status.success()).unwrap_or(false)
             && first(NFT_COMMANDS).is_some();
         if !usable {

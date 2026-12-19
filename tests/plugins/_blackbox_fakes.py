@@ -27,7 +27,7 @@ class FakeNodeClient:
         return {"agentAddress": self.reporter}
 
     def status(self) -> dict[str, str]:
-        return {"networkId": self.network}   # real nodes always report one; signing needs it (R0b)
+        return {"networkId": self.network, "networkConfig": "testnet"}   # real nodes report both; a test node is a development one
 
     def share_knowledge_asset(self, cg_id: str, name: str, quads: Any, **_: Any) -> dict[str, str]:
         if self.failure is not None:

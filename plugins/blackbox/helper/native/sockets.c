@@ -135,3 +135,16 @@ int bb_list_ifaces(bb_iface *out, int cap) {
 /* Layout checks for the Rust side (it declares the same records). */
 size_t bb_socket_size(void) { return sizeof(bb_socket); }
 size_t bb_iface_size(void) { return sizeof(bb_iface); }
+
+/* libsystem_sandbox's check of another process's sandbox (exported, not in the SDK headers). */
+extern int sandbox_check(pid_t pid, const char *operation, int type, ...);
+#define BB_FILTER_GLOBAL_NAME 2
+#define BB_CHECK_NO_REPORT 0x40000000
+
+/* 1 when process *pid* runs in a sandbox that refuses looking up the Mach service *name*, 0 when not
+ * (no sandbox, or one that allows it), without a log line. Smart local ports: the launcher stamps
+ * each agent's sandbox with refusals of made-up names, so root can tell an agent's listener from a
+ * service the person runs, and the agent can not stamp a process it does not sandbox itself. */
+int bb_sandbox_refuses_name(int pid, const char *name) {
+    return sandbox_check((pid_t)pid, "mach-lookup", BB_FILTER_GLOBAL_NAME | BB_CHECK_NO_REPORT, name) == 1;
+}

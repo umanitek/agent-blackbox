@@ -1,0 +1,1 @@
+{"agents": [{"digest": "0123456789ab", "local_ports": true, "allow": [7879, 9999], "docker_tcp": false, "store_ports": [7879, 9999], "egress_port": 0, "internet_closed": false}]}

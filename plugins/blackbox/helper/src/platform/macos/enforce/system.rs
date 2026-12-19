@@ -154,17 +154,27 @@ pub fn parse_dhcp_dns(text: &str) -> Vec<SocketAddr> {
         .map(|ip| SocketAddr::new(ip, 53)).collect()
 }
 
-/// Whether DNS Shield is in effect now: the Mac's first general resolver (`scutil --dns`, what the
-/// system really asks) is Blackbox's. None when scutil can not be read.
+/// Whether DNS Shield is in effect now: EVERY name server of the Mac's first general resolver (`scutil
+/// --dns`, what the system really asks) is Blackbox's, and there is one. None when scutil can not be read.
+/// WHY every one (the red test 9219b1675c): macOS falls back to a second server whenever the first is
+/// slow or fails, so `127.0.0.1 1.1.1.1` read as "on" while queries could go past it.
 pub fn shield_in_effect() -> Option<bool> {
-    run(SCUTIL, &["--dns"]).ok().map(|text| first_nameserver(&text).as_deref() == Some(super::restore::RESOLVER))
+    run(SCUTIL, &["--dns"]).ok().and_then(|text| in_effect_from(&text))
 }
 
-/// The first `nameserver[0]` of the general configuration (before "DNS configuration (for scoped
-/// queries)"), "" when none is set.
-pub fn first_nameserver(scutil: &str) -> Option<String> {
+/// [`shield_in_effect`] read from *scutil*'s `--dns` text.
+pub fn in_effect_from(scutil: &str) -> Option<bool> {
+    let servers = general_nameservers(scutil);
+    Some(!servers.is_empty() && !super::restore::drifted(&servers))
+}
+
+/// Every `nameserver[N]` of the general configuration's first resolver (before "DNS configuration (for
+/// scoped queries)" and before its second resolver), in order.
+pub fn general_nameservers(scutil: &str) -> Vec<String> {
     let general = scutil.split("for scoped queries").next().unwrap_or("");
-    general.lines().find_map(|line| line.trim().strip_prefix("nameserver[0] :").map(|ip| ip.trim().to_string()))
+    let first = general.split("resolver #2").next().unwrap_or("");
+    first.lines().filter_map(|line| line.trim().strip_prefix("nameserver[").and_then(|rest| rest.split_once(':')))
+        .map(|(_, ip)| ip.trim().to_string()).collect()
 }
 
 /// Reads the Mac's current resolvers. Call before pointing DNS at the Shield.
@@ -188,11 +198,16 @@ mod tests {
         // bb-w12-a (W12): Ethernet had no DNS servers set, scutil showed the router, state said dns_active.
         let router = "DNS configuration\n\nresolver #1\n  search domain[0] : localdomain\n  nameserver[0] : 192.168.64.1\n\
                       \nDNS configuration (for scoped queries)\n\nresolver #1\n  nameserver[0] : 192.168.64.1\n";
-        assert_eq!(first_nameserver(router).as_deref(), Some("192.168.64.1"));
+        assert_eq!(general_nameservers(router), ["192.168.64.1"]);
         let ours = "DNS configuration\n\nresolver #1\n  nameserver[0] : 127.0.0.1\n\nDNS configuration (for scoped queries)\n\
                     \nresolver #1\n  nameserver[0] : 192.168.64.1\n";
-        assert_eq!(first_nameserver(ours).as_deref(), Some("127.0.0.1"), "a scoped resolver below does not count");
-        assert_eq!(first_nameserver("DNS configuration\n\nresolver #1\n  domain : local\n"), None);
+        assert_eq!(general_nameservers(ours), ["127.0.0.1"], "a scoped resolver below does not count");
+        assert!(general_nameservers("DNS configuration\n\nresolver #1\n  domain : local\n").is_empty());
+        let behind = "DNS configuration\n\nresolver #1\n  nameserver[0] : 127.0.0.1\n  nameserver[1] : 1.1.1.1\n";
+        assert_eq!(in_effect_from(behind), Some(false), "a public resolver behind Blackbox's: not in effect (red test 9219b1675c)");
+        assert_eq!(in_effect_from(ours), Some(true));
+        assert_eq!(in_effect_from(router), Some(false));
+        assert_eq!(in_effect_from("DNS configuration\n\nresolver #1\n  domain : local\n"), Some(false), "no server set: not in effect");
     }
 
     /// Review finding 2026-11-26 (partial DNS switch): a failure on one service kept the originals

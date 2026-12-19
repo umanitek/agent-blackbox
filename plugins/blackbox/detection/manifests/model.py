@@ -15,10 +15,21 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 #: The arrow a dependency chain is written with ("express → body-parser → bad@1.2.3").
 CHAIN_ARROW = " → "
+
+
+def table(value: Any) -> dict[str, Any]:
+    """*value* when it is a table (a JSON object, a TOML table), else an empty one. A part of a file that
+    has another shape than its format gives it names no package; the file's other parts are still read."""
+    return value if isinstance(value, dict) else {}
+
+
+def rows(value: Any) -> list[Any]:
+    """*value* when it is a list, else an empty one — as :func:`table`."""
+    return value if isinstance(value, list) else []
 
 
 @dataclass(frozen=True)

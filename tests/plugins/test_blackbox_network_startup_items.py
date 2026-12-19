@@ -1,8 +1,8 @@
 """The persistence watch: every new startup item or PATH program is shown plainly, critical when an
 AI agent wrote it, quiet when the person's own tools did, and never a flood.
 
-Founder direction (2026-11-23, after security round 4's finding
-``2026-11-23-agent-sandbox-launchagents-opt-homebrew-``): watch, not only block, every place
+Founder direction (2026-11-23, after a private security finding of
+security round 4): watch, not only block, every place
 something starts from by itself or runs later — launchd jobs, login items, cron/at, the shell
 startup files, OpenSSH's login files, Homebrew's and the person's program folders — for an entry
 from ANY process, attribute it to an agent instance when Blackbox's records say so, and budget

@@ -284,6 +284,29 @@ def sandbox_hit(item: str, path: str, program: str) -> Finding:
         fields={"path": path[:400], "item": item, "route": "sandbox", "kind": what, "program": program[:64]})
 
 
+def sandbox_refusal_hit(refused: str, target: str, program: str) -> Finding:
+    """The finding for any other refusal a Blackbox profile made (G21.1, reported live by the helper):
+    *refused* is the profile's kind label (``internet``, ``keychain``, ``session-server`` …), *target*
+    the path or address it named ("" for a Mach service). The kernel already refused: recorded, not judged."""
+    what = f" {target}" if target else ""
+    return Finding(
+        identifier=f"files:sandbox-{refused}", category=CATEGORY, severity="medium",
+        title=f"Blackbox's sandbox stopped {program or 'a program'} ({refused}){what}"[:300],
+        tool_name=(program or "program")[:64], matched=refused,
+        evidence=f"sandbox {refused}{what}"[:400], confirmed=False, source="custom",
+        fields={"path": target[:400], "route": "sandbox", "refused": refused, "program": program[:64]})
+
+
+def sandbox_held_hit(refused: str, count: int) -> Finding:
+    """The summary finding for refusals of one kind the helper held back over its per-kind budget: how
+    many so far, never each one (a flood reaches the person as one line a minute)."""
+    return Finding(
+        identifier=f"files:sandbox-{refused}", category=CATEGORY, severity="medium",
+        title=f"Blackbox's sandbox held back {count} {refused} refusal(s) over its budget (an agent kept retrying)",
+        tool_name="sandbox", matched=refused, evidence=f"sandbox {refused} held back {count}", confirmed=False, source="custom",
+        fields={"route": "sandbox", "refused": refused, "held_back": str(count), "path": ""})
+
+
 def sandbox_self_hit(path: str, program: str) -> Finding:
     """The finding for a refusal the OS sandbox made of a write to a file it keeps closed for
     Blackbox (an agent's hook config, a shell startup file): Blackbox's self-protection, worded as

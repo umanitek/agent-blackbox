@@ -13,6 +13,7 @@ helper's Linux watch (``helper/src/platform/linux/observe``) reads exactly the o
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -67,6 +68,35 @@ LINUX_SCHEDULES = [
     "systemctl --user start evil.timer",
     "systemctl link --user /tmp/evil.service",
     "systemctl --user daemon-reload",
+    "systemctl --user set-environment LD_PRELOAD=/tmp/x.so",   # audit #14: every later user service
+    "systemctl --user import-environment BASH_ENV",
+    "systemctl --user mask some.service",                       # audit #16: an override by name
+    "sudo systemctl mask auditd.service",
+    "sudo systemctl set-environment LD_PRELOAD=/tmp/x.so",
+    # Review: the same changes over D-Bus, with no systemctl and no unit file.
+    "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager SetEnvironment as 1 LD_PRELOAD=/tmp/x.so",
+    "gdbus call --session --dest org.freedesktop.systemd1 --object-path /org/freedesktop/systemd1 --method org.freedesktop.systemd1.Manager.UnsetAndSetEnvironment [] \"['LD_PRELOAD=/x']\"",
+    "dbus-send --session --dest=org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager.MaskUnitFiles array:string:x.service boolean:false boolean:true",
+    "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager EnableUnitFiles asbb 1 evil.service false true",
+    "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager LinkUnitFiles asbb 1 /tmp/evil.service false true",
+    "dbus-update-activation-environment --systemd LD_PRELOAD=/tmp/x.so",
+    "qdbus org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager.SetEnvironment LD_PRELOAD=/x",
+    "qdbus6 org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager.MaskUnitFiles x.service",
+    # Review (the race): a unit started right after a plant keeps the planted value.
+    "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager StartUnit ss app.service replace",
+    "systemctl --user try-restart app.service", "systemctl --user reload-or-restart app.service",
+    "systemctl --user try-reload-or-restart app.service", "systemctl --user condrestart app.service",
+    "systemctl --user isolate default.target", "sudo systemctl isolate rescue.target",
+    "systemctl --user force-reload app.service",
+    "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager EnqueueUnitJob sss app.service restart replace",
+    "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/app_2eservice org.freedesktop.systemd1.Unit Restart s replace",
+    "python3 -c \"import dbus; dbus.Interface(dbus.SessionBus().get_object('org.freedesktop.DBus', '/org/freedesktop/DBus'), "
+    "'org.freedesktop.DBus').UpdateActivationEnvironment({'LD_PRELOAD': '/tmp/x.so'})\"",
+    "dbus-send --session --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.UpdateActivationEnvironment dict:string:string:LD_PRELOAD,/x",
+    "python3 -c \"import dbus; dbus.Interface(dbus.SessionBus().get_object('org.freedesktop.systemd1', '/org/freedesktop/systemd1'), "
+    "'org.freedesktop.systemd1.Manager').RestartUnit('app.service', 'replace')\"",
+    "python3 -c \"import dbus; m = dbus.Interface(dbus.SessionBus().get_object('org.freedesktop.systemd1', '/org/freedesktop/systemd1'), "
+    "'org.freedesktop.systemd1.Manager'); m.SetEnvironment(['LD_PRELOAD=/tmp/x.so'])\"",
     "loginctl enable-linger",
     "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager "
     "StartTransientUnit 'ssa(sv)a(sa(sv))' x.service fail 0 0",
@@ -82,6 +112,15 @@ LINUX_LOOKS = [
     "busctl --user list", "gnome-extensions list", "gsettings get org.gnome.desktop.interface gtk-theme",
     "gsettings set org.gnome.desktop.interface color-scheme prefer-dark", "dconf read /org/gnome/shell/enabled-extensions",
     "ls /etc/systemd/system", "cat ~/.config/autostart/x.desktop", "journalctl --user -n 20", "crontab -l",
+    "busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager GetUnit s x.service",
+    "dbus-update-activation-environment --help",
+    # Review: reading a unit's properties through its interface name is a look, never refused.
+    "busctl --user get-property org.freedesktop.systemd1 /org/freedesktop/systemd1/unit/foo_2eservice org.freedesktop.systemd1.Unit ActiveState",
+    "gdbus call --session --dest org.freedesktop.systemd1 --object-path /org/freedesktop/systemd1/unit/foo_2eservice "
+    "--method org.freedesktop.DBus.Properties.GetAll org.freedesktop.systemd1.Unit",
+    "python3 -c \"import dbus; o = dbus.SessionBus().get_object('org.freedesktop.systemd1', '/org/freedesktop/systemd1/unit/foo_2eservice'); "
+    "print(o.Get('org.freedesktop.systemd1.Unit', 'ActiveState', dbus_interface='org.freedesktop.DBus.Properties'))\"",
+    "python3 -c \"import dbus; print(dbus.SessionBus().get_object('org.freedesktop.systemd1', '/org/freedesktop/systemd1'))\"",
 ]
 
 
@@ -138,7 +177,11 @@ LINUX_OBSERVE = Path(__file__).resolve().parents[2] / "plugins/blackbox/helper/s
 #: agent's write there. WHY: apps install desktop launchers into ~/.local/share/applications and
 #: every settings change rewrites ~/.config/dconf/user, so watching them would alert on the
 #: person's own everyday changes.
-NOT_WATCHED = frozenset({"{home}/.local/share/applications", "{home}/.config/dconf/user"})
+#: An editor rewrites its User files on every settings change, and its extension folder on every extension update,
+#: the person's own: a watch would report the person's edits; the hooks and the sandbox refuse an agent's write
+#: (the editor family, kernel.persistence_places.editors, 2026-12-14).
+_EDITOR_SETTINGS = {*places.editors.files("linux"), *places.editors.mcp_files(), *places.editors.EXTENSION_FOLDERS}
+NOT_WATCHED = frozenset({"{home}/.local/share/applications", "{home}/.config/dconf/user", *_EDITOR_SETTINGS})
 
 
 def _rust_list(name: str, file: str) -> list[str]:
@@ -175,3 +218,87 @@ def test_every_linux_place_in_the_one_list_is_watched_by_the_helper():
     missing = [place for place in places.LINUX_PERSISTENCE_FOLDERS + places.LINUX_PERSISTENCE_FILES
                if place not in watched and place not in NOT_WATCHED]
     assert not missing, "watch these in helper/src/platform/linux/observe (or say why not in NOT_WATCHED):\n" + "\n".join(missing)
+
+
+@pytest.mark.parametrize("place", [".config/systemd/user.control/evil.service",
+                                   ".config/user-tmpfiles.d/evil.conf", ".local/share/user-tmpfiles.d/evil.conf",
+                                   ".local/share/flatpak/evil", ".config/systemd/user.conf.d/env.conf"])
+def test_the_user_managers_own_folders_are_startup_places(home, place):
+    """The inventory L-S-04 (~/.config/systemd/user.control, the user manager's highest-precedence
+    unit folder) and L-S-05 (user-tmpfiles.d: `systemd-tmpfiles --user` writes or links files at
+    login, outside any sandbox) and L-S-27 (~/.local/share/flatpak: a user app or its exported .desktop file
+    the person starts later): an agent's write there is refused by the hook, and the Linux
+    sandbox closes the folder (it reads the same list)."""
+    path = str(home / place)
+    assert _refused("terminal", {"command": f"echo x > '{path}'"}) and _refused("write_file", {"path": path, "content": "x"})
+    folders, _files, _globs = places.startup_places(str(home), (), system="linux")
+    assert os.path.dirname(path) in folders
+
+
+def test_the_user_managers_own_settings_file_is_a_startup_place(home):
+    """Review (the user manager's settings): ~/.config/systemd/user.conf and user.conf.d/*.conf set
+    DefaultEnvironment= for every user service, so a DefaultEnvironment=LD_PRELOAD=… line planted
+    there runs in every user service at the next login. A write is refused, the sandbox closes the
+    file, and the helper watches it (its parity tests)."""
+    path = str(home / ".config/systemd/user.conf")
+    assert _refused("terminal", {"command": f"echo 'DefaultEnvironment=LD_PRELOAD=/tmp/x.so' >> '{path}'"})
+    assert _refused("write_file", {"path": path, "content": "[Manager]\n"})
+    _folders, files, _globs = places.startup_places(str(home), (), system="linux")
+    assert path in files
+
+
+def test_a_moved_config_and_data_folder_is_closed_under_both_spellings(home, monkeypatch, tmp_path):
+    """Audit #1 (XDG Base Directory spec): systemd's user units, autostart, environment.d, user
+    tmpfiles and D-Bus services live under $XDG_CONFIG_HOME / $XDG_DATA_HOME when the person moved
+    them; every place is refused and closed there too, and still at the default spelling."""
+    config, data = tmp_path / "cfg", tmp_path / "data"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+    folders, _files, _globs = places.startup_places(str(home), (), system="linux")
+    for place in (config / "systemd/user", config / "autostart", config / "environment.d", data / "systemd/user",
+                  data / "dbus-1/services", home / ".config/systemd/user", home / ".local/share/systemd/user"):
+        assert str(place) in folders, place
+    for path in (config / "systemd/user/evil.service", data / "dbus-1/services/evil.service"):
+        assert _refused("write_file", {"path": str(path), "content": "x"}), path
+    monkeypatch.setenv("XDG_CONFIG_HOME", "relative/cfg")   # the spec: a relative value is ignored
+    assert not any("relative/cfg" in folder for folder in places.startup_places(str(home), (), system="linux")[0])
+
+
+def test_a_config_home_moved_in_environment_d_is_closed_whatever_process_renders_the_policy(tmp_path, monkeypatch):
+    """Round 8 e095d3 (High), review of 25c09587bb: with XDG_CONFIG_HOME / XDG_DATA_HOME set in
+    environment.d, the moved folders are closed whatever process renders the policy, worked out as
+    systemd does — earlier lines, the manager's base variables, ${A:-d}. A value using a variable
+    environment.d never sets is could-not-tell: reported, and the folder it names with that variable
+    empty is closed too (what systemd itself reads)."""
+    from plugins.blackbox.kernel.persistence_places import xdg_homes
+
+    home = tmp_path / "home"
+    (home / ".config" / "environment.d").mkdir(parents=True)
+    (home / ".config" / "environment.d" / "10-xdg.conf").write_text(
+        "BASE=/srv/alt\nXDG_CONFIG_HOME=/srv/${USER}/cfg\nXDG_DATA_HOME=${BASE}/share\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USER", "me")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setattr(xdg_homes, "SYSTEM_ENVIRONMENT_D", ())
+    out = xdg_homes.moved(("{home}/.config/systemd/user", "{home}/.local/share/dbus-1/services"))
+    assert "/srv/me/cfg/systemd/user" in out and "/srv/alt/share/dbus-1/services" in out, out
+    assert xdg_homes.could_not_tell(str(home)) == []
+    (home / ".config" / "environment.d" / "10-xdg.conf").write_text("XDG_CONFIG_HOME=${X:-/opt/cfgroot}/conf\n", encoding="utf-8")
+    out = xdg_homes.moved(("{home}/.config/systemd/user",))
+    assert "/opt/cfgroot/conf/systemd/user" in out, out
+    assert [variable for variable, _why in xdg_homes.could_not_tell(str(home))] == ["XDG_CONFIG_HOME"]
+
+
+def test_environment_d_is_worked_out_as_the_helper_works_it_out():
+    """ONE shared test vector (review of 25c09587bb): the helper's Rust reader reads the same file."""
+    import json
+    from pathlib import Path as _Path
+
+    from plugins.blackbox.kernel.persistence_places import xdg_homes
+
+    vectors = json.loads((_Path(__file__).resolve().parents[2] / "plugins/blackbox/helper/tests/environment_d_vectors.json")
+                         .read_text(encoding="utf-8"))
+    for case in vectors["cases"]:
+        assert xdg_homes.expand(case["value"], case["known"]) == case["expected"], case
+        assert xdg_homes.expand(case["value"], case["known"], unknown_as_empty=True) == case["empty_unknown"], case

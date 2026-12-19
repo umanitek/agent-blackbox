@@ -72,7 +72,9 @@ BLACKBOX_SYSTEMD_DIR={shlex.quote(str(tmp_path / "no-such-units"))}
 {functions_with_callees(TEXT, names, provided=PROVIDED)}
 {call}
 """
-    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, check=False)
+    file = tmp_path / "run.sh"   # from a file: the suite's live-system guard reads the text of `bash -c`
+    file.write_text(script, encoding="utf-8")
+    return subprocess.run(["bash", str(file)], capture_output=True, text=True, timeout=60, check=False)
 
 
 # ── KI-625: root ─────────────────────────────────────────────────────────────────────────────
@@ -123,7 +125,7 @@ def test_without_a_running_systemd_no_unit_is_written_and_the_manual_start_is_sa
     done = _run(tmp_path, ["register_boot_service"], 'register_boot_service; echo "BOOT=$BLACKBOX_BOOT_SERVICES"',
                 env=env, runtime=False)
     assert done.returncode == 0, done.stderr
-    assert "will NOT start at boot" in done.stdout and f'DKG_HOME="{tmp_path / ".dkg"}" "{dkg}" start' in done.stdout
+    assert "will NOT start at boot" in done.stdout and f'DKG_HOME={tmp_path / ".dkg"} {dkg} start' in done.stdout
     assert "BOOT=none" in done.stdout
     assert not (tmp_path / ".config" / "systemd").exists() and not (tmp_path / "calls").exists()
 

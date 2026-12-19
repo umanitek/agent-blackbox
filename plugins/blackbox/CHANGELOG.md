@@ -38,6 +38,215 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-19
+
+This release is about what an AI agent may reach on your machine: more commands are read the way
+the shell reads them, more of your private places are closed, and the macOS agent sandbox refuses
+far more. It also makes the dashboard harder to fool and the installer safer on small machines.
+
+On macOS and Linux the system protection helper is now part of every new install. The installer
+puts it in place as part of the one install, with no question to answer, checks it against the
+release's manifest, and never replaces it with an older one; Blackbox does not install without it
+(on Linux it runs as a systemd service). `blackbox status` says whether the helper is in place. The
+helper enforces Network Shield (DNS and firewall); on Linux it also starts the agent sandbox.
+
+### Security
+
+#### Command checks
+
+- **Shell history.** When your protected list names your shell history, reading it is refused for
+  zsh and bash histories, atuin and mcfly.
+- **git and gh sign-ins.** An agent may not read your git or GitHub sign-ins through git, its
+  credential helpers or `gh`. Ordinary git and gh work still passes.
+- **Keychains (macOS).** An agent may not delete, move, replace or link your keychains, or change
+  which keychains your Mac uses.
+- **git settings that run programs.** An agent may not write git settings or hooks that make git
+  start a program later. One it adds to a repository during a call is taken back with a HIGH
+  finding. A change made between calls, which may be yours, is kept and flagged.
+- **Package managers and build tools.** An agent may not change the settings that make npm, yarn,
+  pnpm, bun, Go, Cargo or Gradle run code later.
+- **Editors and agent plugins.** An editor's settings that start programs, its extension folders,
+  and Hermes' plugin folders are treated as startup items: an agent's write to them is refused.
+- **Project agent settings.** An agent may change only a short list of harmless keys in its
+  project's agent settings. A write Blackbox can not work out is refused.
+- **Downloaded files (macOS).** An agent may not remove or forge the mark that makes macOS check a
+  downloaded file. Switching Gatekeeper off or adding an exception is flagged.
+- **Time Machine (macOS).** An agent may not hide your files from your backups. Switching backups
+  off or deleting one is flagged.
+- **Network Shield's settings.** Commands that take down Blackbox's firewall rules or DNS settings
+  are refused in more forms. Cost: an agent that flushes, disables or reloads the whole firewall is
+  now refused too.
+- **Shortcuts and Automator (macOS).** A sandboxed agent may not run work through them, and scripts
+  handed to `osascript` are read.
+- **Paths.** Relative paths, wildcards, letter case and file tools of MCP servers are judged by the
+  file they really name.
+- **Lockdown.** Under Network Shield's lockdown, a call whose addresses could not all be read is
+  refused.
+- **Commands Blackbox can not read in full** are refused before they run.
+- **Every check answers in time.** Every check made before an action answers within the agent's
+  wait, and a check that breaks or runs out of time refuses the action instead of letting it
+  through. This holds for the hooks and for the OpenClaw bridge.
+- **Odd input.** Odd or deeply nested input no longer escapes a check, and one value Blackbox can
+  not read no longer costs a check its other findings.
+- **Local clients** of Blackbox always connect straight to it, never through a proxy.
+- **Long commands are checked fast.** Checks of long or deeply built commands now take time in
+  step with their length, so they answer instead of being refused for running out of time.
+- **Agent settings folders** are recognised from any working folder and in any letter case.
+
+#### Agents, hooks and the dashboard
+
+- **Hook programs.** An agent may no longer rewrite the program that runs Blackbox's hooks or the
+  command you use to start an agent. Blackbox compares them with what your install recorded, and a
+  refusal says which check failed.
+- **Hook events.** An event is recorded only when it comes from the agent's own hook runner, is
+  credited to the agent that really ran the hook, and the hook runner accepts a verdict only from a
+  dashboard it can verify.
+- **Hermes' plugin list.** Hermes' saved plugin list is protected, and a refused plugin load is
+  reported as HIGH.
+- **Confirming a change.** When a change asks for your confirmation you are shown every part of it,
+  in full and the most serious first, and your yes covers exactly that change. Saving one setting
+  never changes another entry of File Shield or of the sandbox permissions, and a sharing choice is
+  recorded only when the whole change is accepted.
+- **Stored protection entries.** No shield's save (File, Network and Trader Shield, SSH access, the
+  sandbox permissions) changes a stored entry it was not asked to change. Entries keep their place,
+  and a new one never pushes another past the limit. A sandbox question names each project rule
+  that goes or loosens beside a change made for everyone.
+- **Entries not in force are shown.** Settings now lists every stored shield entry that is not in
+  force, by its text and why, with a Remove button; a save refused at a list's limit names what to
+  remove.
+- **Pairing and approvals.** Pairing a browser or a companion app, and every change to the
+  dashboard's settings, is checked more strictly. Another program using the dashboard's port is
+  reported.
+- **Dashboard memory (Linux).** Your other programs can no longer read the dashboard's memory.
+- **Findings and audit logs.** A refusal is no longer lost in a flood of flagged findings. More
+  forms of passwords and tokens are removed before a command is written to the audit log.
+
+#### Threat graph
+
+- **Changed records.** A verified record whose content changed in your local store is no longer
+  believed.
+- **Community reports.** Reports signed by newly made keys can no longer push trusted reporters'
+  findings out of the community list.
+- **Guarded store (macOS).** Blackbox's readers now go through a query-only service in front of the
+  node's store, once it has proven itself. Sandboxed agents can not reach the store directly.
+- **Node folder.** The guards protect the node folder your install recorded, not only the default
+  one.
+- **Local threat store.** The threat-graph node's store now listens on a port web browsers refuse,
+  so a web page can no longer write to it. The installer moves an existing store there once, and
+  says so if it could not. A store you run yourself on another port is reported, not moved.
+- **A wiped threat list is never read as clean.** A lookup that finds nothing answers clean only
+  while the verified records are still in the store, and a list that lost records is not believed
+  until a full sync proves the drop or you accept it (`blackbox accept-listing`).
+- **Updates (Linux).** An update installs only from the installer's repository and runs nothing
+  from the checkout's git settings or hooks.
+
+### Added
+
+- **macOS sandbox: new switches, off until you turn them on.** A strict profile that refuses
+  everything not on a measured list; a closed home folder, with only the agent's project and tools
+  open; no access to your screen; and no mounting of disk images.
+- **macOS sandbox: your terminal's privacy permissions.** You can now make an agent ask for its own
+  instead of using your terminal's. By default agents keep using the terminal's, and the launcher
+  tells you which ones.
+- **macOS sandbox: Swift packages and Cargo.** SwiftPM works inside the sandbox. `cargo new` and
+  `cargo init` make no `.git` folder there, unless you chose a version control in your Cargo
+  settings.
+- **Node memory alarm (Linux).** When the system stops the threat-graph node or its store for using
+  too much memory, Blackbox records a HIGH event and health shows it for a day.
+
+### Changed
+
+- **At least 4 GB of memory for the threat-graph node.** The macOS, Linux and Windows installers
+  stop before changing anything on a smaller machine; `--skip-dkg` installs Blackbox without the
+  node. A smaller machine that already has Blackbox still gets its updates, and its node is left as
+  it is.
+- **Below about 8 GB the node runs lighter.** A new node and its store share one memory limit and
+  sync fewer things at once. Running out of memory restarts only the store.
+- **macOS and Linux: system protection is installed with Blackbox, not asked about.** A new install
+  that can not put the helper in place (nobody at the screen, no administrator password, or a Linux
+  without systemd) stops before changing anything and says what to do. An update never removes protection: if you cancel the
+  password, the version you had keeps working.
+- **Installed as a plugin from a catalogue.** When Blackbox comes in through a plugin catalogue,
+  which can not install the helper, Blackbox says that system protection is missing and how to
+  finish it.
+- **Updates and other plugins.** An update no longer turns a plugin off because a download failed.
+  If another plugin can not be built, only that plugin is set aside, and the update says so;
+  Blackbox itself is never switched off by an update.
+- **Packages.** The Python and npm packages Blackbox ships with are updated, including Pillow 13,
+  MCP 2.3 and aiohttp 3.14.5, and an update now brings every package to the version shipped. If
+  another plugin needs an older version of one of them, the update turns that plugin off and tells
+  you.
+- **Manual install** now needs `uv` and Python 3.14.
+- **Installs and updates keep your work.** The installer repairs a broken Blackbox where it is,
+  never deletes an old checkout or unsaved work, and changes a checkout only when it can prove it
+  made it. An update never changes a checkout that holds work of its own, and a shallow install's
+  update is no longer stopped by history it can not see. An install no longer stops on a `hermes`
+  command that belongs to another checkout. The threat-graph node's folder moves whole or not at all.
+- **Install lines** on macOS and Linux all name `https://`.
+- **The node's own auto-update** stays off, also when its settings already had an entry.
+- **DNS Shield** texts say which programs it covers.
+- **DNS Shield's lists.** The HaGeZi list downloads from its new address, and a chosen list that
+  downloads nothing now says it blocks nothing instead of looking switched on.
+- **A broken or shrunken list download** keeps the last good copy and says so. If a list really
+  became smaller, you can accept the new size (Blackbox asks you first).
+- **WhatsApp bridge.** It reinstalls its packages once after the update. Photon users run its
+  install step again.
+- **Linux installer: the dashboard.** It starts through your systemd user service, with no second
+  copy beside it.
+- **First download.** A fresh install holds packages it can not look up until the threat graph's
+  first download is done. A graph that is held back from updating is shown as something to act on.
+- **Private files.** The services the installer writes now create files only you can read.
+- **Password prompts.** A prompt that could not be shown no longer counts as an attempt. A machine
+  without a screen asks in the terminal.
+
+- **MCP servers.** A redirect to a different site is no longer followed: set the server's final
+  address. Sign-in stops when the server answers its sign-in details with an error (5xx) or "too
+  many requests" (429), instead of trying the older method; an older server that publishes no
+  sign-in details must name its own address as the issuer.
+- **Dashboard sign-in through a company provider.** The signing-key address must not redirect.
+
+### Fixed
+
+#### macOS agent sandbox
+
+- Refuses the private data of Mail, Messages, Safari, Contacts, Calendar, Notes, Reminders, Photos
+  and other apps, also when your terminal has Full Disk Access, and macOS 27's new place for
+  privacy settings.
+- Refuses reading or copying a browser's cookies and saved sign-ins.
+- Refuses driving other apps, typing or clicking for you, and asking for your administrator
+  password.
+- Refuses the camera and microphone while they are blocked. Cost: no sound inside the sandbox.
+- Refuses the system's screen-capture service. This protection is partial.
+- Refuses capturing network traffic, and the control sockets of more virtual machine and container
+  tools.
+- Refuses handing work to programs outside the sandbox: terminal and editor sessions, system
+  services that start work on request, and other vendors' background services.
+- Blocking the keychain now takes effect, and a sandboxed agent can not add, replace or move one.
+- Refuses writing git hooks in a repository, its submodules and worktrees. Cost: tools that install
+  hooks (pre-commit, git-lfs, husky) must run in your own terminal.
+
+#### Linux agent sandbox
+
+- The Linux launcher keeps every closed place closed while the agent runs, or starts no agent.
+- The Linux sandbox closes whole folders where it can, keeps the folders above them in place, and
+  closes a place behind a closed folder too. One setting accepts a place open, and that choice
+  survives every other save.
+- A place written to while it was open is reported. Your own save of a closed file raises no alarm.
+- Programs in the arm64 Linux sandbox can rename files again.
+- An open place you accepted that can no longer be read is kept and listed, never dropped.
+
+#### Dashboard, node and installer
+
+- `blackbox uninstall --purge --remove-host` also takes back the tools, environments and caches the
+  install added inside a Hermes home you already had. Every other part the install added there is
+  kept and named, with its size and the command that removes it.
+- Pairing a browser works in an installed copy, not only from a checkout.
+- Long commands are checked faster when they can not concern a keychain.
+- Linux: installing again keeps a node that restarts once while it reopens its store.
+- A node that is busy is shown as "could not tell" for the community report count, not as 0, and a
+  low count just after a restart no longer undoes a finished first download.
+- The code a curator confirms still works when they take a moment to type it.
+
 ## [1.8.0] - 2026-12-04
 
 ### Security
@@ -1288,7 +1497,8 @@ The first version in the Hermes plugin catalog (commit `7d697683`, added by Herm
 in NousResearch/hermes-agent#140529). Its `plugin.yaml` said 1.0.0 while Blackbox's own code and
 dashboard reported 1.1.0; 1.1.0 is therefore skipped, so no two different builds share a number.
 
-[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.8.0...main
+[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.9.0...main
+[1.9.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.8.0...blackbox-v1.9.0
 [1.8.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.3...blackbox-v1.8.0
 [1.7.3]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.2...blackbox-v1.7.3
 [1.7.2]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.1...blackbox-v1.7.2

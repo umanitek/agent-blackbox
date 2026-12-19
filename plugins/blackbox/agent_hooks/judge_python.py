@@ -26,6 +26,7 @@ Usage::
 from __future__ import annotations
 
 import functools
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -93,3 +94,36 @@ def _imports(python: str, modules: tuple[str, ...]) -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 0
+
+
+def resolved(pythons: list[str]) -> list[str]:
+    """*pythons* as the interpreters the hook launcher runs and the sender check believes: each one's real
+    path (a virtual environment's ``bin/python3`` resolves to its base interpreter), executable, and
+    with no :data:`VENV_MARKER` in its folder or the one above it (where Python looks for one).
+
+    WHY (review of FIX-0935, proven with real processes): a virtual environment's interpreter runs
+    the ``.pth`` files of its library folder even under ``-I``, and its ``pyvenv.cfg`` ``home=`` can
+    point the standard library at any folder, so code of anyone's runs inside a process that looks
+    like the runner. A base interpreter run as ``-I -S`` reads neither; what the judgement needs from
+    the environment's library comes in through :func:`library_folders`, as plain path entries."""
+    out: list[str] = []
+    for python in pythons:
+        real = os.path.realpath(python)
+        folder = os.path.dirname(real)
+        if os.access(real, os.X_OK) and not any(os.path.isfile(os.path.join(place, VENV_MARKER)) for place in (folder, os.path.dirname(folder))):
+            out.append(real)
+    return list(dict.fromkeys(out))
+
+
+def library_folders() -> list[str]:
+    """The folders the config library needs, as this process reaches them: the folder of the YAML
+    module (its ``site-packages``, or the folder of a lone module such as ``hermes_yaml``) and this
+    process's library folders (what that module imports in turn, e.g. PyYAML). The runner puts them
+    on its path by hand, which runs none of their ``.pth`` files (``-S`` keeps ``site`` off).
+    Empty without a YAML library."""
+    library = _library()
+    location = Path(getattr(library, "__file__", "") or "") if library is not None else None
+    if location is None or not location.name:
+        return []
+    root = str(location.parent.parent if location.name == "__init__.py" else location.parent)
+    return list(dict.fromkeys([root, *(entry for entry in sys.path if Path(entry).name in SITE_FOLDERS)]))

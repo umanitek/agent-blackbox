@@ -20,7 +20,7 @@ from typing import Any, Callable, Optional
 from ..kernel import constants
 from ..kernel.dkg_client import DkgClient, extract_binding
 from ..kernel import sparql_text
-from ..kernel.store import StoreClient, loopback_store_url
+from ..kernel.store import StoreClient, reader_url
 from . import graph_queries, partitions
 
 logger = logging.getLogger(__name__)
@@ -70,6 +70,14 @@ def confirmed_partitions(client: DkgClient, cg_id: str) -> Optional[PartitionLis
     return PartitionListing(graphs=graphs, confirmed=confirmed)
 
 
+def _lost_records(cg_id: str, listing: PartitionListing) -> bool:
+    """True when *listing* is a store that lost records (``live.asset_listing.lost``): a read that
+    failed, so the caller keeps the last good rules."""
+    from .live import asset_listing   # lazy: the live package imports this module
+
+    return bool(asset_listing.lost(cg_id, listing.confirmed, still_listed=listing.graphs))
+
+
 def fetch_tier(
     client: DkgClient,
     cg_id: str,
@@ -84,7 +92,7 @@ def fetch_tier(
     """
     if view == constants.VIEW_VERIFIABLE_MEMORY:
         listing = listing or confirmed_partitions(client, cg_id)
-        if listing is None:
+        if listing is None or _lost_records(cg_id, listing):
             return None
         data_graph = graph_queries.context_graph_data_uri(cg_id)
         small_tiers = _verified_small_tier_rows(client, cg_id, f"{data_graph}/_verifiable_memory/", listing)
@@ -173,7 +181,7 @@ class _StoreLanes:
         if not callable(status):
             return None
         try:
-            url = loopback_store_url(status(timeout=5.0))
+            url = reader_url(status(timeout=5.0))
         except Exception:   # a node without a status answer: the caller uses its query API
             return None
         return cls(StoreClient(url, timeout=STORE_LANE_TIMEOUT_SECONDS)) if url else None

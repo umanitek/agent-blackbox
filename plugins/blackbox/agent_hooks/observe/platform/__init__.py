@@ -23,21 +23,50 @@ Usage::
     platform.process_sandboxed(1234)   # the kernel runs it in a sandbox: True / False, None when unknown
     platform.host_pid("blackbox-agent-…scope", 2)   # a PID-namespace pid as the host's (Linux below 6.12)
     platform.journal_marks("blackbox-hook", cursor)   # Blackbox's journal marks since the last look; None: no journal
+    platform.holds_connection(1234, 51234, 9700)   # pid holds that loopback connection: True / False, None when not told
+    platform.agent_scope(1234)      # the agent sandbox scope it runs in: "blackbox-agent-…scope", "" none, None unreadable,
+                                    # "not-supported: …" where the OS has none (Linux only)
 """
 
 from __future__ import annotations
 
 import sys
 
-if sys.platform == "darwin":
-    from .macos import (host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
-                        process_table, process_users, process_variable)
-elif sys.platform.startswith("linux"):
-    from .linux import (host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
-                        process_table, process_users, process_variable)
-else:
-    from .unsupported import (host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
-                              process_table, process_users, process_variable)
+#: The most marks one :func:`journal_marks` call returns: a call that returns this many may have left
+#: more (could-not-tell; the caller reports it, LES-PENDING-6de9d4). The Linux reader's
+#: ``MAX_JOURNAL_MARKS`` x ``MAX_JOURNAL_PAGES`` (it pages on from the cursor); a test holds them equal.
+JOURNAL_WINDOW = 10_000
 
-__all__ = ["host_pid", "journal_marks", "process_ancestry", "process_argv", "process_cwd", "process_environment", "process_path", "process_sandboxed",
-           "process_table", "process_users", "process_variable"]
+from .journal_look import cut_short, look_cut_short   # the OS readers below mark a look cut short with it
+
+if sys.platform == "darwin":
+    from .macos import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
+                        process_table, process_users, process_variable, responsible_pid)
+elif sys.platform.startswith("linux"):
+    from .linux import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
+                        process_table, process_users, process_variable, responsible_pid)
+else:
+    from .unsupported import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
+                              process_table, process_users, process_variable, responsible_pid)
+
+__all__ = [
+    "JOURNAL_WINDOW",
+    "agent_scope",
+    "browser_signer",
+    "connection_owner",
+    "cut_short",
+    "holds_connection",
+    "host_pid",
+    "journal_marks",
+    "look_cut_short",
+    "process_ancestry",
+    "process_argv",
+    "process_cwd",
+    "process_environment",
+    "process_path",
+    "process_sandboxed",
+    "process_table",
+    "process_users",
+    "process_variable",
+    "responsible_pid",
+]

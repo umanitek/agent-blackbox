@@ -25,8 +25,7 @@ import re
 import time
 from pathlib import Path
 
-#: The folder the node keeps its graph store in (``$DKG_HOME/oxigraph-data``).
-STORE_FOLDER = "oxigraph-data"
+from ...kernel.store import STORE_FOLDER   # re-exported: the store folder is the kernel's (one definition)
 #: How much of the end of ``daemon.log`` is read (a failing start writes a few lines a second).
 TAIL_BYTES = 512 * 1024
 #: A start that failed on a damaged store, and a store that opened.
@@ -91,6 +90,7 @@ def rebuild(cfg) -> str:
     never set aside by this command. The graph downloads again through the node's normal sync."""
     from ..managed_node import _daemon_pid, _dkg_sync_environment, _restart_managed_dkg, _stop_managed_dkg
     from .. import node_service
+    from ... import ruleset
 
     why = damage(cfg.dkg_home)
     if not why:
@@ -101,6 +101,8 @@ def rebuild(cfg) -> str:
         _stop_managed_dkg(cfg, pid, _dkg_sync_environment(cfg), str(cfg.dkg_bin))
     aside = set_aside(cfg.dkg_home)
     _restart_managed_dkg(cfg)
+    # The new copy is a fresh download: fingerprints saved from the old one must not judge it.
+    ruleset.live.forget_asset_fingerprints()
     kept = (f"The damaged copy is kept at {aside} ({_size(aside) / 1e9:.1f} GB); delete that folder "
             "when you no longer need it.") if aside else ""
     return ("The graph store was damaged and has been set aside; the node started with an empty store "

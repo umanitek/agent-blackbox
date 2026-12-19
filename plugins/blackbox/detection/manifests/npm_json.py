@@ -12,10 +12,10 @@ one npm itself built. A v1 lockfile's nested ``dependencies`` tree is flattened 
 
 from __future__ import annotations
 
-import json
 from typing import Any, Iterator
 
-from .model import DependencyGraph, Package
+from ...kernel.whole_numbers import load_json
+from .model import DependencyGraph, Package, table
 
 ECOSYSTEM = "npm"
 _NM = "node_modules/"
@@ -32,7 +32,7 @@ _NOT_REGISTRY_RESOLVED = ("git+", "git:", "github:", "gitlab:", "bitbucket:", "f
 
 
 def _object(text: str) -> dict[str, Any]:
-    loaded = json.loads(text)
+    loaded = load_json(text)
     if not isinstance(loaded, dict):
         raise ValueError("not a JSON object")
     return loaded
@@ -96,9 +96,13 @@ def _unrequired(graph: DependencyGraph) -> tuple[str, ...]:
     return tuple(node for node in graph.nodes if node not in required)
 
 
-def _flatten_v1(tree: dict[str, Any], prefix: str, out: dict[str, dict[str, Any]]) -> None:
-    """A v1 nested ``dependencies`` tree as a v2-style ``packages`` map (``requires`` as dependencies)."""
-    for name, entry in tree.items():
+def _flatten_v1(tree: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """A v1 nested ``dependencies`` tree as a v2-style ``packages`` map (``requires`` as dependencies).
+    A stack of its own, not recursion: a tree nested past Python's recursion limit is still read whole."""
+    out: dict[str, dict[str, Any]] = {}
+    pending = [("", name, entry) for name, entry in reversed(tree.items())]
+    while pending:
+        prefix, name, entry = pending.pop()
         if not isinstance(entry, dict):
             continue
         key = f"{prefix}{_NM}{name}"
@@ -109,7 +113,8 @@ def _flatten_v1(tree: dict[str, Any], prefix: str, out: dict[str, dict[str, Any]
         out[key] = flat
         nested = entry.get("dependencies")
         if isinstance(nested, dict):
-            _flatten_v1(nested, key + "/", out)
+            pending += [(key + "/", child, held) for child, held in reversed(nested.items())]
+    return out
 
 
 def read_package_lock(text: str, source: str) -> DependencyGraph:
@@ -119,11 +124,7 @@ def read_package_lock(text: str, source: str) -> DependencyGraph:
     if isinstance(packages, dict):   # v2 and v3 (v2 also keeps v1's tree; the map is the truth)
         root = packages.get("") if isinstance(packages.get(""), dict) else {}
         return _link_graph(source, packages, root)
-    flat: dict[str, dict[str, Any]] = {}
-    tree = lock.get("dependencies")
-    if isinstance(tree, dict):
-        _flatten_v1(tree, "", flat)
-    return _link_graph(source, flat, {})   # no root entry: the roots are what nothing requires
+    return _link_graph(source, _flatten_v1(table(lock.get("dependencies"))), {})   # no root entry: the roots are what nothing requires
 
 
 def _alias_target(spec: str) -> tuple[str, str]:

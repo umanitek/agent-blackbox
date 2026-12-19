@@ -12,7 +12,7 @@ from __future__ import annotations
 from ...kernel.config import load_blackbox_config
 from ...kernel import system_helper
 from ..contract import ShieldMode, ShieldStatus, StatusRow, StatusSection
-from . import changes, events, mode as mode_module
+from . import changes, events, mode as mode_module, refusals
 from .protect import is_folder
 
 #: Items listed on the card before "and N more".
@@ -62,7 +62,12 @@ def _watch_section(mode: ShieldMode) -> StatusSection:
            if installed else
            StatusRow(icon="live", state="needs-helper", text="Real-time watch needs the system protection helper",
                      sub=system_helper.INSTALL_HOW))
-    return StatusSection("Real-time watch", "Changes inside protected items and new files in watched folders.", (row,))
+    held = refusals.held_counts()
+    rows = (row,)
+    if held:   # the review: a flood of refusals reaches the person on the card, not only the log
+        top = ", ".join(f"{count} {label}" for label, count in sorted(held.items(), key=lambda pair: -pair[1])[:4])
+        rows += (StatusRow(icon="!", state="warn", text="Sandbox refusals held back (an agent kept retrying)", sub=top),)
+    return StatusSection("Real-time watch", "Changes inside protected items and new files in watched folders.", rows)
 
 
 def build(mode: ShieldMode) -> ShieldStatus:

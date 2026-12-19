@@ -2,6 +2,7 @@
 
 import { access } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -29,6 +30,13 @@ const BLACKBOX_BLAZEGRAPH_JAVA_OPTS = `-Xms512m -Xmx${BLACKBOX_BLAZEGRAPH_HEAP}`
 const BLACKBOX_BLAZEGRAPH_MAX_CPUS = 4;
 const MINIMUM_BLAZEGRAPH_HEAP_BYTES = heapBytes(`-Xmx${BLACKBOX_BLAZEGRAPH_HEAP}`);
 
+// The kernel's listed store ports and the way to reach them (sync/store_port/node_preload.cjs, as the
+// installer puts it in the node's home). Without it, as on Windows, everything here is as it was.
+const storePorts = process.env.BLACKBOX_STORE_PORT_PRELOAD
+  ? createRequire(import.meta.url)(process.env.BLACKBOX_STORE_PORT_PRELOAD)
+  : null;
+for (const listed of storePorts?.LISTED_PORTS ?? []) storePorts.letFetchReach(listed);
+
 function fail(message) {
   process.stderr.write(`Blazegraph setup failed: ${message}\n`);
   process.exit(1);
@@ -41,7 +49,7 @@ const [dkgCheckout, namespace, portText] = (healthCheck || namespaceReset)
   ? args.slice(1)
   : args;
 if (!dkgCheckout || !namespace) {
-  fail('usage: blackbox-blazegraph.mjs <dkg-checkout> <namespace> [preferred-port]');
+  fail('usage: blackbox-blazegraph.mjs <dkg-checkout> <namespace> [preferred-port | listed]');
 }
 
 if (namespaceReset) {
@@ -143,7 +151,10 @@ if (healthCheck) {
   }
 }
 
-const port = Number(portText || '9999');
+// `listed`: the first free one of the listed ports.
+const port = portText === 'listed' && storePorts
+  ? storePorts.firstFreePort(storePorts.LISTED_PORTS)
+  : Number(portText || '9999');
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   fail(`invalid preferred port: ${portText}`);
 }
@@ -290,6 +301,9 @@ try {
     pollTimeoutMs: 300_000,
     log: (message) => process.stderr.write(`${message}\n`),
     docker: blackboxDockerRunner((message) => process.stderr.write(`${message}\n`)),
+    // The provisioner looks for a free port upwards from the one it is given; next to a listed port
+    // is none, so there it takes that one or fails.
+    ...(storePorts?.LISTED_PORTS.includes(port) ? { portRange: 1 } : {}),
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {

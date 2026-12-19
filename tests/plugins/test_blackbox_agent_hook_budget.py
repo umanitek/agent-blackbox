@@ -25,7 +25,7 @@ import pytest
 
 from plugins.blackbox import agent_hooks, audit
 from plugins.blackbox import ruleset as ruleset_mod
-from plugins.blackbox.agent_hooks.protect import events, judge_here, runner
+from plugins.blackbox.agent_hooks.protect import events, judge_apart, judge_here, runner, spool
 from plugins.blackbox.guard import background as guard_background
 from plugins.blackbox.guard import hooks as guard_hooks
 from plugins.blackbox.guard import reporting as guard_reporting
@@ -129,6 +129,32 @@ def bookkeep(judged):
     pass
 '''
 
+#: A judgement inside ONE long operation of the interpreter: no other thread of its process runs until it ends.
+HOLDS_EVENTS = '''
+import os, re
+def judge(body):
+    with open(os.environ["JUDGE_PID"], "w", encoding="utf-8") as mark:
+        mark.write(str(os.getpid()))
+    re.match(r"(a+)+$", "a" * 40 + "b")   # hours
+def bookkeep(judged):
+    pass
+'''
+ENDS_EVENTS = '''
+import os
+def judge(body):
+    os._exit(3)   # the judging process ends without an answer
+def bookkeep(judged):
+    pass
+'''
+PRINTS_EVENTS = '''
+def judge(body):
+    print("a library that prints")
+    return {"decision": "allow", "message": ""}, None
+def bookkeep(judged):
+    pass
+'''
+BROKEN_EVENTS = "raise ImportError('broken install')"
+
 SLOW_RECORD_EVENTS = '''
 import os, threading
 def judge(body):
@@ -152,7 +178,8 @@ def _fake_plugin(tmp_path: Path, events_source: str) -> Path:
 
 def _installed_runner(plugin: Path) -> Path:
     folder = Path(agent_hooks._runner()).parent
-    (folder / judge_here.JUDGE_HERE_FILE).write_text(json.dumps({"plugin": str(plugin)}), encoding="utf-8")
+    (folder / judge_here.JUDGE_HERE_FILE).write_text(json.dumps({"plugin": str(plugin), judge_here.SPOOL_KEY: str(spool.folder()),
+                                                                   "blackbox_home": os.environ["BLACKBOX_HOME"]}), encoding="utf-8")
     return folder / "runner.py"
 
 
@@ -172,6 +199,35 @@ def test_a_call_the_runner_could_not_judge_in_time_is_refused_never_left_to_run(
     assert took < 10.0                          # inside the 10 s every agent is told to wait
 
 
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)   # windows-footgun: ok -- POSIX tests
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def test_a_judgement_that_holds_the_interpreter_is_stopped_at_the_budget_and_the_call_refused(machine):
+    mark = machine / "judge-pid"
+    done, took = _hook(_installed_runner(_fake_plugin(machine, HOLDS_EVENTS)), {"JUDGE_PID": str(mark)})
+    assert json.loads(done.stdout)["decision"] == "deny" and "could not check this action in time" in done.stdout
+    assert took < judge_here.BUDGET_SECONDS + 2.0
+    wait_until(lambda: _gone(int(mark.read_text(encoding="utf-8"))), timeout=10)   # nothing is left running
+    kept = [json.loads(path.read_text(encoding="utf-8")) for path in spool.folder().glob("*.json")]
+    assert len(kept) == 1 and kept[0]["late"] is True and kept[0]["decided"] == "block"   # and it is on record
+
+
+def test_a_judgement_that_ends_without_an_answer_refuses_and_a_broken_plugin_does_not(machine):
+    done, _took = _hook(_installed_runner(_fake_plugin(machine, ENDS_EVENTS)), {})
+    assert json.loads(done.stdout)["decision"] == "deny" and "could not finish checking" in done.stdout
+    (machine / "fake-plugin" / "agent_hooks" / "protect" / "events.py").write_text(BROKEN_EVENTS, encoding="utf-8")
+    done, _took = _hook(_installed_runner(machine / "fake-plugin"), {})
+    assert "deny" not in done.stdout and done.returncode == 0   # broken Blackbox: the agent keeps working
+    (machine / "fake-plugin" / "agent_hooks" / "protect" / "events.py").write_text(PRINTS_EVENTS, encoding="utf-8")
+    done, _took = _hook(_installed_runner(machine / "fake-plugin"), {})
+    assert "deny" not in done.stdout and "library" not in done.stdout
+
+
 def test_recording_a_locally_judged_call_never_delays_its_answer(machine):
     mark = machine / "recorded"
     done, took = _hook(_installed_runner(_fake_plugin(machine, SLOW_RECORD_EVENTS)), {"RECORDED_MARK": str(mark)})
@@ -187,8 +243,9 @@ def test_the_budget_counts_from_the_process_start_the_agent_waited_from(tmp_path
     ticks = os.sysconf("SC_CLK_TCK")
     stat.write_bytes(b"4242 (python3 (odd) name) S " + b" ".join(b"0" for _ in range(18)) + f" {100 * ticks} 0 0".encode())
     uptime.write_bytes(b"104.5 300.0\n")
-    monkeypatch.setattr(judge_here, "_SELF_STAT", str(stat))
-    monkeypatch.setattr(judge_here, "_UPTIME", str(uptime))
-    assert abs(judge_here.process_age() - 4.5) < 0.01          # started 100 s after boot, now 104.5
-    monkeypatch.setattr(judge_here, "_UPTIME", str(tmp_path / "missing"))
-    assert judge_here.process_age() == 0.0                       # unreadable: the runner's own start
+    monkeypatch.setattr(judge_apart.sys, "platform", "linux")
+    monkeypatch.setattr(judge_apart, "_SELF_STAT", str(stat))
+    monkeypatch.setattr(judge_apart, "_UPTIME", str(uptime))
+    assert abs(judge_apart.process_age() - 4.5) < 0.01          # started 100 s after boot, now 104.5
+    monkeypatch.setattr(judge_apart, "_UPTIME", str(tmp_path / "missing"))
+    assert judge_apart.process_age() == 0.0                       # unreadable: the runner's own start

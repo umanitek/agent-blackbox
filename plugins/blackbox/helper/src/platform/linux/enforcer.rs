@@ -6,9 +6,13 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 
-use super::enforce::{dns, nft};
+use super::enforce::{dns, freeze, nft, ssh};
+use super::observe::{ssh_mark, ssh_sessions};
 use super::{procfs, NOT_YET};
-use crate::platform::{Enforcer, Filter, Pointed, SavedDns};
+use crate::platform::sshd_files::Written;
+use crate::platform::{AccessControl, Enforcer, Filter, InEffect, Pointed, SavedDns};
+use crate::ssh_access::judge::SessionSeen;
+use crate::ssh_access::{Control, FreezeRecord, Inventory};
 
 /// The Linux enforcer (no state of its own; the saved state is the helper's).
 #[derive(Debug, Default, Clone, Copy)]
@@ -76,4 +80,51 @@ impl Enforcer for LinuxEnforcer {
 
     fn end_session(&self, _pid: u32, _with: &[(u32, u64)]) -> Result<(), String> { Err(NOT_YET.into()) }
     fn undo_hardening(&self) {}
+}
+
+/// SSH access and the freeze on Linux: sshd ([`ssh`]), the sessions it serves
+/// (`observe::ssh_sessions`) and the freeze firewall ([`freeze`]).
+impl AccessControl for LinuxEnforcer {
+    fn ssh_supported(&self) -> bool {
+        ssh::present()
+    }
+    fn ssh_keys(&self, now: u64) -> Inventory {
+        ssh::keys(now)
+    }
+    fn ssh_apply(&self, control: Option<&Control>, written: &Written) -> Result<Written, String> {
+        ssh::apply(control, written)
+    }
+    fn ssh_intact(&self, control: &Control, written: &Written) -> Option<bool> {
+        ssh::intact(control, written)
+    }
+    fn ssh_in_effect(&self, control: &Control) -> InEffect {
+        ssh::in_effect(control)
+    }
+    fn ssh_ports(&self) -> Option<Vec<u16>> {
+        ssh::ports()
+    }
+    fn ssh_remove_key(&self, user: &str, fingerprint: &str) -> Result<usize, String> {
+        ssh::remove_key(user, fingerprint)
+    }
+    fn ssh_sessions(&self) -> Option<Vec<SessionSeen>> {
+        Some(ssh_sessions::live())
+    }
+    fn ssh_end(&self, session: &SessionSeen) -> Result<(), String> {
+        ssh_sessions::end(session)
+    }
+    fn ssh_mark(&self, files: &[String]) -> Option<u64> {
+        Some(ssh_mark::mark(files))
+    }
+    fn freeze_supported(&self) -> bool {
+        freeze::supported()
+    }
+    fn freeze_apply(&self, record: Option<&FreezeRecord>) -> Result<(), String> {
+        freeze::apply(record)
+    }
+    fn freeze_intact(&self, _record: &FreezeRecord) -> Option<bool> {
+        freeze::intact()
+    }
+    fn freeze_covert(&self) -> Option<u64> {
+        freeze::covert_attempts()
+    }
 }

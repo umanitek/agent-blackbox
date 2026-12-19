@@ -273,13 +273,13 @@ def health_payload(community_read: CommunityReadSource, node_reachable: Callable
     rs = ruleset.peek(cfg)
     read = community_read(cfg) if getattr(cfg, "context_graph_id", "") else None
     retries = community.share_retry_stats()
-    reachable = node_reachable(cfg)
+    reachable, lookups = node_reachable(cfg), ruleset.live.HEALTH.read()
     inputs = health.gather(cfg, rs, reachable, read, audit.blocked_counts_by_identifier(), time.time(),
                            node_starting=not reachable and sync.node_starting(cfg),
-                           store_damage="" if reachable else sync.store_damage(cfg),
+                           store_damage="" if reachable else sync.store_damage(cfg), store_open=sync.store_open(cfg),
                            pending_shares=retries.pending, shares_given_up=retries.given_up,
                            sharing_consent_problem=community.consent.why_not(),
-                           verified_lookup_problem=ruleset.live.HEALTH.read().problem(),
+                           verified_lookup_problem=lookups.problem(), verified_lookup_store_answers=lookups.store_answers,
                            first_sync=sync_meter.first_sync_state(),
                            admission=_admission_value(cfg), sharing_since=community.consent.in_force_since(), graph_sync_problem=sync.unfinished_reason(cfg))
     items = health.operator_health(inputs)

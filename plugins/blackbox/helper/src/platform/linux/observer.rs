@@ -1,7 +1,8 @@
 //! What the helper watches on Linux: the system watch loop ([`super::system_guard`]: exposure,
-//! persistence, the run-later places, tampering, posture and the DNS tamper guard). SSH and remote
-//! sessions (journald, utmp) and File Shield's real-time watch (fanotify) are later build steps
-//! (11 and 10): until then their looks see nothing and ending a session answers [`NOT_YET`].
+//! persistence, the run-later places, tampering, posture and the DNS tamper guard) and the remote
+//! watch ([`super::observe::remote`]: who is in over SSH, failed logins — what brute-force
+//! auto-block counts). File Shield's real-time watch (fanotify) is a later build step (10), and
+//! ending a session from the page answers [`NOT_YET`] (SSH access ends unapproved sessions itself).
 //!
 //! The events the daemon itself records (`connection-cut`, `firewall-restored`) are queued here
 //! and go out with the next report (bounded: [`MAX_QUEUED`]). WHY (KI-688 fix wave): the queue was
@@ -14,6 +15,8 @@ use serde_json::Value;
 
 use crate::platform::{EndRequest, Observer, SessionProcesses};
 
+use super::observe::remote::{Failures, Remote};
+use super::observe::ssh_sessions;
 use super::NOT_YET;
 
 /// The most events kept for the next report (the oldest go first past it).
@@ -23,6 +26,7 @@ pub const MAX_QUEUED: usize = 200;
 #[derive(Debug, Default)]
 pub struct LinuxObserver {
     events: Mutex<Vec<Value>>,
+    remote: Mutex<(Remote, Failures)>,
 }
 
 impl LinuxObserver {
@@ -37,26 +41,52 @@ impl LinuxObserver {
 
 impl Observer for LinuxObserver {
     const WATCH_EVERY: Duration = Duration::from_secs(60);
-    const REMOTE_EVERY: Duration = Duration::from_secs(60);
+    /// WHY 3 s: brute-force auto-block counts failures from here, and a session opening is news.
+    const REMOTE_EVERY: Duration = Duration::from_secs(3);
     const SYSTEM_WATCH_STACK: usize = super::system_guard::STACK_BYTES;
 
     fn look(&self, _watching: bool) -> bool { false }
-    fn look_remote(&self, _watching: bool) -> bool { false }
+
+    /// The agents' internet-limit proxies (N3): the agent guard confines a limited agent to its port.
+    fn run_egress(&self, known_bad: crate::egress::serve::KnownBad) {
+        super::egress_ports::run(known_bad);
+    }
+    fn look_remote(&self, watching: bool) -> bool {
+        let Ok(mut remote) = self.remote.lock() else { return false };
+        if !watching {
+            *remote = Default::default();   // stops and forgets: the next watch starts from a new baseline
+            return false;
+        }
+        let (watch, failures) = &mut *remote;
+        let failed = failures.read();
+        let listens = ssh_sessions::listening_ports().map(|ports| !ports.is_empty());
+        watch.tick(ssh_sessions::live(), failed, listens, now())
+    }
     fn verify_end(&self, _request: &EndRequest) -> Result<SessionProcesses, String> { Err(NOT_YET.into()) }
     fn record_end(&self, _request: &EndRequest, _result: Result<(), String>) {}
     fn record(&self, event: Value) {
         self.keep(vec![event], true);
     }
     fn watch_snapshot(&self) -> Option<Value> { None }
-    fn remote_snapshot(&self) -> Option<Value> { None }
+    fn remote_snapshot(&self) -> Option<Value> {
+        self.remote.lock().ok().and_then(|remote| remote.0.snapshot())
+    }
     fn drain(&self) -> (Vec<Value>, Vec<Value>) {
-        (self.events.lock().map(|mut events| std::mem::take(&mut *events)).unwrap_or_default(), vec![])
+        (self.events.lock().map(|mut events| std::mem::take(&mut *events)).unwrap_or_default(),
+         self.remote.lock().map(|mut remote| remote.0.drain()).unwrap_or_default())
     }
     /// Events not delivered go back BEFORE any recorded since (the order they happened in).
-    fn requeue(&self, watch: Vec<Value>, _remote: Vec<Value>) {
+    fn requeue(&self, watch: Vec<Value>, remote: Vec<Value>) {
         self.keep(watch, false);
+        if let Ok(mut held) = self.remote.lock() {
+            held.0.requeue(remote);
+        }
     }
-    fn stop(&self) {}
+    fn stop(&self) {
+        if let Ok(mut remote) = self.remote.lock() {
+            *remote = Default::default();
+        }
+    }
     fn run_system_watch(&self) {
         super::system_guard::run();
     }
@@ -65,6 +95,10 @@ impl Observer for LinuxObserver {
     fn run_file_watch(&self) {
         super::agent_guard::run()
     }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs()).unwrap_or(0)
 }
 
 #[cfg(test)]

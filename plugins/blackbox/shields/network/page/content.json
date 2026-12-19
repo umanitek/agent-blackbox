@@ -21,7 +21,7 @@
  ],
  "cannot": [
   [
-   "Refuse malicious domains for every app",
+   "Refuse malicious domains for apps that use this machine's DNS settings",
    "DNS Shield needs the system protection helper, which answers this machine's lookups"
   ],
   [
@@ -35,7 +35,7 @@
  "helper": [
   [
    "DNS Shield",
-   "refuses the verified threat graph's malicious domains, and the public lists you choose, for every app"
+   "refuses the verified threat graph's malicious domains, and the public lists you choose, for every app that uses this machine's DNS settings; one with its own secure DNS, and some VPNs, are not covered"
   ],
   [
    "Threat Firewall",

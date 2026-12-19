@@ -16,7 +16,12 @@ Writes (POST), each through the ONE settings writer with the section's validator
 
 * ``permission-set`` ``{permission, mode, agent?, project?, ports?}`` — sets one rule;
 * ``permission-clear`` ``{permission, agent?, project?}`` — removes one;
-* ``folder-set`` ``{path, access, agent?, project?}`` / ``folder-clear`` ``{path, agent?, project?}``.
+* ``folder-set`` ``{path, access, agent?, project?}`` / ``folder-clear`` ``{path, agent?, project?}``;
+* either clear with ``{row}`` — takes out a stored row that can not be read now (``unread`` in the
+  read lists them, with their id); it always waits for the person, named.
+* ``open-place-accept`` ``{path}`` / ``open-place-clear`` ``{path}`` — a place agents may start with
+  although this machine could not close it (Linux). The read names the accepted ones (``open_places``)
+  and the ones lately not closed (``not_closed``, each with whether the agent was refused its start).
 
 A write that loosens (:func:`weakening`) is held by the approval gate (428) until the person
 approves it with the companion app's key or their password; the session token alone is not
@@ -31,20 +36,29 @@ Usage::
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Any, Callable, Mapping
 
 from ..... import audit, detection
 from .....kernel import agent_hosts
 from .....kernel.agent_hosts import product_name
+from .....kernel.display_safety import show_hidden
 from .....kernel.settings import write_settings
 from ....shield_api import ShieldApiError, ShieldContext
 from ... import mode as mode_module
 from .catalogue import ALWAYS_ON, BY_ID, NEVER, NOT_CONTROLLABLE, PERMISSIONS
-from .judge import loosened
+from .judge import section_weakening
 from .model import Access, FolderRule, Mode, Never, Permission, Route, Rule, Scope, Settings
-from .section import SECTION, as_section, current, known_agent, problems, stored
+from .section import FOLDERS, OPEN_PLACES, REMOVE, RULES, SECTION, as_section, current, known_agent, problems, unread
 
 logger = logging.getLogger(__name__)
+#: The longest name the page shows (a path's own limit).
+MAX_SHOWN = mode_module.MAX_ITEM_CHARS
+#: The audit record of a sandbox place that was lost or could not be closed (``platform/linux/cover_events``),
+#: and its results that a person can accept.
+NOT_CLOSED_EVENT = "sandbox_cover_lost"
+NOT_CLOSED = ("not-started", "left-open")
+AUDIT_SCANNED, MAX_NOT_CLOSED = 500, 20
 #: When a change reaches an agent, per route.
 APPLIES = {Route.BROKER: "now", Route.PROFILE: "after restart", Route.HOOK: "now"}
 #: When a change reaches an agent, per route, in the person's words (shown next to every control).
@@ -95,20 +109,39 @@ def _folder(body: Mapping[str, Any], access_needed: bool = True) -> FolderRule:
 
 def _with_rule(settings: Settings, rule: Rule) -> Settings:
     kept = tuple(each for each in settings.rules if (each.permission, each.scope) != (rule.permission, rule.scope))
-    return Settings(kept + (rule,), settings.folders)
+    return replace(settings, rules=kept + (rule,))
 
 
 def _without_rule(settings: Settings, permission: str, scope: Scope) -> Settings:
-    return Settings(tuple(each for each in settings.rules if (each.permission, each.scope) != (permission, scope)), settings.folders)
+    return replace(settings, rules=tuple(each for each in settings.rules if (each.permission, each.scope) != (permission, scope)))
 
 
 def _with_folder(settings: Settings, folder: FolderRule) -> Settings:
     kept = tuple(each for each in settings.folders if (each.path, each.scope) != (folder.path, folder.scope))
-    return Settings(settings.rules, kept + (folder,))
+    return replace(settings, folders=kept + (folder,))
 
 
 def _without_folder(settings: Settings, folder: FolderRule) -> Settings:
-    return Settings(settings.rules, tuple(each for each in settings.folders if (each.path, each.scope) != (folder.path, folder.scope)))
+    return replace(settings, folders=tuple(each for each in settings.folders if (each.path, each.scope) != (folder.path, folder.scope)))
+
+
+def _open_place(body: Mapping[str, Any]) -> str:
+    path = mode_module.canonical_item(body.get("path"))
+    if path is None:
+        raise ShieldApiError(400, "Name one file or folder, written from ~/ or / — not the whole disk or your whole home folder.")
+    return path
+
+
+def not_closed() -> list[dict[str, Any]]:
+    """The places the launcher lately could not close at an agent's start, newest first, one row each:
+    ``{"path", "refused"}`` (*refused*: the agent was not started for it)."""
+    found: dict[str, dict[str, Any]] = {}
+    for row in audit.read_audit(limit=AUDIT_SCANNED):
+        detail = row.get("detail") if row.get("event") == NOT_CLOSED_EVENT else None
+        path = mode_module.canonical_item(detail.get("place")) if isinstance(detail, Mapping) and detail.get("result") in NOT_CLOSED else None
+        if path:
+            found.setdefault(path, {"path": path, "refused": detail.get("result") == "not-started"})
+    return list(found.values())[:MAX_NOT_CLOSED]
 
 
 def _planned(name: str, body: Mapping[str, Any]) -> Settings:
@@ -121,25 +154,61 @@ def _planned(name: str, body: Mapping[str, Any]) -> Settings:
         return _without_rule(now, rule.permission, rule.scope)
     if name == "folder-set":
         return _with_folder(now, _folder(body))
+    if name == "open-place-accept":
+        return replace(now, open_places=tuple(dict.fromkeys((*now.open_places, _open_place(body)))))
+    if name == "open-place-clear":
+        return replace(now, open_places=tuple(each for each in now.open_places if each != _open_place(body)))
     return _without_folder(now, _folder(body, access_needed=False))
 
 
+def _unread_named(name: str, body: Mapping[str, Any]) -> list[str]:
+    """The ids of the stored rows that can not be read now which a clear names: by ``row``, the id the
+    ``permissions`` read gives, or by the very words they are stored with (nothing resolved)."""
+    if name not in ("permission-clear", "folder-clear", "open-place-clear"):
+        return []
+    if name == "open-place-clear":   # a place is stored as its words alone
+        rows = [row for row in unread() if row.key == OPEN_PLACES]
+        named = [row.id for row in rows if row.id == body.get("row") or row.row == body.get("path")]
+        if body.get("row") and not named:
+            raise ShieldApiError(404, "no such stored place (it was removed, or it can be read again)")
+        return named
+    key, field = (RULES, "permission") if name == "permission-clear" else (FOLDERS, "path")
+    rows = [row for row in unread() if row.key == key]
+    if body.get("row"):
+        found = [row.id for row in rows if row.id == body["row"]]
+        if not found:
+            raise ShieldApiError(404, "no such stored rule (it was removed, or it can be read again)")
+        return found
+    wanted = (body.get(field), body.get("agent") or "", body.get("project") or "")
+    readable = as_section(current())[key]
+    if any((row[field], row.get("agent", ""), row.get("project", "")) == wanted for row in readable):
+        return []   # a rule in force is what these words mean
+    return [row.id for row in rows if isinstance(row.row, Mapping)
+            and (row.row.get(field), row.row.get("agent") or "", row.row.get("project") or "") == wanted]
+
+
+def _section(name: str, body: Mapping[str, Any]) -> dict[str, Any]:
+    """The section write *name* with *body* asks the settings writer to save (its judge reads the same)."""
+    gone = _unread_named(name, body)
+    return {**as_section(current()), REMOVE: gone} if gone else as_section(_planned(name, body))
+
+
 def _write(name: str, body: Mapping[str, Any]) -> dict[str, Any]:
-    before, after = current(), _planned(name, body)
-    result = write_settings({SECTION: as_section(after)})
+    loosens, section = bool(weakening(name)(body)), _section(name, body)
+    result = write_settings({SECTION: section})
     if not result.get("ok"):
         raise ShieldApiError(400, "; ".join(result.get("errors") or ["the sandbox permissions could not be saved"]))
-    _audit(name, body, before, after)
+    _audit(name, body, loosens)
     return view()
 
 
-def _audit(name: str, body: Mapping[str, Any], before: Settings, after: Settings) -> None:
+def _audit(name: str, body: Mapping[str, Any], loosens: bool) -> None:
     try:
         audit.record_for(audit.SANDBOX_RECORDER, event="permission_changed",
                          detail={"change": name, "permission": str(body.get("permission") or ""), "path": str(body.get("path") or ""),
                                  "agent": str(body.get("agent") or ""), "project": str(body.get("project") or ""),
                                  "mode": str(body.get("mode") or body.get("access") or ""),
-                                 "loosened": bool(loosened(before, after))})
+                                 "loosened": loosens})
     except Exception:   # health: allow BLE001 -- the change is saved; a failed record is logged
         logger.warning("blackbox: a sandbox permission change was not recorded", exc_info=True)
 
@@ -148,7 +217,7 @@ def weakening(name: str) -> Callable[[Mapping[str, Any]], list[str]]:
     """The approval gate's judge for write *name*: why it turns protection down (``[]``: it does not)."""
     def judge(body: Mapping[str, Any]) -> list[str]:
         try:
-            return loosened(stored(), _planned(name, body))
+            return section_weakening(_section(name, body))
         except ShieldApiError:
             return []   # refused by the endpoint itself: nothing to confirm
     return judge
@@ -174,6 +243,12 @@ def _listed(entries: tuple[Never, ...]) -> list[dict[str, str]]:
     return [{"id": each.id, "name": each.name, "why": each.why} for each in entries]
 
 
+def _shown(row: dict[str, Any]) -> dict[str, Any]:
+    """*row*, with ``shown`` beside a name that holds hidden characters: the name with their code, as in the question."""
+    shown = {field: show_hidden(row[field], MAX_SHOWN) for field in ("path", "project") if field in row}
+    return {**row, "shown": shown} if any(shown[field] != row[field] for field in shown) else row
+
+
 def view(sandboxed: tuple[str, ...] = (), scoped: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The ``permissions`` read (see the module doc); *sandboxed*: the agents inside the sandbox;
     *scoped*: ``{"agent"?, "project"?}`` — each permission's mode as it is for that agent and/or
@@ -191,7 +266,9 @@ def view(sandboxed: tuple[str, ...] = (), scoped: Mapping[str, Any] | None = Non
         "never": _listed(NEVER),
         "not_controllable": _listed(NOT_CONTROLLABLE),
         "loosening_note": LOOSENING_NOTE,
-        "rules": rules["permissions"], "folders": rules["folders"],
+        "rules": [_shown(row) for row in rules["permissions"]], "folders": [_shown(row) for row in rules["folders"]],
+        "open_places": [_shown({"path": path}) for path in settings.open_places],
+        "not_closed": [_shown(row) for row in not_closed() if row["path"] not in settings.open_places],
         "agents": [{"id": agent, "name": product_name(agent), "sandboxed": True, "modes": _mode_row(settings, agent)}
                    for agent in sandboxed],
         # every agent a rule may name (a HOOK permission reaches agents outside the sandbox too)
@@ -201,6 +278,7 @@ def view(sandboxed: tuple[str, ...] = (), scoped: Mapping[str, Any] | None = Non
         "sandbox_unavailable": "",
         # rows of the stored setting that could not be read: each dropped alone, the rest in force
         "problems": list(problems()),
+        "unread": [row.as_json() for row in unread()],   # the same rows, each with the id a clear takes as ``row``
     }
 
 
@@ -225,7 +303,7 @@ def _writer(name: str) -> Callable[[ShieldContext, Mapping[str, Any]], dict[str,
     return write
 
 
-WRITES = ("permission-set", "permission-clear", "folder-set", "folder-clear")
+WRITES = ("permission-set", "permission-clear", "folder-set", "folder-clear", "open-place-accept", "open-place-clear")
 API_WRITES = {name: _writer(name) for name in WRITES}
 API_WEAKENING = {name: weakening(name) for name in WRITES}
 

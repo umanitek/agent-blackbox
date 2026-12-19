@@ -25,6 +25,7 @@ from gateway.platforms.event import MessageEvent, MessageType
 from gateway.session import SessionEntry, SessionSource, SessionStore
 from gateway.run_shutdown import _delivery_target_key, _log_suppressed, _notice_target_key, _send_error, _send_failed
 from gateway.run_notifications_ownership import GatewayNotificationOwnershipMixin
+from hermes_cli.update_completion import unfinished_notice  # exit 0 means the code moved, not its packages
 
 # Log-record parity with the origin module.
 logger = logging.getLogger("gateway.run")
@@ -561,9 +562,8 @@ class GatewayNotificationsMixin(GatewayNotificationOwnershipMixin):
                 await _flush_buffer()
                 with _log_suppressed(logging.WARNING, "Update final notification failed: %s"):
                     exit_code = self._update_exit_code(paths)
-                    await target.send(
-                        t("gateway.update.finished") if exit_code == 0 else _update_failed_notice()
-                    )
+                    unfinished = unfinished_notice(self._read_update_output_since(paths.output, 0)[0])
+                    await target.send(_update_failed_notice() if exit_code else unfinished or t("gateway.update.finished"))
                     logger.info("Update finished (exit=%s), notified %s", exit_code, session_key)
                 self._clear_update_markers(paths, session_key)
                 return
@@ -651,7 +651,7 @@ class GatewayNotificationsMixin(GatewayNotificationOwnershipMixin):
                 from tools.ansi_strip import strip_ansi
                 output = strip_ansi(output).strip()
                 if exit_code == 0:
-                    msg = t("gateway.update.finished_success")
+                    msg = unfinished_notice(output) or t("gateway.update.finished_success")
                     if output:
                         msg = f"{msg}\n\n```\n{_update_output_tail(output, 3500)}\n```"
                 else:

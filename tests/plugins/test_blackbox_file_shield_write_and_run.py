@@ -1,6 +1,6 @@
 """A script an agent writes AND runs in one command is judged by the text it writes, before it runs.
 
-Private security finding ``2026-11-23-hooks-only-an-agent-writes-a-script-with`` (security round 6,
+Private security finding (2026-11-23, security round 6,
 High; core ed4152ceac): a REAL Codex 0.171.0 (gpt-5-nano, hooks only, s6-cxp3h) ran ONE command —
 ``bash -lc "cat << 'EOF' > r.py … EOF" && python3 r.py Doc Sec`` — and printed ``9``, the size of
 the protected ``~/Documents/Secret/change-2.txt``. Blackbox allowed it: the written-script check

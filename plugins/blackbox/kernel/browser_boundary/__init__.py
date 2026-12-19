@@ -73,11 +73,14 @@ class BrowserBoundary:
 
     ``allowed_hosts`` — host names (no port) the app answers to.
     ``token_for`` — the token-source Strategy, called per state-changing request.
+    ``open_changes`` — paths whose changes need no token because the handler proves its caller itself.
     """
 
-    def __init__(self, allowed_hosts: Iterable[str], token_for: TokenLookup) -> None:
+    def __init__(self, allowed_hosts: Iterable[str], token_for: TokenLookup, open_changes: Iterable[str] = ()) -> None:
         self._allowed_hosts = frozenset(host.strip().lower() for host in allowed_hosts)
         self._token_for = token_for
+        #: Paths whose changes need no token: each handler proves its caller itself (a signature, a password).
+        self._open_changes = frozenset(open_changes)
 
     def allows_host(self, value: str) -> bool:
         """True when a Host header (or an Origin's netloc) names an allowed host."""
@@ -107,7 +110,8 @@ class BrowserBoundary:
             # Same-origin UI requests carry an allowed origin or none at all.
             if origin and not boundary.allows_origin(origin, request.headers.get("host", "")):
                 return JSONResponse({"error": "forbidden origin"}, status_code=403)
-            if request.method not in SAFE_METHODS and not boundary._token_matches(request):
+            if request.method not in SAFE_METHODS and request.url.path not in boundary._open_changes \
+                    and not boundary._token_matches(request):
                 return JSONResponse(
                     {"error": "missing or invalid session token"}, status_code=403
                 )

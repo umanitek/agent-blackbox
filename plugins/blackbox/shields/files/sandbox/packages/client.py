@@ -94,12 +94,17 @@ def _timed_out(error: OSError) -> bool:
     return isinstance(getattr(error, "reason", error), TimeoutError)
 
 
+#: Straight to Blackbox on this machine, never through a proxy the environment names (``kernel.local_http``'s rule;
+#: this file runs on its own, without the plugin).
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _call(url: str, path: str, token: str, body: object = None, timeout: float = 0.0) -> tuple:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"content-type": "application/json", **({"X-Blackbox-Token": token} if token else {})}
     request = urllib.request.Request(url + path, data=data, method="POST" if data is not None else "GET", headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=timeout or ANSWER_SECONDS) as response:
+        with _DIRECT.open(request, timeout=timeout or ANSWER_SECONDS) as response:
             return response.status, json.loads(response.read(1024 * 1024) or b"{}")
     except urllib.error.HTTPError as answer:
         try:

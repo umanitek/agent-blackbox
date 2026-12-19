@@ -42,6 +42,7 @@ ProcessLimitsError = process_limits.ProcessLimitsError
 resolve_dkg_heap_mb = process_limits.resolve_dkg_heap_mb
 merge_node_options = process_limits.merge_node_options
 sync_slots = process_limits.sync_slots
+memory_cap = process_limits.memory_cap
 
 
 def write_limits(dkg_home: str, node_options: str, store_queue_limit: str) -> Path:
@@ -207,6 +208,11 @@ def record_fingerprint(marker: Path, fingerprint: str) -> None:
         raise
 
 
+#: Straight to Blackbox on this machine, never through a proxy the environment names (``kernel.local_http``'s rule;
+#: this file runs on its own, without the plugin).
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def wait_for_runtime(
     daemon_url: str,
     expected_commit: str,
@@ -228,7 +234,7 @@ def wait_for_runtime(
                 status_url,
                 headers={"Accept": "application/json"},
             )
-            with urllib.request.urlopen(request, timeout=min(3.0, timeout_seconds)) as response:
+            with _DIRECT.open(request, timeout=min(3.0, timeout_seconds)) as response:
                 payload = json.loads(response.read().decode("utf-8"))
             actual = str(
                 payload.get("commit") or payload.get("commitShort") or ""
@@ -245,6 +251,20 @@ def wait_for_runtime(
     )
 
 
+def machine_sizing(args: list[str]) -> str | None:
+    """The answer to a sizing command for this machine, or None for another command: ``heap
+    [<default-mb>]`` (the V8 heap), ``sync-slots`` ("<inflight> <queue>"), ``memory-cap``
+    ("<high-mb> <max-mb>", or "" when the node runs uncapped)."""
+    if len(args) in (1, 2) and args[0] == "heap":
+        return str(resolve_dkg_heap_mb(int(args[1]) if len(args) == 2 else 8192))
+    if args == ["sync-slots"]:
+        return " ".join(map(str, sync_slots()))
+    if args == ["memory-cap"]:
+        cap = memory_cap()
+        return f"{cap.high_mb} {cap.max_mb}" if cap else ""
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -252,12 +272,9 @@ def main(argv: list[str] | None = None) -> int:
             paths = [Path(value) for value in args[1:5]]
             print(compute_fingerprint(*paths, *args[5:]))
             return 0
-        if len(args) in (1, 2) and args[0] == "heap":
-            default_mb = int(args[1]) if len(args) == 2 else 8192
-            print(resolve_dkg_heap_mb(default_mb))
-            return 0
-        if len(args) == 1 and args[0] == "sync-slots":
-            print(" ".join(map(str, sync_slots())))
+        sized = machine_sizing(args)
+        if sized is not None:
+            print(sized)
             return 0
         if len(args) in (2, 3) and args[0] == "node-options":
             existing = args[2] if len(args) == 3 else ""
@@ -287,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
         "[<catchup-max-concurrent-peers> <store-queue-wait-timeout-ms>]]]\n"
         f"       {Path(sys.argv[0]).name} heap [<default-mb>]\n"
         f"       {Path(sys.argv[0]).name} sync-slots\n"
+        f"       {Path(sys.argv[0]).name} memory-cap\n"
         f"       {Path(sys.argv[0]).name} node-options <heap-mb> [<existing-options>]\n"
         f"       {Path(sys.argv[0]).name} write-limits <dkg-home> <node-options> <store-queue-limit>\n"
         f"       {Path(sys.argv[0]).name} commit <dkg-cli-dir>\n"

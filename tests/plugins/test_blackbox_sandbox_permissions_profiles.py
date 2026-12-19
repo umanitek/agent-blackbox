@@ -26,6 +26,7 @@ from plugins.blackbox.shields.files import mode as files_mode, sandbox
 from plugins.blackbox.shields.files.sandbox import permissions, profiles
 from plugins.blackbox.shields.files.sandbox.permissions import Access, FolderRule, Scope, Settings
 from plugins.blackbox.shields.files.sandbox.platform.macos import profile as macos_profile
+from plugins.blackbox.shields.files.sandbox.platform.macos.sbpl import tagged
 
 REAL = pytest.mark.skipif(sys.platform != "darwin" or not os.access(macos_profile.SANDBOX_EXEC, os.X_OK),
                           reason="a real Seatbelt sandbox needs macOS")
@@ -83,10 +84,18 @@ def test_only_the_reachable_ports_follow_the_never_list(home, entry):
 
 @MAC
 def test_the_catalogue_defaults_add_only_the_lines_of_what_is_not_allowed(home, entry):
-    """Docker asks by default (F4, step 10) and the tool folders are blocked by default (F2, step 12)."""
-    lines = macos_profile.permission_lines(permissions.allowances(Settings(), "claude-code"), str(home))
+    """Docker asks by default (F4, step 10), the tool folders are blocked by default (F2, step 12), the
+    camera and microphone are blocked by default (F8, once proven: 2026-12-12) and the internet goes
+    only through Blackbox's proxy by default (DEC-142's safer default, DEC-157)."""
+    allowances = permissions.allowances(Settings(), "claude-code")
+    egress = [*macos_profile.egress_bind_lines(), *macos_profile.egress_lines(allowances.egress_port)]
+    assert allowances.egress_port and egress
+    lines = macos_profile.permission_lines(allowances, str(home))
+    assert lines[:len(egress)] == egress
+    lines = lines[len(egress):]
     assert lines[0] == macos_profile._docker_lines(str(home))[0]
-    assert len(lines) == 2 and f'(subpath "{home}/.local/bin")' in lines[1]
+    assert lines[1:3] == macos_profile.camera_mic_lines()
+    assert len(lines) == 4 and f'(subpath "{home}/.local/bin")' in lines[3]
 
 
 @MAC
@@ -94,8 +103,8 @@ def test_each_folder_rule_adds_exactly_its_lines(home):
     keep_out = permissions.allowances(Settings(folders=(FolderRule("~/clients", Access.NONE),)))
     read_only = permissions.allowances(Settings(folders=(FolderRule("~/clients", Access.READ),)))
     base = macos_profile.permission_lines(permissions.allowances(Settings()), str(home))
-    assert macos_profile.permission_lines(keep_out, str(home)) == base + [f'(deny file-read* file-write* file-link\n  (subpath "{home}/clients"))']
-    assert macos_profile.permission_lines(read_only, str(home)) == base + [f'(deny file-write*\n  (subpath "{home}/clients"))']
+    assert macos_profile.permission_lines(keep_out, str(home)) == base + tagged([f'(deny file-read* file-write* file-link\n  (subpath "{home}/clients"))'], "folder-rules")
+    assert macos_profile.permission_lines(read_only, str(home)) == base + tagged([f'(deny file-write*\n  (subpath "{home}/clients"))'], "folder-rules")
 
 
 @MAC

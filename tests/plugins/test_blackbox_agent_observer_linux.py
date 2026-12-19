@@ -1,4 +1,4 @@
-"""The agent observer's Linux reader (``agent_hooks/observe/platform/linux.py``, Linux deep
+"""The agent observer's Linux reader (``agent_hooks/observe/platform/linux/``, Linux deep
 layers step 2) answers in the macOS module's shapes, so the observer's one parser reads both.
 
 Contract, on a fake ``/proc`` tree (the module's ``proc_root`` parameter; runs on every OS, the
@@ -10,7 +10,7 @@ a process counts as sandboxed only in Blackbox's scope or under NNP + seccomp + 
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import os
 import time
 from pathlib import Path
@@ -19,19 +19,9 @@ import pytest
 
 from plugins.blackbox.agent_hooks import observe
 
-LINUX_MODULE = Path(__file__).resolve().parents[2] / "plugins/blackbox/agent_hooks/observe/platform/linux.py"
+linux = importlib.import_module("plugins.blackbox.agent_hooks.observe.platform.linux")
 BOOT = 1_700_000_000
 TICKS = os.sysconf("SC_CLK_TCK")
-
-
-def _load():
-    spec = importlib.util.spec_from_file_location("blackbox_observe_linux", LINUX_MODULE)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-linux = _load()
 
 
 def _process(root: Path, pid: int, ppid: int, *, name: str, argv: list[str], uid=(501, 501), start_seconds: int = 10,

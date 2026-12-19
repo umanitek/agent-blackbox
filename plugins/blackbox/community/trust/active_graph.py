@@ -33,9 +33,8 @@ from ...kernel.dkg_client import DkgClient
 from ...kernel.signing import trust_anchors
 from ...kernel.signing import GraphMigration
 from ...kernel.sparql_text import page_rows
-from ..report_signer import network_environment
 from ..statements import curator_view
-from . import bounded_read, migrations, trust_store
+from . import bounded_read, migrations, node_network, trust_store
 
 logger = logging.getLogger(__name__)
 
@@ -80,11 +79,13 @@ def active_verified_graph(client: DkgClient, cfg: BlackboxConfig, environment: s
     if not configured:
         return ActiveGraph(configured)
     try:
-        environment = environment or network_environment(client.status())
+        network = node_network.read(client, environment)
     except Exception as exc:  # node unreachable: the verified read fails anyway
         logger.debug("blackbox: graph migration read skipped (%s)", exc)
-        environment = ""
-    roots = trust_anchors.RootPins.for_environment(environment) if environment else trust_anchors.RootPins()
+        network = trust_anchors.NodeNetwork()
+    environment = network.environment
+    roots = (trust_anchors.RootPins.for_environment(environment, development=network.development) if environment
+             else trust_anchors.RootPins())
     if not roots:
         return ActiveGraph(configured, unavailable=not environment)
     store = trust_store.TrustStore()

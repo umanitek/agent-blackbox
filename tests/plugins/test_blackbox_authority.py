@@ -91,7 +91,7 @@ class Graphs:
         self.failing = set(failing)
 
     def status(self):
-        return {"networkId": NETWORK}
+        return {"networkId": NETWORK, "networkConfig": "testnet"}
 
     def context_graphs(self):
         return []

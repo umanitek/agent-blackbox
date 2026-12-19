@@ -28,7 +28,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from ...kernel import action_context
+from ...kernel import action_context, path_spelling
 from ...kernel.bounded_files import read_small_text
 from .. import action_parsing, shell_shapes
 from ..finding import Finding
@@ -101,7 +101,7 @@ def call_folder(args: Any) -> str:
     for key in FOLDER_KEYS:
         value = args.get(key) if isinstance(args, dict) else None
         if isinstance(value, str) and value.strip():
-            given = os.path.expanduser(value.strip())
+            given = path_spelling.home_expanded(value.strip())
             if os.path.isabs(given):
                 return os.path.normpath(given)
             return os.path.normpath(os.path.join(ambient, given)) if ambient else ""
@@ -226,7 +226,7 @@ def _writes(tool_name: str, args: Any) -> list[tuple[str, Optional[str]]]:
     for name in named:
         if registry.reader_for(os.path.basename(name)) is None:
             continue
-        path = os.path.expanduser(name)
+        path = path_spelling.home_expanded(name)
         path = path if os.path.isabs(path) else os.path.join(folder, path) if folder else ""
         current = _current_text(path) if path else None
         out.append((path, patches.patched_text(patch, name, current) if patch else _new_text(args, current)))

@@ -4,10 +4,10 @@
   "kind": "dns-blocklist",
   "status": "supported",
   "order": 10,
-  "verified": "2026-11-20",
-  "source": "https://github.com/hagezi/dns-blocklists (Multi NORMAL, domains format)",
+  "verified": "2026-12-18",
+  "source": "https://github.com/hagezi/dns-blocklists (Multi NORMAL, Wildcard Domains format: each name with its subdomains)",
   "list": {
-    "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/multi.txt",
+    "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/multi-onlydomains.txt",
     "format": "domains",
     "licence": "GPL-3.0 (downloaded at run time, never bundled)",
     "covers": ["ads", "tracking", "malware", "phishing", "scam"]

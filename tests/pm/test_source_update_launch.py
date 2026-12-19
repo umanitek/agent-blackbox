@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -595,3 +596,34 @@ def test_failed_tail_attempt_is_counted_and_success_clears_it(source_launch, tmp
     assert not completion_pending_path(root).exists()
     assert not _completion_attempts_path(root).exists(), "success cleared the attempt record"
 
+
+@pytest.mark.platforms("posix")
+def test_launches_back_off_from_a_sync_that_keeps_failing(source_launch, tmp_path, monkeypatch, capsys):
+    """Every launch used to build the same failure again. Now launches wait, say why, and still start."""
+    from hermes_cli.venv_sync import COMPLETION_RETRY_BACKOFF_SECONDS, _completion_attempts_path
+
+    root, store_python, _ = source_launch
+    pm.sync_venv(["all"], explicit=True, project_root=root)
+    previous = _fact(root)
+    (root / "uv.lock").write_text("version = 1\nnot valid TOML\n", encoding="utf-8")
+    os.utime(root / "uv.lock", (1.0, 1.0))
+    monkeypatch.setattr(sys, "executable", str(store_python))
+    for _ in range(2):
+        with pytest.raises(InstallError):
+            venv_sync.prepare_launch(root, [])
+    capsys.readouterr()
+
+    receipts = _receipts(tmp_path)
+    assert venv_sync.prepare_launch(root, []) is None, "the launch goes on, without a relaunch loop"
+    said = capsys.readouterr().err
+    assert _receipts(tmp_path) == receipts, "no sync was tried"
+    assert "2 failed attempts" in said and "uv sync exited" in said and "hermes update" in said
+    assert _fact(root) == previous
+
+    attempts = _completion_attempts_path(root)
+    waited = time.time() - COMPLETION_RETRY_BACKOFF_SECONDS - 1
+    os.utime(attempts, (waited, waited))
+    with pytest.raises(InstallError):
+        venv_sync.prepare_launch(root, [])
+    attempts.write_text("99\n", encoding="utf-8")
+    assert venv_sync.prepare_launch(root, []) is None, "past the cap it is left to `hermes update`"

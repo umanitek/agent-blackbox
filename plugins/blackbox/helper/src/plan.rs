@@ -29,6 +29,37 @@ pub struct Plan {
     /// is down, not read yet, or only partly read): keep the verified domains and firewall
     /// addresses last applied and add these ([`Plan::keep_from`]). False from an older plugin.
     pub keep_verified: bool,
+    /// SSH access: the level sshd is held at and the approved keys (`crate::ssh_access`).
+    pub ssh_access: crate::ssh_access::AccessPlan,
+    /// A freeze or a release asked, and what an automatic freeze would use.
+    pub freeze: crate::ssh_access::FreezePlan,
+    /// The organisation's signed SSH rules (only used where an organisation is pinned by root).
+    pub organisation: crate::ssh_access::plan::OrganisationPart,
+    /// The engine asks for the root-only parts of an incident report (`inspect` collectors).
+    pub incident: IncidentPlan,
+}
+
+/// The plan's `incident` part: `{"request": {"request_id": "<16 hex>", "hours": 24} | null}`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IncidentPlan {
+    pub request: Option<IncidentAsk>,
+}
+
+/// One collection asked: answered once per request id.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IncidentAsk {
+    pub request_id: String,
+    pub hours: u32,
+}
+
+impl IncidentAsk {
+    /// Whether it is in the expected form (16 lower-case hex, hours 1 ..= 720).
+    pub fn valid(&self) -> bool {
+        self.request_id.len() == 16 && self.request_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && (1..=crate::inspect::grammar::MAX_HOURS).contains(&self.hours)
+    }
 }
 
 /// The verified graph's lists the helper last applied: what a `keep_verified` plan keeps.

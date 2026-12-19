@@ -64,6 +64,7 @@ from ....shields.shield_api import ShieldApiError
 from ....shields.network import mode as mode_module
 from ....shields.network.addresses import public_only
 from . import blocklists, never_block, remote_lock
+from .. import incident, ssh_access
 from ..monitor import remote_access, resolved, watch
 from .enforcer_status import _state_path, read_state, summary
 
@@ -107,7 +108,7 @@ def _plan_key(mode: ShieldMode, indicators: Optional[Any], cut: tuple[str, ...],
     chosen_lists = tuple(sorted(mode_module.option(mode, mode_module.OPT_LISTS)))
     return (json.dumps(mode.as_json(include_personal=True), sort_keys=True), id(indicators),
             getattr(indicators, "built_at", None), tuple((pack_id, blocklists.version(pack_id)) for pack_id in chosen_lists), cut,
-            remote_lock.version(mode.enabled), syncing)
+            remote_lock.version(remote_lock.in_force(mode)), ssh_access.plan_key(), syncing)
 
 
 def plan(mode: ShieldMode, indicators: Optional[Any], have: str = "", cut_ips: Iterable[str] = (),
@@ -127,9 +128,20 @@ def plan(mode: ShieldMode, indicators: Optional[Any], have: str = "", cut_ips: I
         # changes their version; a key from before would rebuild the same plan on the next ask.
         with _lock:
             _plan_cache["key"], _plan_cache["plan"] = _plan_key(mode, indicators, cut, syncing), cached
-    if have and have == cached["version"]:
-        return {"version": cached["version"], "unchanged": True}
-    return cached
+    # A collection the incident report asked for (the root-only parts; answered once per id) is
+    # laid over the cached plan, never cached with it: it is asked while a report waits, and a
+    # plan built just before the ask must not hide it until something else changes.
+    # With none asked the plan is exactly the cached one (its version the whole text's, KI-675); with
+    # one, the version covers both without hashing the whole plan again on every poll.
+    asked = incident.plan_part()
+    if asked["incident"]["request"] is None:
+        if have and have == cached["version"]:
+            return {"version": cached["version"], "unchanged": True}
+        return cached
+    version = _version({"plan": cached["version"], **asked})
+    if have and have == version:
+        return {"version": version, "unchanged": True}
+    return {**cached, **asked, "version": version}
 
 
 def firewall_ips(mode: ShieldMode, listed_ips: Iterable[str]) -> frozenset[str]:
@@ -220,8 +232,11 @@ def _build_plan(mode: ShieldMode, indicators: Optional[Any], cut_ips: tuple[str,
                      "never_block": [ip for ip in never_block.never_dropped(allowed) if ip not in dropped] if firewall_on else []},
         "cut": {"enabled": cut_on, "ips": never_block.split_ips(public_only(cut_ips), allowed)[0] if cut_on else []},
         "ssh": {"lockdown": ssh_on, "allow": sorted(mode_module.option(mode, mode_module.OPT_SSH_ALLOW)) if ssh_on else []},
-        "watch": mode.enabled,
-        "remote": remote_lock.plan_part(mode.enabled),
+        # SSH access and a freeze are not switched off with the shield: the helper watches SSH
+        # while either needs it, and brute-force blocking (on at strict and above) is applied.
+        "watch": mode.enabled or ssh_access.controlled() or ssh_access.frozen(),
+        "remote": remote_lock.plan_part(remote_lock.in_force(mode)),
+        **ssh_access.plan_part(),
         "allow": sorted(allowed),
     }
     return {"version": _version(content), "unchanged": False, **content}
@@ -294,6 +309,20 @@ def _health(body: Mapping[str, Any]) -> dict[str, Any]:
     return health
 
 
+def _blocks(raw_blocks: Any, now: float) -> list[dict[str, Any]]:
+    """The report's refused names, checked (400 on anything invalid)."""
+    if not isinstance(raw_blocks, list) or len(raw_blocks) > MAX_BLOCKS_PER_REPORT:
+        raise ShieldApiError(400, f"blocks must be a list of at most {MAX_BLOCKS_PER_REPORT}")
+    blocks = []
+    for item in raw_blocks:
+        name = mode_module.normalise_entry(item.get("domain")) if isinstance(item, dict) else None
+        if name is None or item.get("list") not in LISTS:
+            raise ShieldApiError(400, "each block names a domain and its list (verified, lists or block)")
+        blocks.append({"domain": name, "list": item["list"], "count": max(1, min(_int(item.get("count", 1), "count"), 1_000_000)),
+                       "ts": float(min(now, _int(item.get("ts", int(now)), "ts")))})
+    return blocks
+
+
 def record_report(body: Mapping[str, Any], now: Optional[float] = None) -> dict[str, Any]:
     """Validates and stores one enforcer report; answers the stored summary."""
     now = time.time() if now is None else now
@@ -307,17 +336,9 @@ def record_report(body: Mapping[str, Any], now: Optional[float] = None) -> dict[
     health = _health(body)
     snapshot, watched = watch.validate(body, now)
     remote = remote_access.validate(body.get("remote"), now)   # before anything is stored: one bad part refuses all
+    ssh_part = ssh_access.validate_report_part(body.get("ssh_access"), now)
     looked_up = resolved.validate(body.get("resolved"), now)
-    raw_blocks = body.get("blocks", [])
-    if not isinstance(raw_blocks, list) or len(raw_blocks) > MAX_BLOCKS_PER_REPORT:
-        raise ShieldApiError(400, f"blocks must be a list of at most {MAX_BLOCKS_PER_REPORT}")
-    blocks = []
-    for item in raw_blocks:
-        name = mode_module.normalise_entry(item.get("domain")) if isinstance(item, dict) else None
-        if name is None or item.get("list") not in LISTS:
-            raise ShieldApiError(400, "each block names a domain and its list (verified, lists or block)")
-        blocks.append({"domain": name, "list": item["list"], "count": max(1, min(_int(item.get("count", 1), "count"), 1_000_000)),
-                       "ts": float(min(now, _int(item.get("ts", int(now)), "ts")))})
+    blocks = _blocks(body.get("blocks", []), now)
     with _lock:
         state = read_state()
         counts: dict[str, dict[str, Any]] = state.get("counts", {})
@@ -341,5 +362,6 @@ def record_report(body: Mapping[str, Any], now: Optional[float] = None) -> dict[
     watch.record(snapshot, watched)
     resolved.record(looked_up)   # memory only (privacy: a browsing history never reaches the disk)
     remote_access.record(remote, now)
+    ssh_access.record_report_part(ssh_part, now)
     remote_lock.check_failures(now)   # brute-force auto-block (opt-in) reads the failed logins just kept
     return summary(state, now)

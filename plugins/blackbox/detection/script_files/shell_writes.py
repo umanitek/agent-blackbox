@@ -15,14 +15,18 @@ Pure and deterministic; reads no files.
 
 from __future__ import annotations
 
+import itertools
 import re
 import shlex
+from bisect import bisect_right
 
 #: The most of one written content judged.
 MAX_CONTENT_CHARS = 64 * 1024
+#: The most written by all the heredocs of one command; side by side they hold no more than the command does.
+_MAX_WRITTEN_CHARS = 4_000_000
 #: A heredoc opener and where its text goes, on one line: ``cat > x.py <<'EOF'``, ``tee x.py <<EOF``.
 _HEREDOC_OPEN = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
-_HEREDOC_TARGET = re.compile(r"(?:>>?|\btee\s+(?:-a\s+)?)\s*([^\s<>|;&]+)")
+_HEREDOC_TARGET = re.compile(r"(?:>>?\s*|\btee\s++(?:-a\s++)?)([^\s<>|;&]+)")
 #: The characters a word that ends one simple command is made of (as :func:`_shell_words` splits
 #: them: ``;``, ``&&``, ``||``, ``&``, ``|`` and a line end, alone or run together like ``;\n``).
 _COMMAND_END_CHARS = frozenset(";&|\n")
@@ -85,19 +89,35 @@ def _printed_into_files(command: str) -> list[tuple[str, str]]:
     return [(path, text[:MAX_CONTENT_CHARS]) for path, text in out]
 
 
+def _body(lines: list[str], start: int, end: int) -> str:
+    """*lines* from *start* to *end* as one text, at most :data:`MAX_CONTENT_CHARS` of it."""
+    body, size = [], 0
+    for line in itertools.islice(lines, start, end):
+        body.append(line)
+        size += len(line) + 1
+        if size > MAX_CONTENT_CHARS:
+            break
+    return "\n".join(body)[:MAX_CONTENT_CHARS]
+
+
 def _shell_writes(command: str) -> list[tuple[str, str]]:
-    out = []
+    """``(file, text)`` for every file *command* writes. Raises ValueError past :data:`_MAX_WRITTEN_CHARS`: heredocs
+    opened inside each other, each holding the rest of the command (the call is refused as not read in full)."""
+    out, written = [], 0
     lines = command.split("\n")
+    closing: dict[str, list[int]] = {}   # where each line stands, so no opener looks for its end line by line
+    for index, line in enumerate(lines if "<<" in command else ()):
+        closing.setdefault(line.strip(), []).append(index)
     for index, line in enumerate(lines):
         opener, target = _HEREDOC_OPEN.search(line), _HEREDOC_TARGET.search(_HEREDOC_OPEN.sub(" ", line))
         if opener and target:
-            tag = opener.group(2)
-            body = []
-            for following in lines[index + 1:]:
-                if following.strip() == tag:
-                    break
-                body.append(following)
-            out.append((target.group(1).strip("'\""), "\n".join(body)[:MAX_CONTENT_CHARS]))
+            ends = closing.get(opener.group(2), [])
+            at = bisect_right(ends, index)
+            body = _body(lines, index + 1, ends[at] if at < len(ends) else len(lines))
+            written += len(body)
+            if written > _MAX_WRITTEN_CHARS:
+                raise ValueError("too many heredocs opened inside each other")
+            out.append((target.group(1).strip("'\""), body))
     return out + _printed_into_files(command)
 
 

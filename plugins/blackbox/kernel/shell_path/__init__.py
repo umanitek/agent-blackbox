@@ -34,6 +34,7 @@ from typing import Optional
 
 from .. import agent_hosts, constants
 from ..bounded_files import atomic_write, read_small_text
+from ..linear_search import AnyOf, Chain
 
 BEGIN = "# >>> Blackbox agent sandbox >>> (managed by Blackbox — `blackbox uninstall` removes it)"
 END = "# <<< Blackbox agent sandbox <<<"
@@ -98,9 +99,10 @@ def _legacy_block(folder: Path) -> str:
 _UNDOES_ALWAYS = (r"\bPATH\b", r"\bpath\s*[+=(]", r"precmd", r"PROMPT_COMMAND", r"add-zsh-hook", r"ZDOTDIR",
                   r"\bhash\b", r"\brehash\b", r"blackbox", r"agent-bin", FUNCTION)
 _AGENT_COMMANDS = sorted({command for host in agent_hosts.HOSTS for command in host.commands} | {"cursor", "windsurf"})
-_UNDOES = re.compile("|".join(_UNDOES_ALWAYS) + r"|\b(?:alias|unalias|unset|unfunction|function|builtin|command|disable)\b[^#\n]*\b(?:"
-                     + "|".join(map(re.escape, _AGENT_COMMANDS)) + r")\b|\b(?:" + "|".join(map(re.escape, _AGENT_COMMANDS))
-                     + r")\s*\(\s*\)", re.IGNORECASE)
+_AGENT_COMMAND = r"\b(?:" + "|".join(map(re.escape, _AGENT_COMMANDS)) + ")"
+_UNDOES = AnyOf(*_UNDOES_ALWAYS, _AGENT_COMMAND + r"\s*\(\s*\)",
+                Chain(r"\b(?:alias|unalias|unset|unfunction|function|builtin|command|disable)\b", r"[^#\n]", _AGENT_COMMAND + r"\b",
+                      flags=re.IGNORECASE), flags=re.IGNORECASE)
 
 
 def undoing_lines(added: str, before: str = "") -> list[str]:

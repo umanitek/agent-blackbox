@@ -104,8 +104,8 @@ def test_enable_sharing_records_the_opt_in_and_the_gate_then_sends(real_consent,
     """`blackbox report --enable-sharing` is one of the two ways in: it records the
     acceptance and writes `report: true` through the dashboard's settings path."""
     written = []
-    monkeypatch.setattr(settings, "write_settings", lambda payload, sharing_consent=False: written.append(
-        (payload, sharing_consent)) or {"ok": True})
+    monkeypatch.setattr(settings, "write_settings", lambda payload, sharing_consent, validators: written.append(
+        (payload, sharing_consent())) or {"ok": True})   # the writer asks once the change is valid
     assert not real_consent.in_force()
     assert report_rights.set_sharing(True) == 0
     assert written == [({"report": True}, True)] and real_consent.in_force()
@@ -114,7 +114,7 @@ def test_enable_sharing_records_the_opt_in_and_the_gate_then_sends(real_consent,
 
 
 def test_turning_sharing_off_never_records_an_opt_in(real_consent, monkeypatch):
-    monkeypatch.setattr(settings, "write_settings", lambda payload, sharing_consent=False: {"ok": True})
+    monkeypatch.setattr(settings, "write_settings", lambda payload, sharing_consent, validators: {"ok": not sharing_consent()})
     assert report_rights.set_sharing(False) == 0
     assert real_consent.current() is None and not real_consent.in_force()
 

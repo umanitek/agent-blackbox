@@ -101,4 +101,24 @@ def test_attach_applies_the_default(monkeypatch):
     calls = []
     monkeypatch.setattr(cli.attach, "cmd_attach", lambda args: 0)
     monkeypatch.setattr(cli.shields, "apply_sandbox_default", lambda: calls.append("default") or [])
-    assert cli._cmd_attach(argparse.Namespace()) == 0 and calls == ["default"]
+    monkeypatch.setattr(cli.shields, "sync_sandbox", lambda: calls.append("sync") or {}, raising=False)
+    assert cli._cmd_attach(argparse.Namespace()) == 0 and calls[:1] == ["default"]
+
+
+def test_attach_renders_the_sandbox_profiles_again(monkeypatch):
+    """BB-074 round: after a config edit the profile stayed stale (the screen switch silently off) until
+    something else re-rendered it; ``blackbox attach`` — run on install and upgrade — renders them again."""
+    calls = []
+    monkeypatch.setattr(cli.attach, "cmd_attach", lambda args: 0)
+    monkeypatch.setattr(cli.shields, "apply_sandbox_default", lambda: calls.append("default") or [])
+    monkeypatch.setattr(cli.shields, "sync_sandbox", lambda: calls.append("sync") or {}, raising=False)
+    assert cli._cmd_attach(argparse.Namespace()) == 0 and calls == ["default", "sync"]
+
+
+def test_a_failing_render_never_fails_attach(monkeypatch):   # fail-open: attach still reports its own result
+    def broken():
+        raise OSError("disk full")
+    monkeypatch.setattr(cli.attach, "cmd_attach", lambda args: 0)
+    monkeypatch.setattr(cli.shields, "apply_sandbox_default", list)
+    monkeypatch.setattr(cli.shields, "sync_sandbox", broken, raising=False)
+    assert cli._cmd_attach(argparse.Namespace()) == 0

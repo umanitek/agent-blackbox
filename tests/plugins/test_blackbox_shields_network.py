@@ -216,7 +216,8 @@ def test_a_graph_never_synced_yet_is_never_the_complete_graph(monkeypatch):
     from plugins.blackbox.shields.network.protect import enforcement
     monkeypatch.setattr(enforcement, "_plan_cache", {"key": None, "plan": None})
     monkeypatch.setattr(network_mode, "current", lambda: network_mode.build(enabled=True, protections=(network_mode.DNS, network_mode.FIREWALL)))
-    empty = SimpleNamespace(assertion_graphs=frozenset(), suppressed_subjects=frozenset(), revoked_identifiers=frozenset())
+    empty = SimpleNamespace(assertion_graphs=frozenset(), suppressed_subjects=frozenset(), revoked_identifiers=frozenset(),
+                            changed_assets=frozenset())
     lists = indicators_from({}, empty)
     assert (lists.assets, lists.read, lists.complete) == (0, 0, False)
     for state in ("synced", "unknown", "unavailable"):   # whatever the meter says before the first pass
@@ -259,7 +260,7 @@ def test_the_helpers_firewall_restored_event_is_taken_and_said_as_high():
 
 
 def test_the_helpers_dns_shield_restored_event_is_taken_and_said_as_high():
-    """Security finding 2026-11-25-linux-dns-shield-is-silently-off-after-a (Linux round L5; macOS too,
+    """Private security finding (2026-11-25, Linux round L5; macOS too,
     fix wave W12 on bb-w12-a): after a restart the system used the router's DNS while dns_active said
     true. The helper now checks what is IN EFFECT and points DNS back; the person is told, HIGH."""
     from plugins.blackbox.shields.network.monitor import watch

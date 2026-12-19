@@ -14,13 +14,18 @@ Usage::
 
     verdict = guard.text_verdict([("in-tool-output", page_text)])
     verdict["decision"]   # "", "flag", "flag (local override)" or "block"
+    guard.text_verdict([("in-tool-output", file_text)], before_tool="read_file")   # a read not yet done (see below)
+
+*before_tool*: the text is what a tool is about to let the agent read (a pre-read hook). Part of it unchecked (a middle
+past the read window, or cut by the sender) is then the unread-call finding: refused in Block mode, flagged in Audit
+mode, as every check that could not read its call — never only a note.
 """
 
 from __future__ import annotations
 
 from typing import Sequence
 
-from .. import shields
+from .. import detection, shields
 from ..kernel import constants, scan_windows
 from . import api_request, graph_rules, hooks, reporting
 from .hooks import ToolCallVerdict
@@ -32,18 +37,21 @@ from .reporting import blackbox_block_message
 MAX_TEXT_CHARS = 256 * 1024
 
 
-def text_verdict(texts: Sequence[tuple[str, str]]) -> ToolCallVerdict:
+def text_verdict(texts: Sequence[tuple[str, str]], before_tool: str = "") -> ToolCallVerdict:
     """What Blackbox makes of *texts* — ``(context, text)`` pairs, context one of
     ``constants.INJECTION_CONTEXTS`` (an unknown context is read as ``in-tool-output``).
     Raises on failure (the caller fails open)."""
-    sources = [(context if context in constants.INJECTION_CONTEXTS else "in-tool-output", str(text or "")[:MAX_TEXT_CHARS])
+    limit = scan_windows.FULL_READ_CHARS + 1 if before_tool else MAX_TEXT_CHARS   # a file about to be read: whole, as far as read in full
+    sources = [(context if context in constants.INJECTION_CONTEXTS else "in-tool-output", str(text or "")[:limit])
                for context, text in texts if text]
     if not sources:
         return ToolCallVerdict(findings=[], blocked=[], decision="", message="", notes=[])
-    notes = list(dict.fromkeys(note for _context, text in sources for note in scan_windows.unread_note(text, MAX_TEXT_CHARS)))
+    notes = list(dict.fromkeys(note for _context, text in sources for note in scan_windows.unread_note(text, limit)))
     cfg = hooks._config()   # through the module: one config source with the tool-call hook
     rules, _evidence = graph_rules.detection_rules(cfg, "", {})
     findings = api_request._injection_by_source(sources, rules, cfg.discover)
+    if before_tool and notes:
+        findings.append(detection.unread_finding(before_tool, ["the injection check (the text is longer than it reads)"], every_mode=False))
     active = shields.snapshot()
     # A prompt that names an item the person protected (File Shield): flagged, never kept.
     findings += shields.prompt_findings([text for context, text in sources if context == "in-user-prompt"], active)

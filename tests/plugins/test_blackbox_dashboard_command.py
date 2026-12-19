@@ -74,7 +74,7 @@ def test_the_command_exits_without_binding_when_the_port_is_a_strangers(monkeypa
     monkeypatch.setattr(command, "_replace_existing_dashboard", lambda port: False)
     monkeypatch.setattr(command, "load_blackbox_config", lambda: SimpleNamespace(dashboard_port=9700))
     from plugins.blackbox.dashboard import server
-    monkeypatch.setattr(server, "start_dashboard", lambda port: bound.append(port))
+    monkeypatch.setattr(server, "start_dashboard", lambda port, prepare=None: bound.append(port))
 
     assert command.cmd_dashboard(SimpleNamespace(port=None)) == 1
     assert bound == []
@@ -123,3 +123,37 @@ def test_a_dashboard_found_without_lsof_is_stopped_so_the_service_can_take_the_p
     child, port = running_dashboard
     assert command.stop_running_dashboard(port) == [child.pid]
     assert child.wait(timeout=10) is not None
+
+
+# -- the per-OS start seam (dashboard/platform): the system's service manager may take the start ---------------
+# A dashboard started by hand while the system service runs it would replace the service's own process and run
+# outside the service's limits; on Linux the seam restarts it through systemd and this process exits (Linux
+# Engineer's module). Every OS answers explicitly (LES-160).
+
+
+def _started(monkeypatch, answer):
+    from plugins.blackbox.dashboard import platform as dashboard_platform
+    calls = []
+    monkeypatch.setattr(dashboard_platform, "start_through_service", lambda port: answer)
+    monkeypatch.setattr(command, "load_blackbox_config", lambda: SimpleNamespace(dashboard_port=9700))
+    monkeypatch.setattr(command, "_replace_existing_dashboard", lambda port: calls.append("replace") or False)
+    return command.cmd_dashboard(SimpleNamespace(port=None)), calls
+
+
+def test_a_start_the_service_manager_took_exits_without_touching_the_port(monkeypatch, capsys):
+    from plugins.blackbox.dashboard import platform as dashboard_platform
+    code, calls = _started(monkeypatch, dashboard_platform.HANDED)
+    assert code == 0 and calls == []
+    assert "service" in capsys.readouterr().out
+
+
+def test_a_start_the_service_manager_did_not_take_goes_on_here(monkeypatch):
+    code, calls = _started(monkeypatch, "run-here: no service runs the dashboard")
+    assert calls == ["replace"] and code == 1   # went on to the port (refused there by the fake)
+
+
+@pytest.mark.skipif(os.uname().sysname == "Linux", reason="the Linux answer is the Linux module's own test")
+def test_off_linux_the_seam_says_it_runs_here():
+    from plugins.blackbox.dashboard import platform as dashboard_platform
+    said = dashboard_platform.start_through_service(9700)
+    assert said != dashboard_platform.HANDED and said.startswith("run-here:")

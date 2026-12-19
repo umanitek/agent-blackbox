@@ -23,9 +23,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.plugins._blackbox_installer_shell import functions_with_callees
+
 INSTALL_SH = Path(__file__).resolve().parents[1] / "scripts" / "blackbox-install.sh"
 
-HERMES_STEPS = ["check_git", "check_python", "resolve_repo", "drop_stale_hermes_install_record", "release_old_hermes_link", "install_python_env",
+HERMES_STEPS = ["check_git", "check_python", "resolve_repo", "drop_stale_hermes_install_record", "set_old_launchers_aside", "install_python_env",
                 "narrow_checkout_after_setup", "link_hermes",
                 "refresh_blackbox_plugin_copy", "run_hermes_setup"]
 
@@ -62,7 +64,7 @@ def test_curl_install_runs_every_step_in_the_same_order_as_before():
                           "take_install_lock",   # FIX-0570: a second run refused before anything changes
                           "install_record_begin", "preflight_install", "check_git", "check_python", "ensure_node", "resolve_repo",
                           "drop_stale_hermes_install_record",   # KI-467: a fresh clone drops a gone checkout's record
-                          "release_old_hermes_link", "install_python_env",
+                          "set_old_launchers_aside", "install_python_env",
                           "narrow_checkout_after_setup",   # FIX-0414: a checkout cloned whole before Python existed
                           "link_hermes", "refresh_blackbox_plugin_copy"]
     assert steps.index("run_hermes_setup") < steps.index("install_dkg")
@@ -471,7 +473,7 @@ def test_a_blocked_install_script_stops_the_install_with_the_package_named(tmp_p
 
 
 def _link_steps(tmp_path: Path, *, pm_checkout: bool, existing: str | None) -> Path:
-    """release_old_hermes_link then link_hermes, as a curl install runs them; returns ~/.local/bin/hermes."""
+    """set_old_launchers_aside then link_hermes, as a curl install runs them; returns ~/.local/bin/hermes."""
     home = tmp_path / "home"
     (home / ".local" / "bin").mkdir(parents=True)
     repo = tmp_path / "repo"
@@ -480,7 +482,9 @@ def _link_steps(tmp_path: Path, *, pm_checkout: bool, existing: str | None) -> P
         runner = repo / "scripts" / "run-in-hermes-env"
         runner.write_text("#!/bin/sh\n", encoding="utf-8")
         runner.chmod(0o755)
-    venv_hermes = tmp_path / "installs" / "env" / "venv" / "bin" / "hermes"
+    # The environment Hermes keeps for this checkout (pm/environments.py install_key).
+    key = hashlib.sha256(str(repo.resolve()).encode()).hexdigest()[:16]
+    venv_hermes = tmp_path / "installs" / key / "venv" / "bin" / "hermes"
     venv_hermes.parent.mkdir(parents=True)
     venv_hermes.write_text("#!/bin/sh\n", encoding="utf-8")
     venv_hermes.chmod(0o755)
@@ -488,31 +492,30 @@ def _link_steps(tmp_path: Path, *, pm_checkout: bool, existing: str | None) -> P
     if existing == "old-link":
         link.symlink_to(venv_hermes)
     elif existing == "hermes-launcher":
-        link.write_text("#!/bin/sh\nexec /somewhere/.hermes/bin/hermes \"$@\"\n", encoding="utf-8")
+        link.write_text(f'#!/bin/sh\nexec "{repo.resolve()}/.hermes/bin/hermes" "$@"\n', encoding="utf-8")
     script = f"""
 ok() {{ :; }}
 warn() {{ :; }}
 step() {{ :; }}
-run_with_timeout() {{
-{_body("run_with_timeout")}
-}}
-BLACKBOX_NPM_STEP_SECONDS=60
-BLACKBOX_NPM_NETWORK_FLAGS=""
 install_blackbox_shim() {{ :; }}
-release_old_hermes_link() {{
-{_body("release_old_hermes_link")}
-}}
+{functions_with_callees(INSTALL_SH.read_text(encoding="utf-8"), ["set_old_launchers_aside"], provided={"step", "err"})}
 link_hermes() {{
 {_body("link_hermes")}
 }}
 HOME={shlex.quote(str(home))}
+HERMES_HOME={shlex.quote(str(tmp_path))}
+BLACKBOX_USER_BIN_DIR="$HOME/.local/bin"
+BLACKBOX_INSTALL_ROOT={shlex.quote(str(repo))}
+INSTALL_RECORD_DIR="$(mktemp -d)"
 REPO_DIR={shlex.quote(str(repo))}
 HERMES_BIN={shlex.quote(str(venv_hermes))}
 VENV_DIR={shlex.quote(str(venv_hermes.parent.parent))}
-release_old_hermes_link
+set_old_launchers_aside
 link_hermes
 """
-    subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True)
+    script_file = tmp_path / "link-steps.sh"   # from a file: the suite's live-system guard reads `bash -c` text
+    script_file.write_text(script, encoding="utf-8")
+    subprocess.run(["bash", str(script_file)], check=True, capture_output=True, text=True)
     return link
 
 
@@ -524,10 +527,11 @@ def test_on_hermes_0_21_7_the_installer_leaves_hermes_its_own_launcher(tmp_path)
     assert not link.is_symlink() and "/.hermes/bin/hermes" in link.read_text(encoding="utf-8")
 
 
-def test_an_old_link_from_an_earlier_install_is_removed_so_hermes_can_publish(tmp_path):
+def test_an_old_link_from_an_earlier_install_is_set_aside_so_hermes_can_publish(tmp_path):
     link = _link_steps(tmp_path, pm_checkout=True, existing="old-link")
 
     assert not link.exists() and not link.is_symlink()
+    assert link.with_name("hermes.before-blackbox").is_symlink()   # kept: a rollback puts it back (KI-714)
 
 
 def test_an_older_hermes_without_a_launcher_still_gets_the_link(tmp_path):

@@ -34,13 +34,15 @@ def _function(name: str) -> str:
 
 @pytest.fixture()
 def machine(tmp_path):
-    """A home with Blackbox installed at ~/agent-blackbox behind ~/.local/bin/hermes, and the
+    """A home with Blackbox installed (with its mark) at ~/agent-blackbox behind ~/.local/bin/hermes, and the
     installer saved in ~/r2 (not a checkout)."""
     home = tmp_path / "home"
     checkout = home / "agent-blackbox"
     (checkout / "plugins" / "blackbox").mkdir(parents=True)
     (checkout / "plugins" / "blackbox" / "plugin.yaml").write_text("name: blackbox\n", encoding="utf-8")
     (checkout / "pyproject.toml").write_text("[project]\nname='hermes-agent'\n", encoding="utf-8")
+    (checkout / ".git").mkdir()
+    (checkout / ".git" / "blackbox-installed").touch()   # what the install left: its proof that this is its own
     launcher = home / ".local" / "bin" / "hermes"
     launcher.parent.mkdir(parents=True)
     launcher.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "Hermes Agent v0.22.7" && '

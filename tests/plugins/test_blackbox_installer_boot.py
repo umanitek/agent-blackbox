@@ -106,7 +106,8 @@ def _dashboard_function() -> str:
     import re
     match = re.search(r"^register_dashboard_service\(\) \{.*?\n\}", _src(), re.DOTALL | re.MULTILINE)
     assert match is not None
-    return match.group(0)
+    # With the function that works out the service's PATH, which it calls (BB-LINUX-093 review).
+    return _top_level_function("blackbox_dashboard_service_path") + "\n" + match.group(0)
 
 
 def test_dashboard_service_is_registered_after_the_node_in_main():
@@ -130,10 +131,9 @@ def test_dashboard_service_respects_auto_dashboard_off():
     assert body.index('case "$BLACKBOX_AUTO_DASHBOARD"') < body.index("[Unit]")
 
 
-@pytest.mark.live_system_guard_bypass   # systemctl is a stub that records its arguments
-def test_dashboard_service_is_written_and_enabled_on_a_systemd_machine(tmp_path):
-    """Runs the real function on a Linux-shaped sandbox: a non-root user gets a user
-    unit under $HOME, and systemctl is asked to enable it (stub records the calls)."""
+def _register_dashboard_as_a_user(tmp_path):
+    """Runs the real ``register_dashboard_service`` on a Linux-shaped sandbox as a non-root user: systemctl
+    and ``ensure_user_lingering`` are stubs that record what they are asked. Returns (result, calls file)."""
     import shutil
     import subprocess
     if shutil.which("bash") is None:
@@ -150,15 +150,23 @@ def test_dashboard_service_is_written_and_enabled_on_a_systemd_machine(tmp_path)
         "set -euo pipefail",
         "ok() { echo \"OK $*\"; }", "warn() { echo \"WARN $*\"; }", "step() { :; }",
         "id() { echo 1000; }",           # a non-root user: the unit goes under $HOME
+        f'ensure_user_lingering() {{ echo "linger" >> "{calls}"; }}',   # its own tests: test_blackbox_install_user_linger.py
         f"HOME={tmp_path}", f"HERMES_HOME={tmp_path}/.hermes", f"HERMES_BIN={stubs}/hermes",
         "BLACKBOX_AUTO_DASHBOARD=1", "BLACKBOX_DASHBOARD_RESTART_PENDING=false",
         _installer_constant("BLACKBOX_SERVICE_SYSTEM_PATH"),
-        _top_level_function("through_engine_link"), _dashboard_function(),
+        _top_level_function("through_engine_link"), _top_level_function("blackbox_unit_values_plain"), _dashboard_function(),
         "register_dashboard_service",
     ])
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                             env={"PATH": f"{stubs}:/usr/bin:/bin"}, check=False)
+    return result, calls
 
+
+@pytest.mark.live_system_guard_bypass   # systemctl is a stub that records its arguments
+def test_dashboard_service_is_written_and_enabled_on_a_systemd_machine(tmp_path):
+    """A non-root user gets a user unit under $HOME, and systemctl is asked to enable it."""
+    result, calls = _register_dashboard_as_a_user(tmp_path)
+    stubs = tmp_path / "bin"
     assert result.returncode == 0, result.stderr
     unit = tmp_path / ".config" / "systemd" / "user" / "blackbox-dashboard.service"
     assert f"ExecStart={stubs}/hermes blackbox dashboard" in unit.read_text()
@@ -167,6 +175,16 @@ def test_dashboard_service_is_written_and_enabled_on_a_systemd_machine(tmp_path)
     assert "--user restart blackbox-dashboard" in calls.read_text()
     # a node the dashboard's sync restarts inherits this PATH: it must reach lsof too (KI-427)
     assert "/usr/sbin" in unit.read_text().split("Environment=PATH=", 1)[1].splitlines()[0].split(":")
+
+
+@pytest.mark.live_system_guard_bypass   # systemctl and lingering are stubs that record what they are asked
+def test_a_user_dashboard_service_turns_lingering_on_without_the_node(tmp_path):
+    """Live round 4 (2026-12-10): an install without the threat-graph node (``--skip-dkg``) never asked for
+    lingering, since only the node's user unit did. On a server the dashboard (which carries SSH access, the
+    freeze and the organisation's line) then stopped at every logout: the joined machine went silent."""
+    result, calls = _register_dashboard_as_a_user(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "linger" in calls.read_text().splitlines()
 
 
 # ------------------------------------------- an update restarts the running dashboard (KI-300)
@@ -200,6 +218,9 @@ def _start_dashboard_run(tmp_path, *, running: bool, marker: str | None):
     script = "\n".join([
         "set -euo pipefail", "ok() { :; }", "warn() { :; }", "step() { :; }", "heading() { :; }",
         "sleep() { :; }", f'run_detached() {{ echo launched >> "{launched}"; }}',
+        # No systemd manager answers here: the installer launches the one dashboard itself (with one,
+        # it defers to the unit, BB-LINUX-093; test_blackbox_installer_dashboard_supervisor.py).
+        "linux_services_unavailable() { echo 'no manager'; return 0; }",
         f"HOME={tmp_path}", f"BLACKBOX_SYSTEMD_DIR={tmp_path}/systemd",
         f"HERMES_HOME={home}", f"REPO_DIR={repo}", "HERMES_BIN=/bin/true", "BLACKBOX_AUTO_DASHBOARD=1",
         "BLACKBOX_DASHBOARD_RESTART_PENDING=false", _installer_constant("BLACKBOX_DASHBOARD_LAUNCHD_LABEL"),
@@ -292,10 +313,11 @@ def _register_boot_service(tmp_path, os_name: str, launchctl: str = "exit 0", ex
         f"HOME={tmp_path}",
         *(f"{key}='{value}'" for key, value in _NODE_SETTINGS.items()),
         f"BLACKBOX_DKG_BIN='{_installed_dkg_bin(tmp_path)}'",
+        f"BLACKBOX_DKG_OXIGRAPH_PATH_DIR='{tmp_path}/.dkg/oxigraph-on-path'",
         _installer_constant("BLACKBOX_DKG_LAUNCHD_LABEL"),   # the script's own top-level value
         _installer_constant("BLACKBOX_SERVICE_SYSTEM_PATH"),
         _installer_constant("BLACKBOX_LAUNCHD_GONE_TRIES"),
-        _top_level_function("xml_escape"), _top_level_function("through_engine_link"),
+        _top_level_function("xml_escape"), _top_level_function("through_engine_link"), _top_level_function("blackbox_unit_values_plain"),
         _top_level_function("blackbox_dkg_launchd_error_log"), _top_level_function("register_boot_service"),
         _top_level_function("blackbox_launchd_wait_gone"), _top_level_function("blackbox_launchd_reload"),
         "register_boot_service",
@@ -329,6 +351,10 @@ def test_the_systemd_unit_starts_the_node_with_its_limits_and_switches(tmp_path)
         assert environment.get(key) == value, key
     assert "DKG_LIST_CONTEXT_GRAPHS_PROJECTION" not in environment   # install-time only
     assert "/usr/sbin" in environment["PATH"].split(":")   # lsof (KI-427)
+    # the node's Oxigraph on a glibc Linux it takes for musl (BB-LINUX-052), in the start and the stop
+    assert f"{tmp_path}/.dkg/oxigraph-on-path" in environment["PATH"].split(":")
+    start_pre = next(line for line in unit.splitlines() if line.startswith("ExecStartPre="))
+    assert f"{tmp_path}/.dkg/oxigraph-on-path" in start_pre
 
 
 def test_the_macos_login_item_starts_the_node_with_its_limits_and_switches(tmp_path):
@@ -364,9 +390,10 @@ def test_a_plist_value_is_escaped_as_xml_text(tmp_path):
         "secure_dkg_token_perms() { :; }", "hand_dkg_node_to_service() { :; }", "ensure_user_lingering() { :; }", f"HOME={tmp_path}",
         *(f"{key}='{value}'" for key, value in settings_with_markup.items()),
         f"BLACKBOX_DKG_BIN='{_installed_dkg_bin(tmp_path)}'",
+        f"BLACKBOX_DKG_OXIGRAPH_PATH_DIR='{tmp_path}/.dkg/oxigraph-on-path'",
         _installer_constant("BLACKBOX_DKG_LAUNCHD_LABEL"),   # the script's own top-level value
         _installer_constant("BLACKBOX_SERVICE_SYSTEM_PATH"),
-        _top_level_function("xml_escape"), _top_level_function("through_engine_link"), _top_level_function("blackbox_dkg_launchd_error_log"), _top_level_function("register_boot_service"), "register_boot_service",
+        _top_level_function("xml_escape"), _top_level_function("through_engine_link"), _top_level_function("blackbox_unit_values_plain"), _top_level_function("blackbox_dkg_launchd_error_log"), _top_level_function("register_boot_service"), "register_boot_service",
     ])
     subprocess.run(["bash", "-c", script], check=True, env={"PATH": f"{stubs}:/usr/bin:/bin"})
 
@@ -412,3 +439,38 @@ def test_the_installer_s_own_node_is_gone_before_launchd_starts_the_node_once(tm
     lines = calls.read_text().splitlines()
     assert lines[0] == "hermes blackbox sync --node-profile-only", lines
     assert lines.index("stop installer copy") < lines.index("launchctl bootstrap"), lines
+
+
+def _unit_lines(tmp_path) -> list[str]:
+    return (tmp_path / ".config" / "systemd" / "user" / "blackbox-dkg.service").read_text().splitlines()
+
+
+def test_on_a_small_machine_the_node_unit_caps_the_node_and_its_store_together(tmp_path):
+    """BB-PENDING-980c58 (live round 6): on 4 GB the store was killed by the machine's out-of-memory
+    killer with 40 MB left. The unit carries the cap prepare_blackbox_dkg_process_environment chose
+    (sync/process_limits.memory_cap); Oxigraph is the node's child, so one cgroup holds both."""
+    _register_boot_service(tmp_path, "Linux", extra=("BLACKBOX_DKG_MEMORY_HIGH_MB=2337", "BLACKBOX_DKG_MEMORY_MAX_MB=2922",
+                                                     _top_level_function("blackbox_dkg_memory_cap_lines")))
+    lines = _unit_lines(tmp_path)
+    service = lines[lines.index("[Service]"):lines.index("[Install]")]
+    assert "MemoryHigh=2337M" in service and "MemoryMax=2922M" in service
+
+
+def test_a_capped_unit_keeps_the_node_alive_when_its_store_is_killed_and_bounds_its_arenas(tmp_path):
+    """BB-028 (live round 6): systemd's default OOMPolicy=stop ends the whole unit when the kernel
+    kills inside it, so a store killed at the cap took the node and its sync down. continue lets the
+    node respawn its store and resume; glibc's arena limit keeps the store's anonymous memory small."""
+    _register_boot_service(tmp_path, "Linux", extra=("BLACKBOX_DKG_MEMORY_HIGH_MB=2142", "BLACKBOX_DKG_MEMORY_MAX_MB=2532",
+                                                     _top_level_function("blackbox_dkg_memory_cap_lines")))
+    lines = _unit_lines(tmp_path)
+    service = lines[lines.index("[Service]"):lines.index("[Install]")]
+    assert "OOMPolicy=continue" in service
+    assert "Environment=MALLOC_ARENA_MAX=2" in service
+    assert "Restart=on-failure" in service, "a killed node itself still comes back"
+
+
+def test_without_a_cap_the_node_unit_has_no_memory_lines(tmp_path):
+    _register_boot_service(tmp_path, "Linux", extra=(_top_level_function("blackbox_dkg_memory_cap_lines"),))
+    assert not [line for line in _unit_lines(tmp_path)
+                if line.startswith(("MemoryHigh=", "MemoryMax=", "OOMPolicy=", "Environment=MALLOC_ARENA_MAX="))]
+

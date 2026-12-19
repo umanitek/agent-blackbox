@@ -70,3 +70,6 @@ impl Observer for SystemObserver {
     fn run_system_watch(&self) {}
     fn run_file_watch(&self) {}
 }
+
+/// SSH access and the freeze: not on this system yet, said so (the trait's defaults, LES-160).
+impl crate::platform::AccessControl for SystemEnforcer {}

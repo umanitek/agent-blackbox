@@ -92,10 +92,6 @@ def test_a_valid_section_is_kept_as_given(home):
 
 @pytest.mark.parametrize("row, words", [
     ({"permission": "applescript", "mode": "allow"}, "can be set to block, ask"),
-    pytest.param({"permission": "camera-mic", "mode": "block"}, "not controllable yet",
-                 marks=pytest.mark.skipif(sys.platform.startswith("linux"), reason="Linux hides the devices: controllable there")),
-    pytest.param({"permission": "keychain", "mode": "block"}, "not controllable yet",
-                 marks=pytest.mark.skipif(sys.platform.startswith("linux"), reason="Linux: blocked, said with its reason (F4)")),
     ({"permission": "docker", "mode": "allow", "ports": [22]}, "only local-ports takes ports"),
     ({"permission": "local-ports", "mode": "block", "ports": [70000]}, "ports are at most"),
     ({"permission": "local-ports", "mode": "block", "ports": list(range(1, 40))}, "ports are at most"),
@@ -109,6 +105,12 @@ def test_a_valid_section_is_kept_as_given(home):
 def test_a_bad_rule_is_refused_with_the_reason(home, row, words):
     clean, errors = _validate([row])
     assert clean == {} and any(words in error for error in errors), errors
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS refuses the keychain daemon (LOOP-001 cycle 10)")
+def test_a_keychain_rule_is_accepted_on_macos(home):
+    clean, errors = _validate([{"permission": "keychain", "mode": "block"}])
+    assert errors == [] and clean, errors
 
 
 def test_folder_rules_limits_and_uniqueness(home):

@@ -19,8 +19,12 @@ DASHBOARD_LAUNCHD_LABEL = "ai.umanitek.blackbox-dashboard"
 DASHBOARD_SYSTEMD_UNIT = "blackbox-dashboard"
 WINDOWS_TASKS = ("Agent Blackbox dashboard", "Agent Blackbox DKG node")
 #: Every service Blackbox registers, per platform, the dashboard first.
-LAUNCHD_LABELS = (DASHBOARD_LAUNCHD_LABEL, LAUNCHD_LABEL)
-SYSTEMD_UNITS = (f"{DASHBOARD_SYSTEMD_UNIT}.service", f"{SYSTEMD_UNIT}.service")
+#: The store read front's LaunchAgent (macOS; = BLACKBOX_READ_FRONT_LAUNCHD_LABEL in the installer, BB-040).
+READ_FRONT_LAUNCHD_LABEL = "ai.umanitek.blackbox-read-front"
+LAUNCHD_LABELS = (DASHBOARD_LAUNCHD_LABEL, LAUNCHD_LABEL, READ_FRONT_LAUNCHD_LABEL)
+#: The store read front's systemd unit (Linux; = BLACKBOX_READ_FRONT_UNIT in the installer, BB-040).
+READ_FRONT_SYSTEMD_UNIT = "blackbox-read-front"
+SYSTEMD_UNITS = (f"{DASHBOARD_SYSTEMD_UNIT}.service", f"{SYSTEMD_UNIT}.service", f"{READ_FRONT_SYSTEMD_UNIT}.service")
 _COMMAND_TIMEOUT_SECONDS = 120
 
 

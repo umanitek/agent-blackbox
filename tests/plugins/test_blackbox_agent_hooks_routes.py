@@ -28,10 +28,14 @@ def test_a_hook_event_is_judged_by_the_core(tmp_path):
     assert answer.status_code == 200 and answer.json()["decision"] in ("allow", "block")
 
 
-def test_an_event_without_the_session_token_is_refused():
+def test_an_event_needs_no_change_token_but_a_web_page_is_still_refused():
+    """The hook runner holds no change token (dashboard.session_gate; DEC-144 proves the sender);
+    the Host + Origin gate still keeps a web page out."""
     client = _client()
-    client.headers["X-Blackbox-Token"] = "wrong"
-    assert client.post("/api/agent-hooks/event", json={"agent": "claude-code", "event": "stop"}).status_code == 403
+    client.headers.pop("X-Blackbox-Token", None)
+    assert client.post("/api/agent-hooks/event", json={"agent": "claude-code", "event": "stop"}).status_code == 200
+    assert client.post("/api/agent-hooks/event", json={"agent": "claude-code", "event": "stop"},
+                       headers={"Origin": "https://attacker.example"}).status_code == 403
 
 
 def test_a_malformed_event_is_refused():

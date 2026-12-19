@@ -29,7 +29,7 @@ for (const vp of viewports) {
   const consoleErrors = [];
   const pageErrors = [];
   const failedRequests = [];
-  page.on("console", (msg) => { if (msg.type() === "error") consoleErrors.push(msg.text().slice(0, 300)); });
+  page.on("console", (msg) => { if (msg.type() === "error") consoleErrors.push(`${msg.text().slice(0, 300)} @ ${msg.location()?.url || ""}`); });
   page.on("pageerror", (err) => pageErrors.push(String(err.stack || err).slice(0, 600)));
   page.on("requestfailed", (req) => failedRequests.push(`${req.method()} ${req.url()} — ${req.failure()?.errorText}`));
   page.on("response", (res) => { if (res.status() >= 400) failedRequests.push(`${res.status()} ${res.url()}`); });

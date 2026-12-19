@@ -34,6 +34,7 @@ import pytest
 from plugins.blackbox.detection import detect_persistence_write
 from plugins.blackbox.kernel import persistence_places
 from plugins.blackbox.shields.files.sandbox.platform.macos import profile as macos_profile
+from plugins.blackbox.shields.files.sandbox.platform.macos.sbpl import tagged
 
 REAL = pytest.mark.skipif(sys.platform != "darwin" or not os.access(macos_profile.SANDBOX_EXEC, os.X_OK),
                           reason="real Seatbelt is macOS's")
@@ -103,8 +104,8 @@ def test_the_rule_is_on_and_rendered_in_the_never_list(tmp_path):
     """Security round 7's VM probe answered: the installed profile let login-domain writes through
     cfprefsd; the rule is on, after the never-list's mark where no permission lifts it."""
     assert macos_profile.CLOSE_PREFERENCES_THROUGH_CFPREFSD is True
-    assert macos_profile.cfprefsd_lines() == ['(deny mach-lookup (global-name "com.apple.cfprefsd.agent") '
-                                              '(global-name "com.apple.cfprefsd.daemon"))']
+    assert macos_profile.cfprefsd_lines() == tagged(['(deny mach-lookup (global-name "com.apple.cfprefsd.agent") '
+                                                     '(global-name "com.apple.cfprefsd.daemon"))'], "preferences")
     text = macos_profile.render(_places())
     assert macos_profile.cfprefsd_lines()[0] in text.split(macos_profile.NEVER_MARK)[1]
 

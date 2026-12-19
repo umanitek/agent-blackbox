@@ -29,7 +29,10 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::Value;
 
+pub mod access;
 pub mod sockets;
+pub mod ssh_keys;
+pub mod sshd_files;
 pub mod system_watch;
 
 #[cfg(target_os = "macos")]
@@ -48,10 +51,45 @@ use unsupported as os;
 /// This OS's implementations of the two traits, the helper's root-owned folder, whether the
 /// helper can run here at all, and its `install` / `uninstall` subcommands.
 pub use os::{subcommand, SystemEnforcer, SystemObserver, HOME, SUPPORTED};
+pub use access::{AccessControl, InEffect};
 
 /// The agent sandbox launcher's entry (`blackbox-sandbox`, Linux only: `linux/sandbox/`).
 #[cfg(target_os = "linux")]
 pub use linux::sandbox::main as sandbox_main;
+
+/// `blackbox-inspect`, the read-only collector investigators reach over SSH (`crate::inspect`):
+/// answers the one inspection asked (sshd's `SSH_ORIGINAL_COMMAND`, or the words given by hand)
+/// as JSON on stdout; 0 answered, 2 refused. Linux reads the system; elsewhere it says it can not.
+pub fn inspect_main(args: Vec<String>) -> i32 {
+    let original = std::env::var("SSH_ORIGINAL_COMMAND").ok();
+    let answer = match crate::inspect::asked(&args, original.as_deref()) {
+        None => crate::inspect::refusal("ask one inspection (see `report`, `processes`, `ssh` …); there is no shell"),
+        Some(words) => match crate::inspect::parse(words.as_bytes()) {
+            Err(why) => crate::inspect::refusal(&why.0),
+            Ok(inspection) => collect_inspection(&inspection, crate::state::now()),
+        },
+    };
+    println!("{answer}");
+    crate::inspect::status(&answer)
+}
+
+/// The answer to one inspection on this OS.
+#[cfg(target_os = "linux")]
+pub fn collect_inspection(inspection: &crate::inspect::Inspection, now: u64) -> Value {
+    linux::inspect::collect(inspection, now)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn collect_inspection(_inspection: &crate::inspect::Inspection, _now: u64) -> Value {
+    crate::inspect::refusal(crate::inspect::NOT_SUPPORTED)
+}
+
+/// Where this OS's install places the collector (the sshd `ForceCommand`); "" where inspections
+/// are not supported (then no inspection rule is ever given to sshd).
+#[cfg(target_os = "linux")]
+pub const INSPECT_PROGRAM: &str = linux::inspect::account::PROGRAM;
+#[cfg(not(target_os = "linux"))]
+pub const INSPECT_PROGRAM: &str = "";
 
 /// Elsewhere the launcher has nothing to do (macOS sandboxes agents with Seatbelt).
 #[cfg(not(target_os = "linux"))]
@@ -115,6 +153,22 @@ pub fn source(text: &str) -> Option<String> {
             (bits <= most).then(|| format!("{ip}/{bits}"))
         }
     }
+}
+
+/// The most characters of a user name a report carries.
+pub const REPORT_USER_MAX: usize = 64;
+
+/// A user name as a remote-access report may carry it, on every OS: the characters the plugin's
+/// report check takes (`shields/network/monitor/remote_access/records.py` `_USER`: letters, digits
+/// and `._@+-`), anything else as `_`, at most [`REPORT_USER_MAX`]. WHY one rule here: the name of a
+/// FAILED login is whatever the person trying typed, and the plugin refuses a whole report over one
+/// field it can not take, and what that report carried is lost: a scanner trying names like `a$b`
+/// hid its own failed logins (what auto-block counts) and every other event in those reports
+/// (BB-LINUX-049 review).
+pub fn report_user(text: &str) -> String {
+    text.chars().take(REPORT_USER_MAX)
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | '+' | '-') { c } else { '_' })
+        .collect()
 }
 
 /// One end request from the plan: a remote session the user confirmed ending.
@@ -218,11 +272,31 @@ pub trait Observer: Send + Sync {
     /// File Shield's real-time watch — changes inside protected items and watched folders, as the
     /// operating system reports them — with its own small plan and report. Runs until the process ends.
     fn run_file_watch(&self);
+    /// The agents' internet-limit proxies (DEC-142, DEC-157), each refusing what *known_bad* names,
+    /// with their own small plan. Runs until the process ends. By default nothing runs: Linux limits
+    /// each agent's network with its own agent guard, and other systems have no internet limit.
+    fn run_egress(&self, known_bad: crate::egress::serve::KnownBad) {
+        let _ = known_bad;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reported_user_is_only_what_the_plugin_takes() {
+        assert_eq!(report_user("deploy.bot@corp-1+x"), "deploy.bot@corp-1+x");
+        assert_eq!(report_user("a$b"), "a_b");
+        assert_eq!(report_user("test user\n\"x\\"), "test_user__x_");
+        assert_eq!(report_user("ü"), "_");
+        assert_eq!(report_user(&"z".repeat(300)).len(), REPORT_USER_MAX);
+        for typed in ["", "{admin}", "root;rm -rf /", "\u{202e}evil", &"é".repeat(100)] {
+            let user = report_user(typed);
+            assert!(user.chars().count() <= REPORT_USER_MAX, "{typed:?}");
+            assert!(user.chars().all(|c| c.is_ascii_alphanumeric() || "._@+-".contains(c)), "{typed:?} -> {user:?}");
+        }
+    }
 
     #[test]
     fn ssh_sources_are_addresses_or_networks_only() {
@@ -233,4 +307,21 @@ mod tests {
             assert_eq!(source(bad), None, "{bad:?}");
         }
     }
+}
+
+/// Runs *body* in a child copy of this test binary whose umask is 077 (the helper's systemd unit's
+/// UMask=0077), so the process-wide umask never reaches the tests running beside it. *test* is the
+/// test's full name; the child runs only that test, and *body* there.
+#[cfg(test)]
+pub(crate) fn under_private_umask(test: &str, body: impl FnOnce()) {
+    const CHILD: &str = "BLACKBOX_TEST_PRIVATE_UMASK";
+    if std::env::var_os(CHILD).is_some() {
+        // SAFETY: umask has no failure mode; this child process runs this one test only.
+        unsafe { libc::umask(0o077) };
+        return body();
+    }
+    let done = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--test-threads=1", "--nocapture"]).env(CHILD, "1").output().unwrap();
+    let said = String::from_utf8_lossy(&done.stdout).into_owned() + &String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success() && said.contains("1 passed"), "{test} under umask 077:\n{said}");
 }

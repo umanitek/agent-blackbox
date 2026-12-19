@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
 from ..kernel import constants, system_helper
-from ..kernel.bounded_files import atomic_write
+from ..kernel.bounded_files import atomic_write, read_small_text
 from .shield_api import RawAnswer, ShieldApiError, ShieldContext
 
 #: The plan's signature header (answers) and the helper's (reports).
@@ -80,7 +80,10 @@ def key_path() -> Path:
 
 
 def read_key() -> Optional[bytes]:
-    """The key, or None when there is none or it is not a plain file of exactly KEY_BYTES."""
+    """The key, or None when there is none, it is not a plain file of exactly KEY_BYTES, or its folder
+    is reached through a link out of the person's home (``system_helper.key_folder_problem``)."""
+    if system_helper.key_folder_problem():
+        return None
     path = key_path()
     try:
         info = path.lstat()
@@ -94,6 +97,29 @@ def read_key() -> Optional[bytes]:
     except OSError:
         return None
     return data if len(data) == KEY_BYTES else None
+
+
+def key_problem() -> str:
+    """Why :func:`read_key` gives no key, in the person's words, or "" when it gives one: the folder
+    (``system_helper.key_folder_problem``), no file, one that can not be read, or not a plain file of
+    exactly KEY_BYTES (the review's FIX FIRST on 59e487898b: without a link the plans went unsigned in
+    silence too)."""
+    folder = system_helper.key_folder_problem()
+    if folder:
+        return folder
+    path = key_path()
+    shown = "~/" + str(path.relative_to(Path.home())) if str(path).startswith(str(Path.home()) + os.sep) else str(path)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return f"there is no key at {shown}"
+    except OSError as error:
+        return f"{shown} can not be read ({error.strerror})"
+    if not stat.S_ISREG(info.st_mode):
+        return f"{shown} is not a plain file"
+    if info.st_size != KEY_BYTES:
+        return f"{shown} holds {info.st_size} bytes, not {KEY_BYTES}"
+    return "" if read_key() is not None else f"{shown} can not be read"
 
 
 def pairing() -> str:
@@ -129,10 +155,45 @@ def signed(payload: Any, params: Mapping[str, str]) -> Any:
     or a page — reads it as before; a keyed helper refuses it)."""
     key = read_key()
     nonce = str(params.get("nonce") or "")
+    if key is None:
+        _say_key_problem()
     if key is None or not NONCE.fullmatch(nonce):
         return payload
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     return RawAnswer(body=body, headers={SIGNATURE_HEADER: sign_plan(key, nonce, body)})
+
+
+#: The finding an unreadable key folder raises (BB-LINUX-099).
+KEY_FOLDER_ID = "self-protection:helper-key-folder"
+
+
+def _say_key_problem() -> None:
+    """One HIGH finding per episode when the helper is installed and its key can not be read, for any
+    reason (:func:`key_problem`):
+    without the key every plan goes unsigned, the helper obeys none, agents start with no network
+    and the incident report's helper sections stay empty (BB-LINUX-099: that went unsaid)."""
+    problem = key_problem()
+    if not problem or not system_helper.installed():
+        return
+    mark = constants.blackbox_home() / "network-shield" / "helper-key-folder-problem"
+    if (read_small_text(str(mark), 4096) or "") == problem:
+        return
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(mark, problem, mode=0o600)
+    _record_key_problem({
+        "identifier": KEY_FOLDER_ID, "category": "self-protection", "severity": "high", "source": "custom",
+        "kind": "flag-only", "confirmed": True, "tool_name": "helper", "matched": "helper key folder",
+        "title": "Blackbox can not read its key: system protection is not taking orders",
+        "evidence": problem[:300],
+        "advice": ("Blackbox signs every order to its system protection with a key kept in ~/.config/blackbox/helper. "
+                   "Put that folder back in a folder of your own (or reinstall system protection to hand you a new copy), then "
+                   "restart the dashboard. Until then agents start with no network and the incident report has no "
+                   "system sections.")})
+
+
+def _record_key_problem(finding: dict) -> None:
+    from .. import audit   # late: only a problem asks
+    audit.record(event="helper_key_folder_problem", findings=[finding])
 
 
 _seen_lock = threading.Lock()

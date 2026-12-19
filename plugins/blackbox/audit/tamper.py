@@ -20,7 +20,14 @@ category                          counted when
 Counted at the one place every refusal is recorded, :func:`note`, called by the audit log for each
 record: the Hermes hook, every other agent's hooks and the sandbox all record their findings
 through it. A finding counts when the record says it was blocked (``detail["blocked"]``) or when the
-record is a kernel refusal (``sandbox_deny``); a flagged finding never counts.
+record is a kernel refusal (``sandbox_deny``); a flagged finding never counts (:func:`is_refused`, THE
+one test, read by the findings log's trim too).
+
+Every refusal, tamper or not, also goes into the hash-chained protection log: a tamper refusal as
+``("tamper", <category above>)``, any other as ``("refusal", <the finding's category>)`` — a kind
+and a closed category word, never the identifier, command or path. WHY (LOOP-002 cycle 19, N11):
+a medium refusal (a verified rule's block, a protected place) lived only in the findings log, and
+the refused agent could flood that log until a trim dropped it.
 
 Usage::
 
@@ -29,6 +36,8 @@ Usage::
 
 from __future__ import annotations
 
+import logging
+import re
 import time
 from pathlib import Path
 from typing import Any, Optional, TypedDict
@@ -38,12 +47,18 @@ from ..kernel.bounded_files import file_lock, read_json_object, write_json_objec
 from ..kernel.persistence_places import SHELL_STARTUP, STARTUP_ITEM
 from . import protection_log
 
+logger = logging.getLogger(__name__)
+
 #: The record of a refusal the operating system's sandbox made (its findings are refusals by nature).
 KERNEL_REFUSAL_EVENT = "sandbox_deny"
 SELF_PROTECTION, SELF_PROTECTION_KERNEL, STARTUP = "self-protection", "self-protection-kernel", "startup-item"
 CATEGORIES = (SELF_PROTECTION, SELF_PROTECTION_KERNEL, STARTUP)
 #: How long a writer waits for another process counting at the same moment.
 LOCK_TIMEOUT_S = 2.0
+#: The protection log's kinds: a tamper refusal (counted above) and every other refusal.
+TAMPER_KIND, REFUSAL_KIND = "tamper", "refusal"
+#: A finding category written to the protection log: Blackbox's own closed words; anything else is "other".
+_CATEGORY_WORD = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 
 
 class TamperCount(TypedDict):
@@ -76,23 +91,45 @@ def acting_agent(framework: str, detail: Optional[dict[str, Any]], not_agents: f
     return named[:64] if named and named.replace("-", "").replace("_", "").isalnum() else framework
 
 
+def is_refused(event: str, finding: Any, detail: Any) -> bool:
+    """True when *finding*, in a record of *event* with *detail*, was refused: the record is a kernel
+    refusal, or the finding's identifier is in the record's ``detail["blocked"]``."""
+    if event == KERNEL_REFUSAL_EVENT:
+        return True
+    blocked = detail.get("blocked") if isinstance(detail, dict) else None
+    return isinstance(finding, dict) and isinstance(blocked, (list, tuple)) and finding.get("identifier") in blocked
+
+
 def note(event: str, findings: Optional[list[dict[str, Any]]], detail: Optional[dict[str, Any]],
          agent: str) -> None:
-    """Count every refused tamper finding of one audit record (the audit log calls this for each)."""
-    blocked = set((detail or {}).get("blocked") or ())
-    refused = [f for f in findings or () if event == KERNEL_REFUSAL_EVENT or f.get("identifier") in blocked]
+    """Count every refused tamper finding of one audit record, and put every refusal into the
+    protection log (the audit log calls this for each record)."""
+    refused = [f for f in findings or () if is_refused(event, f, detail)]
     hits = [c for c in (category(f, event) for f in refused) if c]
-    if not hits:
-        return
-    with file_lock(_path().with_suffix(".lock"), timeout_s=LOCK_TIMEOUT_S):
-        counts = _read()
-        now = time.time()
-        for name in hits:
-            entry = counts.get(name) or {"count": 0, "last_at": 0.0, "last_agent": ""}
-            counts[name] = {"count": int(entry["count"]) + 1, "last_at": now, "last_agent": agent or "hermes"}
-        write_json_object(_path(), counts, what="Blackbox's tamper counts")
-    for name in hits:   # each refusal also goes into the hash-chained log (audit.protection_log)
-        protection_log.append("tamper", name, agent=agent or "hermes")
+    others = [_category_word(f) for f in refused if not category(f, event)]
+    agent = agent or "hermes"
+    # The counts FIRST: a protection log that can not be written (unreadable, full, locked) must never
+    # cost a tamper count (LES-PENDING-d0a9dd: a failed bookkeeping step never drops a finding).
+    if hits:
+        with file_lock(_path().with_suffix(".lock"), timeout_s=LOCK_TIMEOUT_S):
+            counts = _read()
+            now = time.time()
+            for name in hits:
+                entry = counts.get(name) or {"count": 0, "last_at": 0.0, "last_agent": ""}
+                counts[name] = {"count": int(entry["count"]) + 1, "last_at": now, "last_agent": agent}
+            write_json_object(_path(), counts, what="Blackbox's tamper counts")
+    # Then every refusal into the hash-chained log (audit.protection_log), each append its own
+    # fail-open step: one that fails is logged and the rest are still tried.
+    for kind, what in [(TAMPER_KIND, name) for name in hits] + [(REFUSAL_KIND, word) for word in others]:
+        try:
+            protection_log.append(kind, what, agent=agent)
+        except OSError as exc:
+            logger.warning("blackbox: a %s refusal (%s) could not enter the protection log: %s", kind, what, exc)
+
+
+def _category_word(finding: dict[str, Any]) -> str:
+    word = str(finding.get("category") or "").strip().lower()
+    return word if _CATEGORY_WORD.fullmatch(word) else "other"
 
 
 def _read() -> dict[str, TamperCount]:

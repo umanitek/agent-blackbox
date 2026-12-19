@@ -23,20 +23,24 @@ pub struct Undo {
     pub filter: bool,
     /// The posture fixes (firewall on, guest off, …).
     pub hardening: bool,
+    /// SSH access's sshd files and the freeze firewall. Only an uninstall takes them out: a service
+    /// stop (a repair, a crash) must never lift a freeze or reopen sshd to passwords.
+    pub access: bool,
 }
 
 /// The one rule (security finding: removing or repairing the helper silently re-opened the Mac by
 /// reversing every posture fix): hardening is undone only when the person explicitly asks.
 pub fn undo_for(how: Stopping) -> Undo {
     if how == Stopping::Handover {
-        return Undo { dns: false, filter: false, hardening: false };
+        return Undo { dns: false, filter: false, hardening: false, access: false };
     }
-    Undo { dns: true, filter: true, hardening: matches!(how, Stopping::Uninstall { undo_hardening: true }) }
+    Undo { dns: true, filter: true, hardening: matches!(how, Stopping::Uninstall { undo_hardening: true }),
+           access: matches!(how, Stopping::Uninstall { .. }) }
 }
 
 /// Puts the system back from the saved state alone — for `uninstall`, which runs while the
 /// service is stopped (or dead), through this OS's *enforcer*. Answers what failed (nothing → empty).
-pub fn put_back(enforcer: &impl Enforcer, undo: Undo) -> Vec<String> {
+pub fn put_back(enforcer: &(impl Enforcer + platform::AccessControl), undo: Undo) -> Vec<String> {
     let mut errors = vec![];
     let mut state = State::load();
     if undo.dns && !state.saved_dns.is_empty() {
@@ -58,10 +62,30 @@ pub fn put_back(enforcer: &impl Enforcer, undo: Undo) -> Vec<String> {
     if undo.hardening {
         enforcer.undo_hardening();
     }
+    if undo.access {
+        errors.extend(put_back_access(enforcer, &mut state));
+    }
     state.save();
     errors
 }
 
+/// Takes out SSH access's sshd files and the freeze firewall (an uninstall).
+fn put_back_access(enforcer: &impl platform::AccessControl, state: &mut State) -> Vec<String> {
+    let mut errors = vec![];
+    if let Some(written) = state.sshd_written.clone() {
+        match enforcer.ssh_apply(None, &written) {
+            Ok(_) => { state.sshd_written = None; state.sshd_given = None; }
+            Err(error) => errors.push(error),
+        }
+    }
+    if state.freeze.is_some() {
+        match enforcer.freeze_apply(None) {
+            Ok(()) => state.freeze = None,
+            Err(error) => errors.push(error),
+        }
+    }
+    errors
+}
 
 #[cfg(test)]
 mod tests {
@@ -74,5 +98,7 @@ mod tests {
         assert!(!service.hardening, "posture hardening stays when the service stops");
         assert!(!undo_for(Stopping::Uninstall { undo_hardening: false }).hardening);
         assert!(undo_for(Stopping::Uninstall { undo_hardening: true }).hardening, "only the person's explicit choice");
+        assert!(!service.access && !undo_for(Stopping::Handover).access, "a stop never lifts a freeze or reopens sshd");
+        assert!(undo_for(Stopping::Uninstall { undo_hardening: false }).access, "an uninstall takes SSH access out");
     }
 }

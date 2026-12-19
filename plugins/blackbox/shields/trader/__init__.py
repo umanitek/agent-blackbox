@@ -142,6 +142,7 @@ TRADER = Shield(
     settings_fields=settings_fields, finding_kinds=FINDING_KINDS, capabilities=CAPABILITIES,
     packs=HERE / "wallets", page=HERE / "page" / "trader.html", attacks=HERE / "attacks.json",
     detectors=detectors.DETECTORS, browser_roots=HERE / "browsers.json", use_data=_use_data,
+    stored_lists=mode.stored_lists,
 )
 
 

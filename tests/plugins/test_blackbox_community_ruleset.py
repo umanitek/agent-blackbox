@@ -540,3 +540,35 @@ def test_aggregated_rules_carry_the_canonical_category_name():
     reports, _ = verify_report_rows([signed_row("dep:npm:x@1", Reporter("0xf79e09c14d5c229b89c4ac719117cf2bd56fe5f1")), signed_row("ioc:ip:203.0.113.7", Reporter("0x680964861de62daa6c399f0d8887109f83e17cff"))],
                                     ReportVerifier(NETWORK, GRAPH))
     assert sorted(r.category for r in aggregate_community_reports(reports, {})) == ["dependency", "ioc"]
+
+
+def test_sybil_keys_co_signing_junk_cannot_push_out_a_threat_a_trusted_reporter_signed(monkeypatch):
+    """KI-010: signing keys are free, so N keys co-signing the same junk outranked any honest
+    threat with fewer signers and filled the compile cap. Trusted-list signers rank first."""
+    monkeypatch.setattr(community_aggregation, "_COMMUNITY_MAX_RULES", 3)
+    sybils = [_report(f"ioc:domain:junk-{j}.example", f"sybil-{k}") for j in range(3) for k in range(10)]
+    honest = _report("ioc:domain:phish.example", "trusted-key")
+    counted = {"trusted-key"}.__contains__
+    kept = [r.identifier for r in aggregate_community_reports(sybils + [honest], {}, counted)]
+    assert "ioc:domain:phish.example" in kept and len(kept) == 3
+    # Without a trusted list the old order holds: corroboration by every signer.
+    assert "ioc:domain:phish.example" not in [r.identifier for r in aggregate_community_reports(sybils + [honest], {})]
+
+
+def test_the_community_tier_ranks_its_cut_by_the_curators_trusted_list(monkeypatch):
+    seen = {}
+
+    def spy(reports, history, is_counted=None):
+        seen["is_counted"] = is_counted
+        return []
+    from plugins.blackbox.ruleset import community_tier
+    monkeypatch.setattr(community_tier.community, "aggregate_community_reports", spy)
+    curator = community_reader.curator_view.CuratorView()
+    read = community_reader.CommunityRead(community_reader.ReadState.ROWS, curator=curator)
+    monkeypatch.setattr(community_tier.community, "ensure_community_subscription", lambda *a: None)
+    monkeypatch.setattr(community_tier.community, "read_verified_reports", lambda *a, **k: read)
+    monkeypatch.setattr(community_tier, "_empty_read_not_believed", lambda *a: False)
+    monkeypatch.setattr(community_tier, "_signed_pause", lambda *a: False)
+    monkeypatch.setattr(community_tier, "_legacy_pause", lambda *a: False)
+    _apply_community_tier(Ruleset(), object(), CFG, None)
+    assert seen["is_counted"] == curator.is_counted

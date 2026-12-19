@@ -328,7 +328,15 @@ fn read_tcp_message(stream: &mut TcpStream) -> Option<Vec<u8>> {
 }
 
 fn forward_udp(query: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
-    let socket = UdpSocket::bind(if upstream.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" }).ok()?;
+    // A loopback upstream is asked from loopback: no socket on every address (which the macOS
+    // firewall asks the person about, and which nothing here needs).
+    let local = match (upstream.ip().is_loopback(), upstream.is_ipv6()) {
+        (true, true) => "[::1]:0",
+        (true, false) => "127.0.0.1:0",
+        (false, true) => "[::]:0",
+        (false, false) => "0.0.0.0:0",
+    };
+    let socket = UdpSocket::bind(local).ok()?;
     socket.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
     socket.send_to(query, upstream).ok()?;
     let mut buffer = [0u8; MAX_PACKET];

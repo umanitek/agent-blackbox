@@ -31,7 +31,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from ..kernel import local_http
+from ..kernel import local_http, session_token
 
 logger = logging.getLogger(__name__)
 
@@ -92,10 +92,8 @@ class DashboardLink:
 
     def _token_value(self) -> Optional[str]:
         with self._lock:
-            if self._token is None:
-                answer = self._request("GET", "api/session", "", None, token=None)
-                token = answer.body.get("token") if isinstance(answer.body, dict) else None
-                self._token = token if isinstance(token, str) and token else None
+            if self._token is None:   # Blackbox's own key file: /api/session gives it only to a paired browser
+                self._token = session_token.read() or None
             return self._token
 
     def _send(self, method: str, path: str, query: str, body: Any) -> LinkAnswer:

@@ -154,10 +154,13 @@ class FolderRule:
 
 @dataclass(frozen=True)
 class Settings:
-    """Every rule and folder rule the person set (``agent_sandbox`` in the config)."""
+    """Every rule and folder rule the person set (``agent_sandbox`` in the config). *open_places*: the
+    places the person accepted open to agents on a machine whose kernel can not close them (Linux).
+    Change one part with ``dataclasses.replace``, so the others stay."""
 
     rules: tuple[Rule, ...] = ()
     folders: tuple[FolderRule, ...] = ()
+    open_places: tuple[str, ...] = ()
 
     def rule(self, permission: str, agent: str, folder: str) -> Optional[Rule]:
         """The rule that decides *permission* for *agent* in *folder*: the most specific one (F6)."""
@@ -168,6 +171,12 @@ class Settings:
         """The effective mode: the deciding rule's, else the catalogue default."""
         rule = self.rule(permission.id, agent, folder)
         return rule.mode if rule is not None else permission.default
+
+    def strictest_mode(self, permission: Permission, folder: str = "") -> Mode:
+        """The most protective mode any agent gets for *permission* in *folder*: what an asker that can not
+        be named gets (LES-159), so a detached helper never escapes a stricter per-agent rule."""
+        agents = {"", *(rule.scope.agent for rule in self.rules if rule.permission == permission.id)}
+        return min((self.mode(permission, agent, folder) for agent in agents), key=lambda mode: mode.rank)
 
     def ports(self, permission: str, agent: str = "", folder: str = "") -> tuple[int, ...]:
         rule = self.rule(permission, agent, folder)
@@ -203,10 +212,20 @@ class Allowances:
     ports: tuple[int, ...] = ()
     #: Blackbox's dashboard port: always reachable (the sandbox's own tools talk to it).
     dashboard_port: int = 0
+    #: The agent's own egress proxy port while its internet limit is on (0: off): every other
+    #: connection off this machine is refused, and local services only on the listed ports.
+    egress_port: int = 0
+    #: The agent's internet is limited but it has no proxy port (every port of the range is taken):
+    #: every connection off this machine is refused outright, never left open (BB-048).
+    internet_closed: bool = False
     hidden: tuple[str, ...] = ()
     read_only: tuple[str, ...] = ()
     tool_folders: tuple[str, ...] = ()
     tool_globs: tuple[str, ...] = ()
+    #: Canonical places the person accepted open where this machine can not close them (Linux).
+    open_places: tuple[str, ...] = ()
+    #: The agent the profile is for ("" = the shared profile): strict home opens only its own folders.
+    agent: str = ""
 
 
 @dataclass(frozen=True)

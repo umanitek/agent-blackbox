@@ -4,7 +4,8 @@ PID namespace. LES-157: a check that reads the disk from here sees the outside v
 Docker socket is the sandbox's mask only inside), so the run's own profile decides.
 
 The profile is read by the agent sandbox (a shield), which this package never imports: the composer
-registers its answer with :func:`answer_hidden_sockets_with` (Observer-style seam).
+registers its answer with :func:`answer_hidden_sockets_with` (Observer-style seam), and its listeners for
+each refusal seen with :func:`on_sandbox_refusal` (Observer; ``sandbox_errors.emit`` tells them).
 
 Usage::
 
@@ -51,4 +52,36 @@ def hides(run: SandboxRun, socket: str) -> Optional[bool]:
         return None
 
 
-__all__ = ["SandboxRun", "answer_hidden_sockets_with", "hides"]
+@dataclass(frozen=True)
+class RefusalSeen:
+    """One sandbox refusal on a sandboxed call, and who it was: the *agent*, its *instance* (the
+    session key Blackbox attributed the call to), its working *folder* and the hook's *pid* (0
+    when not known)."""
+
+    kind: str
+    name: str
+    agent: str
+    instance: str
+    folder: str
+    pid: int = 0
+
+
+_listeners: list[Callable[[RefusalSeen], None]] = []
+
+
+def on_sandbox_refusal(listener: Callable[[RefusalSeen], None]) -> None:
+    """Registers *listener* for every refusal seen (once per listener)."""
+    if listener not in _listeners:
+        _listeners.append(listener)
+
+
+def tell_listeners(seen: RefusalSeen) -> None:
+    """Hands *seen* to every listener; a failing listener is logged, never raised."""
+    for listener in _listeners:
+        try:
+            listener(seen)
+        except Exception:   # health: allow BLE001 -- a listener's fault never reaches the agent's answer
+            logger.warning("blackbox: a sandbox refusal listener failed", exc_info=True)
+
+
+__all__ = ["RefusalSeen", "SandboxRun", "answer_hidden_sockets_with", "hides", "on_sandbox_refusal", "tell_listeners"]

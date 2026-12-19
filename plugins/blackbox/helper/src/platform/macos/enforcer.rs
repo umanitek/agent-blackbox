@@ -75,3 +75,6 @@ impl Enforcer for MacEnforcer {
         system_guard::undo_hardening();
     }
 }
+
+/// SSH access and the freeze: not on this system yet, said so (the trait's defaults, LES-160).
+impl crate::platform::AccessControl for MacEnforcer {}

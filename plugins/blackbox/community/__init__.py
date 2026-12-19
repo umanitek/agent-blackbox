@@ -15,7 +15,7 @@ Public surface:
   read reports, then fold them into rules (honest distinct-reporter counts).
 * :func:`community_pause_active` / ``COMMUNITY_PAUSE_SUBJECT`` — the curator's
   fleet-wide ingest pause flag (read-only for us).
-* :func:`community_report_count` — how many reports the graph holds.
+* :func:`community_report_count` — how many reports the graph holds (None: could not tell).
 * :class:`CommunitySharePolicy`, ``NEVER_SHARED_SOURCES`` — THE outbound gate;
   :func:`spawn_community_share` sends an allowed finding. This node's
   reporting identity is resolved by ``kernel.identity.reporter_address``.

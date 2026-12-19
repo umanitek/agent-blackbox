@@ -1,7 +1,7 @@
 """``blackbox setup`` — the full Blackbox install after a Hermes plugin-catalog install.
 
 `hermes plugins install blackbox` copies the plugin only. This command finishes the
-job with the same installer `curl blackbox.umanitek.ai | bash` runs: an identical
+job with the same installer `curl https://blackbox.umanitek.ai | bash` runs: an identical
 copy of ``scripts/blackbox-install.sh`` (and the Windows ``.ps1``) ships in this
 folder, with the two helper scripts it calls, and runs in its setup-only mode —
 everything after Hermes, in the Hermes this command runs in: the DKG node and its

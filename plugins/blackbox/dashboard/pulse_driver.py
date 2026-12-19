@@ -39,12 +39,21 @@ MIN_INTERVAL_SECONDS = 5.0
 def beat_once() -> None:
     """Offer the pulse one beat with the current config (it decides if it is due)."""
     from .. import audit, ruleset, sync
-    from ..kernel import node_pause
+    from ..kernel import memory_kills, node_pause
     from ..kernel.config import load_blackbox_config
     cfg = load_blackbox_config()
     # The disk floor rides the same beat (FIX-0624): a statvfs, cheap; pausing is said loudly.
     if sync.disk_floor_check(cfg) == "paused":
         audit.record(event="node_paused_disk", detail={"severity": "high", "reason": node_pause.reason()})
+    # So does the node's out-of-memory count (BB-028: two small reads): a kill is never silent.
+    killed = sync.memory_kill_check(cfg)
+    if killed:
+        audit.record(event="node_memory_killed", detail={"severity": "high", "kills": killed,
+                                                         "reason": memory_kills.reason()})
+    # A Blazegraph store moved back to its old, open port is never silent either (review 2026-12-18).
+    fell_back = sync.store_fallback_check(cfg)
+    if fell_back:
+        audit.record(event="store_moved_back_to_open_port", detail={"severity": "high", "reason": fell_back})
     ruleset.pulse(cfg)
 
 

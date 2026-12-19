@@ -51,9 +51,18 @@ def test_macos_places_are_unchanged_and_the_installers():
     assert (shell["HELPER_HOME"], shell["HELPER_DAEMON"], shell["HELPER_RECEIPT"]) == (str(macos.HOME), str(macos.SERVICE), str(macos.RECEIPT))
 
 
-@pytest.mark.parametrize("config, expected", [("", ".config/blackbox/helper"), ("/x/cfg", "/x/cfg/blackbox/helper")])
-def test_the_persons_linux_key_folder_follows_xdg(monkeypatch, tmp_path, config, expected):
+@pytest.mark.parametrize("config", ["", "/x/cfg"])
+def test_the_persons_linux_key_folder_is_one_fixed_place(monkeypatch, tmp_path, config):
+    """BB-LINUX-094: ``~/.config/blackbox/helper`` whatever XDG_CONFIG_HOME says (the installer writes
+    there too); a moved XDG_CONFIG_HOME no longer hides the key from the dashboard."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", config)
-    folder = _places("linux").user_key_folder()
-    assert str(folder) == (expected if config else str(tmp_path / expected))
+    assert _places("linux").user_key_folder() == tmp_path / ".config" / "blackbox" / "helper"
+
+
+def test_a_key_an_earlier_install_left_under_a_moved_config_folder_is_still_read(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    (tmp_path / "cfg" / "blackbox" / "helper").mkdir(parents=True)
+    (tmp_path / "cfg" / "blackbox" / "helper" / "plan.key").write_bytes(b"k")
+    assert _places("linux").user_key_folder() == tmp_path / "cfg" / "blackbox" / "helper"

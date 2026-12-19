@@ -240,6 +240,20 @@ def refresh_hermes(home: Path) -> AttachReport:
     return report
 
 
+def forget_update_record(data: dict[str, Any]) -> bool:
+    """Drop ``blackbox`` from *data*'s ``plugins.disabled_by_update`` (a parsed config.yaml); True when
+    it was there. Hermes keeps that record for a plugin an update had to turn off and turns the plugin
+    back on once it fits: after the person switched Blackbox off, a later update must not."""
+    plugins = data.get("plugins")
+    record = plugins.get("disabled_by_update") if isinstance(plugins, dict) else None
+    if not isinstance(record, dict) or "blackbox" not in record:
+        return False
+    del record["blackbox"]
+    if not record:
+        del plugins["disabled_by_update"]
+    return True
+
+
 @serial.serialized
 @declined.remembers("hermes", switched_off=True)
 @yaml_files.edits_config
@@ -262,9 +276,10 @@ def detach_hermes(home: Path, *, remove_files: bool = False, dry_run: bool = Fal
     try:
         config_path = home / "config.yaml"
         data = yaml_files.load_yaml(config_path)
-        if enabled_list_has(data, "blackbox"):
+        recorded = forget_update_record(data)
+        if enabled_list_has(data, "blackbox") or recorded:
             if not dry_run:
-                data["plugins"]["enabled"] = [p for p in data["plugins"]["enabled"] if p != "blackbox"]
+                data["plugins"]["enabled"] = [p for p in data["plugins"].get("enabled") or [] if p != "blackbox"]
                 yaml_files.dump_yaml(config_path, data)
             report["disabled"] = True
         else:

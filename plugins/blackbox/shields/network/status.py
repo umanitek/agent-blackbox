@@ -18,7 +18,7 @@ from ...kernel.config import load_blackbox_config
 from ..contract import ShieldMode, ShieldStatus, StatusRow, StatusSection
 from . import helper, mode as mode_module
 from .. import helper_link
-from .protect import enforcer_status
+from .protect import blocklists, enforcer_status
 
 #: How a person installs the helper on this OS (KI-661).
 HELPER_HOW = system_helper.INSTALL_HOW
@@ -26,7 +26,8 @@ HELPER_HOW = system_helper.INSTALL_HOW
 
 #: What each protection does, for its row.
 WHAT = {
-    mode_module.DNS: "Refuses the verified threat graph's malicious domains (and the lists you chose) for every app.",
+    mode_module.DNS: ("Refuses the verified threat graph's malicious domains (and the lists you chose) "
+                     "for every app that uses this machine's DNS settings."),
     mode_module.FIREWALL: ("Drops traffic to and from the verified threat graph's malicious IP addresses, and refuses "
                            "the address-and-port pairs it lists on that port."),
     mode_module.CUT: "Ends connections already open to listed addresses.",
@@ -85,8 +86,10 @@ def _helper_rows(applied: Mapping[str, Any]) -> tuple[StatusRow, ...]:
 def _helper_section(applied: Mapping[str, Any]) -> StatusSection:
     pairing = helper_link.pairing()
     if not helper.installed():
-        row = StatusRow(icon="↓", state=mode_module.NEEDS_HELPER, text="System protection helper not installed",
-                        sub=HELPER_HOW)
+        skipped = system_helper.skipped_on_purpose()
+        row = StatusRow(icon="↓", state=mode_module.NEEDS_HELPER,
+                        text="System protection helper not installed" + (" (skipped on purpose)" if skipped else ""),
+                        sub=("The install left it out on purpose (for tests). " if skipped else "") + HELPER_HOW)
     elif pairing != helper_link.PAIRED:
         # A keyed helper refuses every plan this Blackbox cannot sign: say so, with the fix.
         text = ("System protection helper not paired" if pairing == helper_link.NOT_PAIRED
@@ -103,10 +106,31 @@ def _helper_section(applied: Mapping[str, Any]) -> StatusSection:
                          "Firewall, cutting and SSH lockdown.", (row, *_helper_rows(applied)))
 
 
+def _list_rows(mode: ShieldMode) -> tuple[StatusRow, ...]:
+    """A row per public list chosen: the names it blocks, or — loudly — that it blocks nothing and why (BB-092)."""
+    chosen = set(mode_module.option(mode, mode_module.OPT_LISTS)) if mode.enabled else set()
+    rows = []
+    for pack in (pack for pack in mode_module.list_packs() if pack.id in chosen):
+        now = blocklists.state(pack)
+        if now.names and now.refused:
+            rows.append(StatusRow(icon="!", state="warn", text=f"{pack.name}: using the copy from {now.copy_date} ({now.names:,} names)",
+                                  sub=f"The newest download was not taken: {now.refused}. If the list really is smaller now, "
+                                      "accept its new size on Network Shield's page."))
+        elif now.names:
+            rows.append(StatusRow(icon="●", state="active", text=f"{pack.name}: {now.names:,} names",
+                                  sub="Refused through DNS Shield and the agents' guard."))
+        else:
+            rows.append(StatusRow(icon="!", state="warn", text=f"{pack.name} could not be downloaded: it blocks nothing",
+                                  sub=f"The list {now.problem}. Blackbox tries again every day."))
+    return tuple(rows)
+
+
 def build(mode: ShieldMode) -> ShieldStatus:
     """The card for *mode*."""
     applied = enforcer_status.summary(wanted=mode_module.protections(mode))
     rows = tuple(_row(protection, mode, applied) for protection in mode_module.PROTECTIONS)
+    lists = _list_rows(mode)
     return ShieldStatus(shield_id=mode_module.SHIELD_ID, mode=mode, blocking=load_blackbox_config().mode == "block",
                         sections=(StatusSection("Protections", "What Network Shield runs on this machine.", rows),
+                                  *((StatusSection("Lists you chose", "The public lists Network Shield also blocks.", lists),) if lists else ()),
                                   _helper_section(applied)))

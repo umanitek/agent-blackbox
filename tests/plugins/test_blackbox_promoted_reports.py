@@ -60,7 +60,7 @@ class Node:
         return on_error
 
     def status(self, timeout=None):
-        return {"networkId": NETWORK, "storeUrl": STORE_URL}
+        return {"networkId": NETWORK, "networkConfig": "testnet", "storeUrl": STORE_URL}
 
 
 @pytest.fixture
@@ -68,7 +68,7 @@ def world(monkeypatch):
     store = NodeStore()
     use_store(monkeypatch, store)
     monkeypatch.setattr(community, "curator_today", lambda: TODAY)
-    monkeypatch.setattr(community, "verified_manifest_history", lambda client, graph, environment: (V1, V2))
+    monkeypatch.setattr(community, "verified_manifest_history", lambda client, graph, environment, **_: (V1, V2))
     return store
 
 

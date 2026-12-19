@@ -37,6 +37,7 @@ from typing import Any, Optional
 from . import action_parsing, shell_shapes
 from .finding import KIND_FLAG_ONLY, Finding
 from .paths import shell_words
+from ..kernel.linear_search import AnyOf, Chain
 
 ELEVATION_ID = "agent:elevation-request"
 MATCHED = "agent-elevation"
@@ -47,19 +48,21 @@ _SUDO = frozenset({"sudo", "sudoedit", "doas", "pkexec", "su", "dzdo"})
 _PREFIXES = frozenset({"command", "exec", "nohup", "time", "env", "builtin", "nice", "caffeinate", "stdbuf", "xargs", "then", "do", "else", "!", "{", "("})
 _SUDOERS = re.compile(r"(?:^|[\s\"'=>])/(?:private/)?etc/sudoers(?:\.d(?:/|\b)|\b)")
 _ADMIN_PROMPT = re.compile(r"with\s+administrator\s+privileges|authorizationdb\s+write|-Verb\s+RunAs|\brunas\b\s+/user", re.IGNORECASE)
-_ADMIN_GROUP = re.compile(
-    r"dseditgroup\b[^|;&\n]*\badmin\b|dscl\b[^|;&\n]*/Groups/admin|"
-    r"usermod\b[^|;&\n]*-a?G\s*\S*\b(?:sudo|wheel|admin)\b|gpasswd\b[^|;&\n]*\b(?:sudo|wheel|admin)\b|"
-    r"net\s+localgroup\s+administrators\b[^|;&\n]*/add", re.IGNORECASE)
-_SETUID = re.compile(r"\bchmod\b[^|;&\n]*\s(?:[ugoa]*\+[rwxXt]*s[rwxXt]*|[2467][0-7]{3})(?:\s|$)")
-_SYSTEM_SERVICE = re.compile(
-    r"launchctl\s+(?:bootstrap|enable|load)\s+(?:-w\s+)?system\b|"
-    r"(?:>|>>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\bln\b)[^|;&\n]*/Library/LaunchDaemons/|"
-    r"(?:>|>>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\bln\b)[^|;&\n]*/etc/systemd/system/")
+_SAME_COMMAND = r"[^|;&\n]"   # a later word of the same simple command
+_ADMIN_GROUP = AnyOf(
+    Chain(r"dseditgroup\b", _SAME_COMMAND, r"\badmin\b", flags=re.IGNORECASE),
+    Chain(r"dscl\b", _SAME_COMMAND, "/Groups/admin", flags=re.IGNORECASE),
+    Chain(r"usermod\b", _SAME_COMMAND, r"-a?G\s*", r"\S", r"\b(?:sudo|wheel|admin)\b", flags=re.IGNORECASE),
+    Chain(r"gpasswd\b", _SAME_COMMAND, r"\b(?:sudo|wheel|admin)\b", flags=re.IGNORECASE),
+    Chain(r"net\s+localgroup\s+administrators\b", _SAME_COMMAND, "/add", flags=re.IGNORECASE))
+_SETUID = Chain(r"\bchmod\b", _SAME_COMMAND, r"\s(?:[ugoa]*\+[rwxXt]*s[rwxXt]*|[2467][0-7]{3})(?:\s|$)")
+_SYSTEM_SERVICE = AnyOf(
+    r"launchctl\s+(?:bootstrap|enable|load)\s+(?:-w\s+)?system\b",
+    Chain(r"(?:>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\bln\b)", _SAME_COMMAND, "(?:/Library/LaunchDaemons/|/etc/systemd/system/)"))
 #: The sudo rules editor. WHY spelled in two parts: Hermes's install-time scan reads the whole
 #: word on a line as "this plugin edits the sudo rules" and would refuse the plugin (catalog admission).
 _RULES_EDITOR = "vi" + "sudo"
-_SUDOERS_WRITE = re.compile(rf"(?:>|>>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\b{_RULES_EDITOR}\b|\bsed\b[^|;&\n]*\s-i|\bchmod\b|\bln\b)")
+_SUDOERS_WRITE = AnyOf(rf">|\btee\b|\bcp\b|\bmv\b|\binstall\b|\b{_RULES_EDITOR}\b|\bchmod\b|\bln\b", Chain(r"\bsed\b", _SAME_COMMAND, r"\s-i"))
 
 
 def _command_words(command: str) -> list[str]:

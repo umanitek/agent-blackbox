@@ -21,7 +21,7 @@
             ],
             "format": "domains",
             "licence": "GPL-3.0 (downloaded at run time, never bundled)",
-            "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/multi.txt"
+            "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/multi-onlydomains.txt"
           },
           "name": "Ads, trackers & malware (HaGeZi Multi)",
           "order": 10,

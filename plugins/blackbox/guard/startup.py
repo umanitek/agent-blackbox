@@ -1,6 +1,6 @@
 """Blackbox's start inside Hermes: the hooks are Hermes's in microseconds, the guard loads beside them.
 
-Private security finding ``2026-11-26-linux-hermes-plugin-load-past-hermes-s-1`` (Linux round L7,
+Private security finding (2026-11-26, Linux round L7,
 High; BB-LINUX-PENDING-cc89c4): Hermes gives each plugin's import + ``register()``
 ``plugins.load_timeout_seconds`` (10 s by default) and DROPS a plugin that overruns it
 ("Failed to load plugin 'blackbox': load timed out after 10s"). Blackbox's ``register()`` used to
@@ -81,6 +81,10 @@ BROKEN_LINE = "Blackbox could not start in this Hermes"
 LOST_LINE = "Blackbox could not record this Hermes session"
 NOT_CHECKED_MESSAGE = ("Blackbox is still starting on this busy computer and has not checked this action yet, "
                        "so it was not run. Try it again in a moment.")
+NOT_JUDGED_MESSAGE = ("Blackbox could not check this action in time, so it was refused. The computer may be very busy, or "
+                      "the action takes long to read: try it again, or in smaller steps.")
+#: Judgements left running past their time; at this many, new calls are refused at once until one ends.
+MAX_OVERDUE = 3
 _GATED = ("pre_tool_call", "post_tool_call", "pre_api_request", "on_session_start", "on_session_end")
 #: Hermes's hook name → the guard's function (:mod:`.hooks`).
 _GUARD_NAMES = {"pre_tool_call": "on_pre_tool_call", "post_tool_call": "on_post_tool_call",
@@ -237,10 +241,42 @@ def pre_tool_call(*args: Any, **kwargs: Any) -> Optional[dict[str, str]]:
         return None
     hooks = START.hooks if START.state == READY else START.ready_hooks(wait_seconds())
     if hooks is not None:
-        return hooks.on_pre_tool_call(*args, **kwargs)
+        return _judged_in_time(hooks, args, kwargs, wait_seconds())
     if START.state == FAILED:
         return None   # fail-open: the reason is in Hermes's log, and the watcher's HIGH finding
     return {"action": "block", "message": NOT_CHECKED_MESSAGE}
+
+
+_OVERDUE = threading.Semaphore(MAX_OVERDUE)
+
+
+def _judged_in_time(hooks: Any, args: tuple, kwargs: dict, wait: float) -> Optional[dict[str, str]]:
+    """The guard's verdict, or a refusal in Blackbox's own words after *wait* seconds, logged as a guard error.
+    WHY: Hermes stops a call whose hook overruns, but says only that a plugin timed out, and nothing recorded which
+    call or why. The judgement runs on its own thread, in the caller's context, and is left to end by itself."""
+    outcome: list[Any] = []
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            outcome.append(hooks.on_pre_tool_call(*args, **kwargs))
+        except BaseException as exc:   # health: allow BLE001 -- raised again for Hermes, which fails closed on it
+            outcome.append(exc)
+        finally:
+            _OVERDUE.release()
+            done.set()
+
+    started = _OVERDUE.acquire(timeout=wait)
+    if started:
+        threading.Thread(target=contextvars.copy_context().run, args=(run,), name="blackbox-judge", daemon=True).start()
+    if not started or not done.wait(wait):
+        tool = str(kwargs.get("tool_name") or (args[0] if args else ""))
+        hooks.reporting.hook_failed("pre_tool_call", TimeoutError(f"no verdict in {wait:.0f} s"), tool_name=tool,
+                                    consequence="the action was refused")
+        return {"action": "block", "message": NOT_JUDGED_MESSAGE}
+    if isinstance(outcome[0], BaseException):
+        raise outcome[0]
+    return outcome[0]
 
 
 def _observer(name: str) -> Callable[..., None]:

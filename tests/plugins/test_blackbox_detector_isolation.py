@@ -1,6 +1,6 @@
 """One detector that fails never ends the other checks for the call (KI-489).
 
-``detect_all`` and the hook's ``_raw_findings`` used to run their detectors in a
+``detect_all`` and the guard's ``judgement.raw_findings`` used to run their detectors in a
 row with nothing between them: an exception in one reached the hook's outer
 fail-open ``except`` and the whole call passed unchecked. A number too long for
 ``int()`` (more than 4,300 digits) in a chain id or an approval amount did that.
@@ -18,7 +18,7 @@ from plugins.blackbox import shields
 from plugins.blackbox.detection import detect_all, detectors
 from plugins.blackbox.detection.transactions import amounts
 from plugins.blackbox.detection.transactions.chains import chain_named
-from plugins.blackbox.guard import hooks
+from plugins.blackbox.guard import hooks, judgement
 from plugins.blackbox.kernel.config import BlackboxConfig
 from plugins.blackbox.ruleset import Ruleset
 
@@ -110,10 +110,10 @@ def test_the_hook_keeps_its_other_checks_when_one_of_its_own_detectors_fails(mon
     def explode(*args, **kwargs):
         raise RuntimeError("boom")
     monkeypatch.setattr(hooks.detection, "detect_guard_tamper", explode)
-    monkeypatch.setattr(hooks, "_kill_list_findings", explode)
+    monkeypatch.setattr(judgement, "_kill_list_findings", explode)
 
-    raw = hooks._raw_findings(BlackboxConfig(), Ruleset(), "terminal", {"command": _key_send()},
-                              shields.snapshot())
+    raw = judgement.raw_findings(BlackboxConfig(), Ruleset(), "terminal", {"command": _key_send()},
+                                 shields.snapshot())
 
     assert "secret" in _categories(raw)
 

@@ -42,7 +42,7 @@ from .. import community
 from ..kernel import constants, signing
 from ..kernel.dkg_client import DkgClient, DkgError
 from ..kernel.signing import promotion_statement as statement
-from ..kernel.store import StoreClient, loopback_store_url
+from ..kernel.store import StoreClient, reader_url
 from .context import CurateContext
 
 #: Copies of one report a lookup reads at most (keep-alive copies, a shared and a verified one).
@@ -161,7 +161,7 @@ def _store_rows(client: DkgClient, sparql: str) -> Optional[list[Any]]:
     """The rows of one SELECT on the node's own store; None when the store
     could not be asked or could not tell."""
     try:
-        url = loopback_store_url(client.status(timeout=5.0))
+        url = reader_url(client.status(timeout=5.0))
     except DkgError:
         return None
     answer = StoreClient(url).select(sparql) if url else None

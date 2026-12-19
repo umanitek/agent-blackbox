@@ -9,6 +9,8 @@ notification per alert it has not seen (``key``). These kinds:
   findings, every route, and the OS sandbox's refusals);
 * ``permission-request`` — an agent inside the sandbox wants a permission on "ask" (sandbox
   permissions: Docker, opening an app …); the person answers in Blackbox;
+* ``terminal-grants`` — an agent inherits Accessibility, Input Monitoring, Screen Recording or Full Disk
+  Access from its terminal, and the settings that stop it are off: once per agent, a warning only;
 * ``path-restored`` — the block that puts the agent sandbox's launchers first on PATH was removed or
   changed in a shell startup file, and File Shield put it back (KI-535);
 * ``file-known-bad`` / ``file-new`` — a watched folder's scan (an add-on, through
@@ -136,6 +138,13 @@ def _request_alerts() -> list[dict[str, Any]]:
             for request in sandbox.permissions.requests.pending()]
 
 
+def _grant_alerts() -> list[dict[str, Any]]:
+    """An agent inherits a privacy grant of its terminal (``sandbox.terminal_grants``): once per agent per set."""
+    return [_alert(f"terminal-grants:{found.agent}:{'+'.join(found.grants)}", "terminal-grants", found.ts, "medium", "", found.agent,
+                   sandbox.terminal_grants.sentence(found, _agent_name(found.agent) if found.agent else "An agent"))
+            for found in sandbox.terminal_grants.held()]
+
+
 def _watched_alerts() -> list[dict[str, Any]]:
     rows = []
     for found in watched.recent(MAX_ALERTS):
@@ -160,5 +169,5 @@ def shield_alerts() -> list[ShieldAlert]:
 def alerts(limit: int = MAX_ALERTS) -> list[dict[str, Any]]:
     """The shield's latest alerts (changes inside protected items, refusals, a restored PATH block,
     a watched folder's new and known-bad files), newest first."""
-    merged = _change_alerts() + _hit_alerts() + _restore_alerts() + _watched_alerts() + _package_alerts() + _request_alerts()
+    merged = _change_alerts() + _hit_alerts() + _restore_alerts() + _watched_alerts() + _package_alerts() + _request_alerts() + _grant_alerts()
     return sorted(merged, key=lambda alert: -alert["ts"])[:max(0, limit)]

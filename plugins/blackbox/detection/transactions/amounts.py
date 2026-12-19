@@ -21,6 +21,8 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 
+from ...kernel.whole_numbers import whole_number
+
 #: An amount at least this large is unlimited in practice. WHY 2^159 and not 2^255:
 #: Permit2 amounts are uint160, so ITS unlimited is 2^160−1; and no real token has
 #: anywhere near 2^159 base units in existence (the largest supplies are about 2^110).
@@ -54,6 +56,16 @@ def _plain(text: str) -> str:
     return _BIGINT_SUFFIX.sub(r"\1", text)
 
 
+def _at_least(number: str, floor: Decimal) -> bool:
+    """Whether the decimal or scientific *number* is *floor* or more; False for text that is no number.
+    An exponent too long for ``Decimal`` is an amount past every floor, never "no amount"."""
+    try:
+        return Decimal(number) >= floor
+    except InvalidOperation:
+        mantissa = number.lower().partition("e")[0]
+        return _SCIENTIFIC.fullmatch(number) is not None and bool(mantissa.strip("0."))
+
+
 def _power_value(match: re.Match) -> int:
     base, exponent = (match.group(1), match.group(2)) if match.group(1) else (match.group(3), match.group(4))
     if match.group(5):
@@ -82,16 +94,11 @@ def is_unlimited(text: str) -> bool:
     if power:
         return _power_value(power) >= UNLIMITED_FLOOR
     if _SCIENTIFIC.fullmatch(plain):
-        try:
-            return Decimal(plain) >= UNLIMITED_FLOOR
-        except InvalidOperation:
-            return False
+        return _at_least(plain, Decimal(UNLIMITED_FLOOR))
     digits = plain.replace("_", "")
-    if digits.isdigit():
-        # WHY not int(…, 0): it refuses a leading zero; and a number this long is past the
-        # floor without converting it (int() refuses very long digit strings).
-        significant = digits.lstrip("0") or "0"
-        return len(significant) > _FLOOR_DIGITS or int(significant) >= UNLIMITED_FLOOR
+    amount = whole_number(digits, UNLIMITED_FLOOR)
+    if amount is not None:
+        return amount >= UNLIMITED_FLOOR
     try:
         return int(digits, 16) >= UNLIMITED_FLOOR if digits.lower().startswith("0x") else False
     except ValueError:
@@ -108,7 +115,4 @@ def is_unlimited_solana(text: str) -> bool:
     plain = _plain(text)
     if plain.upper() == "ALL":
         return True
-    try:
-        return Decimal(plain) >= SOLANA_UNLIMITED_FLOOR
-    except InvalidOperation:
-        return False
+    return _at_least(plain, SOLANA_UNLIMITED_FLOOR)

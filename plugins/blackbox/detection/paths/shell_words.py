@@ -21,11 +21,11 @@ Pure and deterministic; reads no files.
 
 from __future__ import annotations
 
-import fnmatch
 import os
 import re
 from dataclasses import dataclass
 
+from ..command_line import heredocs, parameters
 from ..command_line.lexer import split_words
 
 #: The words that end one simple command: the list operators, pipes, redirects and a subshell's brackets.
@@ -53,7 +53,7 @@ class ShellFileArg:
 _HOME_VARIABLE = re.compile(r"^(?:\$HOME(?![A-Za-z0-9_])|\$\{HOME(?::?[-=?][^}]*)?\}|%USERPROFILE%|(?i:\$env:(?:USERPROFILE|HOME))(?![A-Za-z0-9_]))")
 #: Linux's ``/proc`` spellings of the root folder: a process's ``root`` link (``/proc/self/root``,
 #: ``/proc/thread-self/root``, ``/proc/<pid>/root``, a thread's ``/proc/<pid>/task/<tid>/root``), as
-#: often as it is repeated. Private security finding ``2026-11-24-linux-proc-self-root-home-reads-the-prot``
+#: often as it is repeated. Private security finding (2026-11-24)
 #: (Linux round L1, High): REAL Claude Code read ``cat /proc/self/root$HOME/Documents/Secret/…``.
 _PROC_ROOT = re.compile(r"^(?:/+proc/+(?:self|thread-self|\d+)(?:/+task/+\d+)?/+root(?=/|\$|$))+")
 #: The acting process's own working folder through ``/proc`` (``/proc/self/cwd/x``): the folder the
@@ -103,43 +103,6 @@ def _segment_end(words: list[str], start: int) -> int:
 _ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 
 
-#: A variable where it is used: ``$NAME``, ``${NAME}``, ``${NAME<op>…}`` (every parameter-expansion
-#: operator: defaults, substrings, pattern removal and replacement, case changes), ``${!NAME}``
-#: (indirection) and ``${NAME[i]}`` (an array element).
-_PARAMETER = re.compile(r"\$\{(!?)([A-Za-z_][A-Za-z0-9_]*)(\[[^]]*\])?([^}]*)\}|\$([A-Za-z_][A-Za-z0-9_]*|[1-9])")
-
-
-def _expanded(value: str, operation: str) -> str:
-    """*value* after the parameter-expansion *operation* (``:0``, ``%/``, ``#x``, ``//a/b``, ``^^``,
-    ``:-d``, ``:+w`` …), worked out as the shell does for the cases a path can use; an operation it
-    does not know leaves *value* as it is (pentest 2026-12-03: ``${HOME:0}``, ``${HOME%/}`` …)."""
-    if not operation:
-        return value
-    if operation[0] == ":" and operation[1:2] in ("-", "=", "?"):
-        return value or operation[2:]
-    if operation[0] in ("-", "=", "?"):
-        return value
-    if operation[:2] == ":+" or operation[0] == "+":
-        return operation.split("+", 1)[1] if value else ""
-    if operation[0] == ":" and re.match(r"^:\s*\d+(?::\d+)?$", operation):
-        start, _, length = operation[1:].strip().partition(":")
-        return value[int(start):int(start) + int(length)] if length else value[int(start):]
-    for marker, longest, strip_end in (("##", True, False), ("#", False, False), ("%%", True, True), ("%", False, True)):
-        if operation.startswith(marker):
-            pattern = operation[len(marker):]
-            cuts = range(len(value) + 1) if not longest else range(len(value), -1, -1)
-            for cut in (sorted(cuts, reverse=not longest) if strip_end else cuts):
-                piece = value[cut:] if strip_end else value[:cut]
-                if fnmatch.fnmatchcase(piece, pattern or ""):
-                    return value[:cut] if strip_end else value[cut:]
-            return value
-    if operation.startswith("/"):
-        every = operation.startswith("//")
-        old, _, new = operation[2 if every else 1:].partition("/")
-        return value.replace(old, new) if every else value.replace(old, new, 1) if old else value
-    return {"^^": value.upper(), ",,": value.lower(), "^": value[:1].upper() + value[1:], ",": value[:1].lower() + value[1:]}.get(operation, value)
-
-
 def _sets(segment: list[str]) -> dict[str, str]:
     """What one simple command sets for the words after it: ``printf -v NAME '%s' VALUE``,
     ``read NAME <<< VALUE``, ``set -- A B`` (``$1``, ``$2`` …)."""
@@ -162,7 +125,7 @@ def with_variables(words: list[str]) -> list[str]:
     on the line that carries a default reads as its default. Any other variable is kept as written."""
     values: dict[str, str] = {}
     arrays: dict[str, list[str]] = {}
-    home = os.path.expanduser("~")
+    home, work = os.path.expanduser("~"), parameters.Work()
 
     def value(found: re.Match) -> str:
         indirect, name, index, operation = found.group(1), found.group(2) or found.group(5), found.group(3), found.group(4) or ""
@@ -174,10 +137,10 @@ def with_variables(words: list[str]) -> list[str]:
             items = arrays.get(name) or []
             return items[0] if items and index in ("[0]", "[@]", "[*]") else found.group(0)
         if name == "HOME" and name not in values:   # the home folder itself keeps its one spelling
-            result = _expanded(home, operation)
+            result = parameters.expanded(home, operation, work)
             return "$HOME" if result == home else result
         if name in values:
-            return _expanded(values[name], operation)
+            return parameters.expanded(values[name], operation, work)
         if operation[:1] in ("-", "=") or operation[:2] in (":-", ":="):   # not set on the line: its default
             return operation.lstrip(":")[1:]
         return found.group(0)
@@ -187,7 +150,7 @@ def with_variables(words: list[str]) -> list[str]:
     for index, word in enumerate(words):
         if word.endswith("=") and _ASSIGNMENT.match(word) and words[index + 1:index + 2] == ["("]:   # NAME=( a b ): the lexer splits it
             end = words.index(")", index) if ")" in words[index:] else len(words)
-            arrays[word[:-1]] = [_PARAMETER.sub(value, item) if "$" in item else item for item in words[index + 2:end]]
+            arrays[word[:-1]] = [parameters.put_in(item, value) if "$" in item else item for item in words[index + 2:end]]
         if word in SEPARATORS:
             values.update(_sets(current))
             current = []
@@ -195,11 +158,11 @@ def with_variables(words: list[str]) -> list[str]:
             continue
         assignment = _ASSIGNMENT.match(word)
         if assignment:
-            values[assignment.group(1)] = _PARAMETER.sub(value, assignment.group(2)) if "$" in assignment.group(2) else assignment.group(2)
+            values[assignment.group(1)] = parameters.put_in(assignment.group(2), value) if "$" in assignment.group(2) else assignment.group(2)
             out.append(word)
             current.append(word)
             continue
-        expanded = _PARAMETER.sub(value, word) if "$" in word else word
+        expanded = parameters.put_in(word, value) if "$" in word else word
         out.append(expanded)
         current.append(expanded)
     return out
@@ -265,19 +228,10 @@ def without_message_text(name: str, rest: list[str]) -> list[str]:
     return kept
 
 
-#: A heredoc handed to ``git commit`` / ``git tag`` as the message on standard input (``-F -``):
-#: only when ``git`` is the program of that simple command and nothing between it and ``<<`` ends
-#: the command (a ``python3 - <<EOF`` after a ``;`` keeps its body judged as code).
-_MESSAGE_HEREDOC = re.compile(
-    r"(?m)^(?P<head>(?:[^\n]*?(?:&&|\|\||;)[ \t]*)?[ \t]*git(?:[ \t]+-[Cc][ \t]+[^\s;&|<>]+)?[ \t]+(?:commit|tag)\b"
-    r"[^\n;&|<>]*?(?:-F|--file)[ =]?-(?=[ \t])[^\n;&|<>]*<<-?[ \t]*"
-    r"(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)[^\n]*)\n(?P<body>.*?)\n[ \t]*(?P=tag)[ \t]*$", re.DOTALL)
-
-
 def without_message_heredocs(text: str) -> str:
     """*text* with the body of each heredoc that is a git commit or tag message taken out (its
     command line stays and is judged as usual): the message is git's text, not command lines."""
-    return _MESSAGE_HEREDOC.sub(lambda found: found.group("head"), text) if "<<" in text else text
+    return heredocs.replaced(text, heredocs.messages(text), lambda found: found.head)
 
 
 #: ssh's flags that take no value and change nothing on THIS machine.
@@ -387,7 +341,7 @@ def names_only_to_write(command: str, path: str) -> bool:
     an output redirection (``> .env``, ``>> .env``, ``>| .env``), or as a word of a program in
     :data:`NAMING_WITHOUT_READING`. Any other naming may read it (a reader Blackbox does not list
     — ``perl -ne print``, ``xz -c``, ``split`` — reads all the same; pentest 2026-12-03)."""
-    redirected = re.compile(r"(?:\d*|&)(?:>>?|>\|)\s*['\"]?" + re.escape(path) + r"['\"]?(?=\s|$|[;&|)])")
+    redirected = re.compile(r"(?:(?<!\d)\d*|&)(?:>>?|>\|)\s*['\"]?" + re.escape(path) + r"['\"]?(?=\s|$|[;&|)])")
     for segment in segments(words(redirected.sub(" ", command))):
         if path in " ".join(segment) and not _names_without_reading(segment, path):
             return False

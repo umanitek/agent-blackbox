@@ -91,6 +91,7 @@ RestartSec=2
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=read-only
+UMask=0077
 RuntimeDirectory=blackbox-netd
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE CAP_KILL CAP_AUDIT_READ CAP_SYS_PTRACE CAP_CHOWN CAP_FOWNER
 StandardOutput=append:{home}/netd.log
@@ -112,6 +113,7 @@ pub fn install_into(args: &InstallArgs, layout: &Layout, systemd: &dyn Systemd, 
     if args.team_id.is_some() {
         return Err("--team-id is a macOS signature check; Linux checks the SHA-256 only".into());
     }
+    crate::install_steps::refuse_downgrade(&layout.receipt, args.allow_downgrade)?;   // before anything changes
     ensure_lib(&layout.lib).map_err(|error| format!("{}: {error}", layout.lib.display()))?;
     let staging = layout.lib.join(format!(".netd-staging-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
@@ -184,7 +186,7 @@ fn put_in_place(args: &InstallArgs, copy: &Path, layout: &Layout, systemd: &dyn 
     let made = missing_folders(folder);
     fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     record_made_folders(&layout.lib, &made).map_err(|error| format!("{}: {error}", layout.lib.display()))?;
-    fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
+    make_traversable(&layout.lib, folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     let incoming = folder.join(format!(".{PROGRAM}.incoming"));
     fs::copy(copy, &incoming).map_err(|error| format!("{}: {error}", incoming.display()))?;
     fs::set_permissions(&incoming, fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
@@ -204,6 +206,25 @@ fn put_in_place(args: &InstallArgs, copy: &Path, layout: &Layout, systemd: &dyn 
 /// an uninstall removes each again when it is empty, and never a folder that was there before
 /// (KI-677, Linux round L2: an empty /usr/local/libexec was left on Ubuntu 22.04).
 const MADE_FOLDERS: &str = "made-folders";
+
+/// Makes the launcher *folder* and every folder the install recorded making above it
+/// world-traversable (0755), on EVERY install and upgrade. WHY (BB-LINUX-050, Linux round L9,
+/// 2026-12-07): a fresh install under a tight umask (077, as the installer sets while it handles
+/// the plan key) made both `/usr/local/libexec` and `…/blackbox` 0700 via `create_dir_all`; only
+/// the leaf was chmod'd, so the person could not traverse `/usr/local/libexec` to reach
+/// `blackbox-sandbox` — every agent fell back to Blackbox's hooks only, silently. Only folders
+/// Blackbox recorded creating ([`made_folders`]) are touched, so a pre-existing `/usr/local` is
+/// never changed; an install over a folder an older build left 0700 is also put right.
+fn make_traversable(lib: &Path, folder: &Path) -> std::io::Result<()> {
+    let mut targets: Vec<PathBuf> = made_folders(lib).into_iter().filter(|made| folder.starts_with(made)).collect();
+    if !targets.iter().any(|dir| dir == folder) {
+        targets.push(folder.to_path_buf());
+    }
+    for dir in targets {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
 
 /// *folder* and every folder above it that does not exist yet, outermost first.
 fn missing_folders(folder: &Path) -> Vec<PathBuf> {
@@ -348,7 +369,7 @@ mod tests {
         assert!(unit.contains("Restart=always") && unit.contains("NoNewPrivileges=yes"), "{unit}");
         assert!(unit.contains(&format!("ExecStart={}", layout.binary.display())));
         assert!(link::load_key(&layout.home).usable().is_some_and(|key| key.len() == link::KEY_BYTES));
-        assert_eq!(fs::read_to_string(&layout.receipt).unwrap(), format!("sha256 {}\n", hex::encode(Sha256::digest(b"new helper"))));
+        assert_eq!(fs::read_to_string(&layout.receipt).unwrap(), format!("sha256 {}\nversion {}\n", hex::encode(Sha256::digest(b"new helper")), crate::install_steps::VERSION));
         assert!(systemd.state.borrow().active && systemd.state.borrow().relabelled.len() == 2, "labelled for SELinux, started");
         assert!(fs::read_dir(&layout.lib).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".netd-staging")));
         let _ = fs::remove_dir_all(&dir);
@@ -384,6 +405,35 @@ mod tests {
         install_into(&args_for(&dir, b"helper"), &there, &FakeSystemd::default(), &no_put_back).unwrap();
         uninstall_from(&there, &FakeSystemd::default(), &Vec::new).unwrap();
         assert!(dir.join("libexec/the-persons-tool").exists() && !dir.join("libexec/blackbox").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// BB-LINUX-050 (Linux round L9, 2026-12-07): a fresh install under a tight umask made the
+    /// launcher's folders 0700, so the person could not traverse `/usr/local/libexec` to reach
+    /// `blackbox-sandbox` and every agent fell back to the hooks only. Every folder the install
+    /// recorded making, up to the launcher, is world-traversable afterwards; a folder Blackbox did
+    /// not make (the person's own `/usr/local/libexec`) is left exactly as it was.
+    #[test]
+    fn the_launcher_folders_the_install_made_are_made_traversable_but_a_foreign_one_is_left_alone() {
+        let (dir, layout) = layout("traverse");
+        let folder = layout.binary.parent().unwrap().to_path_buf();   // <dir>/libexec/blackbox
+        let libexec = folder.parent().unwrap().to_path_buf();         // <dir>/libexec
+        fs::create_dir_all(&layout.lib).unwrap();
+        // As create_dir_all under umask 077 leaves them, recorded as made (neither existed before):
+        record_made_folders(&layout.lib, &[libexec.clone(), folder.clone()]).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        for each in [&libexec, &folder] {
+            fs::set_permissions(each, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        make_traversable(&layout.lib, &folder).unwrap();
+        assert_eq!(fs::metadata(&libexec).unwrap().permissions().mode() & 0o777, 0o755, "the person can traverse to the launcher");
+        assert_eq!(fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o755);
+        // A folder Blackbox never recorded making is never widened (only the launcher folder itself is).
+        let theirs = dir.join("theirs");
+        fs::create_dir_all(theirs.join("blackbox")).unwrap();
+        fs::set_permissions(&theirs, fs::Permissions::from_mode(0o700)).unwrap();
+        make_traversable(&layout.lib, &theirs.join("blackbox")).unwrap();
+        assert_eq!(fs::metadata(&theirs).unwrap().permissions().mode() & 0o777, 0o700, "a folder we did not make stays as it was");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -464,5 +514,12 @@ mod tests {
         assert!(install_into(&args, &layout, &FakeSystemd::default(), &no_put_back).unwrap_err().contains("macOS"));
         assert!(subcommand(&["uninstall".into(), "--all".into()]).unwrap().is_err() && subcommand(&[]).is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// G19.3: the helper runs with UMask=0077, the floor under every file it makes without a mode.
+    #[test]
+    fn the_unit_runs_with_a_private_umask() {
+        let unit = unit_text(Path::new("/usr/local/lib/blackbox/blackbox-netd"), Path::new("/var/lib/blackbox-netd"));
+        assert!(unit.split("[Install]").next().unwrap().lines().any(|line| line == "UMask=0077"), "{unit}");
     }
 }

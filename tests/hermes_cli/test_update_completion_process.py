@@ -85,6 +85,7 @@ def transition(tmp_path):
         "publish_launchers = lambda root: event('launchers')\n"
         "collect_superseded_generations = lambda root: event('collect')\n"
         "refuse_foreign_owned_venv = lambda root: None\n"
+        "_record_completion_attempt = lambda root, failed, reason='': None\n"
         "from pathlib import Path\n"
         "import os\n"
         "def arm_completion(root):\n"

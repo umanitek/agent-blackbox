@@ -67,6 +67,9 @@ class HealthInputs:
     #: DKG-lookup B5: why live verified lookups are degraded ("" = answering). The
     #: caller passes ``ruleset.live.HEALTH.read().problem()`` (the kernel reads no feature).
     verified_lookup_problem: str = ""
+    #: BB-095: the store answers while ``verified_lookup_problem`` stands (some verified assets are
+    #: not believed): checks still run and flag what they match, but clear no package.
+    verified_lookup_store_answers: bool = False
     #: The first verified sync, as the dashboard's progress watch sees it: "running" (its
     #: counts are moving), "stalled", "starting" (no numbers yet, bounded), or "" (not syncing,
     #: or nobody watching — the CLI).
@@ -80,6 +83,8 @@ class HealthInputs:
     #: Why the node's graph store will not open ("" = not known to be damaged): it never starts again
     #: by itself, so health says so and names the one action that rebuilds it.
     store_damage: str = ""
+    #: What is open about the node's store port, and what to do (None = nothing): ``sync.store_open(cfg)``.
+    store_open: Optional[tuple[str, str]] = None
     #: Why config.yaml could not be read at the last read ("" = it read): the last good settings stand.
     config_problem: str = ""
     #: Why the last verified-graph sync stopped before the graph was complete ("" = it did not, or
@@ -89,6 +94,8 @@ class HealthInputs:
     protection_stopped: bool = False
     #: Why the node is paused to protect the disk ("" = it is not; ``kernel.node_pause``, FIX-0624).
     node_paused: str = ""
+    #: The node's recent out-of-memory kills ("" = none in the last day; ``kernel.memory_kills``, BB-028).
+    node_memory_killed: str = ""
     #: Community sharing is on (``cfg.community_enabled``): a "waiting" node's shares are refused.
     sharing_enabled: bool = False
     #: Seconds since the person opted in to sharing (``community.consent.in_force_since()``), None

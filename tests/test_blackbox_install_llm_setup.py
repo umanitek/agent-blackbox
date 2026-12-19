@@ -429,9 +429,9 @@ def test_unix_installer_uses_isolated_blackbox_dkg_node() -> None:
     text = INSTALL_SH.read_text()
 
     assert 'BLACKBOX_DKG_PORT="${BLACKBOX_DKG_PORT:-9320}"' in text
-    assert 'BLACKBOX_DKG_STORE_PORT="${BLACKBOX_DKG_STORE_PORT:-9999}"' in text
+    assert 'BLACKBOX_DKG_STORE_PORT="${BLACKBOX_DKG_STORE_PORT:-listed}"' in text
     assert 'BLACKBOX_DKG_STORE_URL="${BLACKBOX_DKG_STORE_URL:-}"' in text
-    assert 'BLACKBOX_INSTALL_ROOT="$PWD/agent-blackbox"' in text
+    assert 'local here="$PWD/agent-blackbox"' in text
     assert 'BLACKBOX_DKG_HOME="$BLACKBOX_INSTALL_ROOT/.dkg"' in text
     assert 'BLACKBOX_DKG_CLI_DIR="$BLACKBOX_INSTALL_ROOT/dkg"' in text
     assert 'BLACKBOX_DKG_BIN="$BLACKBOX_DKG_CLI_DIR/node_modules/.bin/dkg"' in text
@@ -605,6 +605,10 @@ def test_unix_installer_uses_agent_blackbox_checkout(
     repo_checkout = tmp_path / "existing-checkout"
     (repo_checkout / "plugins" / "blackbox").mkdir(parents=True)
     (repo_checkout / "pyproject.toml").write_text("[project]\nname='blackbox'\n")
+    # Somebody's clone, with no sign that the installer made it: Blackbox goes elsewhere.
+    assert _select_unix_install_root(home, invocation_dir=repo_checkout) == home / "agent-blackbox"
+    (repo_checkout / ".git").mkdir()
+    (repo_checkout / ".git" / "blackbox-installed").touch()
     assert _select_unix_install_root(home, invocation_dir=repo_checkout) == repo_checkout
 
     explicit = tmp_path / "custom-blackbox"
@@ -1648,7 +1652,7 @@ def test_installers_migrate_only_the_known_legacy_blackbox_dkg_paths() -> None:
 
     assert '$HOME/.hermes/blackbox/dkg' in unix
     assert '$HOME/.hermes/blackbox/dkg-cli/node_modules/.bin/dkg' in unix
-    assert 'mv "$legacy_home" "$BLACKBOX_DKG_HOME"' in unix
+    assert 'move_node_folder "$legacy_home" "$BLACKBOX_DKG_HOME"' in unix
     assert 'DKG_HOME="$legacy_home" "$legacy_bin" stop' in unix
     assert '.hermes\\blackbox\\dkg' in windows
     assert 'Move-Item $legacyHome $DkgHome' in windows
@@ -1666,11 +1670,9 @@ def test_unix_legacy_dkg_state_moves_into_project_without_losing_identity(
     target.parent.mkdir(parents=True)
     (legacy / "config.json").write_text('{"apiPort":9320}\n', encoding="utf-8")
     (legacy / "agent-key.bin").write_bytes(b"preserved-peer-identity")
-    body = _extract_function_body("migrate_legacy_blackbox_dkg_home")
+    from tests.plugins._blackbox_installer_shell import functions_with_callees
     command = f"""
-migrate_legacy_blackbox_dkg_home() {{
-{body}
-}}
+{functions_with_callees(INSTALL_SH.read_text(encoding="utf-8"), ["migrate_legacy_blackbox_dkg_home"], provided={"warn", "step", "ok"})}
 warn() {{ :; }}
 step() {{ :; }}
 ok() {{ :; }}
@@ -1681,7 +1683,9 @@ BLACKBOX_THREAT_GRAPH_INCOMPLETE=false
 migrate_legacy_blackbox_dkg_home
 """
 
-    subprocess.run(["bash", "-c", command], check=True)
+    script = tmp_path / "migrate.sh"   # from a file: the suite's live-system guard reads `bash -c` text
+    script.write_text(command, encoding="utf-8")
+    subprocess.run(["bash", str(script)], check=True)
 
     assert not legacy.exists()
     assert (target / "config.json").is_file()

@@ -46,9 +46,15 @@ def bundled_layout(tmp_path, monkeypatch):
     judge_python._proven.cache_clear()
 
 
+def _with_library(statement: str) -> str:
+    """*statement* as the runner's local judgement runs it under the launcher's ``-I -S``: the recorded
+    library folders on the path by hand (``judge_python.library_folders``, ``judge_here``)."""
+    return f"import sys; sys.path.extend({judge_python.library_folders()!r}); {statement}"
+
+
 def test_the_launcher_runs_a_python_that_imports_the_config_library(bundled_layout):
     launcher = agent_hooks._python()
-    done = subprocess.run([str(launcher), "-c", f"import {LIBRARY}"], capture_output=True, text=True,
+    done = subprocess.run([str(launcher), "-c", _with_library(f"import {LIBRARY}")], capture_output=True, text=True,
                           timeout=60, check=False, env={**os.environ, "PATH": "/usr/bin:/bin"})
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "library loaded"
@@ -80,6 +86,6 @@ def test_a_bundled_hermes_engine_names_the_venv_that_holds_the_fallback_library(
     judge_python._proven.cache_clear()
     assert judge_python.judgement_pythons() == [str(bundled_layout / "bin" / "python3")]
     launcher = agent_hooks._python()
-    done = subprocess.run([str(launcher), "-c", f"import {FALLBACK_LIBRARY}"], capture_output=True, text=True,
+    done = subprocess.run([str(launcher), "-c", _with_library(f"import {FALLBACK_LIBRARY}")], capture_output=True, text=True,
                           timeout=60, check=False, env={**os.environ, "PATH": "/usr/bin:/bin"})
     assert done.returncode == 0, done.stderr

@@ -28,7 +28,7 @@ import re
 from collections import Counter
 from typing import Any, Optional
 
-from ...kernel import constants
+from ...kernel import constants, path_spelling
 from ...kernel.bounded_files import read_small_text
 from . import guard_startup
 
@@ -46,7 +46,7 @@ def edit_keeps_hook_commands(config_path: str, args: Any) -> Optional[bool]:
     """Whether an edit of an agent's hooks file leaves every Blackbox hook command in it untouched,
     judged on the result. None when there is nothing to judge here: no such command in the file,
     or an edit that can not be applied (a patch, an old text not in the file)."""
-    current = read_small_text(os.path.expanduser(str(config_path)), guard_startup.MAX_CONFIG_BYTES)
+    current = read_small_text(path_spelling.home_expanded(str(config_path)), guard_startup.MAX_CONFIG_BYTES)
     commands = hook_commands(current or "")
     result = guard_startup.edited_text(current, args) if commands and isinstance(args, dict) else None
     if result is None:

@@ -141,6 +141,15 @@ def _apply_kill_list(rs: compiler.Ruleset, client: DkgClient, config: BlackboxCo
         rs.kill_list = previous.as_cache() if previous is not None else {}
         return
     try:
+        # Roots are looked up for THIS node's network, never the manifest's own claim (review of
+        # a018bfda8f): a manifest for another network is not this node's, and its list is not applied.
+        node = signing.NodeNetwork.from_status(client.status())
+        if view.manifest.environment != node.environment:
+            rs.kill_list_refused = "the trusted key manifest is for another network than this node's"
+            logger.warning("blackbox: kill list not read — the key manifest names network %r, this node %r",
+                           view.manifest.environment, node.environment)
+            rs.kill_list = previous.as_cache() if previous is not None else {}
+            return
         rows = sparql_text.page_rows(client, config.context_graph_id, constants.VIEW_VERIFIABLE_MEMORY,
                                    killlist.kill_list_sparql) or []
         parsed = [p for p in (killlist.parse_kill_list(row, view.manifest, graph=config.context_graph_id) for row in rows)
@@ -150,8 +159,8 @@ def _apply_kill_list(rs: compiler.Ruleset, client: DkgClient, config: BlackboxCo
             envelope, kill_list = newest
             signers = view.manifest.curator_signers(envelope, statement_type=killlist.KILL_LIST_STATEMENT)
             roots = signing.verified_signers(envelope, statement_type=killlist.KILL_LIST_STATEMENT,
-                                             environment=view.manifest.environment, graph=config.context_graph_id)
-            roots &= signing.trusted_roots(view.manifest.environment)
+                                             environment=node.environment, graph=config.context_graph_id)
+            roots &= signing.trusted_roots(node.environment, development=node.development)
             decision = killlist.admit(kill_list, signers=signers, root_signers=roots, previous=previous,
                                       now=time.time(), is_popular=_popular)
             if decision.refused:

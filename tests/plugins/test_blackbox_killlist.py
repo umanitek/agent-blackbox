@@ -24,7 +24,7 @@ import pytest
 from plugins.blackbox import killlist, ruleset
 from plugins.blackbox.curate import verbs
 from plugins.blackbox.curate.proposals.proposal import ProposalStore
-from plugins.blackbox.guard import hooks
+from plugins.blackbox.guard import hooks, judgement
 from plugins.blackbox.kernel import signing
 from plugins.blackbox.kernel.config import BlackboxConfig
 from plugins.blackbox.ruleset import compiler, curator_tier, disk_cache
@@ -156,7 +156,7 @@ def test_the_kill_finding_is_local_policy_never_a_sighting_and_a_bad_cache_kills
     assert killlist.KillList.from_cache({"version": 1, "entries": [{"registry": "bogus"}]}) is None
     rs = compiler.Ruleset(synced_at=NOW)
     rs.kill_list = {"version": 1, "entries": [{"registry": "bogus"}]}
-    assert hooks._kill_list_findings(rs, "skill_install", _install()) == []
+    assert judgement._kill_list_findings(rs, "skill_install", _install()) == []
     publisher_wide = killlist.KillEntry("skill", "*", killlist.KillAction.DISABLE, publisher="EvilCorp")
     assert killlist.match([publisher_wide], "skill_install", {**_install("anything"), "publisher": "evilcorp"}) is publisher_wide
     assert killlist.match([publisher_wide], "skill_install", _install("anything")) is None
@@ -205,6 +205,24 @@ def test_the_refresh_admits_the_newest_list_and_keeps_last_good_on_a_refusal(mon
     rs3 = compiler.Ruleset(synced_at=NOW)
     curator_tier.apply_curator_tier(rs3, _VmNode([]), cfg)                                   # nothing readable: last-good
     assert killlist.KillList.from_cache(rs3.kill_list).version == 1
+
+
+def test_a_kill_list_under_a_manifest_for_another_network_is_never_applied(monkeypatch, request):
+    """Roots are the NODE's network's, never the manifest's claim (review of a018bfda8f): a node on
+    another network keeps its last-good list and says why."""
+    keys = request.getfixturevalue("curators")   # by name: the imported fixture is not shadowed
+    manifest = keys["manifest"]
+    import plugins.blackbox.community.statements.curator_view as cv
+    monkeypatch.setattr(curator_tier.community, "read_curator_view", lambda client, cfg: cv.CuratorView(manifest=manifest))
+    good, _ = _signed([_entry(version="1.0.0")], [keys["a"], keys["b"]], manifest, version=1)
+
+    class _OtherNetwork(_VmNode):
+        def status(self):
+            return {"networkId": "base:8453", "networkConfig": "mainnet-base"}
+
+    rs = compiler.Ruleset(synced_at=NOW)
+    curator_tier.apply_curator_tier(rs, _OtherNetwork([_row(good)]), BlackboxConfig(context_graph_id=VM_GRAPH))
+    assert rs.kill_list == {} and "another network" in rs.kill_list_refused
 
 
 def test_curators_propose_and_publish_a_kill_list_to_the_verified_graph(monkeypatch, tmp_path, curators):

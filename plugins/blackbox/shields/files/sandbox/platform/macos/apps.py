@@ -13,7 +13,7 @@ import subprocess
 import time
 from typing import Optional
 
-from .profile import SANDBOX_EXEC
+from .launchers import egress_run
 from .tools import TIMEOUT_SECONDS
 
 PGREP = "/usr/bin/pgrep"
@@ -63,7 +63,11 @@ def open_app(app: str, profile: str, apps: Optional[dict[str, tuple[str, str]]] 
         raise RuntimeError(f"Quit {name} first: a copy already running would open outside the sandbox.")
     output = open(log or os.devnull, "ab")   # windows-footgun: ok (binary log)
     try:
-        process = subprocess.Popen([SANDBOX_EXEC, "-f", profile, executable, *ELECTRON_FLAGS], stdin=subprocess.DEVNULL,
+        # The command-line launchers' own start (``launchers.egress_run``): a launch nonce on every
+        # refusal (DEC-171: the helper reports only refusals naming a recorded launch) and the same
+        # internet-limit handling; ``exec`` keeps the process id, so *process* is the editor.
+        process = subprocess.Popen(["/bin/sh", "-c", egress_run(), "blackbox-sandbox", profile, executable, *ELECTRON_FLAGS],
+                                   stdin=subprocess.DEVNULL,
                                    stdout=output, stderr=output, start_new_session=True,
                                    env={**os.environ, "BLACKBOX_AGENT_SANDBOX": "1"})
     finally:

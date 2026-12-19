@@ -80,7 +80,7 @@ def credit_verdicts(ctx: CurateContext, *, osv_lookup: Optional[novelty_facts.Os
         first_day[report.author] = min(first_day.get(report.author, report.day), report.day)
     book = ledger or reputation.ReputationLedger()
     interest = [*also, *by_threat, *(f"author:{author}" for author in first_day), *(f"author:{key}" for key in book.keys())]
-    view = community.read_curator_view(ctx.client, ctx.cfg, ctx.environment, interest=interest)
+    view = community.read_curator_view(ctx.client, ctx.cfg, ctx.environment, interest=interest, development=ctx.development)
     own = view.community if ctx.authority is Authority.COMMUNITY else view
     if own is None or view.unavailable:
         return CreditReport(available=False)

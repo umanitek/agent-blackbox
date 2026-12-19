@@ -134,7 +134,7 @@ class _Node:
         self.fail = set(fail)
 
     def status(self):
-        return {"networkId": NETWORK}
+        return {"networkId": NETWORK, "networkConfig": "testnet"}
 
     def context_graphs(self):
         return [{"id": GRAPH, "subscribed": True, "synced": True}]

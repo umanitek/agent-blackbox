@@ -1,6 +1,6 @@
 """Inside the agent sandbox nothing can be left to start by itself or to run later outside it.
 
-Private security finding ``2026-11-23-agent-sandbox-launchagents-opt-homebrew-`` (security round 4,
+Private security finding (2026-11-23, security round 4,
 High, kernel-real probe with the installed agents.sb): writable from inside were
 ``~/Library/LaunchAgents/`` (launchd loads an agent-written job at the next login, outside the
 sandbox), ``/opt/homebrew/bin/``, ``/opt/homebrew/Cellar/<f>/`` and ``/opt/homebrew/Library/Taps/``

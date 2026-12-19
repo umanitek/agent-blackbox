@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 
+from ...kernel import persistence_places
 from ..paths.shell_words import SEPARATORS
 
 _SETS_VARIABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -35,10 +36,6 @@ _PROGRAM_COMMAND_OPTIONS = {"rsync": ("-e",), "tar": ("-I", "-F"), "gtar": ("-I"
 #: The shortest spelling of a long option still read as one of :data:`COMMAND_OPTIONS`: GNU programs
 #: take any unambiguous prefix (``--to-comman=``, ``--use-compress-prog=``, ``--compress-prog=``).
 _MIN_PREFIX_CHARS = 5
-#: ``git -c key=value`` keys whose value git runs; ``pager.<cmd>`` and ``alias.<name>`` (a ``!cmd``) too.
-_GIT_COMMAND_KEYS = frozenset({"core.pager", "core.sshcommand", "core.editor", "core.fsmonitor", "core.askpass", "diff.external",
-                               "sequence.editor", "credential.helper", "gpg.program", "gpg.ssh.program", "merge.tool",
-                               "uploadpack.packobjectshook", "interactive.difffilter"})
 #: ``ssh -o Key=value`` keys whose value ssh runs on this machine.
 _SSH_COMMAND_KEYS = frozenset({"proxycommand", "localcommand", "knownhostscommand"})
 _SSH_PROGRAMS = frozenset({"ssh", "scp", "sftp", "rsync"})
@@ -59,8 +56,7 @@ def _keyed_command(program: str, word: str, following: str) -> str:
     ``ssh -o ProxyCommand=cmd`` (``-oProxyCommand=cmd``, ``-o 'ProxyCommand cmd'``); "" for none."""
     if program == "git" and word in ("-c", "--config-env"):
         key, _sep, value = following.partition("=")
-        if key.lower() in _GIT_COMMAND_KEYS or key.lower().startswith(("pager.", "alias.")):
-            return value.lstrip("!")
+        return persistence_places.git_settings.command_in(key, value)   # the ONE key list (LES-137)
     if program in _SSH_PROGRAMS and word.startswith("-o"):
         setting = word[2:] or following
         key, _sep, value = re.sub(r"^([A-Za-z]+)[ \t]+", r"\1=", setting.strip("'\"")).partition("=")

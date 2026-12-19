@@ -20,7 +20,7 @@ from .host_command.hermes_root import hermes_root  # re-exported: one Blackbox f
 
 # The release number. plugin.yaml `version` and CHANGELOG.md match it (test_blackbox_versioning.py);
 # keep it a plain literal on one line.
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 # The Blackbox assistant's own Hermes profile. ``blackbox chat`` and the dashboard's assistant run
 # under it; the agent list hides it (Blackbox's control profile, not an agent it protects). One name
@@ -61,8 +61,8 @@ KEY_MANIFEST_TYPE_IRI = f"{BLACKBOX_ONTOLOGY}KeyManifest"
 #: manifests signed by these; a pinned root signing another epoch can only
 #: freeze readers (``trust_anchors.RootPins``). Empty until the root ceremony
 #: (Refine R7b/R13): with no root, no curator statement counts anywhere. A
-#: network listed here can NOT be overridden at runtime; only unlisted (sandbox)
-#: networks accept roots from the BLACKBOX_CURATOR_ROOT_KEYS environment variable.
+#: listed network can NOT be overridden at runtime; only an unlisted network the node reports
+#: as development takes BLACKBOX_CURATOR_ROOT_KEYS (``signing.trust_anchors.NodeNetwork``).
 CURATOR_ROOT_KEYS: Mapping[str, Mapping[int, tuple[str, ...]]] = {}
 #: A reporter withdrawing its own report (Refine R1, lifecycle RETRACT).
 RETRACTION_TYPE_IRI = f"{BLACKBOX_ONTOLOGY}Retraction"

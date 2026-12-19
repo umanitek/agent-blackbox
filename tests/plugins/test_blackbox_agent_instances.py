@@ -26,7 +26,7 @@ from plugins.blackbox import agent_hooks
 from plugins.blackbox.agent_hooks import observe, profiles, tracking
 from plugins.blackbox.agent_hooks.instances import store, views
 from plugins.blackbox.agent_hooks.instances.model import Running
-from plugins.blackbox.agent_hooks.protect import config_edit, events, identity, runner
+from plugins.blackbox.agent_hooks.protect import config_edit, events, runner
 from plugins.blackbox.dashboard import server
 from plugins.blackbox.kernel import agent_hosts as hosts
 
@@ -299,14 +299,6 @@ def test_history_and_detail_are_served_and_an_unknown_key_is_404():
     assert client.get("/api/agent-instances/detail?key=nope").status_code == 404
     assert client.get("/api/agent-instances/history?agent=nobody").status_code == 400
     assert "profiles" in client.get("/api/agent-instances/profiles").json()
-
-
-def test_devin_reading_claudes_hooks_is_devins_event_and_not_counted_twice(tmp_path, monkeypatch):
-    monkeypatch.setenv(identity.DEVIN_ENV, "/w/app")
-    monkeypatch.setattr(identity, "devin_config", lambda: tmp_path / "config.json")
-    assert runner.effective_agent("claude-code") == "devin" and runner.effective_agent("codex") == "codex"
-    (tmp_path / "config.json").write_text('{"hooks": {"PreToolUse": [{"hooks": [{"command": "/x/agent-hooks/python"}]}]}}', encoding="utf-8")
-    assert runner.effective_agent("claude-code") == ""
 
 
 def test_the_history_filters_by_project_date_and_outcome_and_names_its_choices():

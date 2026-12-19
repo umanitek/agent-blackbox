@@ -91,7 +91,7 @@ _VALUE_OPTIONS = frozenset({
 #: Options that take a value only for one ecosystem (``-v`` is gem's version, a flag elsewhere).
 _ECOSYSTEM_ONLY = {"-v": "rubygems", "--version": "rubygems", "-p": "pypi", "-F": "cargo", "-C": "npm"}
 #: A PEP 508 requirement: the name, optional extras, then an optional version clause.
-_REQUIREMENT = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*(?P<clause>(?:===|==|~=|!=|>=|<=|<|>|@|;).*)?$")
+_REQUIREMENT = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*+(?:\[[^\]]*\])?\s*+(?P<clause>(?:===|==|~=|!=|>=|<=|<|>|@|;).*)?$")
 _EXACT_PIN = re.compile(r"^===?\s*([A-Za-z0-9._+!-]+)\s*(?:;.*)?$")
 _NOT_A_NAME = ("http://", "https://", "/", ".", "~", "git+", "file:", "@git")
 _ARCHIVE_ENDINGS = (".whl", ".tar.gz", ".tgz", ".zip", ".gem")

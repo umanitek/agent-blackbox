@@ -47,7 +47,9 @@ installer compares with the helper it carries to upgrade only one that differs.
  "cut": {"enabled": false, "ips": []},
  "ssh": {"lockdown": false, "allow": []},
  "remote": {"lock": false, "block": [], "end": [{"session_id": "...", "pid": 1, "started": 0, "how": "ssh"}]},
- "watch": true, "allow": ["example.org"], "keep_verified": false}
+ "watch": true, "allow": ["example.org"], "keep_verified": false,
+ "ssh_access": {"level": "flag", "approved": [], "revoked": [], "refused": null, "remove": []},
+ "freeze": {"request": null, "unfreeze": null, "auto": {"level": "trusted", "release_public_key": "", "organisation": "", "keep_reachable": []}}}
 ```
 
 `{"version": "<sha>", "unchanged": true}` when `have` matches. The helper validates every
@@ -66,8 +68,15 @@ last one. A list is cleared only by switching its protection off, or by a comple
 
 ## System plan — `GET /api/shields/network-shield/api/system-plan?nonce=<hex>`
 
-`{"watch": bool, "posture_fixes": ["firewall-on", …], "tamper_guard": bool, "posture_refresh": n}`
-— all off when absent.
+`{"watch": bool, "posture_fixes": ["firewall-on", …], "tamper_guard": bool, "posture_refresh": n,
+"event_kinds": ["listener-new", …]}` — all off when absent. `event_kinds` names every event kind the
+report's reader takes (it refuses a whole report holding another): a kind added after the first ones
+is sent only when named (LES-226). Linux's `journal-dropped` (`observe/journal_drops.rs`) is one:
+`{"kind": "journal-dropped", "ts": n, "dropped": n, "uid": n}`, journald's own message that it dropped
+messages from a person's system unit (`user@UID.service`, `user-UID.slice`, a login session), so a
+refused agent action's journal mark may be lost. `look-timed-out` (`observe/home_looks.rs`): `{"kind": "look-timed-out", "ts": n, "uid": n|null}`,
+a home the root watch could not look at by its deadline (a FUSE or network folder), said once per episode. It runs whatever `watch` says: with the watch off its events go in a
+`{"watching": false, "at": n, "events": [...]}` report.
 
 ## File Shield's watch plan — `GET /api/shields/file-shield/api/watch-plan?nonce=<hex>`
 
@@ -83,7 +92,7 @@ policy's digest — the start of its cgroup scope's name (`blackbox-agent-<diges
 The helper's agent guard (`platform/linux/agent_guard.rs`) keeps one nftables table,
 `inet blackbox_agents`, with a chain per running scope: ssh to this computer refused always, Docker's
 TCP ports while `docker_tcp`, every local TCP port but `allow` and DNS while `local_ports`; then it
-writes `/run/blackbox-netd/agents/<scope>.ready`, which the launcher waits for (at most 500 ms).
+writes `/run/blackbox-netd/agents/<scope>.ready`, which the launcher waits for (at most 2 s: `sandbox/scope.rs` `READY_WAIT`, raised from 500 ms for BB-LINUX-011).
 
 Report — `POST /api/shields/file-shield/api/file-report`, signed like every report, within about a
 second of a change (changes are gathered for 300 ms): `{"at": <unix s>, "events": [{"path": "/abs",
@@ -93,6 +102,107 @@ helper reads the sandbox's deny messages for the same paths from the system log
 (`observe/sandbox_denials.rs`), and only a denial carries `program` (≤ 64 characters, the name the
 log gives). The plugin keeps only changes inside its current items and folders (a denial only inside
 a protected item). FSEvents cannot say which program made a change, and the helper never reads a file.
+
+## SSH access and the freeze — plan `ssh_access` / `freeze`, report `ssh_access`
+
+The plugin's `shields/network/ssh_access/plan_part.py` documents both plan parts; its
+`report_part.py` the report part (validated strictly: one bad item refuses the report). The helper
+side is `src/ssh_access/` (pure: plan types, keys and fingerprints, what sshd is given, the freeze
+record and its release check, the judgements) and `src/daemon/access.rs` (the cycle).
+
+- **Level.** `flag` changes nothing. `strict` / `maximum` give sshd a drop-in
+  (`/etc/ssh/sshd_config.d/00-blackbox.conf`): `AuthorizedKeysFile /etc/blackbox/ssh/authorized/%u`
+  (root-owned files of the approved keys only, and `cert-authority,principals=` lines for an
+  authority that names accounts), `TrustedUserCAKeys` (only the person's own authority naming no
+  account), `RevokedKeys` (a KRL), passwords, keyboard-interactive, GSSAPI, host-based and the
+  keys/principals commands off.
+  `sshd -t` must pass before anything is reloaded; on a failure EVERY file is put back. sshd is
+  reloaded, never restarted. `refused` set, or no approved entry alive: nothing is applied when
+  switching it ON (the lockout guard, on both sides); once sshd is held (written, or frozen) an
+  expired or revoked entry still comes out, and with none left sshd stays closed to every key
+  (`control.error` says so) rather than keeping keys no longer approved. A held sshd (not frozen)
+  still refuses a new plan that simply names nobody a person could use: sshd keeps what it holds
+  minus the plan's revocations, `ssh_control_refused` carries the same sentence as when switching
+  on, and control reads not in effect (BB-024). To cut the last key off, revoke it.
+- **Event kinds.** The plan's `ssh_access.event_kinds` names the kinds the plugin's report reads;
+  the helper reports no other (LES-226: one unknown kind refuses the whole part). A plugin that
+  names none is sent only the first eight (`FIRST_EVENT_KINDS` in `src/daemon/access.rs`). An event
+  held back is logged (`a <kind> event was not reported`) and counted per kind; nothing else changes.
+- **Sessions.** Live unapproved sessions are flagged once; at `strict`, `maximum` and while frozen
+  they are ENDED (a freeze also ends every session it can not prove approved). The plugin refuses
+  to raise the level while the asking person's OWN SSH session is unapproved, naming its key.
+  Nothing is judged or rewritten until the helper has read its first plan after a start (only the
+  freeze is kept).
+- **Organisation.** Root pins the organisation a machine belongs to:
+  `blackbox-netd organisation pin <ed25519 public key hex> <machine id>` (`unpin`, `show`), kept in
+  the helper's home (`organisation.json`), never taken from the plan. Pinned, the plan's
+  `organisation` part `{"statement": <json text>, "signature_hex"}` is verified (ed25519 by the
+  pinned key over `b"blackbox-organisation-v1:" + text`, naming this machine, never older than the
+  one held, which root keeps); the plan enforced is the person's under it: the higher level, both
+  revoked lists, the organisation's entries only from the statement, the person's own only when it
+  allows them, the automatic freeze's level and reachable addresses from it and its release key
+  the pinned one. A freeze `by: organisation` needs the pinned key's order over
+  `b"blackbox-freeze-v1:" + machine:command:level:code hash or -:auto release seconds:expiry`
+  (acted on once per command) and holds the pinned key; it raises a held `trusted` freeze to
+  `full`. An authority's certificates must name `<account>@<machine id>`.
+- **Freeze.** Held only in the helper's root state. A request is acted on once per `freeze_id`;
+  a `full` freeze lifts only for the release key's v2 release, an ed25519 signature over
+  `b"blackbox-release-v2:" + machine:freeze id:command:expiry` (the pinned machine id where one is
+  pinned; unexpired), or the code whose hash it holds
+  (`sha256(b"blackbox-release:" + code with only ASCII letters and digits, upper-cased)`); a
+  `trusted` freeze for any release; `auto_release_at` lifts either. Linux loads its own nftables
+  table `inet blackbox_freeze` (loopback, established, the reachable list both ways, inbound SSH
+  and sshd's answers — a session opened before the freeze is not tracked by the kernel —,
+  neighbour discovery and DHCP; everything else dropped in, refused out) and checks it every
+  cycle: put back and `freeze_tampered` when changed. At `maximum` the helper freezes on its own
+  for an unapproved live session, a NEW unapproved key line, sshd's files changed by someone else,
+  or sshd on another port — never for failed logins.
+- **Report.** `control` and `freeze` are measured, never read back from saved state: `control`
+  is in effect only when `sshd -T` shows it AND every running sshd listener read it (started after
+  the write, or logged its reload after it in the journal or the auth log); otherwise it is given
+  again ONCE, then reported not in effect with why (never a reload every cycle). The freeze table is listed. `answered` lists the request ids acted on (a release, a key removal).
+- **Stops.** A service stop or an upgrade leaves the freeze and sshd's files in place; an
+  uninstall takes both out. macOS and other systems answer `supported: false` with why (LES-160).
+
+## Incident collection and `blackbox-inspect` — plan `incident`, `POST …/incident-collection`
+
+The engine's incident report (`shields/network/incident`) asks the helper for the parts only root
+can read: the plan carries `"incident": {"request": {"request_id": "<16 hex>", "hours": 1..720}}`
+(present only while a request is fresh; laid over the cached plan, its version covering both). The
+helper answers each request id once, on its own thread (`src/daemon/incident.rs`): it runs the
+`report <hours>` inspection (below) as root and posts each section, a long one in several parts:
+`{"request_id", "hours", "taken_at", "section", "complete", "reason", "truncated", "part", "parts",
+"items"}` (each body under 180 KiB; sections `machine`, `processes`, `connections`, `listening`,
+`logins`, `ssh`, `persistence`, `recent_files`, `findings`). A system without collectors posts
+`{"request_id", "hours", "taken_at", "supported": false, "error"}`. Signed like every report; the
+plugin checks every item against its section's field table (`incident/validate.py`) and refuses
+the whole post on one bad item.
+
+`blackbox-inspect` — the read-only collector investigators reach over SSH (Linux; elsewhere it
+answers `not supported`). Grammar (one space between words, printable ASCII only, ≤ 1100 bytes):
+`report [<hours>]`, `processes`, `process <pid>`, `connections`, `listening`, `logins`, `ssh`,
+`persistence`, `file-hash <path>` (absolute, canonical, `[A-Za-z0-9/._+@%,:=~-]` only, no link
+followed anywhere on the way), `recent-files <hours>`, `findings <hours>`, `journal <unit> <lines>`
+(hours 1–720, lines 1–200). Answer on stdout, exit 0: `{"schema": "blackbox-inspect/1", "ok": true,
+"inspection", "args", "taken_at", "truncated", "sections": {<name>: {"complete", "reason",
+"truncated", "items"}}}` (≤ 2 MiB); refused, exit 2: `{"schema", "ok": false, "error"}`. Never a
+file's contents or a command line (its length only); journal messages redacted.
+
+sshd control: an organisation authority whose users include `blackbox-inspect` adds, LAST in the
+drop-in, `Match User blackbox-inspect` with `AuthorizedKeysFile /etc/blackbox/ssh/authorized/%u` (holding only
+that authority's `cert-authority,principals="blackbox-inspect[@<machine id>]"` line), `TrustedUserCAKeys none`,
+`AuthorizedPrincipalsFile none`, `ForceCommand
+/usr/local/libexec/blackbox/blackbox-inspect`, `PermitTTY no`, `AllowTcpForwarding no`,
+`AllowStreamLocalForwarding no`, `X11Forwarding no`, `AllowAgentForwarding no`, `PermitTunnel no`.
+Every authority naming accounts is written as such a `cert-authority,principals=` line into each
+named account's file (never `TrustedUserCAKeys`: there any trusted authority could sign for any
+account another one names); only the person's own authority naming no account goes to `ca.pub`.
+An organisation authority naming no account is not valid. While it does, the helper keeps the system account
+`blackbox-inspect` (password `*`, home `/`, the collector as its login shell, in `systemd-journal`
+when that group exists) and the collector copy (root:blackbox-inspect 0750,
+`cap_dac_read_search,cap_sys_ptrace=ep`); both are recorded in `Written` and taken out exactly
+(only what Blackbox added) when inspections end, sshd control ends or the helper is uninstalled.
+The report's `ssh_access.control.inspections` says whether the rule is in place.
 
 ## Reports
 
@@ -106,6 +216,7 @@ was asked as; the plugin keeps it in memory only, never on disk).
 "error": string|null}}` — the screen shows a protection "on" only when `applied` is true.
 `endpoints` = `{"applied": bool, "supported": bool, "error": string|null}` — its own key, so a
 plugin that predates it ignores it; `supported: false` on a firewall that can not hold the pairs.
+`ssh_access` — see "SSH access and the freeze" above.
 
 `POST /api/shields/network-shield/api/system-report` — `watching`, `at`, `exposure`,
 `persistence`, `tamper` (wave 2 adds `pf_enabled`), `posture`, `fixes`, `events`.

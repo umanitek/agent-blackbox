@@ -50,11 +50,12 @@ def _settings(text: str) -> str:
 
 
 def _run_wait(tmp_path: Path, *, env: dict[str, str] | None = None, ready_after: int = 0, progress: bool = True,
-              alive: bool = True, restart_at: int = 0) -> tuple[list[str], str, str]:
+              alive: bool = True, restart_at: int = 0, crash_loop: bool = False) -> tuple[list[str], str, str]:
     """Run wait_for_blackbox_dkg_runtime against a fake node. The fake fingerprint helper's
     ``wait`` answers ready on call *ready_after* (0: the first call; -1: never); each failing call
     takes 0.2 s and — with *progress* — adds a line to daemon.log. daemon.pid names a live process
-    (*alive*); from call *restart_at* on it names another one (its service started it again).
+    (*alive*); from call *restart_at* on it names another one (its service started it again) — with
+    *crash_loop*, a different one at every call (the service starting it again and again).
     Returns (the slice each wait call was handed, the handover wait, the output)."""
     venv_bin, dkg = tmp_path / "venv" / "bin", tmp_path / "dkg"
     venv_bin.mkdir(parents=True); dkg.mkdir()
@@ -69,7 +70,10 @@ def _run_wait(tmp_path: Path, *, env: dict[str, str] | None = None, ready_after:
         f'  wait) echo "$4" >> {shlex.quote(str(record))}\n'
         f'    n=$(cat {shlex.quote(str(count))} 2>/dev/null || echo 0); echo $((n+1)) > {shlex.quote(str(count))}\n'
         f'    [ {ready_after} -ge 0 ] && [ "$n" -ge {ready_after} ] && exit 0\n'
-        + (f'    [ "$n" -ge {restart_at} ] && echo {second.pid} > {shlex.quote(str(dkg / "daemon.pid"))}\n' if second else "")
+        + (f'    [ "$n" -ge {restart_at} ] && echo {second.pid} > {shlex.quote(str(dkg / "daemon.pid"))}\n'
+           if second and not crash_loop else "")
+        + (f'    [ "$n" -ge {restart_at} ] && if [ $((n % 2)) -eq 0 ]; then echo {second.pid}; else echo {first.pid}; fi'
+           f' > {shlex.quote(str(dkg / "daemon.pid"))}\n' if second and first and crash_loop else "")
         + (f'    echo "loading triples $n" >> {shlex.quote(str(dkg / "daemon.log"))}\n' if progress else "")
         + '    sleep 0.2; exit 1 ;;\nesac\n',
         encoding="utf-8")
@@ -140,10 +144,14 @@ def test_a_node_that_stops_making_progress_fails_with_its_cause(tmp_path):
 
 
 def test_a_node_its_service_keeps_restarting_fails_at_once(tmp_path):
-    """A crash loop (launchd starting the node again and again) is not "still loading": it fails
-    before the five-minute budget, with its cause."""
-    _, _, output = _run_wait(tmp_path, ready_after=-1, restart_at=2)
-    assert "started it again" in output and "EXPLAINED" in output
+    """A crash loop (its service starting the node again and again) is not "still loading": it fails
+    before the five-minute budget, with its cause. Since BB-LINUX-070 (08b95a55f9) ONE restart while
+    the store reopens is said and waited through (tests/plugins/test_blackbox_installer_linux_node_restart_wait.py);
+    only BLACKBOX_DKG_RESTART_LIMIT (3) restarts without an answer fail. This test still asserted the
+    old first-restart failure, so it waited out the five-minute budget into its 60 s timeout on every OS."""
+    _, _, output = _run_wait(tmp_path, ready_after=-1, restart_at=2, crash_loop=True)
+    assert "the node was restarted" in output and "a crash loop" in output and "EXPLAINED" in output
+    assert "OK DKG daemon is ready" not in output and "still loading its threat graph" not in output
 
 
 def test_a_node_that_is_not_running_past_the_budget_fails(tmp_path):

@@ -1,13 +1,14 @@
 """Every agent gets Blackbox's hook time limit in ITS OWN unit, and a limit the agent would read
-wrongly is found and rewritten (KI-570, security finding 2026-11-22-gemini-cli-runs-unprotected).
+wrongly is found and rewritten (KI-570, private security finding (2026-11-22)).
 
 The real Gemini CLI 0.70.0 printed "Hook execution error: Hook timed out after 10ms" for every
 Blackbox hook: Blackbox wrote ``"timeout": 10`` (seconds, as Claude Code reads it) and Gemini reads
 ``timeout`` in milliseconds, so it failed open and ran unprotected. The sources for each unit:
 code.claude.com/docs/en/hooks ("timeout: Seconds"), developers.openai.com/codex/hooks ("timeout is in
 seconds"; SessionEnd up to 3 s), geminicli.com/docs/hooks/reference ("timeout: milliseconds"),
-docs.github.com copilot hooks (``timeoutSec``). Devin documents no time-limit field, so none is
-written and Devin's default applies.
+docs.github.com copilot hooks (``timeoutSec``), docs.devin.ai/cli/extensibility/hooks (``timeout``, seconds;
+read 2026-12-17) and Cursor's hooks page (``timeout``, seconds). Devin and Cursor name no default, and both run a
+call that got no answer, so Blackbox writes its own limit there too.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import pytest
 
 from plugins.blackbox import agent_hooks
 from plugins.blackbox.agent_hooks import profile_detail, profiles
-from plugins.blackbox.agent_hooks.protect import config_edit, own_files
+from plugins.blackbox.agent_hooks.protect import config_edit, judge_here, own_files
 from plugins.blackbox.kernel import agent_hosts as hosts
 
 RUNNER = "/Users/admin/.hermes/blackbox/agent-hooks/python /Users/admin/.hermes/blackbox/agent-hooks/runner.py"
@@ -35,17 +36,29 @@ def _seconds(host, raw):
     ("claude-code", "timeout", 10),
     ("codex", "timeout", 10),
     ("gemini-cli", "timeout", 10000),
-    ("devin", None, None),
+    ("devin", "timeout", 10),
 ])
 def test_each_nested_agent_gets_ten_seconds_in_its_own_unit(tmp_path, agent, key, raw):
     host = hosts.BY_ID[agent]
     event = next(name for name, kind in host.events.items() if kind == "pre_tool")
     assert config_edit.install(host, tmp_path, {event: f"{RUNNER} {agent} pre_tool u"}).ok
     hook = json.loads(host.config_path(tmp_path).read_text(encoding="utf-8"))["hooks"][event][0]["hooks"][0]
-    if key is None:
-        assert not any(name.startswith("timeout") for name in hook)   # undocumented: the agent's own default
-    else:
-        assert hook[key] == raw and _seconds(host, hook[key]) == hosts.HOOK_WAIT_SECONDS
+    assert hook[key] == raw and _seconds(host, hook[key]) == hosts.HOOK_WAIT_SECONDS
+
+
+def test_cursor_gets_the_limit_in_its_flat_entries(tmp_path):
+    cursor = hosts.BY_ID["cursor"]
+    assert config_edit.install(cursor, tmp_path, {"preToolUse": f"{RUNNER} cursor pre_tool u"}).ok
+    entry = json.loads(cursor.config_path(tmp_path).read_text(encoding="utf-8"))["hooks"]["preToolUse"][0]
+    assert entry == {"command": f"{RUNNER} cursor pre_tool u", "timeout": hosts.HOOK_WAIT_SECONDS}
+    assert config_edit.invalid_entries(cursor, tmp_path) == []
+
+
+def test_every_agent_that_reads_a_limit_waits_longer_than_the_runner_takes():
+    for host in hosts.HOSTS:
+        if host.hook_timeout is not None:
+            assert host.hook_timeout.seconds(host.hook_timeout.value()) >= judge_here.BUDGET_SECONDS + 3, host.id
+    assert own_files.PLUGIN_WAIT_MS / 1000 > judge_here.BUDGET_SECONDS
 
 
 def test_codex_session_end_stays_inside_codexs_three_second_cap(tmp_path):
