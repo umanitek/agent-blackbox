@@ -272,11 +272,22 @@ def test_the_prompt_names_the_signer_not_the_file_name():
 
 
 @pytest.mark.skipif(not (sys.platform == "darwin" or sys.platform.startswith("linux")), reason="the connection-owner lookup is macOS's and Linux's")
-def test_a_real_connection_names_the_process_that_holds_it():
-    """No fake: the kernel says THIS process holds a real loopback connection, and it may not pair."""
+def test_a_real_connection_names_the_process_that_holds_it(tmp_path, monkeypatch):
+    """No fake: the kernel says THIS process holds a real loopback connection, and it may not pair. On
+    Linux the lookup reads only this process's real /proc entry (CI, PR #75: on GitHub's runner a
+    related process of the same user can not be read, so the whole host rightly answers could-not-tell;
+    the rule for those is proven in test_blackbox_linux_sender_fast_path)."""
+    import functools
     import os
     import socket
     from plugins.blackbox.agent_hooks import who_asks
+    from plugins.blackbox.agent_hooks.observe import asker as asker_module
+    if sys.platform.startswith("linux"):
+        from plugins.blackbox.agent_hooks.observe.platform.linux import connections
+        from tests.plugins.test_blackbox_linux_sender_fast_path import own_view
+        view, cgroups = own_view(tmp_path / "proc", os.getpid())
+        monkeypatch.setattr(asker_module.platform, "connection_owner",
+                            functools.partial(connections.connection_owner, proc_root=view, cgroup_root=cgroups))
     server = socket.create_server(("127.0.0.1", 0))
     client = socket.create_connection(server.getsockname())
     accepted, _address = server.accept()

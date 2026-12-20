@@ -107,8 +107,10 @@ def _holds_socket(fd_folder: str, wanted: str, cap: int = _MAX_FDS) -> bool | No
         try:
             if os.readlink(os.path.join(fd_folder, name)) == wanted:
                 return True
+        except FileNotFoundError:
+            continue   # closed meanwhile: it no longer holds anything
         except OSError:
-            continue
+            return None   # BB-LINUX-115: a link that can not be read (EACCES) may be the socket
     return False
 
 
@@ -125,20 +127,28 @@ def holds_connection(pid: int, sender_port: int, dashboard_port: int, proc_root:
 MAX_PROCESSES = 4096
 
 
+#: _real_uid's answer for a status that exists but could not be read: whose it is can not be told.
+UNKNOWN_UID = -1
+
+
 def _real_uid(folder: str) -> int | None:
     """The real uid ``/proc/<pid>/status`` names (readable even for an undumpable process, whose
-    ``/proc/<pid>`` folder belongs to root); None when it can not be read."""
+    ``/proc/<pid>`` folder belongs to root); None when the process is gone; :data:`UNKNOWN_UID` when its
+    status could not be read for another reason (BB-LINUX-115: an EACCES was taken for "another user's",
+    so a holder of the person's could be skipped)."""
     try:
         with open(os.path.join(folder, "status"), encoding="ascii", errors="replace") as status:
             for line in status:
                 if line.startswith("Uid:"):
                     return int(line.split()[1])
-    except (OSError, ValueError, IndexError):
+    except (FileNotFoundError, ProcessLookupError):
         return None
-    return None
+    except (OSError, ValueError, IndexError):
+        return UNKNOWN_UID
+    return UNKNOWN_UID
 
 
-def _holders(wanted: str, proc_root: str, uid: int) -> set[int] | None:
+def _holders(wanted: str, proc_root: str, uid: int, cgroup_root: str) -> set[int] | None:
     """Pids of *uid*'s processes with a descriptor naming *wanted*; None past MAX_PROCESSES, or when
     one of *uid*'s processes could not be looked through and could share the one holder's socket
     (review: an undumpable or hidden holder must make the answer "could not tell", never leave a
@@ -150,21 +160,76 @@ def _holders(wanted: str, proc_root: str, uid: int) -> set[int] | None:
         return None
     found: set[int] = set()
     unreadable: list[int] = []
+    owners: dict[int, int] = {}   # every listed process whose status answered (UNKNOWN_UID when it could not be read)
     looked = 0
     for folder in folders:
-        if _real_uid(folder) != uid:
-            continue   # another user's, or gone
+        owner = _real_uid(folder)
+        if owner is None:
+            continue   # gone
+        owners[int(os.path.basename(folder))] = owner
+        if owner not in (uid, UNKNOWN_UID):
+            continue   # another user's
         looked += 1
         if looked > MAX_PROCESSES:
             return None
+        if owner == UNKNOWN_UID:
+            continue   # whose it is can not be told: it counts only if it is the holder's relative (below)
         holds = _holds_socket(os.path.join(folder, "fd"), wanted)
         if holds is None and os.path.exists(folder) and not _never_the_asker(int(os.path.basename(folder)), proc_root):
             unreadable.append(int(os.path.basename(folder)))   # this user's, but its descriptors could not be read
         if holds:
             found.add(int(os.path.basename(folder)))
-    if len(found) == 1 and any(_could_share(hidden, next(iter(found)), proc_root) for hidden in unreadable):
+    if len(found) != 1:
+        return found if not unreadable else None
+    holder = next(iter(found))
+    relatives = _relatives(holder, proc_root, cgroup_root)
+    if relatives is None:
+        return None   # its relatives could not all be listed: never read as "none"
+    # A relative unseen (hidepid=2) or unreadable (hidepid=1) may be the person's undumpable process holding
+    # the socket; an unrelated one could not have it (DEC-254).
+    unseen = [pid for pid in relatives if owners.get(pid, UNKNOWN_UID) == UNKNOWN_UID and not _never_the_asker(pid, proc_root)]
+    candidates = [hidden for hidden in unreadable if hidden in relatives or _could_share(hidden, holder, proc_root)] + unseen
+    budget = [REREAD_BUDGET]   # one lookup's re-reads share it (_holds_none_of)
+    if any(not _holds_none_of(hidden, wanted, proc_root, budget) for hidden in candidates):
         return None
-    return found if len(found) == 1 or not unreadable else None
+    return found
+
+
+#: The most descriptors ONE lookup reads again across all its could-share candidates (_holds_none_of).
+#: WHY (review of b83b651e9a): an unsandboxed agent can park many processes with tens of thousands of
+#: descriptors in the session's cgroup; each pairing would then read up to _MAX_FDS_ONE of every one with no
+#: total, stalling the dashboard for seconds. Past it the answer is could-not-tell, never a name.
+REREAD_BUDGET = 100_000
+
+
+def _holds_none_of(pid: int, wanted: str, proc_root: str, budget: list[int]) -> bool:
+    """Whether process *pid*, past the scan's per-process bound, holds no descriptor naming *wanted* when
+    read up to the one-process bound, spending its descriptors from *budget* (one lookup's
+    :data:`REREAD_BUDGET`). WHY (CI, GitHub's runner; a VM's system service): a READABLE parent with
+    5,000 descriptors counted as unreadable, and as the asker's ancestor made every answer could-not-tell.
+    Only a process that could share the socket is read again; one that really can not be read, holds the
+    socket too, is past the one-process bound or would overdraw the budget still makes the answer
+    could-not-tell."""
+    if budget[0] <= 0:
+        return False
+    folder = os.path.join(proc_root, str(pid), "fd")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return False
+    if len(names) > min(_MAX_FDS_ONE, budget[0]):
+        budget[0] = 0
+        return False
+    budget[0] -= len(names)
+    for name in names:
+        try:
+            if os.readlink(os.path.join(folder, name)) == wanted:
+                return False
+        except FileNotFoundError:
+            continue   # closed meanwhile: it no longer holds anything
+        except OSError:
+            return False   # BB-LINUX-115: a link that can not be read (EACCES) may be the socket
+    return True
 
 
 #: The title root's sshd gives its privileged monitor, the parent of the person's sshd session process
@@ -200,20 +265,82 @@ def _never_the_asker(pid: int, proc_root: str) -> bool:
 _MAX_DEPTH = 256
 
 
+def _ppid(pid: int, proc_root: str) -> int | None:
+    """*pid*'s parent (``stat``); None when it can not be read or is not there to this reader."""
+    try:
+        with open(os.path.join(proc_root, str(pid), "stat"), encoding="ascii", errors="replace") as stat:
+            return int(stat.read().rpartition(")")[2].split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def _parents(pid: int, proc_root: str) -> list[int] | None:
     """*pid*'s ancestors, nearest first, from each one's ``stat`` (readable for an undumpable process
     too); None when one could not be read before the top."""
     chain: list[int] = []
     current = pid
     while current > 1 and len(chain) < _MAX_DEPTH:
-        try:
-            with open(os.path.join(proc_root, str(current), "stat"), encoding="ascii", errors="replace") as stat:
-                fields = stat.read().rpartition(")")[2].split()
-            current = int(fields[1])
-        except (OSError, ValueError, IndexError):
+        if (parent := _ppid(current, proc_root)) is None:
             return None
-        chain.append(current)
+        chain.append(parent)
+        current = parent
     return chain
+
+
+#: Where the cgroup v2 hierarchy is mounted (a cgroup's members are in its ``cgroup.procs``).
+CGROUP_ROOT = "/sys/fs/cgroup"
+
+
+def _children(pid: int, proc_root: str) -> list[int] | None:
+    """*pid*'s children, from every thread's ``task/<tid>/children``; None when any can not be read."""
+    try:
+        threads = os.listdir(os.path.join(proc_root, str(pid), "task"))
+        found: list[int] = []
+        for thread in threads:
+            with open(os.path.join(proc_root, str(pid), "task", thread, "children"), encoding="ascii") as listed:
+                found += [int(child) for child in listed.read().split()]
+        return found
+    except (OSError, ValueError):
+        return None
+
+
+def _relatives(holder: int, proc_root: str, cgroup_root: str) -> set[int] | None:
+    """The processes that could have *holder*'s socket by inheritance, from what a reader sees even with
+    /proc hidepid=1 or 2 (BB-LINUX-117, checked live): ancestors (``stat``; the first unreadable one counts
+    and ends the walk), descendants (``task/<tid>/children``) and cgroup members (``cgroup.procs``).
+    None when a children list or the members can not be read: could-not-tell, never "no relatives"."""
+    found: set[int] = set()
+    current = holder
+    while len(found) < _MAX_DEPTH:
+        if (parent := _ppid(current, proc_root)) is None:
+            if current == holder:
+                return None
+            break   # current, an ancestor already counted, can not be read: it counts as it is
+        if parent <= 1:
+            break
+        found.add(parent)
+        current = parent
+    queue, seen = [holder], {holder}
+    while queue:
+        children = _children(queue.pop(), proc_root)
+        if children is None or len(seen) > MAX_PROCESSES:
+            return None
+        for child in children:
+            if child not in seen:
+                seen.add(child)
+                found.add(child)
+                queue.append(child)
+    cgroup = _cgroup(holder, proc_root)
+    if not cgroup:
+        return None
+    try:
+        with open(os.path.join(cgroup_root, cgroup.lstrip("/"), "cgroup.procs"), encoding="ascii") as members:
+            found.update(int(pid) for pid in members.read().split())
+    except (OSError, ValueError):
+        return None
+    found.discard(holder)
+    found.discard(os.getpid())   # the dashboard itself: never the asker (_never_the_asker)
+    return found
 
 
 def _cgroup(pid: int, proc_root: str) -> str:
@@ -261,10 +388,12 @@ def _could_share(hidden: int, holder: int, proc_root: str) -> bool:
     return hidden in above_holder or holder in above_hidden
 
 
-def connection_owner(client_port: int, server_port: int, proc_root: str = PROC_ROOT, uid: int | None = None) -> int | None:
+def connection_owner(client_port: int, server_port: int, proc_root: str = PROC_ROOT, uid: int | None = None,
+                     cgroup_root: str | None = None) -> int | None:
     """The pid of the ONE process of *uid* (this user) holding the client end of the ESTABLISHED
     loopback connection *client_port* -> *server_port*. None is could-not-tell: no such connection,
     netlink refused, two holders (a fork), another user's process, or the cap reached."""
     inode = _loopback_inode(client_port, server_port)
-    holders = _holders(f"socket:[{inode}]", proc_root, os.getuid() if uid is None else uid) if inode else None  # windows-footgun: ok (Linux only)
+    holders = (_holders(f"socket:[{inode}]", proc_root, os.getuid() if uid is None else uid, cgroup_root or CGROUP_ROOT)  # windows-footgun: ok (Linux only)
+               if inode else None)
     return next(iter(holders)) if holders is not None and len(holders) == 1 else None
