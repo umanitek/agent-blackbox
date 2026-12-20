@@ -6,6 +6,10 @@ identifier (``blackbox-hook``), which any process of the person can write with `
 journald's native protocol only, so the reader asks for that transport and nothing else: cheap
 forged lines never fill the window. The window itself is one contract the spool reads (a full read
 is could-not-tell); a drift test holds the two numbers equal.
+
+CI (GitHub's Linux runner has journald): every test runs with journald's socket at a missing path unless
+it binds its own, so the placement check never runs a real ``journalctl`` first, and a datagram to the
+host's journal fails the test (:func:`_no_host_journal`).
 """
 
 from __future__ import annotations
@@ -18,6 +22,22 @@ import pytest
 from plugins.blackbox.agent_hooks.observe import platform as observe_platform
 from plugins.blackbox.agent_hooks.observe.platform import linux as linux_platform
 from plugins.blackbox.agent_hooks.observe.platform.linux import journal as linux_journal
+
+HOST_JOURNAL = linux_journal.JOURNAL_SOCKET
+
+
+@pytest.fixture(autouse=True)
+def _no_host_journal(monkeypatch, tmp_path):
+    """No journald unless a test binds its own: the host's (CI's runner has one) is never asked or written."""
+    import socket
+    monkeypatch.setattr(linux_journal, "JOURNAL_SOCKET", str(tmp_path / "no-journald"))
+    sendto = socket.socket.sendto
+
+    def refuse_the_host(self, data, *rest):
+        assert HOST_JOURNAL not in [str(item) for item in rest], "a test wrote to the host's journal"
+        return sendto(self, data, *rest)
+
+    monkeypatch.setattr(socket.socket, "sendto", refuse_the_host)
 
 
 def test_only_marks_written_over_the_native_protocol_are_read(monkeypatch, tmp_path):

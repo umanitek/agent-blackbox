@@ -26,6 +26,7 @@ psutil = pytest.importorskip("psutil")
 from plugins.blackbox import agent_hooks
 from plugins.blackbox.agent_hooks.observe import sender
 from plugins.blackbox.agent_hooks.protect import unverified
+from plugins.blackbox.dashboard.command import record_dashboard
 from plugins.blackbox.kernel.agent_hosts import runner_record
 
 
@@ -46,6 +47,7 @@ def test_the_installed_hook_command_run_as_real_processes_is_the_runner(installe
     server.listen(1)
     server.settimeout(20)
     port = server.getsockname()[1]
+    record_dashboard(port)   # WHY: where the OS can say who holds the port (Linux), the hook asks only the recorded dashboard (DEC-176)
     shell = subprocess.Popen(["/bin/sh", "-c", f"{launcher} {runner} claude-code PreToolUse http://127.0.0.1:{port}"],
                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

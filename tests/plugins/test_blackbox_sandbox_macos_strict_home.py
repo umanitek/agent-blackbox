@@ -25,6 +25,7 @@ from plugins.blackbox.shields.files.sandbox.platform.macos.launch import strict_
 
 REAL = pytest.mark.skipif(sys.platform != "darwin" or not os.access(macos_profile.SANDBOX_EXEC, os.X_OK),
                           reason="a real Seatbelt sandbox needs macOS")
+MAC = pytest.mark.skipif(sys.platform != "darwin", reason="the Seatbelt profile is rendered on macOS")
 STRICT = frozenset({"home-files", "tool-sign-ins"})
 
 
@@ -157,6 +158,7 @@ def test_the_real_default_secrets_stay_closed_under_strict_home(home):
             assert (done.returncode == 0) is readable, secret
 
 
+@MAC
 def test_with_the_switch_off_the_default_profile_is_byte_identical():
     """Truly opt-in: the default allowances (home-files allowed, tool-sign-ins on ask) render the very same
     profile as allowances that never heard of either."""

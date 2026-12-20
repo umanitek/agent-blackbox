@@ -44,7 +44,9 @@ OWN_RULE = "blackbox-settings"
 
 @pytest.fixture
 def machine(monkeypatch, tmp_path):
-    monkeypatch.setattr(system_helper, "user_key_folder", _helper_places("macos").user_key_folder)
+    macos = _helper_places("macos")
+    monkeypatch.setattr(system_helper, "user_key_folder", macos.user_key_folder)
+    monkeypatch.setattr(system_helper, "user_key_folders", macos.user_key_folders)   # what the guards read (598105bdbb)
     hermes = tmp_path / ".hermes"
     (hermes / "blackbox").mkdir(parents=True)
     (hermes / "blackbox" / "reporter.key").write_text("k", encoding="utf-8")

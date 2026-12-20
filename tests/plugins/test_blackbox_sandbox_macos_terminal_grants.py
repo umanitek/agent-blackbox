@@ -22,8 +22,13 @@ from tests.waiting import wait_until
 
 LIVE = pytest.mark.skipif(sys.platform != "darwin" or os.environ.get("BLACKBOX_LIVE_PROBES") != "1",
                           reason="asks the privacy service: only on a macOS VM with BLACKBOX_LIVE_PROBES=1")
-#: The stand-in check: records what it was handed, as the real one records the grants.
-STAND_IN = "import sys\nopen(sys.argv[1], 'w', encoding='utf-8').write('Terminal\\taccessibility ' + ('screen-off' if sys.argv[2] == '1' else '') + '\\n')\n"
+#: The stand-in check: records what it was handed, as the real one records the grants: written aside and
+#: swapped in by rename, so a reader that sees the record never sees it half-written.
+STAND_IN = ("import os, sys\n"
+            "temporary = sys.argv[1] + '.' + str(os.getpid()) + '.tmp'\n"
+            "with open(temporary, 'w', encoding='utf-8') as out:\n"
+            "    out.write('Terminal\\taccessibility ' + ('screen-off' if sys.argv[2] == '1' else '') + '\\n')\n"
+            "os.replace(temporary, sys.argv[1])\n")
 
 
 def _launch(tmp_path, profile: str, text: str = "(version 1)", code: str = STAND_IN) -> str:

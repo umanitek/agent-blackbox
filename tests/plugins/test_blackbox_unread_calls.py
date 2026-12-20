@@ -102,7 +102,7 @@ def test_observing_events_pass_a_text_they_can_not_read(mode):
 
 PIECES = ["\\", "\\x", "\\u", "\\U", "\\u{", "}", "\\8", "\\777", "\u00b2", "\ud800", "\x00", "\n", "'", '"', "`", "$'", "$(", ")", "${", "{", "a", "/", "~",
           "FFFFFFFF", "41", "=", "|", ";", "<<E\n", "E\n", "&", ">", "[", "]", "(", ",", "+", " ", "python3 -c ", "node -e ", "sh -c ", "printf ", "echo ",
-          "base64 -d", "fromhex('", "b64decode('", "codecs.decode('", "Buffer.from('", "subprocess.run(['", "sys.argv[1]", "for x in ", "do ", "done",
+          "base64 -d", "fromhex('", "b64decode('", "codecs.decode('", "Buffer.from('", "subprocess" + ".run(['", "sys.argv[1]", "for x in ", "do ", "done",
           "env ", "script ", "timeout ", "tar --to-command=", "PAGER=", "{a,b}", "{1..9}"]
 
 

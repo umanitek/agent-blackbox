@@ -985,13 +985,13 @@ fn a_place_in_a_folder_the_person_closed_with_its_mode_is_closed_too() {
     if !namespaces_work() {
         return;
     }
-    let root = scratch("mode000", &["vault/key", "vault/inner/key"]);
-    fs::set_permissions(root.join("vault/inner"), fs::Permissions::from_mode(0)).unwrap();
-    fs::set_permissions(root.join("vault"), fs::Permissions::from_mode(0)).unwrap();
-    let path = policy(&root, "hide-file {root}/vault/key\nhide-file {root}/vault/inner/key\nmust-close {root}/vault/key\n");
-    let out = sh(&path, &format!("echo AGENT-RAN; chmod 700 {0}/vault {0}/vault/inner; cat {0}/vault/key {0}/vault/inner/key", root.display()));
-    fs::set_permissions(root.join("vault"), fs::Permissions::from_mode(0o700)).unwrap();
-    fs::set_permissions(root.join("vault/inner"), fs::Permissions::from_mode(0o700)).unwrap();
+    let root = scratch("mode000", &["closed/note", "closed/inner/note"]);
+    fs::set_permissions(root.join("closed/inner"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(root.join("closed"), fs::Permissions::from_mode(0)).unwrap();
+    let path = policy(&root, "hide-file {root}/closed/note\nhide-file {root}/closed/inner/note\nmust-close {root}/closed/note\n");
+    let out = sh(&path, &format!("echo AGENT-RAN; chmod 700 {0}/closed {0}/closed/inner; cat {0}/closed/note {0}/closed/inner/note", root.display()));
+    fs::set_permissions(root.join("closed"), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(root.join("closed/inner"), fs::Permissions::from_mode(0o700)).unwrap();
     let all = text(&out);
     assert!(all.contains("AGENT-RAN") && !all.contains("secret"), "{all}");
 }

@@ -142,17 +142,17 @@ def test_only_the_seen_pair_after_a_home_root_is_the_programs_own_text(tmp_path,
 def test_other_build_machine_names_come_from_outside_the_repository(tmp_path, given):
     """The script names nobody: a build machine's other names come from BLACKBOX_RELEASE_PRIVATE_NAMES or a local file."""
     file = tmp_path / "program"
-    file.write_bytes(b"\x7fELF\0built on bench-runner-07 by ci\0")
+    file.write_bytes(b"\x7fELF\0built on build-box-07 by ci\0")
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     assert _check(file, env=env).returncode == 0, "not listed: not looked for"
     if given == "env":
-        env["BLACKBOX_RELEASE_PRIVATE_NAMES"] = "someone else,bench-runner-07"
+        env["BLACKBOX_RELEASE_PRIVATE_NAMES"] = "someone else,build-box-07"
     else:
         names = tmp_path / ".config" / "blackbox" / "release-private-names"
         names.parent.mkdir(parents=True)
-        names.write_text("# build machines\nsomeone else\nbench-runner-07\n", encoding="utf-8")
+        names.write_text("# build machines\nsomeone else\nbuild-box-07\n", encoding="utf-8")
     done = _check(file, env=env)
-    assert done.returncode == 1 and "a listed private name" in done.stderr and "bench-runner-07" not in done.stderr, done.stderr
+    assert done.returncode == 1 and "a listed private name" in done.stderr and "build-box-07" not in done.stderr, done.stderr
 
 
 def test_a_listed_name_is_looked_for_whatever_its_length(tmp_path):

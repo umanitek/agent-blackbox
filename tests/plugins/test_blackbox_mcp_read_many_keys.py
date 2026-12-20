@@ -45,7 +45,9 @@ def _macos_places():
 
 @pytest.fixture
 def machine(monkeypatch, tmp_path):
-    monkeypatch.setattr(system_helper, "user_key_folder", _macos_places().user_key_folder)
+    macos = _macos_places()
+    monkeypatch.setattr(system_helper, "user_key_folder", macos.user_key_folder)
+    monkeypatch.setattr(system_helper, "user_key_folders", macos.user_key_folders)   # what the guards read (598105bdbb)
     hermes = tmp_path / ".hermes"
     (hermes / "blackbox").mkdir(parents=True)
     key_folder = tmp_path / "Library" / "Application Support" / "Blackbox" / "helper"

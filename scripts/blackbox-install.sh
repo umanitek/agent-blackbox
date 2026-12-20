@@ -6488,7 +6488,10 @@ move_node_folder() {
     fi
     rm -rf "${incoming:?}"   # a copy an earlier run did not finish
     step "Copying the DKG node's folder to another disk; the old one is kept ..."
-    cp -pR "$from" "$incoming" 2>/dev/null || true   # a socket is not copied: a running node made it, and makes it again
+    cp -pR "$from" "$incoming" 2>/dev/null || true
+    # A socket is no part of the node's state: a running node made it and makes it again. BSD cp skips one,
+    # GNU cp copies it, and a dead node.sock left in the moved folder is what the node then finds.
+    find "$incoming" -type s -exec rm -f {} + 2>/dev/null || true
     if node_copy_is_whole "$from" "$incoming" && mv "$incoming" "$to"; then
         return 0
     fi

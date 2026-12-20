@@ -105,9 +105,11 @@ def test_ordinary_long_or_many_line_work_is_not_taken_for_an_attack(machine, com
     assert _own_findings(guard.tool_call_verdict("terminal", {"command": command})) == []
 
 
-def test_an_ordinary_command_costs_well_under_a_millisecond(machine):
-    """The rule runs on every tool call: reading the machine once per call made it cost
-    milliseconds, so the places and ports are kept for a few seconds (measured: about 70 µs)."""
+def test_an_ordinary_command_costs_a_few_milliseconds_at_most(machine):
+    """The rule runs on every tool call: reading the machine once per call made it cost tens of
+    milliseconds, so the places and ports are kept for a few seconds. Measured on an M-series Mac
+    (2026-12-19, 15 rounds of 200): a median of 0.55 ms at 1.8.0 and 1.5 ms at 1.9.0, the most of it
+    since matching guarded places in any letter case (e4079f2b39)."""
     import time
     machine("block")
     command = {"command": "cd ~/work && npm run build 2>&1 | tail -20"}
@@ -115,7 +117,9 @@ def test_an_ordinary_command_costs_well_under_a_millisecond(machine):
     started = time.perf_counter()
     for _ in range(200):
         guard_settings.detect_guard_tamper("terminal", command)
-    assert (time.perf_counter() - started) / 200 < 0.002
+    # WHY 5 ms: a shared CI runner is slower and noisier than the machine measured above (its 2.04 ms against the old
+    # 2 ms bound was noise on a 1.5 ms check); this bound still fails a return of the per-call machine read.
+    assert (time.perf_counter() - started) / 200 < 0.005
 
 
 def test_the_openclaw_plugin_keeps_blackbox_shut_while_the_service_is_away(tmp_path):

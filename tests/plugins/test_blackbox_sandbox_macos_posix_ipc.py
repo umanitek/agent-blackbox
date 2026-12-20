@@ -25,6 +25,7 @@ from plugins.blackbox.shields.files import changes, mode as files_mode, sandbox
 
 REAL = pytest.mark.skipif(sys.platform != "darwin" or not os.access("/usr/bin/sandbox-exec", os.X_OK),
                           reason="a real Seatbelt sandbox needs macOS")
+MAC = pytest.mark.skipif(sys.platform != "darwin", reason="the Seatbelt profile is rendered on macOS")
 
 OPEN_SEGMENT = """
 import ctypes, os, sys
@@ -50,6 +51,7 @@ def _profile(home) -> str:
     return sandbox.profile_path().read_text(encoding="utf-8")
 
 
+@MAC
 def test_the_default_profile_refuses_posix_ipc_it_did_not_make(home):
     text = _profile(home)
     assert "(deny ipc-posix-shm" in text, "the agent may open any POSIX shared-memory segment"

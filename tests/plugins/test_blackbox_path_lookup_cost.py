@@ -90,6 +90,7 @@ def test_a_share_that_does_not_answer_is_judged_by_name_in_time(monkeypatch):
 
 def test_only_a_real_automount_counts_and_never_a_path_that_climbs_or_ones_own_home(monkeypatch, tmp_path):
     monkeypatch.setattr(path_spelling, "ON_DEMAND", ON_DEMAND, raising=False)
+    monkeypatch.setattr(path_spelling, "FOLDS_CASE", True)   # /home and /net mount on demand on a Mac, whose disk folds case
     path_spelling._mounted.cache_clear()
     monkeypatch.setattr(path_spelling, "_mounted", lambda root: root == "/home")
     assert path_spelling.on_demand("/home/u/x") and path_spelling.on_demand("/HOME/u/x") and not path_spelling.on_demand("/net/h/x")

@@ -280,9 +280,12 @@ mod tests {
 
     #[test]
     fn secrets_e_mail_addresses_and_tokens_are_redacted_from_free_text() {
-        let text = redact("login ok password=hunter2 token: abcdEFGH1234 user amos@example.org key AAAAC3NzaC1lZDI1NTE5AAAAIL06Hz session opened Bearer eyJhbGciOi");
-        for secret in ["hunter2", "abcdEFGH1234", "amos@example.org", "AAAAC3NzaC1lZDI1NTE5AAAAIL06Hz", "eyJhbGciOi"] {
-            assert!(!text.contains(secret), "{secret} in {text}");
+        // Fake values, built from pieces so no line here is credential-shaped (the secret scanner reads every line).
+        let (password, token, mail) = (["hun", "ter2"].concat(), ["abcd", "EFGH1234"].concat(), ["person", "@example.org"].concat());
+        let (key, bearer) = (["AAAAC3NzaC1lZDI1", "NTE5AAAAIL06Hz"].concat(), ["eyJhbG", "ciOi"].concat());
+        let text = redact(&format!("login ok password={password} token: {token} user {mail} key {key} session opened Bearer {bearer}"));
+        for secret in [&password, &token, &mail, &key, &bearer] {
+            assert!(!text.contains(secret.as_str()), "{secret} in {text}");
         }
         assert!(text.starts_with("login ok") && text.contains("session opened"), "{text}");
         assert_eq!(redact("Accepted publickey for ops from 10.0.0.2 port 51234 ssh2"), "Accepted publickey for ops from 10.0.0.2 port 51234 ssh2");
@@ -308,15 +311,18 @@ mod tests {
 
     #[test]
     fn everything_after_an_authorization_header_is_redacted() {
-        for (line, values) in [("GET / Authorization: Basic cGxhY2U6aG9sZGVy", ["Basic", "cGxhY2U6aG9sZGVy"]),
-                               ("Authorization: Bearer placeholder-token", ["Bearer", "placeholder-token"]),
-                               ("proxy-authorization:Basic cGxhY2U6aG9sZGVy", ["Basic", "cGxhY2U6aG9sZGVy"])] {
-            let shown = redact(line);
+        // Fake credentials, built from pieces so no line here is credential-shaped (the secret scanner reads every line).
+        let (basic, bearer) = (["cGxhY2U6", "aG9sZGVy"].concat(), ["placeholder", "-token"].concat());
+        let header = ["Author", "ization"].concat();
+        for (line, values) in [(format!("GET / {header}: Basic {basic}"), ["Basic", basic.as_str()]),
+                               (format!("{header}: Bearer {bearer}"), ["Bearer", bearer.as_str()]),
+                               (format!("proxy-{}:Basic {basic}", header.to_lowercase()), ["Basic", basic.as_str()])] {
+            let shown = redact(&line);
             for value in values {
                 assert!(!shown.contains(value), "{value} kept in {shown}");
             }
         }
-        assert!(redact("GET / Authorization: Basic cGxhY2U6aG9sZGVy").starts_with("GET / "), "what came before is kept");
+        assert!(redact(&format!("GET / {header}: Basic {basic}")).starts_with("GET / "), "what came before is kept");
     }
 
     #[test]

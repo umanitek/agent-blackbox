@@ -165,3 +165,117 @@ def test_one_known_process_with_many_descriptors_still_gets_an_answer(tmp_path, 
     monkeypatch.setattr(connections, "_MAX_FDS_ONE", 100)
     assert connections.holds_connection(400, 40001, 9700, proc_root=str(tmp_path)) is None
 
+
+
+def _family(root, pid: int, parent: int, cgroup: str, links: list[str] | None = None) -> None:
+    """A process of this user with its parent (stat) and cgroup; *links* None = descriptors unreadable
+    (an undumpable process: its /proc folder is root's)."""
+    folder = root / str(pid)
+    if links is None:
+        folder.mkdir(parents=True)
+        (folder / "status").write_text(f"Uid:\t{os.getuid()}\t0\t0\t0\n", encoding="ascii")
+    else:
+        _proc(root, pid, links)
+    (folder / "stat").write_text(f"{pid} (x) S {parent} {pid} {pid} 0 -1 0\n", encoding="ascii")
+    (folder / "cgroup").write_text(f"0::{cgroup}\n", encoding="ascii")
+
+
+BROWSER_SCOPE = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-firefox-1.scope"
+
+
+def test_an_undumpable_process_that_could_not_share_the_socket_does_not_hide_the_owner(tmp_path, monkeypatch):
+    """CI (GitHub's Linux runner) and every systemd login: (sd-pam), ssh-agent and gpg-agent are this
+    user's and undumpable, so the owner was never named and browser pairing was refused. A process
+    that is neither the holder's ancestor nor its descendant, in another cgroup, could not have
+    the socket by inheritance: it does not hide the holder."""
+    monkeypatch.setattr(connections, "_connection_inode", lambda client, server: 555)
+    _family(tmp_path, 900, 1, "/user.slice/user-1000.slice/user@1000.service/init.scope", ["socket:[1]"])   # systemd --user
+    _family(tmp_path, 901, 900, "/user.slice/user-1000.slice/user@1000.service/init.scope")                 # (sd-pam): unreadable
+    _family(tmp_path, 950, 900, "/user.slice/user-1000.slice/user@1000.service/app.slice/ssh-agent.service")  # ssh-agent: unreadable
+    _family(tmp_path, 300, 900, BROWSER_SCOPE, ["socket:[555]"])
+    assert connections.connection_owner(40001, 9700, proc_root=str(tmp_path)) == 300
+
+
+@pytest.mark.parametrize("relation", ["ancestor", "descendant", "same cgroup", "cgroup unreadable"])
+def test_an_undumpable_process_that_could_share_the_socket_still_makes_it_could_not_tell(tmp_path, monkeypatch, relation):
+    """An agent's undumpable process that made the connection and started a real browser with it
+    (inherited), or one of the browser's own children, could write on the browser's connection: the
+    owner stays could-not-tell, as before."""
+    monkeypatch.setattr(connections, "_connection_inode", lambda client, server: 555)
+    other = "/user.slice/user-1000.slice/user@1000.service/app.slice/other.scope"
+    if relation == "ancestor":
+        _family(tmp_path, 299, 1, other)
+        _family(tmp_path, 300, 299, BROWSER_SCOPE, ["socket:[555]"])
+    elif relation == "descendant":
+        _family(tmp_path, 300, 1, BROWSER_SCOPE, ["socket:[555]"])
+        _family(tmp_path, 301, 300, other)
+    elif relation == "same cgroup":
+        _family(tmp_path, 300, 1, BROWSER_SCOPE, ["socket:[555]"])
+        _family(tmp_path, 301, 1, BROWSER_SCOPE)
+    else:
+        _family(tmp_path, 300, 1, BROWSER_SCOPE, ["socket:[555]"])
+        _family(tmp_path, 301, 1, other)
+        (tmp_path / "301" / "cgroup").unlink()
+    assert connections.connection_owner(40001, 9700, proc_root=str(tmp_path)) is None, relation
+
+
+def _root(root, pid: int, parent: int, command: bytes) -> None:
+    """A root process (another user's: only its stat, status and cmdline are read)."""
+    folder = root / str(pid)
+    folder.mkdir(parents=True)
+    (folder / "status").write_text("Uid:\t0\t0\t0\t0\n", encoding="ascii")
+    (folder / "stat").write_text(f"{pid} (sshd) S {parent} {pid} {pid} 0 -1 0\n", encoding="ascii")
+    (folder / "cmdline").write_bytes(command)
+
+
+SESSION = "/user.slice/user-1000.slice/session-4.scope"
+
+
+def _ssh_session(root, monitor: bytes = b"sshd: admin [priv]\x00", monitor_pid: int = 1380) -> None:
+    """Live round (bb-r37-u24c, curl over ssh): the person's sshd session process (undumpable: it changed
+    user from root) is the asker's ancestor and in its session scope; its parent is root's sshd."""
+    _root(root, monitor_pid, 1, monitor)
+    _family(root, 1393, monitor_pid, SESSION)                       # "sshd: admin@notty": unreadable
+    _family(root, 1394, 1393, SESSION, ["socket:[7]"])              # the shell
+    _family(root, 1400, 1394, SESSION, ["socket:[555]"])            # curl, the asker
+
+
+def test_the_persons_ssh_session_the_dashboard_and_sd_pam_do_not_hide_the_asker(tmp_path, monkeypatch):
+    """Live round (bb-r37-u24c): pairing answered 403 "could not tell which program asked" on every Linux
+    machine. Unreadable there: the dashboard itself, (sd-pam), and the sshd session the asker runs in.
+    The dashboard is never the program that asks; the sshd session's parent is root's sshd, so it runs
+    sshd's own code (an undumpable process keeps its code), which never hands a dashboard connection down."""
+    monkeypatch.setattr(connections, "_connection_inode", lambda client, server: 555)
+    _ssh_session(tmp_path)
+    _family(tmp_path, 907, 1, "/user.slice/user-1000.slice/user@1000.service/init.scope", ["socket:[1]"])
+    _family(tmp_path, 935, 907, "/user.slice/user-1000.slice/user@1000.service/init.scope")    # (sd-pam)
+    _family(tmp_path, os.getpid(), 907, SESSION)                                                  # the dashboard
+    assert connections.connection_owner(40001, 9700, proc_root=str(tmp_path)) == 1400
+
+
+@pytest.mark.parametrize("parent", ["init", "cron", "a title the person set"])
+def test_an_unreadable_ancestor_whose_parent_is_not_roots_sshd_still_makes_it_could_not_tell(tmp_path, monkeypatch, parent):
+    """An agent's undumpable process orphaned to init, run from the person's crontab, or under a parent
+    that only CALLS itself sshd (the person's own process) could have made the connection and started
+    the asker with it."""
+    monkeypatch.setattr(connections, "_connection_inode", lambda client, server: 555)
+    if parent == "init":
+        _family(tmp_path, 1393, 1, SESSION)
+    elif parent == "cron":
+        _root(tmp_path, 1380, 1, b"/usr/sbin/CRON\x00-f\x00")
+        _family(tmp_path, 1393, 1380, SESSION)
+    else:
+        _family(tmp_path, 1380, 1, SESSION, ["socket:[3]"])
+        (tmp_path / "1380" / "cmdline").write_bytes(b"sshd: admin [priv]\x00")
+        _family(tmp_path, 1393, 1380, SESSION)
+    _family(tmp_path, 1400, 1393, SESSION, ["socket:[555]"])
+    assert connections.connection_owner(40001, 9700, proc_root=str(tmp_path)) is None, parent
+
+
+def test_the_sender_fast_path_reads_only_the_runners_own_descriptors(tmp_path, monkeypatch):
+    """holds_connection asks about ONE known process: unreadable processes elsewhere never change it."""
+    monkeypatch.setattr(connections, "_connection_inode", lambda client, server: 555)
+    _ssh_session(tmp_path)
+    _family(tmp_path, 935, 1, SESSION)
+    assert connections.holds_connection(1400, 40001, 9700, proc_root=str(tmp_path)) is True
+    assert connections.holds_connection(1394, 40001, 9700, proc_root=str(tmp_path)) is False

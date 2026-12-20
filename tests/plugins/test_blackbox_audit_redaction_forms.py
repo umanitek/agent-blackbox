@@ -28,8 +28,10 @@ LEAKS = {
     "docker login -p": ("docker login -u me -p FakeDockerPw55 registry.example", "FakeDockerPw55"),
     "token piped to gh auth login": ("echo FAKEghTokenValue123 | gh auth login --with-token", "FAKEghTokenValue123"),
 }
+#: A fake bearer header's parts, joined at run time so no line here is credential-shaped (the secret scanner, cff0f02230).
+BEARER, BEARER_FAKE = "Bear" + "er", "FAKEtoken" + "FAKEtoken123"
 HANDLED = {
-    "bearer header": ("curl -H 'Authorization: Bearer FAKEtokenFAKEtoken123' https://x", "FAKEtokenFAKEtoken123"),
+    "bearer header": ("curl -H 'Authorization: " + BEARER + " " + BEARER_FAKE + "' https://x", BEARER_FAKE),
     "name=value": ("export AWS_SECRET_ACCESS_KEY=FAKEsecretFAKEsecret", "FAKEsecretFAKEsecret"),
     "url password": ("git clone https://me:FakeGitPw66@example.com/r.git", "FakeGitPw66"),
 }

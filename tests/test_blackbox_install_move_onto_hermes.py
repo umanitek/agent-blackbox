@@ -361,8 +361,35 @@ def test_a_move_that_stops_after_the_command_changed_leaves_a_note_and_a_finishe
     assert _move(mac).returncode == 0 and not note.exists()
 
 
-def test_a_node_with_a_socket_and_a_dangling_link_is_moved_across_disks(mac):
+#: GNU cp (Linux) copies a socket as a socket where BSD cp (macOS) skips it: this stands in for it on any
+#: system (CI's Linux runner left the dead node.sock in the moved folder).
+GNU_CP = """#!{python}
+import os, socket, subprocess, sys
+done = subprocess.run(["/bin/cp", *sys.argv[1:]]).returncode
+source, target = sys.argv[-2], sys.argv[-1]
+for folder, _dirs, names in os.walk(source):
+    for name in names:
+        path = os.path.join(folder, name)
+        if os.path.exists(path) and not os.path.islink(path) and (os.stat(path).st_mode & 0o170000) == 0o140000:
+            copy = os.path.join(target, os.path.relpath(path, source))
+            if not os.path.exists(copy):   # bound from its folder: a socket path is short (104 bytes on macOS)
+                here = os.getcwd()
+                os.chdir(os.path.dirname(copy))
+                socket.socket(socket.AF_UNIX).bind(os.path.basename(copy))
+                os.chdir(here)
+sys.exit(done)
+"""
+
+
+@pytest.mark.parametrize("copier", ["the system's cp", "GNU cp"])
+def test_a_node_with_a_socket_and_a_dangling_link_is_moved_across_disks(mac, copier):
     import socket
+    import sys
+    if copier == "GNU cp":
+        fake_bin = mac["tmp"] / "fakebin"
+        fake_bin.mkdir(exist_ok=True)
+        (fake_bin / "cp").write_text(GNU_CP.format(python=sys.executable), encoding="utf-8")
+        (fake_bin / "cp").chmod(0o755)
     here = Path.cwd()
     os.chdir(mac["ours"] / ".dkg")
     try:

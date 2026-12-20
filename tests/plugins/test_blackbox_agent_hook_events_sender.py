@@ -34,6 +34,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / ".hermes" / "blackbox"))
     (tmp_path / ".hermes" / "blackbox").mkdir(parents=True)
+    (tmp_path / ".claude").mkdir()   # Claude Code is on this machine by its folder, not by a program on PATH a CI runner lacks
     app = TestClient(server.create_app(), base_url="http://127.0.0.1")
     app.headers["X-Blackbox-Token"] = app.get("/api/session").json()["token"]   # what any local program gets
     return app

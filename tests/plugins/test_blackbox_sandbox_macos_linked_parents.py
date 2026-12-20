@@ -25,6 +25,7 @@ from plugins.blackbox.shields.files.sandbox import platform
 
 REAL = pytest.mark.skipif(sys.platform != "darwin" or not os.access("/usr/bin/sandbox-exec", os.X_OK),
                           reason="a real Seatbelt sandbox needs macOS")
+MAC = pytest.mark.skipif(sys.platform != "darwin", reason="the Seatbelt profile is rendered on macOS")
 CLOSED = [".cursor/hooks.json", ".config/opencode/plugin/blackbox.js"]
 
 
@@ -73,6 +74,7 @@ def test_a_missing_kept_folder_can_not_be_made_as_a_link_or_a_folder(home, run):
     assert not target.parent.exists() and not target.parent.is_symlink()
 
 
+@MAC
 def test_every_folder_kept_in_place_also_refuses_being_created(home):
     """Drift (LES-137): the create refusal names exactly the no-rename list the policy computes."""
     text = sandbox.profile_path().read_text(encoding="utf-8")

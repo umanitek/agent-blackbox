@@ -359,6 +359,9 @@ def test_a_broken_hook_tells_the_dashboard_over_its_own_connection_before_any_no
             pass
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Dashboard)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    # WHY: where the OS can say who holds the port (Linux), the hook asks only the recorded dashboard (DEC-176).
+    from plugins.blackbox.dashboard.command import record_dashboard
+    record_dashboard(server.server_port)
     runner_path = _installed(tmp_path, ALLOWS)
     crashing = tmp_path / "crashes.py"
     crashing.write_text("import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n", encoding="utf-8")
