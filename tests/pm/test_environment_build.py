@@ -756,7 +756,7 @@ def test_live_apply_keeps_selection_on_failed_union(locked_project, tmp_path, mo
     from pm.lock import Facts
     from pm.packages import Venv
     import pm.paths
-    from pm.workspace import ResolutionConflict
+    from pm.package import InstallError
 
     source, uv, env = locked_project
     metadata = source / "pyproject.toml"
@@ -780,7 +780,7 @@ def test_live_apply_keeps_selection_on_failed_union(locked_project, tmp_path, mo
     prior_generations = set(generations.iterdir())
     plugin = source / "member" / "pyproject.toml"
     plugin.write_text(plugin.read_text(encoding="utf-8-sig").replace('member-dep==1.0', 'member-dep==2.0'), encoding="utf-8")
-    with pytest.raises(ResolutionConflict):
+    with pytest.raises(InstallError):
         Venv().apply(["chosen"], plugin_dirs=[source / "member"])
     assert selected_venv(source) == prepared["environment"]
     assert facts.path.read_bytes() == prior_facts

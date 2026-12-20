@@ -1,6 +1,9 @@
 //! The running helper: its parts, its threads and its loop ([`run`]). Its methods live in
 //! [`apply`] (applying a plan), [`look`] (watching) and [`reporting`] (reports and stopping).
 
+mod access;
+mod freezing;
+mod incident;
 mod apply;
 mod filter_keeper;
 mod look;
@@ -66,6 +69,10 @@ struct Helper {
     /// Whether the plan last applied wants DNS Shield on: what [`Helper::keep_dns_safe`] keeps true
     /// in effect, also when switching it on failed (a boot before the resolver answered).
     dns_wanted: AtomicBool,
+    /// SSH access and the freeze between cycles ([`access`]; the freeze itself is in `state`).
+    access: Mutex<access::Access>,
+    /// The engine's incident collection asked and answered ([`incident`]).
+    incident: Mutex<incident::Incident>,
     wake: Wake,
 }
 
@@ -191,6 +198,8 @@ pub fn run() -> Result<(), String> {
         kept: Mutex::new(crate::plan::Kept::default()),
         filtered: Mutex::new(filter_keeper::FilterKeeper::default()),
         dns_wanted: AtomicBool::new(false),
+        access: Mutex::new(access::Access::default()),
+        incident: Mutex::new(incident::Incident::default()),
         wake: Wake::default(),
     });
 
@@ -228,6 +237,26 @@ pub fn run() -> Result<(), String> {
     // File Shield's real-time watch: its own small plan and report (platform/<os>/file_shield).
     let files = helper.clone();
     named("blackbox-file-watch", move || files.observer.run_file_watch());
+    // The agents' internet-limit proxies (DEC-157): started before the plan loop, so every port of
+    // their range is held before any agent can start. They refuse what the DNS resolver refuses.
+    let lists = helper.resolver.clone();
+    let known_bad: crate::egress::serve::KnownBad =
+        Arc::new(move |host: &str| lists.lists.read().map(|lists| lists.verdict(host).is_some()).unwrap_or(false));
+    let egress = helper.clone();
+    named("blackbox-egress", move || egress.observer.run_egress(known_bad));
+    // The engine's incident collection: reads the whole machine, so never on the plan loop.
+    let collector = helper.clone();
+    named("blackbox-netd-incident", move || loop {
+        collector.collect_incident();
+        thread::sleep(Duration::from_secs(1));
+    });
+    // SSH access and the freeze on their own pace (access::ACCESS_TICK): a login, a planted key or a
+    // tampered freeze is judged within a second, whatever the plan loop is waiting on.
+    let keeper = helper.clone();
+    named("blackbox-netd-access", move || loop {
+        keeper.keep_access();
+        thread::sleep(access::ACCESS_TICK);
+    });
     let remoter = helper.clone();
     named("blackbox-netd-remote", move || loop {
         remoter.look_remote();
@@ -247,7 +276,13 @@ pub fn run() -> Result<(), String> {
         // checks that put the last applied plan back must not wait behind it.
         helper.keep_dns_safe();
         helper.keep_filter_intact();
+        // The freeze is kept BEFORE the plan is read too (live round 1: a flushed freeze table
+        // keeps every rule's chain at policy drop, loopback included, so reading the plan waited
+        // out its timeout and the freeze was put back only after it); and again after, so a
+        // freeze or release the new plan asks for is acted on at once.
+        helper.keep_access();
         helper.follow_plan();
+        helper.keep_access();
         let every = if helper.watching.load(Ordering::SeqCst) { PLAN_EVERY_WATCHING } else { PLAN_EVERY };
         for _ in 0..(every.as_millis() / 200) {
             if STOPPING.load(Ordering::SeqCst) {

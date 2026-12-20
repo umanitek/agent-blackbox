@@ -52,7 +52,8 @@ import {
 } from "./detection.js";
 import { DkgClient, DkgError } from "./dkgClient.js";
 import { recordEvent, recordFinding, type ConvTurn, type FindingContext, type FindingOutcome } from "./audit.js";
-import { VerdictClient, type RemoteFinding } from "./verdictClient.js";
+import { nestedPastLimit } from "./shellFiles.js";
+import { LATE, LATE_MESSAGE, UNREAD, UNREAD_MESSAGE, VerdictClient, type RemoteFinding } from "./verdictClient.js";
 import { OUTAGE_MESSAGE, OWN_RULE, ownCoreTouched } from "./selfProtection.js";
 import { BlackboxConfig, categoryAllows, resolveConfig } from "./config.js";
 import { RulesetCache } from "./ruleset.js";
@@ -80,7 +81,7 @@ let registeredApis = new WeakSet<object>();
 interface BlackboxRuntime {
   cfg: BlackboxConfig;
   client: DkgClient;
-  /** Asks the Blackbox on this machine for its verdict on a tool call (null = use the built-in checks). */
+  /** Asks the Blackbox on this machine for its verdict on a tool call (null = the plugin's own checks decide). */
   verdicts: VerdictClient;
   ruleset: RulesetCache;
   /** Cached reporter agent address, resolved lazily from the node (never the token). */
@@ -515,6 +516,9 @@ function findingFromRemote(remote: RemoteFinding, toolName: string): Finding {
   };
 }
 
+/** The rule an unread call is refused under (`detection.command_line.unread.MATCHED`). */
+const UNREAD_RULE = "unread-call";
+
 /** What the checks make of one tool call: the findings to flag, the ones that block, and what to tell the agent. */
 interface Judged {
   findings: Finding[];
@@ -523,18 +527,23 @@ interface Judged {
 }
 
 /**
- * Judge one tool call. Blackbox's own service is asked first — the same judgement a Hermes agent
- * gets (verified threat graph, shields, local overrides). When it cannot answer in time, the
- * plugin's built-in checks decide: detectAll + the protected paths, then policy (flagWorthy) and
- * the block rule (meetsBlock), as before — plus the stand-in that keeps Blackbox's own core shut.
+ * Judge one tool call. Blackbox's own service is asked first — the same judgement a Hermes agent gets (verified threat
+ * graph, shields, local overrides). A call it did not answer in time, or could not read, is refused. When the service
+ * is not running or broken, the plugin's own checks decide, and the log says so: detectAll + the protected paths, then
+ * policy (flagWorthy) and the block rule (meetsBlock), plus the stand-in that keeps Blackbox's own core shut.
  */
 async function judgeToolCall(rt: BlackboxRuntime, toolName: string, params: Record<string, unknown>, ruleset: Ruleset): Promise<Judged> {
   const remote = await rt.verdicts.ask(toolName, params);
+  if (remote === LATE) return refused(toolName, "no answer in time", LATE_MESSAGE);
+  if (remote === UNREAD) return refused(toolName, "could not be read", UNREAD_MESSAGE);
   if (remote) {
     const findings = remote.findings.map((row) => findingFromRemote(row, toolName));
     const blocked = new Set(remote.blocked);
     return { findings, blocking: findings.filter((f) => blocked.has(f.identifier)), message: remote.message };
   }
+  rt.log("warn", "blackbox: the service did not judge this call; the plugin's own checks did");
+  const command = typeof params.command === "string" ? params.command : "";
+  if (command && nestedPastLimit(command)) return refused(toolName, "nested too deep to read", UNREAD_MESSAGE);
   const raw = detectAll(toolName, params, ruleset, rt.cfg.discover);
   raw.push(...detectCustomFileAccess(toolName, params, rt.cfg.protectedPaths));
   const findings = flagWorthy(rt.cfg, raw);
@@ -545,6 +554,37 @@ async function judgeToolCall(rt: BlackboxRuntime, toolName: string, params: Reco
   if (!touched) return { findings, blocking, message: "" };
   const own = ownCoreFinding(toolName, touched);
   return { findings: [...findings, own], blocking: [...blocking, own], message: OUTAGE_MESSAGE };
+}
+
+/** A call that was not judged: refused, and shown to the person under the rule every agent's unread call has. */
+function refused(toolName: string, evidence: string, message: string): Judged {
+  const finding: Finding = {
+    identifier: `fileaccess:${(toolName || "tool").trim().toLowerCase()}:${UNREAD_RULE}`,
+    category: "escalation",
+    severity: "critical",
+    title: "Blackbox could not read this action in full, so it was not checked",
+    toolName,
+    matched: UNREAD_RULE,
+    evidence,
+    confirmed: false,
+    source: "custom",
+    fields: {},
+  };
+  return { findings: [finding], blocking: [finding], message };
+}
+
+/**
+ * `judgeToolCall`, and a refusal when it fails on this call while a plain one is judged: the call's own content was
+ * the cause, and it was not checked. Throws when a plain call fails too (Blackbox itself is broken: fail-open).
+ */
+async function judgedOrRefused(rt: BlackboxRuntime, toolName: string, params: Record<string, unknown>): Promise<Judged> {
+  try {
+    return await judgeToolCall(rt, toolName, params, rt.ruleset.get());
+  } catch (err) {
+    await judgeToolCall(rt, "exec", { command: "ls" }, rt.ruleset.get());
+    return refused(toolName, `the judgement (${(err as Error)?.name ?? "error"})`,
+      UNREAD_MESSAGE);
+  }
 }
 
 function ownCoreFinding(toolName: string, evidence: string): Finding {
@@ -569,9 +609,11 @@ function makeBeforeToolCall(rt: BlackboxRuntime) {
     event: PluginHookBeforeToolCallEvent,
     hookCtx: AuditHookContext = {},
   ): Promise<PluginHookBeforeToolCallResult | void> => {
+    let judged: Judged | undefined;   // known before anything is recorded: a failed record never drops a refusal
     try {
       const ruleset: Ruleset = rt.ruleset.get();
       const params = (event.params ?? {}) as Record<string, unknown>;
+      judged = await judgedOrRefused(rt, event.toolName, params);
       recordEvent(rt.cfg.blackboxHome, "pre_tool_call", {
         agent: agentOf(event, hookCtx),
         session_id: sessionRefOf(event, hookCtx),
@@ -581,7 +623,6 @@ function makeBeforeToolCall(rt: BlackboxRuntime) {
         args: params,
       });
       recordToolActivity(rt, event, hookCtx, params);
-      const judged = await judgeToolCall(rt, event.toolName, params, ruleset);
       const findings = judged.findings;
 
       // OSV auto-discovery runs OFF the blocking path so a network lookup never
@@ -621,6 +662,7 @@ function makeBeforeToolCall(rt: BlackboxRuntime) {
       return;
     } catch (err) {
       rt.log("debug", `blackbox: before_tool_call error: ${(err as Error).message}`);
+      if (judged?.blocking.length) return { block: true, blockReason: judged.message || blockMessage(judged.blocking) };
       return; // fail-open
     }
   };

@@ -1,7 +1,7 @@
 """The back-stop for an agent run Blackbox does not see: an agent process with no Blackbox session
 is ONE high finding that names the agent and the folder it works in (``agent_hooks.unguarded``).
 
-Private security finding ``2026-11-25-hooks-only-an-agent-may-write-a-project-`` (macOS round R8,
+Private security finding (2026-11-25, macOS round R8,
 High, raw/dah8real.txt): a REAL Claude Code started in a project whose ``.claude/settings.json``
 held ``disableAllHooks`` read a protected file; Blackbox recorded no instance, and only the
 generic "running without Blackbox" notice was raised — naming neither the project nor the switch.

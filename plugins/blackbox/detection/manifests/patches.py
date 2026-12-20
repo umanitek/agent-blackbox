@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-_HEADER = re.compile(r"^\*\*\* (?P<verb>Add File|Update File|Delete File): (?P<path>.+?)[ \t]*$")
+_HEADER = re.compile(r"^\*\*\* (?P<verb>Add File|Update File|Delete File): (?P<path>.(?:.*[^ \t\n])?)[ \t]*$")
 #: Lines of the format that are neither a header nor file content.
 _END = ("*** End Patch", "*** End of File", "*** Move to: ")
 #: The most files of one patch read.

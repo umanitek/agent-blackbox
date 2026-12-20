@@ -66,8 +66,8 @@ class ConsoleServices:
     ``context`` — a fresh ``CurateContext`` per request (the effective list is
     ``ctx.manifest``); ``signer`` — the root-A Command for that context;
     ``state`` — join requests and the lists signed here; ``proposals`` — where
-    a signed list waits for publishing; ``roots`` — the pinned roots of an
-    environment; ``clock`` — Unix seconds; ``metrics`` — the stores the
+    a signed list waits for publishing; ``roots`` — the roots a context's
+    network trusts (its pins; the environment's only on a development node); ``clock`` — Unix seconds; ``metrics`` — the stores the
     read-only metrics view reads (``metrics.py``, C4).
     """
 
@@ -75,7 +75,8 @@ class ConsoleServices:
     signer: Callable[[CurateContext], RootSigner] = _default_signer
     state: ConsoleState = field(default_factory=ConsoleState)
     proposals: Callable[[], ProposalStore] = ProposalStore
-    roots: Callable[[str], trust_anchors.RootPins] = trust_anchors.RootPins.for_environment
+    roots: Callable[[CurateContext], trust_anchors.RootPins] = lambda ctx: trust_anchors.RootPins.for_environment(
+        ctx.environment, development=ctx.development)
     clock: Callable[[], float] = time.time
     metrics: MetricsSources = field(default_factory=MetricsSources)
 
@@ -214,7 +215,7 @@ class ConsoleActions:
         self._state.record_list(SignedList(proposed.root_epoch, proposed.version, proposed.narrows(before),
                                            self._services.clock()))
         verdict = key_manifest.verify_manifest(envelope, environment=proposed.environment, graph=proposed.graph,
-                                               roots=self._services.roots(ctx.environment))
+                                               roots=self._services.roots(ctx))
         if verdict is None or verdict.freeze_only:
             raise _Refused(409, f"signed and logged, but this root is not pinned for epoch {proposed.root_epoch}; "
                                 "not staged for publishing")

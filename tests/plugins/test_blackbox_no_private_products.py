@@ -35,6 +35,9 @@ OWN_PATHS = (
     "tests/plugins/fixtures/shields_api_payload.json",
     "tests/plugins/architecture_baseline.json",
     "tests/test_blackbox_*",
+    "tests/scripts/test_blackbox_*",
+    "tests/scripts/install/test_blackbox_*",
+    "tests/integration/test_blackbox_*",
     "scripts/blackbox-install.sh",
     "scripts/blackbox-install.ps1",
     "scripts/blackbox-readme-inventory.py",
@@ -107,6 +110,25 @@ def test_blackboxs_own_files_name_no_private_product():
             continue
         offending += [f"{path.relative_to(ROOT)}:{number}: {name}" for number, name in _mentions(text)]
     assert not offending, "the public core must name no private product:\n" + "\n".join(offending[:50])
+
+
+def test_every_blackbox_test_file_is_read():
+    """Every tracked ``test_blackbox_*`` file under ``tests/``, in any folder, is one the guard reads.
+
+    WHY: the guard proves completeness only within the paths it lists (LES-207). Blackbox tests
+    also live in ``tests/scripts/``, ``tests/scripts/install/`` and ``tests/integration/``; a new
+    folder of them must join ``OWN_PATHS`` or this test fails.
+    """
+    listed = subprocess.run(["git", "ls-files", "-z", "--", "tests"], cwd=ROOT, capture_output=True,
+                            check=False, timeout=60)
+    if listed.returncode != 0:
+        pytest.skip("no git checkout: the tracked test files cannot be listed")
+    blackbox_tests = {name for name in listed.stdout.decode("utf-8").split("\0")
+                      if Path(name).name.startswith("test_blackbox_")}
+    assert blackbox_tests, "the repository holds Blackbox test files"
+    read = {path.relative_to(ROOT).as_posix() for path in _own_files()}
+    unread = sorted(blackbox_tests - read)
+    assert not unread, "Blackbox test files the private-name guard does not read:\n" + "\n".join(unread)
 
 
 @pytest.mark.parametrize("sample", [

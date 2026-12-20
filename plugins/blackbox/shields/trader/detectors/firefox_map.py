@@ -51,7 +51,7 @@ def _read_map(prefs_path: str) -> Optional[dict[str, str]]:
         return None
     try:
         mapping = json.loads(json.loads('"' + match.group(1) + '"'))   # a JSON object stored as a JS string
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         logger.debug("blackbox: Firefox extension map unreadable at %s: %s", prefs_path, exc)
         return None
     if not isinstance(mapping, dict):
@@ -73,7 +73,7 @@ class _PrefsMaps:
         prefs_path = os.path.join(profile_dir, "prefs.js")
         try:
             mtime = os.path.getmtime(prefs_path)
-        except OSError:
+        except (OSError, ValueError):   # ValueError: characters no path may hold
             return None
         with self._lock:
             cached = self._cache.get(prefs_path)

@@ -27,7 +27,7 @@ impl Helper {
             dns: self.enforcer.dns_in_effect() != Some(false),
             filter: in_effect_filter.is_none_or(|filter| self.enforcer.filter_intact(&filter) != Some(false)),
         };
-        let remote = if self.watching.load(Ordering::SeqCst) { self.observer.remote_snapshot() } else { None };
+        let remote = if self.watching_remote() { self.observer.remote_snapshot() } else { None };
         let failures = self.failures.lock().map(|f| f.clone()).unwrap_or_default();
         json!({
             "running": true, "dns_active": state.dns_active && in_effect.dns, "firewall_active": state.firewall_active && in_effect.filter,
@@ -58,13 +58,21 @@ impl Helper {
         let events: Vec<Value> = watch_events.into_iter()
             .filter(|event| !(remote_on && event["kind"].as_str().is_some_and(|kind| kind.starts_with("ssh-session"))))
             .collect();
-        let body = self.report_body(events.clone(), remote_events.clone());
+        let mut body = self.report_body(events.clone(), remote_events.clone());
+        // SSH access under its own key (an older plugin ignores it); its events and answered
+        // requests are taken here and put back when the report is not delivered.
+        let state = self.state.lock().map(|state| state.clone()).unwrap_or_default();
+        let ssh_access = self.access.lock().map(|mut access| access.report(&self.enforcer, &state)).unwrap_or(Value::Null);
+        body["ssh_access"] = ssh_access.clone();
         // Only to a server that proved it is Blackbox's plugin; signed ([`link`]).
         if self.link.lock().unwrap().post(REPORT_PATH, &body, REPORT_TIMEOUT) {
             return;
         }
         // Not delivered (the plugin away, or not proven): keep the events for the next report.
         self.observer.requeue(events, remote_events);
+        if let Ok(mut access) = self.access.lock() {
+            access.put_back(&ssh_access);
+        }
     }
 
     /// Puts the system back: DNS settings restored, the firewall's rules removed and it released.

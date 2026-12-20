@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from .. import attach
 from ..kernel import settings
+from ..kernel.display_safety import show_hidden
 from ..kernel.terminal_question import ask as _ask_terminal
 
 #: What a bare ``blackbox attach`` tells an operator it could not ask.
@@ -135,7 +136,7 @@ def _confirm_every_agent(kinds: dict[str, bool]) -> str:
         return "nothing-to-do"
     print(f"Found {len(rows)} agent(s):")
     for row in rows:
-        print(f"  - {row.get('target')} ({row.get('kind')}, {_protection_state(row)})")
+        print(f"  - {show_hidden(row.get('target'))} ({row.get('kind')}, {_protection_state(row)})")
     answer = _ask_terminal(f"Protect the {len(waiting)} not protected yet? [y/N] ")
     if answer is None:
         print("\nNo terminal to ask on, so nothing was changed.\n" + _HOW_TO_CHOOSE)

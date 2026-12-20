@@ -16,8 +16,14 @@ Lists have a DIRECTION: on a shield's allow-lists (``Shield.allow_lists`` — wh
 an agent may reach, names never blocked) ADDING an entry turns protection down; on every other
 list (block lists, protected paths, chosen protections, wallets) REMOVING one does.
 
+A change is checked ONCE: :func:`judge` answers whether the route's writer would refuse it
+(``problems``), why it weakens protection (``reasons``) and the whole change it is (``meaning``). The
+gate answers a change with problems itself; a change the person approved is applied only with the
+meaning it had when they were asked.
+
 Usage::
 
+    judge("/api/settings", {"mode": "audit"}, Current.read())     # Verdict(problems=(), reasons=("Switch Blackbox …",))
     reasons("/api/settings", {"mode": "audit"}, Current.read())   # ["Switch Blackbox from Block to Audit mode …"]
 """
 
@@ -28,8 +34,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
 from ..kernel.agent_hosts import product_name
+from ..kernel.display_safety import Worded, counted, named
 from ..kernel.settings import CATEGORY_LABELS
-from .store import PrivacyReason
+from .store import PrivacyReason, meaning_of
 
 #: Stronger modes rank higher.
 MODE_RANK = {"audit": 0, "block": 1}
@@ -73,39 +80,33 @@ class Current:
         return Current(view, modes, allow)
 
 
+@dataclass(frozen=True)
+class Verdict:
+    """What :func:`judge` found: *problems* — why the change is invalid (it must not be applied, and
+    there is nothing to confirm); *reasons* — why a valid change turns protection down (empty: it
+    does not, apply it); *meaning* — the digest of the WHOLE change (``store.meaning_of``), which an
+    approval is bound to, however the reasons are worded."""
+
+    problems: tuple[str, ...] = ()
+    reasons: tuple[str, ...] = ()
+    meaning: str = ""
+
+
 def _settings(body: Mapping[str, Any], current: Current) -> list[str]:
-    if _invalid(body):
-        return []   # refused by the route with its 400: nothing to confirm
+    """Every weakening in *body*, the most serious first (the person is always shown all of them)."""
     now = current.settings
     out: list[str] = []
     mode = body.get("mode")
     if isinstance(mode, str) and MODE_RANK.get(mode.lower(), -1) < MODE_RANK.get(str(now.get("mode", "block")).lower(), 1):
         out.append(f"Switch Blackbox to {mode.capitalize()} mode (threats are recorded, no longer stopped)")
+    out.extend(_shields_off(body.get("shields"), current))
     severity = _saved_severity(body.get("block_severity"))
     if severity and SEVERITY_RANK[severity] > SEVERITY_RANK.get(str(now.get("block_severity", "info")), 0):
         out.append(f"Block only {severity} threats and above")
     for key, what in PROTECTING_SWITCHES.items():
         if body.get(key) is False and now.get(key, True) is not False:
             out.append(f"Stop {what}")
-    categories = body.get("categories")
-    if isinstance(categories, Mapping):
-        current_categories = now.get("categories") or {}
-        for name, policy in categories.items():
-            if not isinstance(policy, Mapping):
-                continue
-            was = current_categories.get(name) if isinstance(current_categories, Mapping) else None
-            was = was if isinstance(was, Mapping) else {}
-            if policy.get("enabled") is False and was.get("enabled", True) is not False:
-                out.append(f"Turn off {CATEGORY_LABELS.get(name, name)} detection")   # FIX-0587: the screen's name
-            floor = _saved_severity(policy.get("min_severity"))
-            if floor and SEVERITY_RANK[floor] > SEVERITY_RANK.get(str(was.get("min_severity", "info")), 0):
-                out.append(f"Flag {CATEGORY_LABELS.get(name, name)} only at {floor} and above")
-    activity = body.get("agent_activity")
-    if isinstance(activity, Mapping) and activity.get("record_prompt_text") is True:
-        was = now.get("agent_activity") if isinstance(now.get("agent_activity"), Mapping) else {}
-        if was.get("record_prompt_text") is not True:   # a privacy change: the person confirms it, in plain words
-            days = activity.get("history_days") or was.get("history_days") or 30
-            out.append(PrivacyReason(f"Start keeping the text of the prompts you send to AI agents — on this Mac only, with secrets removed, for {days} days"))
+    out.extend(_categories(body.get("categories"), now.get("categories")))
     for key, judge in SECTION_JUDGES.items():   # a section another package owns (notifications)
         if key in body:
             out.extend(judge(body[key]))
@@ -115,9 +116,36 @@ def _settings(body: Mapping[str, Any], current: Current) -> list[str]:
     elif isinstance(paths, list):
         dropped = [p for p in now.get("protected_paths") or [] if p not in paths]
         if dropped:
-            out.append(f"Stop protecting {len(dropped)} file path{'s' if len(dropped) != 1 else ''} ({', '.join(map(str, dropped[:3]))})")
-    out.extend(_shields(body.get("shields"), current))
+            shown = f"Stop protecting {len(dropped)} file path{'s' if len(dropped) != 1 else ''} ({counted(dropped, 3)})"
+            out.append(Worded(shown, dropped))
+    out.extend(_shield_lists(body.get("shields"), current))
+    out.extend(_prompt_text(body.get("agent_activity"), now.get("agent_activity")))
     return out
+
+
+def _categories(categories: Any, current: Any) -> list[str]:
+    """Each detection switched off, or flagging only from a higher severity than now."""
+    out: list[str] = []
+    for name, policy in (categories.items() if isinstance(categories, Mapping) else ()):
+        if not isinstance(policy, Mapping):
+            continue
+        was = current.get(name) if isinstance(current, Mapping) else None
+        was = was if isinstance(was, Mapping) else {}
+        if policy.get("enabled") is False and was.get("enabled", True) is not False:
+            out.append(f"Turn off {CATEGORY_LABELS.get(name, name)} detection")   # FIX-0587: the screen's name
+        floor = _saved_severity(policy.get("min_severity"))
+        if floor and SEVERITY_RANK[floor] > SEVERITY_RANK.get(str(was.get("min_severity", "info")), 0):
+            out.append(f"Flag {CATEGORY_LABELS.get(name, name)} only at {floor} and above")
+    return out
+
+
+def _prompt_text(proposed: Any, current: Any) -> list[str]:
+    """Starting to keep the text of prompts: a privacy change the person confirms, in plain words."""
+    was = current if isinstance(current, Mapping) else {}
+    if not isinstance(proposed, Mapping) or proposed.get("record_prompt_text") is not True or was.get("record_prompt_text") is True:
+        return []
+    days = proposed.get("history_days") or was.get("history_days") or 30
+    return [PrivacyReason(f"Start keeping the text of the prompts you send to AI agents — on this Mac only, with secrets removed, for {days} days")]
 
 
 def _saved_severity(raw: Any) -> Optional[str]:
@@ -128,17 +156,24 @@ def _saved_severity(raw: Any) -> Optional[str]:
     return text if text in SEVERITY_RANK else None
 
 
-def _invalid(body: Mapping[str, Any]) -> bool:
-    """True when the settings writer would refuse *body* (so it would change nothing)."""
+def _checked_settings(body: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """What the settings writer would save for *body*, and why it would refuse it (empty: it would not)."""
     from .. import shields
     from ..kernel import settings
     try:
-        return bool(settings.settings_problems(dict(body), shields.settings_validators()))
+        return settings.checked_settings(dict(body), shields.settings_validators())
     except Exception:   # health: allow BLE001 -- cannot tell: judge it (a possibly weakening change asks)
-        return False
+        return {}, []
 
 
-def _shields(sections: Any, current: Current) -> list[str]:
+def _shields_off(sections: Any, current: Current) -> list[str]:
+    return [f"Turn off {_name(shield_id)}" for shield_id, section in (sections.items() if isinstance(sections, Mapping) else ())
+            if isinstance(section, Mapping) and section.get("enabled") is False
+            and (current.shields.get(shield_id) or {}).get("enabled", True) is not False]
+
+
+def _shield_lists(sections: Any, current: Current) -> list[str]:
+    from .. import shields
     if not isinstance(sections, Mapping):
         return []
     out: list[str] = []
@@ -146,9 +181,10 @@ def _shields(sections: Any, current: Current) -> list[str]:
         if not isinstance(section, Mapping):
             continue
         now = current.shields.get(shield_id) or {}
-        if section.get("enabled") is False and now.get("enabled", True) is not False:
-            out.append(f"Turn off {_name(shield_id)}")
         allow = current.allow_lists.get(shield_id)
+        # An entry that can not be read now, taken out on purpose: a removal like any other.
+        out += [_describe(shield_id, option, texts, False) for option, texts in shields.removals(section).items()
+                if texts and (allow is None or option not in allow)]
         for option, chosen in section.items():
             if not isinstance(chosen, list):
                 continue
@@ -158,15 +194,26 @@ def _shields(sections: Any, current: Current) -> list[str]:
             if was is None:
                 continue
             # Unknown direction (allow-lists not readable) judges both ways: fails toward asking.
+            # Compared as the shield reads each entry: "A.com" for a stored "a.com" changes nothing, so asks nothing.
+            was_read, chosen_read = _folded(shield_id, option, was), _folded(shield_id, option, chosen)
             if allow is None or option in allow:
-                added = [value for value in chosen if value not in was]
+                added = [value for value, read in zip(chosen, chosen_read) if read not in was_read]
                 if added:
                     out.append(_describe(shield_id, option, added, True))
             if allow is None or option not in allow:
-                dropped = [value for value in was if value not in chosen]
+                dropped = [value for value, read in zip(was, was_read) if read not in chosen_read]
                 if dropped:
                     out.append(_describe(shield_id, option, dropped, False))
     return out
+
+
+def _folded(shield_id: str, option: str, values: list[Any]) -> list[str]:
+    from .. import shields
+    try:
+        shield = shields.get(shield_id)
+        return shield.lists().fold(option, values) if shield else [str(value) for value in values]
+    except Exception:   # health: allow BLE001 -- no rule to read by: compared as written, which asks more, never less
+        return [str(value) for value in values]
 
 
 def _name(shield_id: str) -> str:
@@ -182,16 +229,32 @@ def _describe(shield_id: str, option: str, values: list[Any], added: bool) -> st
     from .. import shields
     shown = [str(value) for value in values]
     try:
-        return shields.describe_change(shield_id, option, shown, added)
+        return Worded(shields.describe_change(shield_id, option, shown, added), shown)
     except Exception:   # health: allow BLE001 -- a describer failed: a plain sentence still asks
         verb = "Allow" if added else "Remove"
-        return f"{verb} {', '.join(shown[:4])} ({option} in {shield_id})"
+        return Worded(f"{verb} {counted(shown)} ({option} in {shield_id})", shown)
 
 
 def _agents(body: Mapping[str, Any], _current: Current) -> list[str]:
     targets = body.get("targets") if isinstance(body.get("targets"), list) else []
-    return [f"Stop protecting {item.get('target') or product_name(str(item.get('kind')))}" for item in targets
-            if isinstance(item, Mapping) and item.get("enabled") is False]
+    asked = [_stop_protecting(item) for item in targets if isinstance(item, Mapping) and item.get("enabled") is False]
+    return [reason for reason in asked if reason]
+
+
+def _stop_protecting(item: Mapping[str, Any]) -> str:
+    """The question for switching the agent *item* names off ("": it is off already), by the folder found for it (``attach.found_agent``), never by the
+    request's own spelling alone: the route switches that same agent."""
+    from .. import attach
+    kind, target = str(item.get("kind") or ""), str(item.get("target") or "").strip()
+    if not target:
+        return f"Stop protecting {product_name(kind)}"
+    found = attach.found_agent(kind, target)
+    if found is None:
+        return Worded(f"Stop protecting {named(target)} (no agent found there)", [target])
+    if found.on is False:
+        return ""
+    listed = "" if found.place == str(found.path) else f" (listed as {named(found.path)})"
+    return Worded(f"Stop protecting {named(found.place)}{listed}", [found.place, found.path])
 
 
 #: Added to "Stop protecting <agent>" when File Shield's sandbox still starts that agent (FIX-0581):
@@ -217,12 +280,22 @@ def _protection_stop(body: Mapping[str, Any], _current: Current) -> list[str]:
     return [STOP_REASON] if body.get("stopped") is True else []
 
 
+#: What the person confirms to believe a smaller list of verified threat assets the node has not proven.
+ACCEPT_LISTING_REASON = ("Accept that verified threat records the DKG node listed before are gone: lookups stop "
+                         "checking against them, even if the node's store lost them")
+
+
+def _accept_listing(_body: Mapping[str, Any], _current: Current) -> list[str]:
+    return [ACCEPT_LISTING_REASON]
+
+
 Judge = Callable[[Mapping[str, Any], Current], list[str]]
 JUDGES: dict[str, Judge] = {
     "/api/settings": _settings,
     "/api/agents/protection": _agents,
     "/api/agent-hooks/protection": _agent_hooks,
     "/api/protection/stop": _protection_stop,
+    "/api/verified/accept-listing": _accept_listing,
 }
 SHIELD_API = re.compile(r"/api/shields/([a-z0-9-]{1,48})/api/([a-z][a-z0-9-]{0,47})")
 
@@ -243,13 +316,26 @@ def gated(route: str) -> bool:
     return shields.write_weakening(write[0], write[1], {}) is not None
 
 
+def judge(route: str, body: Any, current: Current) -> Verdict:
+    """The one check of the change on *route*: its problems, or — when it has none — its reasons."""
+    saved, problems = _checked_settings(body) if route == "/api/settings" and isinstance(body, Mapping) else ({}, [])
+    if problems:
+        return Verdict(problems=tuple(problems))
+    found = tuple(_reasons(route, body, current))
+    return Verdict(reasons=found, meaning=meaning_of(found, saved))
+
+
 def reasons(route: str, body: Any, current: Current) -> list[str]:
-    """Why the change on *route* weakens protection (empty: it does not, apply it)."""
+    """Why the change on *route* weakens protection (empty: it does not, or it is invalid)."""
+    return list(judge(route, body, current).reasons)
+
+
+def _reasons(route: str, body: Any, current: Current) -> list[str]:
     if not isinstance(body, Mapping):
         return []
-    judge = JUDGES.get(route)
-    if judge is not None:
-        return judge(body, current)
+    route_judge = JUDGES.get(route)
+    if route_judge is not None:
+        return route_judge(body, current)
     write = _shield_write(route)
     if write is None:
         return []

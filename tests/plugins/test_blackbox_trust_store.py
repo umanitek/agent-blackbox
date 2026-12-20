@@ -72,7 +72,7 @@ class Store:
         self.slow_empty = None    # a Clock to advance, or None
 
     def status(self):
-        return {"networkId": NETWORK}
+        return {"networkId": NETWORK, "networkConfig": "testnet"}
 
     def context_graphs(self):
         return [{"id": GRAPH, "subscribed": True, "synced": True}]

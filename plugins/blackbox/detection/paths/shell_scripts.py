@@ -6,7 +6,7 @@ fed on a heredoc (``python3 - <<EOF``) reads the quoted paths in its code. A pat
 piece by piece is not seen, except the common ``home + '.config/…'`` join.
 
 ``_script_args`` reads an interpreter's command-line code, ``_paths_in_code`` any piece of code,
-``_HEREDOC`` finds heredoc bodies, ``_INTERPRETERS`` names the interpreters and their code option.
+``command_line.heredocs.interpreted`` finds heredoc bodies, ``_INTERPRETERS`` names the interpreters and their code option.
 
 **What it works out statically** (:func:`_resolved`, the private security finding of round 2,
 2026-11-22): the person's home where the code asks for it (``process.env.HOME``,
@@ -38,7 +38,10 @@ import base64
 import binascii
 import json
 import re
+import sys
+from functools import lru_cache
 
+from ..command_line import quoted
 from .shell_words import ShellFileArg, _segment_end
 
 #: The most text one decode may produce.
@@ -51,8 +54,10 @@ _INTERPRETERS = {"python": ("-c",), "python3": ("-c",), "python2": ("-c",), "py"
                  "php": ("-r",), "osascript": ("-e",)}
 
 
-#: A quoted string in script code (single, double or JS backtick quotes).
-_LITERAL = re.compile(r"""(['"`])((?:\\.|(?!\1).){1,1024}?)\1""")
+#: A quoted string in script code (single, double or JS backtick quotes): up to its closing quote, or — when only
+#: escaped quotes follow (``r'C:\\'``) — up to the last of those. One way to read each character: a backslash
+#: that could be read alone or with the next one took twice as long for every backslash more.
+_LITERAL = re.compile(r"""(['"`])((?:\\.|(?!\1)[^\\\n]){1,1024}?(?=\1)|(?:\\.|(?!\1)[^\\\n]){0,1023}\\(?=\1))\1""")
 
 
 #: Script code that walks or packs whole folders: its paths are folders handed over whole.
@@ -61,10 +66,6 @@ _WHOLE_FOLDER_CODE = re.compile(r"copytree|make_archive|tarfile|zipfile|os\.walk
 
 #: Script code that joins a literal onto the home folder.
 _HOME_CODE = re.compile(r"homedir\(|expanduser|Path\.home|environ\[.HOME.\]|getenv\(.HOME.\)|env\.HOME|ENV\[.HOME.\]|Dir\.home")
-
-
-#: A heredoc fed to an interpreter: ``python3 - <<'EOF'`` … ``EOF``.
-_HEREDOC = re.compile(r"(?m)^[^\n]*?\b(?P<interpreter>python[23]?|node|ruby|perl|php|bun)\b[^\n]*<<-?\s*(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)[^\n]*\n(?P<body>.*?)\n\s*(?P=tag)\s*$", re.DOTALL)
 
 
 def _script_args(name: str, words: list[str], index: int) -> tuple[list[ShellFileArg], int]:
@@ -93,8 +94,9 @@ _ARGV = {"python": (re.compile(r"\bsys\.argv\s*\[\s*(\d{1,2})\s*\]"), 1),
          "perl": (re.compile(r"\$ARGV\s*\[\s*(\d{1,2})\s*\]"), 0)}
 _LANGUAGE = {"python": "python", "python3": "python", "python2": "python", "py": "python", "node": "node", "nodejs": "node",
              "bun": "node", "deno": "node", "ruby": "ruby", "perl": "perl"}
-#: Two literals joined: ``'a' + 'b'`` (Python, JS, Ruby), ``'a' . 'b'`` (Perl), ``'a' / 'b'`` (a path).
-_JOINED = re.compile(r"""(['"`])((?:\\.|(?!\1)[^\\\n]){0,1024})\1\s*([+./])\s*(['"`])((?:\\.|(?!\4)[^\\\n]){0,1024})\4""")
+#: The most characters of each of two literals joined: ``'a' + 'b'`` (Python, JS, Ruby), ``'a' . 'b'`` (Perl),
+#: ``'a' / 'b'`` (a path).
+_MAX_JOINED_CHARS = 1024
 #: A literal alone in brackets that are not a call: ``('Doc' + 'uments')`` once joined.
 _BRACKETED = re.compile(r"""(?<![\w\])\]])\(\s*((['"`])(?:\\.|(?!\2)[^\\\n]){0,1024}\2)\s*\)""")
 #: A template literal's home part: `` `${process.env.HOME}/x` ``.
@@ -122,17 +124,25 @@ def _decode_bytes(data: str, how: str) -> str:
     return text if _printable(text) else ""
 
 
+#: One backslash escape: a whole hex or octal one, else the one character after the backslash.
+_ESCAPE = re.compile(r"\\(?:x(?P<x>[0-9A-Fa-f]{1,2})|u\{(?P<braced>[0-9A-Fa-f]{1,6})\}|u(?P<u>[0-9A-Fa-f]{4})|U(?P<U>[0-9A-Fa-f]{8})"
+                     r"|(?P<octal>[0-7]{1,3})|(?P<other>.))")
+_LETTER_ESCAPES = {"n": "\n", "t": "\t", "e": "", "a": "", "r": ""}
+
+
 def _unescape(data: str) -> str:
     """Backslash escapes as ``printf``, ``$'…'`` and code literals decode them (``\\x2f``, ``\\057``,
-    ``\\u002f``, ``\\u{2f}``, ``\\/``, ``\\n``); "" when the result is not printable text."""
+    ``\\u002f``, ``\\u{2f}``, ``\\/``, ``\\n``); "" when the result is not printable text. Never raises: an
+    escape that is not a whole one (``\\x`` or ``\\U`` without its digits, ``\\8``) or names no character stays
+    as written, as the shell leaves it."""
     def one(match: re.Match[str]) -> str:
-        code = match.group(1)
-        if code[0] in "xXuU":
-            return chr(int(code[1:].strip("{}"), 16))
-        if code[0].isdigit():
-            return chr(int(code, 8) & 0xFF)
-        return {"n": "\n", "t": "\t", "\\": "\\", "'": "'", '"': '"', "e": "", "a": "", "r": ""}.get(code, code)
-    text = re.sub(r"\\(x[0-9A-Fa-f]{1,2}|u\{[0-9A-Fa-f]{1,6}\}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[0-7]{1,3}|.)", one, data)
+        if (octal := match.group("octal")) is not None:
+            return chr(int(octal, 8) & 0xFF)
+        if (other := match.group("other")) is not None:
+            return match.group(0) if other in "xXuU" or other.isdigit() else _LETTER_ESCAPES.get(other, other)
+        point = int(match.group("x") or match.group("braced") or match.group("u") or match.group("U"), 16)
+        return chr(point) if point <= sys.maxunicode else match.group(0)
+    text = _ESCAPE.sub(one, data)
     return text if _printable(text) else ""
 
 
@@ -140,10 +150,14 @@ def _unescape(data: str) -> str:
 #: base64 / base32 (``b64decode``, ``atob``, ``Buffer.from(…, 'base64')``, ``Base64.decode64``,
 #: ``decode_base64``) and ``codecs.decode(…, 'rot13' | 'hex' | 'base64')``, with a trailing
 #: ``.decode()`` / ``.toString()`` taken in.
+#: Its literal ends at its closing quote when the call's other arguments and its bracket follow, else at the last
+#: quote they do follow.
+_DECODE_ENDS = r"(?:\s*,[^()]{0,40})?\)"
 _DECODE_CALL = re.compile(
     r"""(?P<call>\b(?:bytes\.|bytearray\.)?fromhex|\bunhexlify|\ba2b_hex|\bb16decode|\bb32decode|\b(?:urlsafe_)?b64decode|\bdecodebytes|\batob"""
     r"""|\b(?:strict_|urlsafe_)?decode64|\bdecode_base64|\bBuffer\.from|\bcodecs\.(?:de|en)code)"""
-    r"""\s*\(\s*b?(?P<quote>['"`])(?P<data>(?:\\.|(?!(?P=quote)).){1,""" + str(MAX_DECODED_CHARS * 2) + r"""}?)(?P=quote)"""
+    r"""\s*\(\s*b?(?P<quote>['"`])(?P<data>(?:\\.|(?!(?P=quote))[^\\\n]){1,""" + str(MAX_DECODED_CHARS * 2) + r"""}?(?=(?P=quote)""" + _DECODE_ENDS + r""")"""
+    r"""|(?:\\(?P=quote)|(?!(?P=quote)).){1,""" + str(MAX_DECODED_CHARS * 4) + r"""}(?=(?P=quote)""" + _DECODE_ENDS + r"""))(?P=quote)"""
     r"""(?P<rest>\s*,[^()]{0,40})?\)(?:\s*\.\s*(?:decode|toString)\(\s*(?:['"][\w-]{0,16}['"])?\s*\))?""")
 #: Spellings of the path separator that are not a ``/`` written out.
 _SEPARATOR = re.compile(r"""\bos\.path\.sep\b|\bos\.sep\b|(?:\brequire\(\s*['"](?:node:)?path['"]\s*\)|\b\w+)\.sep\b(?!\s*\()"""
@@ -206,6 +220,7 @@ def _quoted(text: str) -> str:
     return json.dumps(text, ensure_ascii=False)
 
 
+@lru_cache(maxsize=32)   # several checks read the same code
 def _resolved(interpreter: str, code: str, argv: tuple[str, ...] = ()) -> str:
     """*code* with what it builds statically written out (see the module doc): its arguments and
     the home folder as literals, then joined literals as one."""
@@ -222,10 +237,11 @@ def _resolved(interpreter: str, code: str, argv: tuple[str, ...] = ()) -> str:
         text = pattern.sub(argument, text)
     text = _list_joined(text)
     for _ in range(MAX_JOINS):
-        def join(found: re.Match[str]) -> str:
-            left, operator, right = found.group(2), found.group(3), found.group(5)
-            return _quoted(left.rstrip("/") + "/" + right.lstrip("/") if operator == "/" else left + right)
-        joined = _BRACKETED.sub(lambda found: found.group(1), _JOINED.sub(join, text, count=1), count=1)
+        joined, two = text, quoted.first_join(text, _MAX_JOINED_CHARS)
+        if two:
+            one = two.left.rstrip("/") + "/" + two.right.lstrip("/") if two.operator == "/" else two.left + two.right
+            joined = text[:two.start] + _quoted(one) + text[two.end:]
+        joined = _BRACKETED.sub(lambda found: found.group(1), joined, count=1)
         if joined == text:
             break
         text = joined

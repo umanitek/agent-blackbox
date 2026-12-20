@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime
+import re
 import sys
 from pathlib import Path
 
@@ -53,14 +54,29 @@ MODULE_SUMMARY = {
 MODULE_ORDER = list(MODULE_SUMMARY)
 
 
+#: What marks a parenthetical in a docstring as the team's own bookkeeping (a record or loop id, a
+#: date, a review, an audit, who found it): useful in the code, noise or worse in the public README.
+_INTERNAL_NOTE = re.compile(
+    r"\b[A-Z]{1,5}-[A-Z0-9-]*\d|\b\d{4}-\d{2}-\d{2}\b|\bcycles? \d|\breview of\b|\baudit\b"
+    r"|\bfounder\b|\bthe manager\b|\b\w+'s (?:live|review)\b|\b[A-Z]\d+(?:\.\d+)*\b")
+#: A parenthetical, or one the first docstring line cut off before it closed.
+_PARENTHETICAL = re.compile(r"\s*\([^()]*(?:\)|$)")
+
+
+def _public(line: str) -> str:
+    """*line* without its internal notes; any other parenthetical stays."""
+    kept = _PARENTHETICAL.sub(lambda note: "" if _INTERNAL_NOTE.search(note.group(0)) else note.group(0), line)
+    return re.sub(r"\s+([,;:])", r"\1", kept).strip().rstrip(",;:")
+
+
 def _description(path: Path) -> str:
-    """First line of the file's module docstring, without a trailing period; "" if none."""
+    """First line of the file's module docstring, without internal notes or a trailing period; "" if none."""
     try:
         doc = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8-sig")))
     except (SyntaxError, UnicodeDecodeError):
         return ""
     first = (doc or "").strip().splitlines()[0] if doc and doc.strip() else ""
-    return first.rstrip(".").replace("|", "\\|")
+    return _public(first).rstrip(".").replace("|", "\\|")
 
 
 def _line_count(path: Path) -> int:

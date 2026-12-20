@@ -756,7 +756,7 @@ def test_the_dashboard_rescan_keeps_an_agent_the_operator_switched_off(fake_env,
     # Switching an agent off turns protection down: it waits for the person (approvals gate), who
     # confirms it at the system's password prompt — stood in for here.
     system_prompt = load_blackbox("approvals.system_prompt")
-    monkeypatch.setattr(system_prompt, "_prompter", lambda: lambda _text: True)
+    monkeypatch.setattr(system_prompt, "_prompter", lambda: lambda _text: system_prompt.CONFIRMED)
     switch_off = {"targets": [{"kind": "hermes", "target": str(profile), "enabled": False}]}
     with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         token = {"X-Blackbox-Token": client.get("/api/session").json()["token"]}

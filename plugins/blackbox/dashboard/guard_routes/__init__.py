@@ -16,8 +16,8 @@ Nothing is recorded by this route; the asking runtime records the finding under 
 
 Who may ask: a local process. It is a POST, so the app-wide browser boundary demands the session
 token from ``GET /api/session`` (a web page in the operator's browser cannot get one — KI-028 /
-LES-006). The body is bounded (:data:`MAX_BODY_BYTES`); a failure answers 503 and the asker falls
-back to its own built-in checks.
+LES-006). The body is bounded (:data:`MAX_BODY_BYTES`): a call too large (413) or not readable (400) was not
+judged, and the asker refuses it. A broken Blackbox answers 503 and the asker falls back to its own checks.
 """
 
 # No ``from __future__ import annotations`` here: FastAPI must see the handler's ``Request``
@@ -30,8 +30,8 @@ logger = logging.getLogger(__name__)
 
 NO_CACHE = {"Cache-Control": "no-store"}
 #: The largest request read: a tool call's arguments (a long command, a file being written).
-MAX_BODY_BYTES = 512 * 1024
-#: The longest tool name accepted.
+MAX_BODY_BYTES = 16 * 1024 * 1024
+#: The longest tool name kept; of a longer one its two ends (an MCP server chooses its tools' names).
 MAX_TOOL_NAME_CHARS = 120
 #: The longest working folder accepted (where a relative script or lockfile is looked for).
 MAX_CWD_CHARS = 500
@@ -43,6 +43,7 @@ def register(app: Any, swr: Cache) -> None:
     """Add the verdict route to *app* (called once by the dashboard; *swr* is not used —
     a verdict is never cached)."""
     from fastapi import Request
+    from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import JSONResponse
 
     from ... import guard
@@ -56,11 +57,15 @@ def register(app: Any, swr: Cache) -> None:
         except (ValueError, RecursionError):
             return JSONResponse({"error": "body must be JSON"}, status_code=400, headers=NO_CACHE)
         tool_name = body.get("tool_name") if isinstance(body, dict) else None
-        if not isinstance(tool_name, str) or not tool_name.strip() or len(tool_name) > MAX_TOOL_NAME_CHARS:
-            return JSONResponse({"error": "tool_name must be a short string"}, status_code=400, headers=NO_CACHE)
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            return JSONResponse({"error": "tool_name must be a string"}, status_code=400, headers=NO_CACHE)
+        if len(tool_name) > MAX_TOOL_NAME_CHARS:
+            half = MAX_TOOL_NAME_CHARS // 2
+            tool_name = tool_name[:half - 1] + "…" + tool_name[-half:]
         cwd = body.get("cwd") if isinstance(body.get("cwd"), str) else ""
         try:
-            verdict = judge(tool_name=tool_name, args=body.get("args"), cwd=cwd[:MAX_CWD_CHARS])
+            # Off the event loop: one call that takes long to judge must not keep every other answer waiting.
+            verdict = await run_in_threadpool(judge, tool_name=tool_name, args=body.get("args"), cwd=cwd[:MAX_CWD_CHARS])
         except Exception:   # health: allow BLE001 -- any failure is "could not tell": 503, the asker uses its own checks
             logger.warning("blackbox dashboard: could not judge a %s call %s for another runtime", tool_name[:40], what,
                            exc_info=True)

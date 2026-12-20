@@ -1,0 +1,8 @@
+[
+  {"version": 1, "at": 1797500000, "run": "blackbox-agent-x.scope", "place": "/home/me/.bashrc", "cover": "read-only", "open_ms": 1, "result": "closed", "held": [], "content": "as-left"},
+  {"version": 1, "at": 1797500000, "run": "blackbox-agent-x.scope", "place": "/home/me/.hermes/.env", "cover": "hidden", "open_ms": null, "result": "closed", "held": [{"pid": 7, "program": "node"}], "content": "changed"},
+  {"version": 1, "at": 1797500000, "run": "blackbox-agent-x.scope", "place": "/home/me/Documents", "cover": "pinned", "open_ms": 3, "result": "stopped", "held": [], "content": null},
+  {"version": 1, "at": 1797500000, "run": "blackbox-agent-x.scope", "place": "/home/me/.hermes/config.yaml", "cover": "read-only", "open_ms": null, "result": "not-started", "held": [], "content": null},
+  {"version": 1, "at": 1797500000, "run": "blackbox-agent-x.scope", "place": "/home/me/.bash_history", "cover": "hidden", "open_ms": null, "result": "left-open", "held": [], "content": null},
+  {"version": 1, "at": 1797500000, "run": "blackbox-agent-x.scope", "place": "/home/me/odd", "cover": "hidden", "open_ms": null, "result": "accepted-open", "held": [], "content": null}
+]

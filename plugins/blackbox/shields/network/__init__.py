@@ -14,6 +14,10 @@ Split the same way as every protection feature — see (read-only), act (reversi
   its Undo;
 * :mod:`.respond` — events, alerts and the Remote access page's actions;
 * :mod:`.lockdown` — agent network lockdown and the block list, inside Blackbox's guard;
+* :mod:`.ssh_access` — who may log in over SSH (flag / strict / maximum, the approved keys and
+  certificate authorities, an organisation's rules through an add-on) and freezing the machine;
+* :mod:`.incident` — the machine's own full diagnostic report (``incident_report``), its root-only
+  parts collected by the helper with the collectors ``blackbox-inspect`` runs for investigators;
 * :mod:`.system` — CPU, memory, disks and network interfaces, live;
 * :mod:`.api` / :mod:`.system_api` — the endpoints (``/api/shields/network-shield/api/<name>``);
 * :mod:`.status` — the card; :mod:`.helper` — whether the system protection helper is installed;
@@ -36,21 +40,37 @@ Usage::
 from __future__ import annotations
 
 import fnmatch
+import logging
 from pathlib import Path
 from typing import Any, Mapping
 
 from ...detection import Finding
 from ..contract import Capability, Pack, Shield, ShieldEvent, ShieldMode
-from . import api, events, helper, lockdown, mode, monitor, notices, status
+from ..local_only import local_only
+from . import api, events, helper, incident, lockdown, mode, monitor, notices, ssh_access, status
 from .monitor import listening, signature, watch
 from .protect import blocklists, enforcement, listed
 from .respond import events as watch_events
 
 #: What another package (an add-on) may use: the shield, its API (``require_on``,
-#: ``malicious_ips``), the helper's plan and report (``enforcement``), the SSH watch, and the
-#: signature and listener readers its process views build on.
-__all__ = ["CAPABILITIES", "FINDING_KINDS", "NETWORK", "api", "enforcement", "helper", "listening", "mode",
-           "monitor", "signature", "watch"]
+#: ``malicious_ips``), the helper's plan and report (``enforcement``), the SSH watch, SSH access
+#: and the freeze (``ssh_access``), the incident report (``incident``), and the signature and listener readers its process views build on.
+__all__ = [
+    "CAPABILITIES",
+    "FINDING_KINDS",
+    "NETWORK",
+    "api",
+    "enforcement",
+    "frozen_findings",
+    "helper",
+    "incident",
+    "listening",
+    "mode",
+    "monitor",
+    "signature",
+    "ssh_access",
+    "watch",
+]
 
 HERE = Path(__file__).resolve().parent
 FINDING_KINDS = lockdown.FINDING_KINDS + listed.FINDING_KINDS
@@ -88,9 +108,22 @@ def detect(tool_name: str, args: Any, current: ShieldMode) -> list[Finding]:
     return lockdown.detect(tool_name, args, current) + listed.detect(tool_name, args, current)
 
 
+def frozen_findings(tool_name: str) -> list[Finding]:
+    """While this machine is frozen, the one finding that refuses every agent call in every mode,
+    whatever any shield's switch says (``shields.check`` asks it first; :mod:`.ssh_access.guard`);
+    none otherwise. Fail-open: a check that raises contributes nothing (the helper's network
+    freeze does not depend on it)."""
+    try:
+        return [local_only(mode.SHIELD_ID, finding) for finding in ssh_access.guard_findings(tool_name)]
+    except Exception:   # health: allow BLE001 -- a broken check never breaks the hook
+        logging.getLogger(__name__).warning("blackbox: the frozen check failed", exc_info=True)
+        return []
+
+
 def report() -> list[ShieldEvent]:
     """Every event: the guard's refusals and what the helper and the watch saw, newest first."""
-    return sorted(events.report() + watch_events.report(), key=lambda event: -event.ts)[:events.MAX_EVENTS]
+    merged = events.report() + watch_events.report() + ssh_access.events.shield_events(events.MAX_EVENTS)
+    return sorted(merged, key=lambda event: -event.ts)[:events.MAX_EVENTS]
 
 
 def _use_data(packs: tuple[Pack, ...], _roots: Any) -> None:
@@ -106,5 +139,5 @@ NETWORK = Shield(
     page=HERE / "page" / "network.html", attacks=HERE / "attacks.json", use_data=_use_data, api=api.API,
     # Adding to these turns protection down: names never blocked, hosts agents may reach, who may SSH in.
     allow_lists=frozenset({mode.OPT_ALLOW, mode.OPT_AGENT_HOSTS, mode.OPT_SSH_ALLOW}),
-    alerts=notices.shield_alerts,
+    alerts=notices.shield_alerts, stored_lists=mode.stored_lists,
 )

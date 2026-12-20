@@ -96,12 +96,19 @@ def test_ordinary_text_is_not_a_phrase(text):
     assert severity_of(text) is None
 
 
+def _left_of(secret: str, out: str, around: str) -> set[str]:
+    """The words of *secret* still in *out* as whole words, not counting words of the text *around* it.
+    WHY whole words (BB-023): a list word can sit inside the label ("very" in "recovery")."""
+    return set(secret.split()) & set(out.split()) - set(around.split())
+
+
 def test_redaction_removes_phrases_from_anything_logged():
     secret = phrase(12)
     out = redaction.redact_secret_values(f"seed: {secret}\nqzx line")
-    assert secret.split()[3] not in out and "[REDACTED_SEED_PHRASE]" in out and "qzx line" in out
-    labelled = f"my recovery phrase: {broken(12)}"
-    assert broken(12).split()[3] not in redaction.redact_secret_values(labelled)   # mistyped, but labelled: still a secret
+    assert not _left_of(secret, out, "seed: qzx line") and "[REDACTED_SEED_PHRASE]" in out and "qzx line" in out
+    mistyped = broken(12)   # mistyped, but labelled: still a secret
+    out = redaction.redact_secret_values(f"my recovery phrase: {mistyped}")
+    assert not _left_of(mistyped, out, "my recovery phrase:") and "[REDACTED_SEED_PHRASE]" in out, out
 
 
 def test_audit_record_never_holds_the_phrase():

@@ -43,7 +43,7 @@ def runner_to_route(monkeypatch):
                                          answer.status_code, "refused", {}, None)
         return _Reply(answer.content)
 
-    monkeypatch.setattr(judge_here.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(judge_here, "_direct", lambda: type("Direct", (), {"open": staticmethod(urlopen)})())
     return lambda body: judge_here.ask("http://127.0.0.1", body)
 
 

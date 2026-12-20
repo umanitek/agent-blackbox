@@ -15,7 +15,9 @@ this machine — a skipped smoke is visible; a missing one is not.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 import os
+import pwd
 import shutil
 import socket
 import subprocess
@@ -24,6 +26,7 @@ import time
 from pathlib import Path
 
 import pytest
+from _clock import utc_today
 
 from _community_rows import GRAPH, NETWORK, Reporter, signed_dispute_row, signed_retraction_row, signed_row
 from _blackbox_fakes import dkg_client_fake
@@ -35,9 +38,11 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None or not PLAYWRIGHT.e
                                 reason="node + node_modules/playwright are needed for the browser smoke")
 
 
-#: The real home, read at import: the fixture below moves HOME into the test's temp folder,
-#: but Playwright's browser cache lives under the real one.
-_REAL_HOME = Path.home()
+#: The person's real home, from the account record — NOT ``Path.home()``: the plugins conftest moves HOME
+#: into a temp folder before this module is imported, so ``Path.home()`` here was that temp folder and
+#: every browser test skipped "no Chromium build" in every runner run (the gate never saw them). Only
+#: Playwright's browser cache is read from it; nothing is written there.
+_REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
 def _chromium() -> str | None:
@@ -70,6 +75,9 @@ def fixture_app(monkeypatch, tmp_path):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     import test_blackbox_adversarial as adv
+    # Rows signed as of TODAY: the dashboard compares them with the real date (LES-185), so a fixed day
+    # turned into a 'no new statement since' warning once enough of the calendar had passed.
+    monkeypatch.setattr(adv, "TODAY", utc_today())
     from plugins.blackbox import audit, community, ruleset as ruleset_pkg
     from plugins.blackbox.kernel import dkg_client as dkg_module, signing
     from plugins.blackbox.kernel.config import BlackboxConfig
@@ -100,7 +108,7 @@ def fixture_app(monkeypatch, tmp_path):
         *adv._counted_rows([carol], keys, manifest, author_class="partner", org="acme"),
         adv._curator_row(Kind.REVOCATION, hostile, {"reason": "false-positive"}, curators[:2], manifest),
     ])
-    advisory = [adv._curator_row(Kind.BACKLOG, "curator", {"lanes": "2,4", "until": "2026-10-09"}, curators[:2], manifest, graph=GRAPH)]
+    advisory = [adv._curator_row(Kind.BACKLOG, "curator", {"lanes": "2,4", "until": (utc_today() + timedelta(days=30)).isoformat()}, curators[:2], manifest, graph=GRAPH)]
 
     def node():
         return adv._Node(verified=list(verified), curator=list(advisory),
@@ -177,7 +185,8 @@ def served(fixture_app):
     import httpx
 
     port = _free_port()
-    server = uvicorn.Server(uvicorn.Config(fixture_app, host="127.0.0.1", port=port, log_level="warning"))
+    # lifespan off: the app's start-up loops (a graph sync, the runtime) never run on this machine (LES-120).
+    server = uvicorn.Server(uvicorn.Config(fixture_app, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
     thread = threading.Thread(target=server.run, name="blackbox-browser-smoke", daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{port}"
@@ -211,7 +220,7 @@ def test_the_dashboard_renders_clean_at_desktop_and_phone_widths(served, tmp_pat
     for view in summary:
         width = view["viewport"]["width"]
         assert view["pageErrors"] == [], (width, view["pageErrors"])
-        assert view["consoleErrors"] == [], (width, view["consoleErrors"])
+        assert view["consoleErrors"] == [], (width, view["consoleErrors"], view.get("failedRequests"))
         assert view["failedRequests"] == [], (width, view["failedRequests"])
         for check in view["checks"]:
             assert not check["horizontalOverflow"], (width, check)
@@ -305,4 +314,5 @@ def test_a_page_opened_before_a_dashboard_restart_can_still_save(served, tmp_pat
     summary = json.loads((tmp_path / "stale-token-summary.json").read_text(encoding="utf-8"))
     assert summary["pageErrors"] == [], summary
     assert summary["settingsPosts"] == [403, 200], summary     # refused once, then sent again with the new token
-    assert summary["sessionReads"] == 2 and "403" not in summary["saveStatus"], summary
+    # The pairing card reads /api/session as the page loads too (dashboard.session_gate): two or more reads.
+    assert summary["sessionReads"] >= 2 and "403" not in summary["saveStatus"], summary

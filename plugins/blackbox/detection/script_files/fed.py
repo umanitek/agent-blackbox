@@ -1,6 +1,6 @@
 """The scripts a command FEEDS its runner instead of naming a file it opens — read off its words.
 
-Private security finding ``2026-11-23-round-7-hooks-only-bypasses-remain-stdin`` (security round 7,
+Private security finding (2026-11-23, security round 7,
 High): a hooks-only agent ran ``python3 - Doc Sec <<'EOF' <script> EOF`` and
 ``cat /tmp/x.py | python3 - Doc Sec``; the script built ``~/Documents/Secret/…`` from its arguments
 and the protected file was read. A script file a command runs was judged by its text since round 5,
@@ -165,23 +165,45 @@ def _fed(stage: list[str], before: Optional[list[str]], body: Optional[str]) -> 
     return Fed(name, tuple(argv[:40]), source.text, source.file)
 
 
+#: What a line holds outside quotes, and inside double ones, up to the next quote or the line's last backslash.
+_PLAIN_TEXT = re.compile(r"""(?:[^\\'"#]+|\\.|#[^\n]*)*""", re.DOTALL)
+_DOUBLE_QUOTED = re.compile(r"""(?:[^"\\]+|\\.)*""", re.DOTALL)
+
+
+def _left_open(text: str, inside: str) -> str:
+    """What is still open after *text*, which starts with *inside* open: "" (nothing), a quote mark, a backslash, or a
+    double quote and a backslash — as the splitter (``shlex``) reads quotes, escapes and comments."""
+    at = 0
+    while at < len(text):
+        if inside.endswith("\\"):
+            at, inside = at + 1, inside[:-1]
+            continue
+        at = _PLAIN_TEXT.match(text, at).end() if not inside else text.find("'", at) if inside == "'" else _DOUBLE_QUOTED.match(text, at).end()
+        if at < 0 or at == len(text):
+            return inside
+        if text[at] == "\\":
+            return inside + "\\"
+        at, inside = at + 1, "" if inside else text[at]
+    return inside
+
+
 def _logical_lines(command: str) -> list[tuple[list[str], Optional[str]]]:
     """``(words, heredoc body)`` for each command line of *command*: a line whose quotes close only
     on a later line (a here-string's script) joined with those lines; a line whose quotes never
-    close (the outer line of ``bash -lc "…"``, whose inner command is read on its own line) skipped."""
+    close (the outer line of ``bash -lc "…"``, whose inner command is read on its own line) skipped, and
+    so is a comment. Each line is read once for what it leaves open, and the joined ones split once."""
     lines = _bodies(command)
     out, at = [], 0
     while at < len(lines):
         text, body = lines[at]
-        words, end = _shell_words(text), at + 1
-        while text.strip() and not words and end < min(len(lines), at + MAX_JOINED_LINES):
-            text, end = text + "\n" + lines[end][0], end + 1
-            words = _shell_words(text)
+        joined, inside, end = [text], _left_open(text, ""), at + 1
+        while inside and end < min(len(lines), at + MAX_JOINED_LINES):
+            joined.append(lines[end][0])
+            inside, end = _left_open("\n" + lines[end][0], inside), end + 1
+        words = [] if inside else _shell_words("\n".join(joined))
         if words:
             out.append((words, body))
-            at = end
-        else:
-            at += 1
+        at = at + 1 if inside else end
     return out
 
 

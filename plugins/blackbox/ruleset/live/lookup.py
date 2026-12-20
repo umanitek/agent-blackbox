@@ -14,6 +14,8 @@ Safety:
 * every query names its predicates and carries a LIMIT (LES-013);
 * a row counts only when its graph is in the scope, its subject is not
   suppressed and its identifier not revoked;
+* a store that no longer holds the assets verified before gives ``COULD_NOT_TELL``, never "clean"
+  (:func:`.asset_integrity.missing_from_store`);
 * a store that failed or timed out gives ``COULD_NOT_TELL`` — hits found
   before the failure are still hits, but the absence of a hit proves nothing;
 * every outcome is recorded in :data:`.health.HEALTH`, so a degraded store is
@@ -33,9 +35,10 @@ from ...kernel import constants
 from ...kernel import crypto_secrets, threat_ids
 from ...kernel.dkg_client import extract_binding
 from ...kernel.sparql_text import sparql_string_literal as literal
-from ...kernel.store import StoreClient
+from ...kernel.store import StoreClient, explain_failure
 from .. import row_adapters
 from ..partitions import rows_from_triples, superseded
+from .asset_integrity import changed_reason, missing_from_store
 from .health import HEALTH, LookupHealth
 from .scope import VerifiedScope
 
@@ -148,22 +151,39 @@ class VerifiedLookup:
              fallback_items: Optional[Sequence[Any]] = None) -> LookupAnswer:
         if not items:
             return LookupAnswer({}, CLEAN)
+        distrusted = changed_reason(self.scope.changed_assets) if self.scope.changed_assets else self.scope.listing_problem
         skipped = None if not self.scope.ready else self._while_degraded()   # not-ready is its own answer, recorded as before
         if skipped is not None:
-            answer = skipped                                   # the breaker: not asked, not recorded
+            answer = skipped                                   # the breaker: the store did not answer; not asked, not recorded
         else:
-            answer = self._ask(items, build_query, category)
-            # The STORE's health, whatever answers next: an answer cut at the row limit came from a store that answered.
-            self.health.record(answer.known or answer.reason == CUT_SHORT, answer.reason)
+            answer, lost = self._ask(items, build_query, category)
+            distrusted = distrusted or lost
+            self._record(answer, distrusted)
+        if distrusted:
+            # An asset whose content changed in the store hides what was cut from it (none of its rows
+            # were served), and a list or a store that lost records hides whole assets: nothing here is
+            # "clean". The hits found stand.
+            return LookupAnswer(answer.rules, COULD_NOT_TELL, distrusted)
         if not answer.known and self.fallback is not None:
             return self._from_fallback(items if fallback_items is None else fallback_items, category, answer)
         return answer
 
+    def _record(self, answer: LookupAnswer, distrusted: str) -> None:
+        """The store's health after a lookup that asked it. A store that answered (an answer cut at the
+        row limit is an answer) while assets are *distrusted* raises the alarm naming them, but never
+        the breaker: every lookup still runs and keeps its hits (BB-095). A front that did not answer
+        is named, so the alarm says what to look at (DEC-140)."""
+        answered = answer.known or answer.reason == CUT_SHORT
+        if answered and distrusted:
+            self.health.record(False, distrusted, store_answers=True)
+        else:
+            self.health.record(answered, answer.reason if answer.known else explain_failure(self.scope.store_url, answer.reason))
+
     def _while_degraded(self) -> Optional[LookupAnswer]:
-        """The could-not-tell answer to give without asking, while the store is degraded
-        and its last probe is younger than :data:`RETRY_AFTER_SECONDS`; None = ask."""
+        """The could-not-tell answer to give without asking, while the store does not answer and
+        its last probe is younger than :data:`RETRY_AFTER_SECONDS`; None = ask."""
         state = self.health.read()
-        if not state.degraded or time.time() - state.last_at >= RETRY_AFTER_SECONDS:
+        if not state.degraded or state.store_answers or time.time() - state.last_at >= RETRY_AFTER_SECONDS:
             return None
         return LookupAnswer({}, COULD_NOT_TELL,
                             f"store degraded ({state.reason or 'did not answer'}); next probe in "
@@ -179,9 +199,11 @@ class VerifiedLookup:
         rules = {**fallback.rules, **store_answer.rules}
         return LookupAnswer(rules, HIT if rules else fallback.outcome, fallback.reason)
 
-    def _ask(self, items: Sequence[Any], build_query: Any, category: str) -> LookupAnswer:
+    def _ask(self, items: Sequence[Any], build_query: Any, category: str) -> tuple[LookupAnswer, str]:
+        """``(the store's answer, why its "clean" can not stand though it answered: verified assets
+        gone from it, "" = none)``."""
         if not self.scope.ready:
-            return LookupAnswer({}, COULD_NOT_TELL, "verified scope not ready")
+            return LookupAnswer({}, COULD_NOT_TELL, "verified scope not ready"), ""
         rules: dict[str, dict[str, Any]] = {}
         chunks = [items[start:start + CHUNK] for start in range(0, len(items), CHUNK)]
         queries = [build_query(chunk) for chunk in chunks]
@@ -190,8 +212,13 @@ class VerifiedLookup:
             part = self._chunk_answer(chunk, build_query, category, answer)
             rules.update(part.rules)
             if not part.known:
-                return LookupAnswer(rules, COULD_NOT_TELL, part.reason)
-        return LookupAnswer(rules, HIT if rules else CLEAN)
+                return LookupAnswer(rules, COULD_NOT_TELL, part.reason), ""
+        # Whatever was found: the caller asked about several packages and versions, and what is not among
+        # these rules is only clean in a store that still holds what was verified.
+        missing, answered = missing_from_store(self.store, self.scope.asset_facts, self.scope.assertion_graphs)
+        if missing and not answered:
+            return LookupAnswer(rules, COULD_NOT_TELL, missing), ""
+        return LookupAnswer(rules, HIT if rules else CLEAN), missing
 
     def _chunk_answer(self, chunk: Sequence[Any], build_query: Any, category: str, answer: Any) -> LookupAnswer:
         """The rules in one chunk's store *answer*. An answer of :data:`ROW_LIMIT` rows may be cut
@@ -219,7 +246,8 @@ class VerifiedLookup:
         for row in rows:
             graph = extract_binding(row.get("g"))
             subject = extract_binding(row.get("t"))
-            if graph not in self.scope.assertion_graphs or subject in self.scope.suppressed_subjects:
+            if graph not in self.scope.assertion_graphs or subject in self.scope.suppressed_subjects \
+                    or graph in self.scope.changed_assets:
                 continue
             by_graph.setdefault(graph, []).append((subject, extract_binding(row.get("p")), row.get("o") or ""))
         built = [(graph, built_row) for graph, triples in by_graph.items() for built_row in rows_from_triples(graph, triples)]

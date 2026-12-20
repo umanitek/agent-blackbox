@@ -169,6 +169,8 @@ _GRAPH_SOURCES = frozenset({"public", "community"})
 #: What a LOCAL rule is, in the person's words (finding ``source`` / ``matched``).
 _LOCAL_RULE_NAMES = {"user-protected": "your protected-path rule", detection.PERSON_PROTECTED: "your File Shield protection",
                      detection.MANAGER_ORDER: "an order from the organisation that manages this machine",
+                     detection.UNREAD_CALL: "Blackbox, which could not read it in full",
+                     detection.PARTLY_UNREAD_CALL: "Blackbox, which could not read it in full",
                      "secret": "Blackbox's built-in secret protection",
                      "heuristic": "Blackbox's built-in checks", "llm": "Blackbox's AI review",
                      constants.UNCHECKED_PACKAGE: "Blackbox's rule for packages it could not check"}
@@ -230,40 +232,22 @@ def hook_failed(hook: str, exc: BaseException, *, tool_name: str = "", consequen
                                               "consequence": consequence})
 
 
-def core_refusals(tool_name: str, args: Any) -> list[detection.Finding]:
-    """What Blackbox refuses in EVERY mode, judged with nothing but the call itself — for when the
-    full judgement raised. Each check runs on its own (``detection.run_isolated``) and reads no
-    ruleset, shield or graph, so whatever broke the judgement does not take these down with it:
-    switching Blackbox or an agent's hooks off, a startup place, the default protected paths."""
-    from ..kernel import config as config_mod   # late: only on the failure path
-    checks = (("detect_guard_tamper", lambda: detection.detect_guard_tamper(tool_name, args)),
-              ("detect_hook_switch_off", lambda: detection.detect_hook_switch_off(tool_name, args)),
-              ("detect_persistence_write", lambda: detection.detect_persistence_write(tool_name, args)),
-              ("detect_custom_fileaccess", lambda: detection.detect_custom_fileaccess(
-                  tool_name, args, config_mod.load_blackbox_config().protected_paths)))
-    found = [finding for label, check in checks for finding in detection.run_isolated(label, check)]
-    return [finding for finding in found if finding.matched in detection.ALWAYS_BLOCKED_MATCHES]
-
-
-def after_pre_tool_failure(exc: BaseException, tool_name: str, args: Any, decided: Optional[list[detection.Finding]]) -> Optional[dict[str, str]]:
-    """The pre-tool hook's answer when it raised. *decided*: the findings that already blocked when
-    a later step (a log write, a background start) raised — a failed bookkeeping step never drops a
-    refusal (LES-d0a9dd); None when the judgement itself raised, and then :func:`core_refusals`
-    still apply (pentest 2026-12-03: a call crafted to make any check raise passed unjudged, even
-    one that switched Blackbox off). Anything else passes, said out loud (FIX-0160)."""
-    blocking = decided if decided is not None else core_refusals(tool_name, args)
+def after_pre_tool_failure(exc: BaseException, tool_name: str, refused: list[detection.Finding]) -> Optional[dict[str, str]]:
+    """The pre-tool hook's answer when it raised. *refused*: why the call is refused — the findings that already
+    blocked when a later step (a log write, a background start) raised, for a failed bookkeeping step never drops a
+    refusal (LES-d0a9dd), or ``judgement.failure.refusals_after`` when the judgement itself raised. None refuse:
+    it passes, said out loud (FIX-0160)."""
     hook_failed("pre_tool_call", exc, tool_name=tool_name,
-                consequence="the action was still refused" if blocking else "the action passed unchecked")
-    return {"action": "block", "message": blackbox_block_message(blocking)} if blocking else None
+                consequence="the action was still refused" if refused else "the action passed unchecked")
+    return {"action": "block", "message": blackbox_block_message(refused)} if refused else None
 
 
-def verdict_after_failure(exc: BaseException, tool_name: str, args: Any) -> dict[str, Any]:
-    """``tool_call_verdict``'s answer when the judgement raised: a block when :func:`core_refusals`
-    find the call, else *exc* again (the asking runtime then falls back to its own checks)."""
-    core = core_refusals(tool_name, args)
-    if not core:
+def verdict_after_failure(exc: BaseException, tool_name: str, refused: list[detection.Finding]) -> dict[str, Any]:
+    """``tool_call_verdict``'s answer when the judgement raised: a block for *refused*, else *exc* again (Blackbox is
+    broken: the asking runtime then falls back to its own checks)."""
+    if not refused:
         raise exc
-    logger.warning("blackbox: the full check of a %s call failed; the core rules refused it", tool_name, exc_info=exc)
-    return {"findings": [finding.to_dict() for finding in core], "blocked": [finding.identifier for finding in core],
-            "decision": "block", "message": blackbox_block_message(core),
-            "notes": ["Blackbox's full check failed; its core rules refused this"]}
+    logger.warning("blackbox: the check of a %s call did not finish (%s); it was refused", tool_name, type(exc).__name__)
+    return {"findings": [finding.to_dict() for finding in refused], "blocked": [finding.identifier for finding in refused],
+            "decision": "block", "message": blackbox_block_message(refused),
+            "notes": ["Blackbox could not finish checking this action, so it was refused"]}

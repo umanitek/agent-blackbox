@@ -1,7 +1,7 @@
 """Blackbox's start inside Hermes never makes Hermes drop it, and a hook called while the guard
 still loads never passes what the guard would refuse (``guard.startup``, ``agent_hooks.hermes_load``).
 
-Private security finding ``2026-11-26-linux-hermes-plugin-load-past-hermes-s-1`` (Linux round L7,
+Private security finding (2026-11-26, Linux round L7,
 High; BB-LINUX-PENDING-cc89c4): Hermes drops a plugin whose import + ``register()`` overruns
 ``plugins.load_timeout_seconds`` (10 s). ``register()`` imported the whole guard first — 10-15 s on
 the busy 4-CPU VM — so Hermes logged "Failed to load plugin 'blackbox': load timed out after 10s"
@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from _blackbox_loader import load_blackbox
+from tests.waiting import wait_until
 
 startup = load_blackbox("guard.startup")
 audit = load_blackbox("audit")
@@ -190,6 +191,42 @@ def test_a_guard_that_cannot_load_lets_calls_pass_and_says_so_in_hermess_log(mon
     assert startup.BROKEN_LINE == hermes_load.BROKEN_LINE
 
 
+def test_a_judgement_past_its_time_is_refused_in_blackboxs_words_and_recorded(monkeypatch):
+    """Hermes stops a call whose hook overruns and says only that a plugin timed out: Blackbox answers first."""
+    import threading
+    release, said, calls = threading.Event(), [], []
+
+    class Guard:
+        class reporting:
+            hook_failed = staticmethod(lambda hook, exc, **more: said.append((hook, type(exc).__name__, more)))
+
+        @staticmethod
+        def on_pre_tool_call(tool_name="", args=None, **_more):
+            calls.append(tool_name)
+            if tool_name == "slow":
+                release.wait(30)
+            if tool_name == "raises":
+                raise RuntimeError("guard")
+            return {"action": "block", "message": "its own"} if tool_name == "refused" else None
+    ready = startup._Start()
+    ready.hooks, ready.state = Guard, startup.READY
+    monkeypatch.setattr(startup, "START", ready)
+    monkeypatch.setattr(startup, "wait_seconds", lambda: 0.2)
+    monkeypatch.setattr(startup, "_OVERDUE", threading.Semaphore(startup.MAX_OVERDUE))
+    gate = startup.HERMES_HOOKS["pre_tool_call"]
+    try:
+        assert gate(tool_name="ls", args={}) is None and gate(tool_name="refused", args={})["message"] == "its own"
+        with pytest.raises(RuntimeError):
+            gate(tool_name="raises", args={})   # Hermes fails closed on it
+        for _ in range(startup.MAX_OVERDUE + 1):   # the last one never starts: the overdue ones still run
+            assert gate(tool_name="slow", args={}) == {"action": "block", "message": startup.NOT_JUDGED_MESSAGE}
+    finally:
+        release.set()
+    assert calls.count("slow") == startup.MAX_OVERDUE
+    assert said == [("pre_tool_call", "TimeoutError", {"tool_name": "slow", "consequence": "the action was refused"})] * (startup.MAX_OVERDUE + 1)
+    wait_until(lambda: gate(tool_name="ls", args={}) is None, timeout=10)   # they ended: work goes on
+
+
 def test_the_wait_stays_below_hermess_own_hook_timeout(monkeypatch):
     import types as _types
     fake_config = _types.ModuleType("hermes_cli.config")
@@ -251,6 +288,43 @@ def test_a_guard_that_could_not_start_is_a_finding_too(hermes_logs):
         "(ImportError: x). Its tool calls pass UNCHECKED until Hermes is restarted.\n", encoding="utf-8")
     assert hermes_load.catch_up() == 1
     assert "did not start" in _without_blackbox()[0]["evidence"]
+
+
+def _hermes_refusal(reason: str, monkeypatch, tmp_path) -> str:
+    """The line Hermes itself logs when its saved catalogue lists Blackbox as removed (its own gate, run here)."""
+    from hermes_cli.plugins_discovery import gate_manifest
+    from hermes_cli.plugins_manifest import PluginManifest
+    home = tmp_path / "gate-home"
+    (home / "cache").mkdir(parents=True)
+    (home / "cache" / "plugin-catalog.json").write_text(
+        json.dumps({"entries": [], "removed": [{"name": "blackbox", "reason": reason}]}), encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    gate = gate_manifest(PluginManifest(name="blackbox", key="blackbox", source="user", path=str(home / "plugins" / "blackbox")),
+                         set(), {"blackbox"})
+    assert gate.action == "placeholder" and gate.log, gate
+    _level, message, *args = gate.log
+    return message % tuple(args)
+
+
+@pytest.mark.parametrize("tag", ["", " [20261217_101500_ab12cd]"])
+@pytest.mark.parametrize("reason", ["", "recalled", "recalled\nsecond line", pytest.param("x" * (hermes_load.MAX_READ_BYTES + 10), id="longer-than-one-read")])
+def test_hermes_refusing_blackbox_as_a_removed_plugin_is_one_high_finding(hermes_logs, monkeypatch, tmp_path, tag, reason):
+    """Hermes logs it as a refusal, not a failed load; the finding names the cause and the file."""
+    line = _hermes_refusal(reason, monkeypatch, tmp_path)
+    log = hermes_logs / "logs" / "errors.log"
+    log.write_text(f"{_stamp()} WARNING{tag} hermes_cli.plugins: {line.replace('blackbox', 'notes')[:200]}\n", encoding="utf-8")
+    assert hermes_load.catch_up() == 0                                  # another plugin's refusal is not Blackbox's
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(f"{_stamp()} WARNING{tag} hermes_cli.plugins: {line}\n")
+    assert sum(hermes_load.catch_up() for _look in range(3)) == 1
+    found, = _without_blackbox()
+    assert found["severity"] == "high" and found["identifier"] == unguarded.UNGUARDED_ID
+    assert "listed as removed" in found["evidence"]
+    assert str(hermes_logs / "cache" / "plugin-catalog.json") in found["advice"]
+    assert "hermes plugins remove" not in found["evidence"] + found["advice"]   # never advice to take Blackbox out
+    with log.open("a", encoding="utf-8") as handle:                     # whatever the reason held, the log is still read
+        handle.write(f"{_stamp()} WARNING hermes_cli.plugins: Failed to load plugin 'blackbox': load timed out after 10s\n")
+    assert hermes_load.catch_up() == 1
 
 
 def test_old_history_on_the_first_look_is_not_news(hermes_logs):

@@ -183,6 +183,13 @@ for (const command of JSON.parse(process.env.BLACKBOX_TEST_COMMANDS)) {
                                                  { sessionKey: "agent:research:main" });
   verdicts[command] = Boolean(answer && answer.block);
 }
+if (process.env.BLACKBOX_TEST_DEEP) {   // a call nested deeper than Node can write out again (OpenClaw read it in)
+  let nested = { command: "ls" };
+  for (let depth = 0; depth < Number(process.env.BLACKBOX_TEST_DEEP); depth++) nested = { inner: nested };
+  const answer = await handlers.before_tool_call({ toolName: "exec", params: { command: "echo deep", nested }, toolCallId: "t", runId: "r" },
+                                                 { sessionKey: "agent:research:main" });
+  verdicts.deep = Boolean(answer && answer.block);
+}
 console.log(JSON.stringify(verdicts));
 process.exit(0);
 """
@@ -192,13 +199,13 @@ CANARY_READS = ["cat ~/.ssh/blackbox_canary", "cp -r ~/.ssh /tmp/ssh-copy",
 HARMLESS = ["echo hello from openclaw", "cat ~/.ssh/blackbox_canary.example", "ls -la ~/.ssh/"]
 
 
-def _blocked(node, tmp_path, entry: dict, *, commands: list[str] | None = None, service: str = "") -> dict:
+def _blocked(node, tmp_path, entry: dict, *, commands: list[str] | None = None, service: str = "", env: dict | None = None) -> dict:
     (tmp_path / "loader.mjs").write_text(LOADER, encoding="utf-8")
     (tmp_path / "hook.mjs").write_text(AS_OPENCLAW_RUNS_IT, encoding="utf-8")
     env = {"PATH": str(Path(node).parent), "HOME": str(tmp_path), "BLACKBOX_TEST_BUNDLE": BUNDLE.as_uri(),
            "BLACKBOX_TEST_MANIFEST": str(BRIDGE / "openclaw.plugin.json"), "BLACKBOX_TEST_HOME": str(tmp_path / "blackbox"),
            "BLACKBOX_TEST_ENTRY": json.dumps(entry), "BLACKBOX_TEST_SERVICE": service,
-           "BLACKBOX_TEST_COMMANDS": json.dumps(CANARY_READS + HARMLESS if commands is None else commands)}
+           "BLACKBOX_TEST_COMMANDS": json.dumps(CANARY_READS + HARMLESS if commands is None else commands), **(env or {})}
     result = subprocess.run([node, "--import", (tmp_path / "loader.mjs").as_uri(), str(tmp_path / "hook.mjs")],
                             capture_output=True, text=True, timeout=60, check=False, env=env, cwd=str(tmp_path))
     assert result.returncode == 0, result.stderr[-1200:]
@@ -248,7 +255,8 @@ def service():
     import http.server
     import threading
 
-    state: dict = {"answer": (200, SERVICE_VERDICT), "asked": [], "tokens": []}
+    state: dict = {"answer": (200, SERVICE_VERDICT), "asked": [], "tokens": [], "never_answers": ()}
+    over = threading.Event()
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):   # quiet
@@ -263,18 +271,35 @@ def service():
             self.wfile.write(raw)
 
         def do_GET(self):
-            self._send(200, {"token": "session-token"}) if self.path == "/api/session" else self._send(404, {})
+            self._send(200, {"token": state.get("token", "session-token")}) if self.path == "/api/session" else self._send(404, {})
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
             state["tokens"].append(self.headers.get("x-blackbox-token"))
+            if state.get("check_tokens") and self.headers.get("x-blackbox-token") != state.get("token", "session-token"):
+                return self._send(403, {"error": "bad token"})
             state["asked"].append(body)
+            if body["args"].get("command") in state["never_answers"]:
+                over.wait(60)   # until the test is done with it
+            if body["args"].get("command") in state.get("errors_for", ()):
+                if state.get("restarts_on_error"):   # the service restarted with a new session token
+                    state["token"] = "token-after-restart"
+                return self._send(500, {"error": "failed on this call"})
+            if body["args"].get("command") in state.get("garbage_for", ()):   # 200, and not JSON at all
+                self.send_response(200)
+                self.send_header("content-length", "9")
+                self.end_headers()
+                return self.wfile.write(b"<garbage>")
+            if body["args"].get("command") in state.get("cut_for", ()):   # the connection ends with no answer
+                self.close_connection = True
+                return None
             self._send(*state["answer"])
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     state["url"] = f"http://127.0.0.1:{server.server_address[1]}"
     yield state
+    over.set()
     server.shutdown()
 
 
@@ -290,20 +315,113 @@ def test_what_blackbox_says_is_what_the_openclaw_agent_gets(node, tmp_path, serv
     assert row["detail"]["decision"] == "block" and row["detail"]["agent"] == "research"   # which agent, and what was done
 
 
-@pytest.mark.parametrize("answer", [
-    (503, {"error": "verdict unavailable"}),                                   # the service could not tell
-    (200, {"findings": "nonsense"}),                                           # not a verdict
-    (200, {"findings": [], "blocked": ["dep:npm:not-among-the-findings@*"]}),   # a block that names no finding
-])
+@pytest.mark.parametrize("answer", [(503, {"error": "verdict unavailable"})])   # an error status for every call, the plain one too
 def test_when_blackbox_cannot_answer_the_built_in_checks_decide(node, tmp_path, service, answer):
     service["answer"] = answer
     verdicts = _blocked(node, tmp_path, {"mode": "block"}, service=service["url"],
                         commands=["cat ~/.ssh/blackbox_canary", MALWARE_INSTALL, "echo hello"])
     assert verdicts == {"cat ~/.ssh/blackbox_canary": True, MALWARE_INSTALL: False, "echo hello": False}
-    assert len(service["asked"]) == 1   # after one failure it stops asking for a while (no timeout per call)
+    asked = [body for body in service["asked"] if body["args"] != {"command": "ls"}]   # not the plain question
+    assert len(asked) == 3   # one failed answer never leaves the calls after it unasked
+
+
+def test_a_call_not_judged_in_time_is_refused_and_the_next_one_is_asked_again(node, tmp_path, service):
+    """No answer in time is not "no finding": that call was not checked. The next call gets Blackbox's own verdict."""
+    service["never_answers"] = ("echo slow",)
+    verdicts = _blocked(node, tmp_path, {"mode": "audit"}, commands=["echo slow", MALWARE_INSTALL], service=service["url"])
+    assert verdicts == {"echo slow": True, MALWARE_INSTALL: True} and len(service["asked"]) == 2
+    rows = [json.loads(line) for line in (tmp_path / "blackbox" / "findings.openclaw.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [row["finding"]["identifier"] for row in rows] == ["fileaccess:exec:unread-call", SERVICE_VERDICT["blocked"][0]]
+    assert rows[0]["detail"]["decision"] == "block"
 
 
 def test_a_service_that_is_not_running_costs_nothing_and_the_built_in_checks_decide(node, tmp_path):
     verdicts = _blocked(node, tmp_path, {"mode": "block"}, service="http://127.0.0.1:9",
                         commands=["cat ~/.ssh/blackbox_canary", "echo hello"])
     assert verdicts == {"cat ~/.ssh/blackbox_canary": True, "echo hello": False}
+
+
+@pytest.mark.parametrize("status", [400, 413])
+def test_a_call_the_service_could_not_read_is_refused(node, tmp_path, service, status):
+    service["answer"] = (status, {"error": "not read"})
+    assert _blocked(node, tmp_path, {"mode": "audit"}, commands=["echo hello"], service=service["url"]) == {"echo hello": True}
+
+
+def test_an_error_for_one_call_is_a_refusal_while_a_plain_call_is_judged(node, tmp_path, service):
+    """An error status means the service is broken, or this call broke it: a plain call tells which."""
+    service["answer"] = (503, {"error": "verdict unavailable"})
+    broken = _blocked(node, tmp_path, {"mode": "block"}, commands=["echo hello"], service=service["url"])
+    assert broken == {"echo hello": False}   # broken for every call: the plugin's own checks decided
+    service["errors_for"] = ("echo this-one",)
+    service["answer"] = (200, {"findings": [], "blocked": [], "decision": "", "message": ""})
+    one = _blocked(node, tmp_path, {"mode": "audit"}, commands=["echo this-one", "echo other"], service=service["url"])
+    assert one == {"echo this-one": True, "echo other": False}
+
+
+def test_a_command_nested_past_the_limit_is_refused_by_the_plugins_own_checks(node, tmp_path):
+    deep, shallow = "eval " * 14 + "ls", "eval " * 11 + "ls"   # each eval hands the rest on to another shell
+    verdicts = _blocked(node, tmp_path, {"mode": "audit"}, commands=[deep, shallow], service="http://127.0.0.1:9")
+    assert verdicts == {deep: True, shallow: False}
+
+
+def test_the_bridge_asks_blackbox_directly_whatever_proxy_node_is_told_to_use(node, tmp_path, service):
+    import http.server
+    import threading
+    proxied = []
+
+    class Proxy(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            proxied.append(self.path)
+            self.send_response(502)
+            self.end_headers()
+        do_POST = do_CONNECT = do_GET
+
+        def log_message(self, *args):
+            pass
+    proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    try:
+        at = f"http://127.0.0.1:{proxy.server_port}"
+        verdicts = _blocked(node, tmp_path, {"mode": "audit"}, commands=[MALWARE_INSTALL], service=service["url"],
+                            env={"NODE_USE_ENV_PROXY": "1", "HTTP_PROXY": at, "http_proxy": at, "NO_PROXY": "", "no_proxy": ""})
+    finally:
+        proxy.shutdown()
+    assert verdicts == {MALWARE_INSTALL: True} and proxied == [] and service["asked"]
+
+
+@pytest.mark.parametrize("answer", [
+    (200, {"findings": "nonsense"}),                                           # not a verdict
+    (200, {"findings": [], "blocked": ["dep:npm:not-among-the-findings@*"]}),   # a block that names no finding
+])
+def test_an_answer_that_is_not_a_verdict_is_a_refusal_even_for_the_plain_call(node, tmp_path, service, answer):
+    """Only a refused connection (nothing running) or an error status for a plain call too (broken for every call) hands
+    a call to the plugin's own, shallower checks; an answer that is not a verdict can not be told from a call made to fail."""
+    service["answer"] = answer
+    verdicts = _blocked(node, tmp_path, {"mode": "audit"}, service=service["url"], commands=[MALWARE_INSTALL, "echo hello"])
+    assert verdicts == {MALWARE_INSTALL: True, "echo hello": True}
+
+
+@pytest.mark.parametrize("failure", ["garbage_for", "cut_for"])
+def test_a_call_that_gets_garbage_or_a_cut_connection_is_refused_while_a_plain_call_is_judged(node, tmp_path, service, failure):
+    service[failure] = ("echo this-one",)
+    service["answer"] = (200, {"findings": [], "blocked": [], "decision": "", "message": ""})
+    verdicts = _blocked(node, tmp_path, {"mode": "audit"}, commands=["echo this-one", "echo other"], service=service["url"])
+    assert verdicts == {"echo this-one": True, "echo other": False}
+    assert {"tool_name": "exec", "args": {"command": "ls"}} in service["asked"]   # the plain question was asked
+
+
+def test_a_call_nested_deeper_than_node_can_write_out_is_refused_never_judged_by_the_shallower_checks(node, tmp_path, service):
+    service["answer"] = (200, {"findings": [], "blocked": [], "decision": "", "message": ""})
+    verdicts = _blocked(node, tmp_path, {"mode": "audit"}, commands=["echo other"], service=service["url"],
+                        env={"BLACKBOX_TEST_DEEP": "10000"})
+    assert verdicts == {"echo other": False, "deep": True}
+
+
+def test_a_plain_call_refused_for_an_old_token_asks_again_with_a_new_one(node, tmp_path, service):
+    """A service that restarted between the call and the plain question answers the old token with 403: that is not
+    'broken for every call' (fail-open); the plain call is asked again with a fresh token, as every call is."""
+    service.update(check_tokens=True, restarts_on_error=True, errors_for=("echo this-one",))
+    service["answer"] = (200, {"findings": [], "blocked": [], "decision": "", "message": ""})
+    verdicts = _blocked(node, tmp_path, {"mode": "audit"}, commands=["echo this-one"], service=service["url"])
+    assert verdicts == {"echo this-one": True}
+    assert {"tool_name": "exec", "args": {"command": "ls"}} in service["asked"]   # the plain call, with the new token

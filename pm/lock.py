@@ -278,6 +278,12 @@ class Facts:
             fact["resolved_lock"] = str(resolved_lock.resolve())
         self._merge_and_write(name, fact)
 
+    def note_left_out(self, name: str, left_out: list[str]) -> None:
+        """Record the plugin trees the selected environment was built without although they are enabled.
+        record_state writes a fresh fact, so the next build starts without this note."""
+        fact = {key: value for key, value in (self.get(name) or {}).items() if key != "left_out"}
+        self._merge_and_write(name, {**fact, **({"left_out": left_out} if left_out else {})})
+
     def retain(self, names: set[str]) -> None:
         """Drop unselected package facts from an exclusively owned staged store."""
         packages = _read(self.path, strict=True)["packages"]

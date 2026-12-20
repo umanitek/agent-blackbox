@@ -34,10 +34,10 @@ import logging
 from typing import Iterable, Mapping, Optional
 
 from ... import community
-from ...kernel import constants
+from ...kernel import constants, signing
 from ...kernel.dkg_client import DkgClient, DkgError, extract_binding
 from ...kernel.signing import key_manifest
-from ...kernel.store import StoreClient, loopback_store_url
+from ...kernel.store import StoreClient, reader_url
 from .. import anchors
 from .asset_facts import AssetFacts, tier_assets
 from .corrections import NO_PIN, PUBLIC_SOURCE, CorrectionPin, TaggedRow
@@ -97,7 +97,7 @@ def _located(client: DkgClient, graphs: frozenset[str], previous: Optional[Verif
 
 def _store(client: DkgClient) -> Optional[StoreClient]:
     try:
-        url = loopback_store_url(client.status(timeout=5.0))
+        url = reader_url(client.status(timeout=5.0))
     except DkgError as exc:
         logger.debug("blackbox: node status unavailable for the correction pin: %s", exc)
         return None
@@ -109,11 +109,12 @@ def _manifests(client: DkgClient, context_graph_id: str, graphs: frozenset[str],
     """assertion graph -> the manifest in force on its asset's day (never later than
     today, as the envelope tier judges it); {} when the history cannot be read."""
     try:
-        environment = community.network_environment(client.status(timeout=5.0))
+        node = signing.NodeNetwork.from_status(client.status(timeout=5.0))
     except DkgError as exc:
         logger.debug("blackbox: node status unavailable for the correction manifests: %s", exc)
         return {}
-    history = community.verified_manifest_history(client, context_graph_id, environment)
+    history = community.verified_manifest_history(client, context_graph_id, node.environment,
+                                                  development=node.development)
     if not history:
         return {}
     today = community.curator_today()

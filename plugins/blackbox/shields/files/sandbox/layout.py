@@ -46,6 +46,12 @@ def agent_profile(agent: str) -> Path:
     return profiles_dir() / f"{agent}{platform.PROFILE_SUFFIX}"
 
 
+def started_dir() -> Path:
+    """Where the macOS launchers record each agent start by its nonce (``platform/macos/launchers``
+    ``STARTED_FOLDER``): the helper's live refusal report names only these launches (DEC-171)."""
+    return home() / "started"
+
+
 def canary_path() -> Path:
     return home() / "canary"
 
@@ -77,4 +83,5 @@ def write_if_changed(path: Path, text: str, mode: int) -> bool:
     return True
 
 
-__all__ = ["CLI_AGENTS", "agent_profile", "canary_path", "chosen", "hermes_shell_dir", "home", "launcher_dir", "profile_path", "profiles_dir", "write_if_changed"]
+__all__ = ["CLI_AGENTS", "agent_profile", "canary_path", "chosen", "hermes_shell_dir", "home", "launcher_dir", "profile_path", "profiles_dir", "started_dir",
+           "write_if_changed"]

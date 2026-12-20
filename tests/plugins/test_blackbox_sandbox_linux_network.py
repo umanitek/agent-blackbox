@@ -38,7 +38,7 @@ def test_a_policy_says_its_network_rules_keyed_by_its_digest(tmp_path):
     assert rules is not None and len(rules.digest) == profiles.DIGEST_CHARS
     assert (rules.local_ports, rules.allow, rules.docker_tcp) == (True, (5432, 9700), True)
     assert rules.plan() == {"digest": rules.digest[:network.SCOPE_DIGEST_CHARS], "local_ports": True, "allow": [5432, 9700],
-                            "docker_tcp": True}
+                            "docker_tcp": True, "store_ports": list(rules.store_ports), "egress_port": 0, "internet_closed": False}
     open_rules = network.network_rules(_rendered(Allowances(), tmp_path))
     assert (open_rules.local_ports, open_rules.allow, open_rules.docker_tcp) == (False, (), False)
     assert network.network_rules("# blackbox-sandbox policy 1\n# no digest\nlocal-ports block\n") is None

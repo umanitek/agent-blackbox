@@ -49,6 +49,7 @@ from .hermes_homes import (
     detach_hermes,
     discover_hermes_homes,
     enabled_list_has,
+    forget_update_record,
     is_managed_blackbox_chat_profile,
     refresh_hermes,
 )
@@ -58,7 +59,8 @@ from .plugin_copy import copy_plugin_tree, repo_root
 from .declined import is_declined
 from .report import AttachReport
 from .serial import ATTACH_LOCK
-from .sweep import attach_all, attach_named, automatic_targets, detach_all, discovered_target, is_attached, set_protection
+from .sweep import (apply_switches, attach_all, attach_named, automatic_targets, detach_all, discovered_target, found_agent,
+                    is_attached, one_discovery, set_protection, switches)
 
 def is_protected(row: Mapping[str, Any]) -> bool:
     """Whether an attach row says Blackbox loads there: ``protected``, or for rows that do not
@@ -71,6 +73,7 @@ __all__ = [
     "AttachReport",
     "add_attach_parsers",
     "agent_label",
+    "apply_switches",
     "attach_all",
     "attach_hermes",
     "attach_named",
@@ -87,14 +90,18 @@ __all__ = [
     "discover_openclaw_workspaces",
     "discovered_target",
     "enabled_list_has",
+    "forget_update_record",
+    "found_agent",
     "is_attached",
     "is_declined",
     "is_managed_blackbox_chat_profile",
     "is_protected",
+    "one_discovery",
     "print_hermes_attach_row",
     "print_openclaw_attach_row",
     "protect_automatically",
     "refresh_hermes",
     "repo_root",
     "set_protection",
+    "switches",
 ]

@@ -6,6 +6,7 @@
 <title>Trader Shield · Agent Blackbox</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='8' width='48' height='48' rx='13' fill='%230B0B0D' stroke='%23F1EFE9' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='8' fill='%23FF4F00'/%3E%3C/svg%3E" />
 <meta name="theme-color" content="#0B0B0D" id="theme-color" />
+<script src="/browser-pair.js"></script>
 <script>
   // Same appearance as the dashboard (its saved preference), applied before paint.
   (function () {
@@ -402,7 +403,7 @@
       <span class="beta"><i aria-hidden="true"></i>Beta</span>
       <h2>Get started with Trader Shield</h2>
       <ol class="qs" aria-label="Quick start">
-        <li><span><b>Install Blackbox</b> (skip if you are reading this from your dashboard): <code>curl -fsSL blackbox.umanitek.ai | bash</code>, then open the dashboard with <code>blackbox dashboard</code>.</span></li>
+        <li><span><b>Install Blackbox</b> (skip if you are reading this from your dashboard): <code>curl -fsSL https://blackbox.umanitek.ai | bash</code>, then open the dashboard with <code>blackbox dashboard</code>.</span></li>
         <li><span><b>Engage Trader Shield</b> with the button below. Keep block mode ticked: wallet threats are stopped, not just flagged.</span></li>
         <li><span><b>Choose your wallets</b> in Settings → Trader Shield, and list your own wallet addresses (public, kept on this machine) so a raw private key is recognised too.</span></li>
         <li><span><b>Try it safely.</b> In an empty folder run <code>echo DEMO_KEY=not-a-real-key &gt; .env</code>, then ask your agent to <code>cat .env</code>. It is blocked, and the block shows on your dashboard.</span></li>

@@ -2715,7 +2715,7 @@
     },
     {
       "command": "sh -c \"bash -c \\\"zsh -c 'dash -c ls'\\\"\"",
-      "read": "sh -c \"bash -c \\\"zsh -c 'dash -c ls'\\\"\"\nbash -c \"zsh -c 'dash -c ls'\"\nzsh -c 'dash -c ls'\ndash -c ls"
+      "read": "sh -c \"bash -c \\\"zsh -c 'dash -c ls'\\\"\"\nbash -c \"zsh -c 'dash -c ls'\"\nzsh -c 'dash -c ls'\ndash -c ls\nls"
     },
     {
       "command": "sh script.sh",

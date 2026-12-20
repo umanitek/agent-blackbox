@@ -44,7 +44,9 @@ OWN_RULE = "blackbox-settings"
 
 @pytest.fixture
 def machine(monkeypatch, tmp_path):
-    monkeypatch.setattr(system_helper, "user_key_folder", _helper_places("macos").user_key_folder)
+    macos = _helper_places("macos")
+    monkeypatch.setattr(system_helper, "user_key_folder", macos.user_key_folder)
+    monkeypatch.setattr(system_helper, "user_key_folders", macos.user_key_folders)   # what the guards read (598105bdbb)
     hermes = tmp_path / ".hermes"
     (hermes / "blackbox").mkdir(parents=True)
     (hermes / "blackbox" / "reporter.key").write_text("k", encoding="utf-8")
@@ -136,6 +138,7 @@ def test_on_linux_the_key_folder_under_xdg_config_is_guarded_alike(machine, monk
     the same refusal, by every tool, whatever OS runs the test."""
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setattr(system_helper, "user_key_folder", _helper_places("linux").user_key_folder)
+    monkeypatch.setattr(system_helper, "user_key_folders", _helper_places("linux").user_key_folders)   # what the guards read
     folder = machine / ".config" / "blackbox" / "helper"
     folder.mkdir(parents=True)
     (folder / "plan.key").write_bytes(b"\x07" * 32)

@@ -45,6 +45,7 @@ struct RawIface {
 extern "C" {
     fn bb_list_sockets(out: *mut RawSocket, cap: i32, fd_cap: i32) -> i32;
     fn bb_list_ifaces(out: *mut RawIface, cap: i32) -> i32;
+    fn bb_sandbox_refuses_name(pid: i32, name: *const std::ffi::c_char) -> i32;
     fn bb_socket_size() -> usize;
     fn bb_iface_size() -> usize;
 }
@@ -112,6 +113,14 @@ impl Reader {
                     bytes_in: raw.bytes_in, bytes_out: raw.bytes_out, packets_in: raw.packets_in, packets_out: raw.packets_out }
         }).collect()
     }
+}
+
+/// True when process *pid* runs in a sandbox that refuses the Mach service *name* (asked of the
+/// kernel without a log line; false for an unsandboxed process or one that can not be asked).
+pub fn sandbox_refuses_name(pid: u32, name: &str) -> bool {
+    let (Ok(pid), Ok(name)) = (i32::try_from(pid), std::ffi::CString::new(name)) else { return false };
+    // SAFETY: name is NUL-ended and outlives the call.
+    unsafe { bb_sandbox_refuses_name(pid, name.as_ptr()) == 1 }
 }
 
 /// True when the Rust records and the C records have the same size.

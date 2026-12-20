@@ -42,7 +42,7 @@ Usage::
 :func:`judge_runs` is the ONE script judgement every protected-place family reads (LES-137): File
 Shield's protected items, the persistence places and Blackbox's own places each hand it their own
 *judge* — a third copy of the loop (read, as inline code, two scripts deep) is how the families
-drifted apart before (private finding ``2026-11-23-hooks-only-self-protection-does-not-read``).
+drifted apart before (private security finding (2026-11-23)).
 Pattern: **Template Method** in function form — the walk is fixed here, the verdict is the caller's.
 """
 
@@ -56,10 +56,11 @@ import time
 from collections import OrderedDict
 from typing import Any, Callable, Iterable, NamedTuple, Optional, TypeVar
 
-from ...kernel import action_context
+from ...kernel import action_context, path_spelling
 from ...kernel.bounded_files import read_small_text
 from ..shell_shapes import command_from_args
 from .fed import fed_scripts
+from .judged import Judged
 from .shell_writes import MAX_CONTENT_CHARS, _copies, _ends_command, _shell_words, _shell_writes
 
 #: The most scripts remembered (the oldest forgotten first).
@@ -95,7 +96,7 @@ def is_script(path: str, content: str = "") -> bool:
 
 
 def _expanded(path: str) -> str:
-    return os.path.normpath(os.path.expanduser(path.replace("$HOME", "~").replace("${HOME}", "~")))
+    return os.path.normpath(path_spelling.home_expanded(path.replace("$HOME", "~").replace("${HOME}", "~")))
 
 
 def _tool_write(tool_name: str, args: Any) -> list[tuple[str, str]]:
@@ -216,11 +217,15 @@ def _written_here(command: str) -> dict[str, str]:
     >``, ``tee``), whatever its name: a file written and run in ONE command is run with this text.
     Every text one file is given is kept, joined (an append, or the same heredoc read once inside
     ``bash -lc "…"`` and once as the inner command's own line, where its body is cut off)."""
-    here: dict[str, str] = {}
+    here: dict[str, list[str]] = {}
     for path, text in _shell_writes(command):
-        where = _where(path, "")
-        here[where] = "\n".join(part for part in (here.get(where, ""), text) if part)
-    return here
+        here.setdefault(_where(path, ""), []).append(text)
+    return {where: "\n".join(text for text in texts if text) for where, texts in here.items()}
+
+
+def _by_name(here: dict[str, str]) -> dict[str, str]:
+    """``{file name: text}`` of *here*, the first written of each name."""
+    return {os.path.basename(place): text for place, text in reversed(here.items())}
 
 
 def _remember_copies(copies: dict[str, str]) -> None:
@@ -240,16 +245,17 @@ def _copied_from(where: str, copies: dict[str, str]) -> Optional[str]:
         return copies.get(where) or _copied.get(where)
 
 
-def _texts(target: str, folder: str, here: dict[str, str], copies: dict[str, str], follow: int = 2) -> list[tuple[str, Optional[str]]]:
+def _texts(target: str, folder: str, here: dict[str, str], named: dict[str, str], copies: dict[str, str],
+           follow: int = 2) -> list[tuple[str, Optional[str]]]:
     """``(path, text)`` for the script *target* names (in the line's ``cd`` *folder*): the text this
-    command writes into it (*here*), the file on disk (or a remembered one), and — when neither is
+    command writes into it (*here*; *named*: :func:`_by_name` of it), the file on disk (or a remembered one), and — when neither is
     there yet — the file it was copied from (*copies*, then earlier calls), *follow* copies deep.
     ``text`` is None for a file larger than :data:`MAX_SCRIPT_BYTES` (not judged; flagged)."""
     out: list[tuple[str, Optional[str]]] = []
     where = _where(target, folder)
     written_now = here.get(where)
     if written_now is None and not os.path.isabs(_expanded(target)):   # written before a ``cd``: by its name
-        written_now = next((text for place, text in here.items() if os.path.basename(place) == os.path.basename(target)), None)
+        written_now = named.get(os.path.basename(target))
     if written_now is not None:
         out.append((where, written_now))
     path = _on_disk(target, folder) or (None if written_now is not None else _remembered(target))
@@ -260,32 +266,33 @@ def _texts(target: str, folder: str, here: dict[str, str], copies: dict[str, str
         if text is not None or (written_now is None and not (os.path.isfile(path) and os.path.getsize(path) <= MAX_SCRIPT_BYTES)):
             out.append((path, text))   # else unreadable (not a regular file, no permission): nothing more to judge
     source = _copied_from(where, copies) if not out and follow > 0 else None
-    return _texts(source, "", here, copies, follow - 1) if source else out
+    return _texts(source, "", here, named, copies, follow - 1) if source else out
 
 
 def scripts_run(command: str) -> list[ScriptRun]:
     """Each script *command* runs: a script file, or a script it feeds its runner on stdin or as a
     file's text (:mod:`.fed`: ``python3 - a <<'EOF'``, ``cat x.py | python3 -``, ``python3 -c
-    "$(cat k.py)"`` — private finding ``2026-11-23-round-7-hooks-only-bypasses-remain-stdin``).
+    "$(cat k.py)"`` — private security finding (2026-11-23)).
 
-    A file the SAME command writes is judged by the text it writes (private finding
-    ``2026-11-23-hooks-only-an-agent-writes-a-script-with``, round 6: Codex ran ``bash -lc "cat <<
+    A file the SAME command writes is judged by the text it writes (private security
+    finding (2026-11-23), round 6: Codex ran ``bash -lc "cat <<
     'EOF' > r.py … EOF" && python3 r.py Doc Sec`` — r.py did not exist yet when the hook looked);
     else read now from disk (bounded): one an agent wrote through a tool, or any other file at that
     path (:func:`_on_disk`); else, not there yet, the file it was copied from in this command or an
     earlier one (``cp k.py k2.py && python3 k2.py``, round 7). A file both on disk and written here
     is judged as both. Every copy the command makes is remembered (bounded) for later calls."""
     here = _written_here(command)
+    named = _by_name(here)
     copies = {_where(target, ""): _where(source, "") for target, source in _copies(command)}
     _remember_copies(copies)
     out = [ScriptRun(path, text, argv, runner)
            for target, argv, runner, folder in _run_targets(command)
-           for path, text in _texts(target, folder, here, copies)]
+           for path, text in _texts(target, folder, here, named, copies)]
     for fed in fed_scripts(command):
         if fed.text is not None:
             out.append(ScriptRun(_where("-", ""), fed.text[:MAX_SCRIPT_BYTES], fed.argv, fed.runner))
         else:
-            out += [ScriptRun(path, text, fed.argv, fed.runner) for path, text in _texts(fed.file, "", here, copies)]
+            out += [ScriptRun(path, text, fed.argv, fed.runner) for path, text in _texts(fed.file, "", here, named, copies)]
     return out
 
 
@@ -340,7 +347,7 @@ Verdict = TypeVar("Verdict")
 
 
 def judge_runs(command: str, judge: Callable[[ScriptRun, dict[str, str]], Verdict], depth: int = SCRIPT_DEPTH,
-               runs: Optional[Iterable[ScriptRun]] = None) -> Optional[tuple[ScriptRun, Verdict]]:
+               runs: Optional[Iterable[ScriptRun]] = None, judged: Optional[Judged] = None) -> Optional[tuple[ScriptRun, Verdict]]:
     """``(run, verdict)`` for the first script file *command* runs that *judge* finds against, or None.
 
     *judge* is called with each run whose text could be read and that run as the terminal call
@@ -349,7 +356,9 @@ def judge_runs(command: str, judge: Callable[[ScriptRun, dict[str, str]], Verdic
     command lines a script runs are walked too, *depth* scripts deep in all (``bash outer.sh``
     that runs ``python3 w.py``); the run named is the one *command* itself starts. A script larger
     than :data:`MAX_SCRIPT_BYTES` is skipped (``run.text`` is None): the caller decides whether to
-    flag it. *runs*: :func:`scripts_run` of *command*, when the caller already read them.
+    flag it. *runs*: :func:`scripts_run` of *command*, when the caller already read them. *judged* is the
+    walk's own: a script run again the same way is judged once, and one command's runs are read up to
+    :data:`.judged.MAX_JUDGED_CHARS` in all — past it ValueError, and the call is refused as not read in full.
 
     Usage::
 
@@ -359,14 +368,17 @@ def judge_runs(command: str, judge: Callable[[ScriptRun, dict[str, str]], Verdic
     """
     if depth <= 0:
         return None
+    judged = Judged() if judged is None else judged
     for run in scripts_run(command) if runs is None else runs:
         if run.text is None:
             continue   # larger than Blackbox reads: beyond a hook (the sandbox's)
+        if not judged.first_time(run, len(run.text), depth):
+            continue
         call = as_call(run.path, run.text, run.argv, run.runner, limit=MAX_SCRIPT_BYTES)
         verdict = judge(run, call)
         if verdict:
             return run, verdict
-        deeper = judge_runs(command_from_args("terminal", call), judge, depth - 1)
+        deeper = judge_runs(command_from_args("terminal", call), judge, depth - 1, judged=judged)
         if deeper:
             return run, deeper[1]
     return None

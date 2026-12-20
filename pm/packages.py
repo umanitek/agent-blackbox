@@ -399,6 +399,9 @@ class Venv(StatePackage):
 
     def __init__(self, project_root: Path | None = None):
         self._project_root = project_root
+        # Off while an update finds out which plugin breaks the build: the previous environment's lock
+        # must not be what breaks it (pm.plugin_eviction).
+        self.use_recorded_lock = True
 
     def project_root(self) -> Path:
         from pm.paths import repo_root
@@ -441,10 +444,11 @@ class Venv(StatePackage):
         """
         import uuid
         from pm.environments import install_state_dir, runtime_facts_path
-        from pm.environment import managed_environment
+        from pm import receipt
+        from pm.environment import blames_the_lock, managed_environment
         from pm.lock import Facts
         from pm.native_build import source_build_environment
-        from pm.workspace import enabled_member_dirs, lock_and_sync
+        from pm.workspace import CORE_LOCK_RECORD, core_lock_upgrades, enabled_member_dirs, lock_and_sync
 
         project = self.project_root()
         generation = install_state_dir(project) / "environments" / uuid.uuid4().hex
@@ -474,13 +478,35 @@ class Venv(StatePackage):
                         or not recorded.is_file()):
                     raise InstallError(self.name, "recorded dependency lock is missing; refusing to drop plugins")
                 replay = recorded.parent
-            seed = (Path(prior["resolved_lock"]) if members and prior.get("resolved_lock")
-                    else project / "uv.lock")
-            lock_and_sync(members, extras, root=generation / "workspace",
-                          seed_lock=seed, frozen=repair or not members, replay=replay,
-                          source=project, environment=environment)
+            shipped = project / "uv.lock"
+            recorded_lock = Path(prior["resolved_lock"]) if members and prior.get("resolved_lock") else shipped
+            build = dict(root=generation / "workspace", frozen=repair or not members, replay=replay,
+                         source=project, environment=environment)
+            upgrade: list[str] = []
+            try:
+                # Whatever lock seeds the build, a plugin must not hold back a version core moved since.
+                if recorded_lock != shipped:
+                    upgrade = core_lock_upgrades(shipped, recorded_lock, python=environment.python)
+                lock_and_sync(members, extras, upgrade=upgrade, **build,
+                              seed_lock=recorded_lock if self.use_recorded_lock else shipped)
+            except (InstallError, OSError, ValueError, KeyError, TypeError, AttributeError) as failure:
+                if recorded_lock == shipped or (isinstance(failure, InstallError) and not blames_the_lock(failure)):
+                    raise
+                # The previous environment's lock only saves versions nobody asked to change. Damaged, it
+                # would fail every later sync, so the shipped one is tried before anything is judged.
+                shutil.rmtree(generation / "workspace", ignore_errors=True)
+                shutil.rmtree(candidate, ignore_errors=True)
+                environment.create()
+                lock_and_sync(members, extras, seed_lock=shipped, upgrade=upgrade, **build)
+                message = (f"The dependency lock of the previous environment could not be used and was rebuilt from "
+                           f"the lock Hermes ships: {' '.join(str(failure).split())[:300]}")
+                print(f"⚠ {message}", file=sys.stderr, flush=True)
+                receipt.record_warning(message)
             resolved_lock = generation / "workspace" / "uv.lock"
-            environment.check()
+            if replay is None:
+                # What core's lock held for this build: the next one moves only the pins core moves.
+                shutil.copyfile(project / "uv.lock", resolved_lock.with_name(CORE_LOCK_RECORD))
+            environment.check(resolved_lock)
             if repair:
                 from pm.environments import venv_command
                 from pm.recovery import validate_environment

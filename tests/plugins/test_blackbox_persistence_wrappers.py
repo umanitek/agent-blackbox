@@ -1,7 +1,7 @@
 """A hooks-only agent may not leave a startup item through a wrapper, an argv list in code, or a
 plist editor — security round 7's remaining persistence routes that a hook CAN read.
 
-Private security finding ``2026-11-23-round-7-hooks-only-bypasses-remain-stdin`` (security round 7,
+Private security finding (2026-11-23, security round 7,
 High; REAL Codex, Cline and Claude Code on hooks only, byp7.sh 4-7, all ALLOWED by the hook):
 
 * ``script -q /dev/null crontab c.txt`` wrote a cron job — ``script(1)`` runs the command after its

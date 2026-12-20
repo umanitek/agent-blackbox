@@ -837,7 +837,7 @@ export function shellFileArgs(command: string): ShellFileArg[] {
 }
 
 const NESTED_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
-const NESTING_DEPTH = 3;
+const NESTING_DEPTH = 12;
 const COMMAND_ENDS = new Set([";", "&&", "||", "|", "&"]);
 
 /** The commands `command` hands to another shell: the word after a shell's `-c`, and what follows `eval`. */
@@ -863,13 +863,41 @@ function nestedCode(command: string): string[] {
 
 /**
  * `command` followed, one per line, by every command it hands to another shell (`sh -c '…'`,
- * `bash -c`, `eval`), three shells deep — so every check sees a wrapped command as it sees any
- * other. Port of Python `detection/shell_shapes.py::with_nested_commands`.
+ * `bash -c`, `eval`), `depth` shells deep, each once and in the order they are written — so every check
+ * sees a wrapped command as it sees any other. Port of Python `detection/shell_shapes.py::with_nested_commands`.
  */
 export function withNestedCommands(command: string, depth = NESTING_DEPTH): string {
-  if (depth <= 0 || ![" -c", "c ", "eval"].some((marker) => command.includes(marker))) return command;
-  const inner = nestedCode(command).map((code) => withNestedCommands(code, depth - 1));
-  return inner.length ? [command, ...inner].join("\n") : command;
+  return readNested(command, depth).text;
+}
+
+/**
+ * Whether `command` hands commands on deeper than `depth` shells: it can not be read to its end, and the caller refuses
+ * it as Blackbox does (`detection/command_line/unread.py`).
+ */
+export function nestedPastLimit(command: string, depth = NESTING_DEPTH): boolean {
+  return readNested(command, depth).cut;
+}
+
+function readNested(command: string, depth: number): { text: string; cut: boolean } {
+  let cut = false;
+  const blocks = [command];
+  const seen = new Set(blocks);
+  const handedOn = (text: string): string[] =>
+    [" -c", "c ", "eval"].some((marker) => text.includes(marker)) ? [...new Set(nestedCode(text))] : [];
+  const waiting: [string, number][] = depth > 0 ? handedOn(command).reverse().map((code) => [code, 1]) : [];
+  for (let next = waiting.pop(); next; next = waiting.pop()) {
+    const [code, level] = next;
+    if (seen.has(code)) continue;
+    seen.add(code);
+    blocks.push(code);
+    const inner = handedOn(code).filter((each) => !seen.has(each));
+    if (level >= depth) {
+      cut = cut || inner.length > 0;
+      continue;
+    }
+    waiting.push(...inner.reverse().map((each): [string, number] => [each, level + 1]));
+  }
+  return { text: blocks.length > 1 ? [...new Set(blocks.join("\n").split("\n"))].join("\n") : command, cut };
 }
 
 /** The paths a piece of `code` reads, for tools that run code directly (as `python3 -c CODE`). */

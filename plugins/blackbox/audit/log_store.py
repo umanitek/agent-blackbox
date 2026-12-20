@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Optional, TypeVar
 from ..kernel import constants
 from ..kernel.bounded_files import append_line, atomic_write, file_lock, read_jsonl
+from . import tamper
 
 logger = logging.getLogger(__name__)
 
@@ -56,14 +57,17 @@ def in_sandbox_run() -> bool:
 
 _LOG_MAX_BYTES = 8 * 1024 * 1024  # trim each log at 8 MB
 _LOG_KEEP_BYTES = 4 * 1024 * 1024  # keep the most recent ~4 MB after trimming
-#: When a FINDINGS log is trimmed, the high and critical findings in the part being dropped are
-#: carried over in a short form, this much at most (newest first). WHY: a trim kept the newest
+#: When a FINDINGS log is trimmed, the refused, high and critical findings in the part being dropped
+#: are carried over in a short form, this much at most (newest first). WHY: a trim kept the newest
 #: half whatever it held, so an agent that made a few hundred flagged calls with long context
-#: rolled an earlier critical finding out of the log (security review 2026-12-03).
+#: rolled an earlier critical finding out of the log (security review 2026-12-03), and then a
+#: MEDIUM refusal, carried by severity only (LOOP-002 cycle 19, N11).
 _CARRIED_OVER_BYTES = 1024 * 1024
 _CARRIED_SEVERITIES = ("high", "critical")
 #: The longest text value a carried-over row keeps in its detail (ids, tool name, a path).
 _CARRIED_FIELD_CHARS = 300
+#: The most refused ids a carried-over row keeps of its ``detail["blocked"]`` (what marks it refused).
+_CARRIED_BLOCKED_IDS = 20
 _lock = threading.Lock()
 #: One lock file per log folder, shared by every agent process that writes there.
 _LOGS_LOCK_FILE = ".logs.lock"
@@ -196,24 +200,28 @@ def _merge_pending(path: Path) -> None:
 
 
 def _carried_over(dropped: bytes) -> bytes:
-    """The high and critical findings among the *dropped* lines of a findings log, each in a short
-    form (its finding, ids and small detail values — never the conversation context), oldest
-    first, the newest :data:`_CARRIED_OVER_BYTES` of them."""
+    """The refused, high and critical findings among the *dropped* lines of a findings log, each in a
+    short form (its finding, ids, its refused ids and small detail values — never the conversation
+    context), oldest first, the newest :data:`_CARRIED_OVER_BYTES` of them."""
     kept: list[bytes] = []
     size = 0
     for line in reversed(dropped.split(b"\n")):
-        if not any(b'"' + severity.encode() + b'"' in line for severity in _CARRIED_SEVERITIES):
+        if not _may_be_carried(line):
             continue   # the cheap look first: most lines are never parsed
         try:
             row = json.loads(line)
         except ValueError:
             continue
         finding = row.get("finding") if isinstance(row, dict) else None
-        if not isinstance(finding, dict) or str(finding.get("severity") or "").lower() not in _CARRIED_SEVERITIES:
+        detail = row.get("detail") if isinstance(row, dict) and isinstance(row.get("detail"), dict) else {}
+        if not isinstance(finding, dict) or not (str(finding.get("severity") or "").lower() in _CARRIED_SEVERITIES
+                                                 or tamper.is_refused(str(row.get("event") or ""), finding, detail)):
             continue
-        detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+        blocked = detail.get("blocked")
         row["detail"] = {key: value for key, value in detail.items()
                          if isinstance(value, (int, float, bool)) or (isinstance(value, str) and len(value) <= _CARRIED_FIELD_CHARS)}
+        if isinstance(blocked, list):   # what marks the row refused, so a reader still sees it as one
+            row["detail"]["blocked"] = [str(item)[:_CARRIED_FIELD_CHARS] for item in blocked[:_CARRIED_BLOCKED_IDS]]
         row["carried_over"] = True
         short = json.dumps(row, ensure_ascii=True).encode("utf-8") + b"\n"
         if size + len(short) > _CARRIED_OVER_BYTES:
@@ -221,6 +229,14 @@ def _carried_over(dropped: bytes) -> bytes:
         kept.append(short)
         size += len(short)
     return b"".join(reversed(kept))
+
+
+def _may_be_carried(line: bytes) -> bool:
+    """A cheap look before parsing: a serious severity word, a record that names a refused id (a
+    non-empty ``"blocked"`` list) or a kernel refusal."""
+    if any(b'"' + severity.encode() + b'"' in line for severity in _CARRIED_SEVERITIES):
+        return True
+    return (b'"blocked": [' in line and b'"blocked": []' not in line) or tamper.KERNEL_REFUSAL_EVENT.encode() in line
 
 
 def _trim_if_needed(path: Path) -> None:

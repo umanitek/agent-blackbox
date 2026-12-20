@@ -287,10 +287,11 @@ def _settle_after_commit(request: dict, result_path: Path, step: str, reason: st
     follow-up, so nothing reports "still on the previous version" while the tree is new.
     """
     from hermes_cli import update_receipt
-    from hermes_cli.venv_sync import arm_completion
+    from hermes_cli.venv_sync import _record_completion_attempt, arm_completion
 
     try:
         arm_completion(Path(request["source"]))
+        _record_completion_attempt(Path(request["source"]), failed=False)  # a new update: launches count anew
     except OSError as exc:  # the next launch still sees stale dependencies and syncs them
         print(f"  ⚠ Could not record the owed source-update tail: {exc}")
     receipt = _read_terminal_receipt(request)  # a prepared child that finalized, then died
@@ -309,7 +310,32 @@ def _settle_after_commit(request: dict, result_path: Path, step: str, reason: st
     code = 0 if receipt is not None and receipt.get("outcome") == "success" else 1
     if code == 0:
         _publish_gateway_success(request)
-    return _write_bootstrap_result(request, result_path, code, receipt)
+    written = _write_bootstrap_result(request, result_path, code, receipt)
+    if step == "dependencies":
+        _say_unfinished(reason)
+    return written
+
+
+#: How the last line of an update whose packages are not in place begins. The chat's /update looks for it.
+UNFINISHED = "✗ UPDATE NOT FINISHED."
+
+
+def unfinished_notice(output: str) -> str | None:
+    """What an update's *output* says about itself when its packages are not in place, without the reason."""
+    import re
+
+    lines = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", output).splitlines()  # a terminal's colours
+    line = next((line for line in reversed(lines) if line.startswith(UNFINISHED)), None)
+    return line.split(" Reason: ", 1)[0] if line else None
+
+
+def _say_unfinished(reason: str) -> None:
+    """The run's last line when the packages did not follow the code, whole: the follow-up line above is
+    cut to fit a receipt. The exit stays 0: the chat command and the Desktop hand-off read any other
+    code as "the previous version is still running", which is no longer true once the code moved."""
+    print(f"\n{UNFINISHED} The new code is in place, but its packages are not: Hermes keeps running on the "
+          "previous ones, with your plugins as they were. The next launch tries again, or run `hermes update`. "
+          f"Reason: {' '.join(reason.split())}", flush=True)
 
 
 def _prepare(request: dict, request_path: Path, result_path: Path) -> int:
@@ -488,6 +514,21 @@ def _report_unbuilt_desktop(request: dict) -> None:
         _report_desktop_build_owed(request, current.data, "the source-update tail did not finish")
 
 
+def _repeat_dependency_warnings(request: dict) -> None:
+    """Say again, as the run's last words, what the dependency sync warned about.
+
+    The sync printed each warning once, minutes of output ago. A plugin the update turned off or back
+    on can be the user's protection, so it must be what they see when the update ends."""
+    warnings = (request.get("pm_receipt") or {}).get("warnings") or ()
+    messages = list(dict.fromkeys(
+        str(row["message"]) for row in warnings if isinstance(row, dict) and row.get("message")))
+    if not messages:
+        return
+    print("\n⚠ Your plugins need a look after this update:", flush=True)
+    for message in messages:
+        print(f"  • {message}", flush=True)
+
+
 def _finish(request: dict, result_path: Path) -> int:
     from hermes_cli import update_receipt
     from pm.receipt import accept_worker_receipt
@@ -537,6 +578,7 @@ def _finish(request: dict, result_path: Path) -> int:
             "schema": 1, "update_id": request["receipt"]["update_id"], "exit_code": code,
             "receipt": terminal_receipt, "windows_resume": request["windows_resume"],
         })
+        _repeat_dependency_warnings(request)
     return code
 
 

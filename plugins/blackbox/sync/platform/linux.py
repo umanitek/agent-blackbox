@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+from ...kernel.bounded_files import read_small_text
 from ...kernel.config import BlackboxConfig
 from .model import SYSTEM_UNIT_DIR, SYSTEMD_UNIT, NodeService, same_file as _same_file
 
@@ -48,4 +49,38 @@ def registered(cfg: BlackboxConfig, home: Path) -> Optional[NodeService]:
     return _systemd_unit(cfg, home)
 
 
-__all__ = ["registered", "service_for_unit", "systemd_unit"]
+#: Where cgroup v2 is mounted, and the most a /proc/<pid>/cgroup or memory.events file is read.
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+PROC = Path("/proc")
+_SMALL_FILE_BYTES = 4096
+
+
+def cgroup_kills(folder: str) -> Optional[int]:
+    """OOM kills the cgroup *folder* counts (``memory.events`` ``oom_kill``: by ANY OOM killer, in
+    this cgroup and everything below it, kept when a child cgroup is removed), or None when it can
+    not be told: not a folder under the cgroup mount, no memory controller, an unreadable file."""
+    path = Path(folder)
+    if ".." in path.parts or CGROUP_ROOT not in path.parents:
+        return None   # WHY: the parent's folder comes back from a saved mark; read only cgroup files
+    events = read_small_text(str(path / "memory.events"), _SMALL_FILE_BYTES) or ""
+    for line in events.splitlines():
+        key, _, value = line.partition(" ")
+        if key == "oom_kill" and value.strip().isdigit():
+            return int(value.strip())
+    return None
+
+
+def memory_kills(pid: int) -> Optional[tuple[str, int]]:
+    """``(cgroup folder, OOM kills counted there)`` for the process *pid* — the node: its store is
+    its child, in the same cgroup — or None when it can not be told (cgroup v1, no such process,
+    an unreadable file)."""
+    membership = read_small_text(str(PROC / str(int(pid)) / "cgroup"), _SMALL_FILE_BYTES) or ""
+    relative = next((line[3:].strip() for line in membership.splitlines() if line.startswith("0::")), "")
+    if not relative.startswith("/"):
+        return None
+    folder = CGROUP_ROOT / relative.lstrip("/")
+    count = cgroup_kills(str(folder))
+    return (str(folder), count) if count is not None else None
+
+
+__all__ = ["cgroup_kills", "memory_kills", "registered", "service_for_unit", "systemd_unit"]

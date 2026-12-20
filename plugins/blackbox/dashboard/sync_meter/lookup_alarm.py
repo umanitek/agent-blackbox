@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 UNAVAILABLE_ID = "blackbox:threat-graph-unavailable"
 UNAVAILABLE_EVENT = "threat_graph_unavailable"
 TITLE = "Threat graph unavailable — packages are not being checked against it"
+#: BB-095: the store answers, but some verified assets are not believed — checks run, clear nothing.
+PARTIAL_TITLE = "Threat graph incomplete — verified checks can not clear packages"
 #: At most one finding this often, however often the store goes away.
 MIN_INTERVAL_SECONDS = 30 * 60
 #: The record of what was last said (the episode's start and when), in Blackbox's home.
@@ -47,24 +49,31 @@ def _utc(at: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(at))
 
 
-def finding(reason: str, since: float, until: float = 0.0) -> dict[str, Any]:
-    """The finding for an episode that began at *since* with *reason* (and ended at *until*, 0.0: still on)."""
+def finding(reason: str, since: float, until: float = 0.0, store_answers: bool = False) -> dict[str, Any]:
+    """The finding for an episode that began at *since* with *reason* (and ended at *until*, 0.0: still on);
+    *store_answers*: the store answered, and only some verified assets were not believed."""
     began = _utc(since) if since else "a moment ago"
     when = f"From {began} to {_utc(until)}" if until else f"Since {began}"
-    return {"identifier": UNAVAILABLE_ID, "category": "dependency", "severity": "high", "title": TITLE,
+    advice = ("Until the threat graph answers again, packages and addresses your agents use are not checked against "
+              "it. Check Blackbox's node and its store (`blackbox status`), then run `blackbox sync --wait`.")
+    if store_answers:
+        advice = ("Packages and addresses are still checked against the threat graph and what it matches is flagged, but "
+                  "while these verified assets are missing nothing is cleared by it. Run `blackbox sync --wait`; check "
+                  "Blackbox's node and its store (`blackbox status`) if it does not end.")
+    return {"identifier": UNAVAILABLE_ID, "category": "dependency", "severity": "high",
+            "title": PARTIAL_TITLE if store_answers else TITLE,
             "matched": "threat-graph-unavailable", "source": "custom", "kind": "flag-only", "confirmed": False,
-            "evidence": f"{when}: {reason or 'the graph store did not answer'}"[:300],
-            "advice": ("Until the threat graph answers again, packages and addresses your agents use are not checked against "
-                       "it. Check Blackbox's node and its store (`blackbox status`), then run `blackbox sync --wait`.")}
+            "evidence": f"{when}: {reason or 'the graph store did not answer'}"[:300], "advice": advice}
 
 
-def _episode(state: Any) -> Optional[tuple[float, float, str, int]]:
-    """``(since, until, reason, failures)`` of the episode to say: the one on now, else the last
+def _episode(state: Any) -> Optional[tuple[float, float, str, int, bool]]:
+    """``(since, until, reason, failures, the store answered)`` of the episode to say: the one on now, else the last
     one that ended (it may have begun and ended while no dashboard looked); None: none."""
     if getattr(state, "degraded", False):
-        return float(state.since or 0.0), 0.0, str(state.reason or ""), int(state.failures or 0)
+        return float(state.since or 0.0), 0.0, str(state.reason or ""), int(state.failures or 0), bool(getattr(state, "store_answers", False))
     if float(getattr(state, "ended_since", 0.0) or 0.0):
-        return float(state.ended_since), float(state.ended_until or 0.0), str(state.ended_reason or ""), int(state.ended_failures or 0)
+        return (float(state.ended_since), float(state.ended_until or 0.0), str(state.ended_reason or ""),
+                int(state.ended_failures or 0), bool(getattr(state, "ended_store_answers", False)))
     return None
 
 
@@ -76,12 +85,12 @@ def check(health: Optional[Any] = None, now: Optional[float] = None) -> bool:
         episode = _episode(ruleset.live.HEALTH.read() if health is None else health)
         if episode is None or not constants.blackbox_home().is_dir():
             return False
-        since, until, reason, failures = episode
+        since, until, reason, failures, store_answers = episode
         now = time.time() if now is None else now
         said = read_json_object(_state_path()) or {}
         if said.get("since") == since or now - float(said.get("at") or 0.0) < MIN_INTERVAL_SECONDS:
             return False
-        audit.record(event=UNAVAILABLE_EVENT, findings=[finding(reason, since, until)],
+        audit.record(event=UNAVAILABLE_EVENT, findings=[finding(reason, since, until, store_answers)],
                      detail={"decision": "flag", "failures": failures})
         write_json_object(_state_path(), {"since": since, "at": now}, what="the threat-graph alarm's record")
         return True
@@ -90,4 +99,4 @@ def check(health: Optional[Any] = None, now: Optional[float] = None) -> bool:
         return False
 
 
-__all__ = ["MIN_INTERVAL_SECONDS", "TITLE", "UNAVAILABLE_ID", "check", "finding"]
+__all__ = ["MIN_INTERVAL_SECONDS", "PARTIAL_TITLE", "TITLE", "UNAVAILABLE_ID", "check", "finding"]

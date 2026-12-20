@@ -7,8 +7,9 @@ protections (PROTECT). Each becomes part of the plan the root helper applies (``
   cannot tell apart by app: while locked, their relay domains (:func:`catalog.relay_domains`)
   are refused by DNS Shield — so that part needs DNS Shield on, and an app that connects by
   address still gets through. Per-app blocking comes with the signed Network Extension.
-* **Brute-force auto-block** (opt-in, off by default): an address with N failed logins within M
-  minutes is refused inbound for a cooling period.
+* **Brute-force auto-block** (opt-in, off by default; always on while SSH access is strict or
+  maximum): an address with N failed logins within M minutes is refused inbound for a cooling
+  period. Failed logins never freeze the machine (scanners would freeze every one).
 * **Blocked addresses**: blocked by the user (or by auto-block), each with an expiry.
 * **End session**: a session the user confirmed ending, handed to the helper once, with the pid
   and start the watch reported (the helper checks it is still exactly that session).
@@ -20,7 +21,7 @@ settings schema is not touched. Defaults: everything off.
 plan (seconds); unblocking an address — or its expiry — removes it from the pf table; switching
 auto-block off stops new blocks (existing ones still expire, or can be unblocked); an end request
 is one-shot and changes nothing that persists. With Network Shield off the plan's remote part is
-all-off.
+all-off unless SSH access is strict or maximum (:func:`in_force`).
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ FORGIVEN_SECONDS = LIMITS["window_minutes"][1] * 60
 ENDABLE = ("ssh", "screen-sharing", "remote-desktop")
 
 _lock = threading.Lock()
-#: Gateways already reported as not auto-blocked (one alert per gateway per run, not per report).
+#: Gateways and organisation servers already reported as not auto-blocked (one alert each per run, not per report).
 _noted_gateways: set[str] = set()
 
 
@@ -148,13 +149,71 @@ def unblock(value: Any, now: Optional[float] = None) -> dict[str, Any]:
     return settings(now)
 
 
+def _ssh_access_controlled() -> bool:
+    """True while SSH access is strict or maximum: brute-force auto-block is then on whatever its
+    own switch says (with the switch's numbers)."""
+    from ..ssh_access import controlled   # lazy: ssh_access reads the monitor this module also reads
+    return controlled()
+
+
+#: Why brute-force auto-block is in force: its own switch, or SSH access at strict or maximum ("" = off).
+BY_SWITCH, BY_SSH_ACCESS = "switch", "ssh-access"
+
+
+def auto_block_because(rules: Mapping[str, Any]) -> str:
+    """Why brute-force auto-block acts under *rules* (the stored ``brute_force``): :data:`BY_SWITCH`,
+    :data:`BY_SSH_ACCESS`, or "" when it is off. The ONE definition :func:`check_failures` acts on
+    and the remote-access read reports, so the page never says off while addresses are being
+    blocked (BB-026, LES-225)."""
+    if rules["enabled"]:
+        return BY_SWITCH
+    return BY_SSH_ACCESS if _ssh_access_controlled() else ""
+
+
+def auto_block(now: Optional[float] = None) -> dict[str, Any]:
+    """``{"in_force": bool, "because": "switch" | "ssh-access" | ""}`` for the remote-access read."""
+    because = auto_block_because(settings(now)["brute_force"])
+    return {"in_force": bool(because), "because": because}
+
+
+def in_force(mode: Any) -> bool:
+    """Whether the remote part (Lock remote access, blocked addresses, ending a session) is in force
+    under *mode*: while Network Shield is on, or while SSH access is strict or maximum — its
+    brute-force blocks apply with the shield off too.
+
+    The ONE definition the helper's plan (:func:`plan_part`) and the remote-access page both read.
+    WHY one: the page once asked only "is the shield on", so a block SSH access applied with the
+    shield off could be neither seen nor lifted until it expired (BB-018)."""
+    return bool(mode.enabled) or _ssh_access_controlled()
+
+
+def _organisation_server(now: float) -> list[Any]:
+    """The organisation's server (addresses and networks) that auto-block must never refuse."""
+    from ..ssh_access import organisation_reachable   # lazy: ssh_access reads the monitor this module also reads
+    return [ipaddress.ip_network(item, strict=False) for item in organisation_reachable(now)]
+
+
+def _within(address: str, networks: list[Any]) -> bool:
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return any(ip in network for network in networks)
+
+
 def check_failures(now: Optional[float] = None) -> list[str]:
     """Brute-force auto-block: addresses with too many failed logins inside the window (never one
-    the user always allows) are blocked for the cooling period. Answers the newly blocked."""
+    the user always allows, a gateway, or the organisation's own server) are blocked for the cooling
+    period. Answers the newly blocked.
+
+    WHY the organisation's server is never blocked: it is what an organisation reaches the machine
+    from (its line, its investigators' read-only inspections) and the one thing a freeze keeps
+    reachable. Blocking it after a few failed logins cut the machine off from its organisation while
+    frozen, leaving only the offline release code (found in a live bench round, 2026-12-10)."""
     now = time.time() if now is None else now
     state = _read()
     rules, forgiven = state["brute_force"], state["forgiven"]
-    if not rules["enabled"]:
+    if not auto_block_because(rules):
         return []
     allowed = set(mode_module.option(mode_module.current(), mode_module.OPT_ALLOW))
     # Behind NAT every attempt comes from the gateway: blocking it would refuse everyone (E2E S4).
@@ -165,8 +224,15 @@ def check_failures(now: Optional[float] = None) -> list[str]:
         if float(failure["ts"]) > float(forgiven.get(address) or 0):
             counts[address] = counts.get(address, 0) + 1
     already = {b["ip"] for b in settings(now)["blocked"]}
+    server = _organisation_server(now) if counts else []
     newly = []
     for address, count in counts.items():
+        if count >= rules["failures"] and _within(address, server):
+            if address not in _noted_gateways:
+                _noted_gateways.add(address)
+                remote_access.note({"kind": "remote-organisation-not-blocked", "ts": now, "remote_ip": address,
+                                    "how": "ssh", "method": "", "user": ""})
+            continue
         if count >= rules["failures"] and address in routers:
             if address not in _noted_gateways:
                 _noted_gateways.add(address)

@@ -4,8 +4,9 @@ A **shield** is a named, opt-in protection pack: one kind of user (a crypto trad
 it on and gets a set of extra rules made for them. **Trader Shield** is the first. It keeps an AI
 agent away from crypto wallets, seed phrases and keys. **Network Shield** is the second: it keeps
 AI agents to the hosts the user allows, shows what talks to the internet, and — through the system
-protection helper (`blackbox-netd`, a small root daemon) — refuses malicious domains and addresses
-for every app, cuts connections, locks SSH and watches who is in the machine. An add-on may
+protection helper (`blackbox-netd`, a small root daemon) — refuses malicious addresses for every app
+and malicious domains for every app that uses this machine's DNS settings, cuts connections, locks SSH
+and watches who is in the machine. An add-on may
 add richer views on top (see Add-ons below).
 
 This folder holds everything a shield is. Blackbox's core (the hooks, the dashboard and the

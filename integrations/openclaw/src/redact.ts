@@ -79,9 +79,21 @@ const URL_PASSWORD_RE = /(?<pre>\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/?#@:'"<>]{1,12
 // client's glued -pVALUE and sshpass -p: Python's _COOKIE_HEADER_RE, _SECRET_OPTION_RE,
 // _DB_PASSWORD_RE and _SSHPASS_RE. In each the first group is kept and the rest dropped.
 const COOKIE_HEADER_RE = /(?<head>\b(?:set-)?cookie(?:\\?["'])?[ \t]*:[ \t]*(?:\\?["'])?)(?!\[REDACTED)(?<rest>[^\s"'\\][^\r\n"']{0,4095})/gi;
-const SECRET_OPTION_RE = /(?<opt>(?<![^\s"'])--(?:[a-z0-9]{1,24}-){0,4}(?:password|passwd|passphrase|secret|token|api-?key|cookie)[ \t]+["']?)(?!\[REDACTED)(?<pw>[^\s"'-][^\s"']{0,255})/gi;
+const SECRET_OPTION_RE = /(?<opt>(?<![^\s"'])--(?:[a-z0-9]{1,24}-){0,4}(?:password|passwd|passphrase|secret|token|api-?key|cookie)[ \t]+["']?)(?!\[REDACTED)(?<pw>[^\s"'<-][^\s"']{0,255})/gi;   // never a redirect (<<< T, <file)
 const DB_PASSWORD_RE = /(?<pre>\b(?:mysql|mysqldump|mysqladmin|mysqlsh|mariadb|mariadb-dump|mariadb-admin)\b[^\r\n|;&]{0,200}?(?<=[ \t])-p)(?!\[REDACTED)(?<pw>[^\s"'|;&]{1,256})/g;
 const SSHPASS_RE = /(?<pre>\bsshpass[ \t]+-p[ \t]*["']?)(?!\[REDACTED)(?<pw>[^\s"']{1,256})/g;
+// Secrets given as a SEPARATE argument, per program: Python's _PROGRAM_SECRET_RES, translated
+// pattern for pattern (named groups, \k<tag>). The first group is kept, the rest dropped.
+const PROGRAM_SECRET_RES: ReadonlyArray<RegExp> = [
+  new RegExp(String.raw`(?<pre>\b(?:docker|podman|nerdctl)[ \t]+(?:[^\r\n|;&]{0,80}?[ \t])?login\b[^\r\n|;&]{0,200}?(?<=[ \t])-p[ \t]*[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&][^\s\"'|;&]{0,255})`, "gi"),
+  new RegExp(String.raw`(?<pre>\bsecurity[ \t]+(?:add|set)-(?:generic|internet)-password\b[^\r\n|;&]{0,300}?(?<=[ \t])-w(?=[ \t]+[\"']?[^\s\"'-])[ \t]*[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&][^\s\"'|;&]{0,255})`, "gi"),
+  new RegExp(String.raw`(?<pre>(?<![^\s\"'])-pass(?:in|out)?[ \t]+[\"']?pass:)(?!\[REDACTED)(?<pw>[^\s\"']{1,256})`, "gi"),
+  new RegExp(String.raw`(?<pre>\bopenssl\b[^\r\n|;&]{0,200}?(?<=[ \t])-k[ \t]*[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&][^\s\"'|;&]{0,255})`, "gi"),
+  new RegExp(String.raw`(?<pre>\b(?:aws[ \t]+configure[ \t]+set|(?:npm|yarn|pnpm)[ \t]+config[ \t]+set|git[ \t]+config(?:[ \t]+--(?:global|local|system))?)[ \t]+[\w.:/@-]*(?:secret|password|passwd|passphrase|token|auth|access_key|api_?key)[\w.:/@-]*[ \t]+[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&]{1,256})`, "gi"),
+  new RegExp(String.raw`(?<pre>\b(?:echo|printf)(?:[ \t]+-[neE]+)*(?:[ \t]+'%s(?:\\n)?')?[ \t]+[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&]{1,256})(?=[\"']?[ \t]*\|[^\r\n;&]{0,200}?--(?:with-token|password-stdin|token-stdin)\b)`, "gi"),
+  new RegExp(String.raw`(?<pre>--(?:with-token|password-stdin|token-stdin)\b[^\r\n|;&]{0,100}?<<<[ \t]*[\"']?)(?!\[REDACTED)(?<pw>[^\s\"'|;&]{1,256})`, "gi"),
+  new RegExp(String.raw`(?<pre>(?<![^\r\n])(?=[^\r\n]*--(?:with-token|password-stdin|token-stdin)\b)[^\r\n]*?<<-?[ \t]*[\"']?(?<tag>[A-Za-z_]\w{0,31})[\"']?[^\r\n]*\r?\n)(?!\[REDACTED)(?<pw>[^\r\n]{1,256}(?:\r?\n(?!\k<tag>\b)[^\r\n]{0,256}){0,8})`, "gi"),
+];
 const REDACTED = "[REDACTED]";
 const DIGITS = /^[0-9]+$/;
 
@@ -105,7 +117,7 @@ function redactCredentials(text: string): string {
   out = out.replace(USER_OPTION_RE, (whole, opt: string, user: string, pw: string) =>
     DIGITS.test(user) && DIGITS.test(pw) ? whole : `${opt}${user}:${REDACTED}`);
   out = out.replace(URL_PASSWORD_RE, (_whole, pre: string) => `${pre}:${REDACTED}@`);
-  for (const kept of [COOKIE_HEADER_RE, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
+  for (const kept of [COOKIE_HEADER_RE, ...PROGRAM_SECRET_RES, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
     out = out.replace(kept, (_whole, first: string) => first + REDACTED);
   }
   out = out.replace(QUOTED_SECRET_RE, "$<key>$<sep>$<quote>" + REDACTED + "$<quote>");

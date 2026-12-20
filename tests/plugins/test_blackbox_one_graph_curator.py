@@ -82,7 +82,7 @@ class CuratorNode:
         return name
 
     def status(self, timeout=None):
-        return {"networkId": NETWORK, "storeUrl": STORE_URL, "version": self.version}
+        return {"networkId": NETWORK, "networkConfig": "testnet", "storeUrl": STORE_URL, "version": self.version}
 
     def _signed(self):
         return [(q["subject"], q["object"], next((p["object"] for p in quads if p["subject"] == q["subject"]
@@ -210,7 +210,7 @@ def test_a_report_is_promoted_by_two_keys_and_published_as_itself(monkeypatch, t
     assert graph == VM_GRAPH and curators["manifest"].has_quorum(cosigned, statement_type=statement.PROMOTION_STATEMENT, graph=VM_GRAPH)
     assert quads == statement.statement_quads(cosigned)
     # 3. a reader serves it as a blocking verified rule
-    monkeypatch.setattr(community, "verified_manifest_history", lambda client, graph, env: (curators["manifest"],))
+    monkeypatch.setattr(community, "verified_manifest_history", lambda client, graph, env, **_: (curators["manifest"],))
     rs = compiler.Ruleset()
     promoted.apply_promoted_reports(rs, node, CFG, CuratorView(manifest=curators["manifest"]))
     rule = rs.dependency[threat_ids.dependency_key("npm", "evil-pkg", "1.0.0")]
@@ -245,7 +245,7 @@ def test_the_way_a_promotion_takes_follows_the_version_the_curators_node_reports
     monkeypatch.setattr(context_module, "load_blackbox_config", lambda: CFG)
     monkeypatch.setattr(context_module, "DkgClient", dkg_client_fake(lambda **_kw: node))
     monkeypatch.setattr(community, "read_curator_view",
-                        lambda client, cfg, environment, interest=(): CuratorView(manifest=curators["manifest"]))
+                        lambda client, cfg, environment, interest=(), **_: CuratorView(manifest=curators["manifest"]))
     for version, way in (("10.0.25", strategies.MEMBER_ASSET), ("10.0.24", strategies.CURATOR_ASSET)):
         node.version = version
         ctx = context_module.build_context(None)

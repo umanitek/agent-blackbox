@@ -8,6 +8,7 @@ honours them is ``ruleset/live/corrections.py``.
 Usage::
 
     payload = correction_rows.correction_payload(identifier, subjects, reason=..., source=...)
+    code = consent.confirmation_code(signing.canonical_json([correction_rows.reviewed(payload)]))
     quads = correction_rows.correction_quads(envelope)
 """
 
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from ...kernel import constants, rdf_terms, signing, threat_ids
 from ..context import CORRECTION_STATEMENT
@@ -27,6 +28,8 @@ CURATION_SOURCE = "umanitek_curation"
 MAX_CORRECTION_TARGETS, _CORRECTION_TEXT_MAX = 20, 200
 _IRI_UNSAFE = frozenset('<>"{}|^`\\ \r\n\t')
 _ACTIONS = (constants.DEFENDER_CORRECTION_SUPPRESS, constants.BB_CORRECTION_RESTORE)
+#: The signed field that orders suppress and restore: stamped when the payload is built.
+DECIDED_AT = "decidedAt"
 
 
 def correction_payload(identifier: str, subjects: Sequence[str], *, reason: str, source: str,
@@ -49,13 +52,21 @@ def correction_payload(identifier: str, subjects: Sequence[str], *, reason: str,
         raise RowBuildError(f"a correction is one of {_ACTIONS}")
     payload = {"action": action, "targetSubjects": " ".join(targets), "identifier": identifier,
                "reason": reason.strip(), "source": source.strip(),
-               "decidedAt": decided_at or datetime.now(UTC).replace(microsecond=0).isoformat()}
+               DECIDED_AT: decided_at or datetime.now(UTC).replace(microsecond=0).isoformat()}
     parsed = threat_ids.parse_ioc_identifier(identifier)
     if parsed is not None:   # the whole threat: its entity is a signed target like the subjects
         entity = threat_ids.entity_iri(*parsed)
         payload.update({"targetSubjects": " ".join([*targets, entity]), "targetEntity": entity,
                         "canonicalType": parsed[0], "normalizedValue": parsed[1]})
     return payload
+
+
+def reviewed(payload: Mapping[str, str]) -> dict[str, str]:
+    """What a curator reviews of a correction *payload*, which their confirmation code binds: every
+    field but :data:`DECIDED_AT`. WHY: the code is shown by one run and typed into the next; the
+    signing time differs between the two (BB-017), while everything the curator judged is the same.
+    The time is still signed — stamped by the run that signs."""
+    return {field: value for field, value in payload.items() if field != DECIDED_AT}
 
 
 def correction_quads(envelope: signing.SignedEnvelope) -> list[rdf_terms.Quad]:

@@ -12,8 +12,10 @@ from __future__ import annotations
 import sys
 
 if sys.platform.startswith("linux"):
-    from .linux import BINARY, HOME, INSTALL_HOW, LABEL, RECEIPT, SERVICE, SERVICE_KIND, user_key_folder
+    from .linux import (BINARY, HOME, INSTALL_HOW, LABEL, RECEIPT, SERVICE, SERVICE_KIND, key_folder_problem,
+                        user_key_folder, user_key_folders)
 else:
-    from .macos import BINARY, HOME, INSTALL_HOW, LABEL, RECEIPT, SERVICE, SERVICE_KIND, user_key_folder
+    from .macos import (BINARY, HOME, INSTALL_HOW, LABEL, RECEIPT, SERVICE, SERVICE_KIND, key_folder_problem,
+                        user_key_folder, user_key_folders)
 
-__all__ = ["BINARY", "HOME", "INSTALL_HOW", "LABEL", "RECEIPT", "SERVICE", "SERVICE_KIND", "user_key_folder"]
+__all__ = ["BINARY", "HOME", "INSTALL_HOW", "LABEL", "RECEIPT", "SERVICE", "SERVICE_KIND", "key_folder_problem", "user_key_folder", "user_key_folders"]

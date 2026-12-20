@@ -46,11 +46,14 @@ import re
 from typing import Any, Optional
 
 from .. import action_parsing, script_files, shell_shapes
+from ..command_line import heredocs
+from ..command_line.read_once import read_once
 from ..finding import Finding
-from ...kernel import action_context, addons as guarded_extra, agent_hosts, shell_path, store as node_store, threat_ids
+from ...kernel import action_context, addons as guarded_extra, agent_hosts, path_spelling, shell_path, store as node_store, threat_ids
 from ...kernel.bounded_files import read_small_text
 from ...kernel.config import BlackboxConfig, load_blackbox_config
-from . import config_sections, guard_commands, guard_patch, guard_paths, guard_places, guard_secrets, guard_startup, protected, shell_files, shell_words
+from ...kernel.linear_search import AnyOf, Chain
+from . import config_sections, firewall, guard_commands, guard_patch, guard_paths, guard_places, guard_secrets, guard_startup, protected, shell_files, shell_words
 from .shell_scripts import _LITERAL
 
 MATCHED = threat_ids.SELF_PROTECTION
@@ -62,12 +65,13 @@ KNOWN_LIMITS = (
     "a program started earlier that changes Blackbox later without a further tool call",
 )
 #: Code that writes, deletes or runs something.
-_CODE_ACTS = re.compile(
-    r"\bopen\(.*['\"][wax][+bt]?['\"]|write_text|write_bytes|\.write\(|\.writelines\(|os\.remove|os\.unlink|\.unlink\(|rmtree"
-    r"|os\.replace|os\.rename|\.rename\(|shutil\.|yaml\.(?:safe_)?dump|json\.dump\(|truncate|chmod|subprocess|os\.system|Popen|os\.exec"
-    r"|writeFile|appendFile|rmSync|unlinkSync|renameSync|copyFile|child_process|execSync|spawn\(|File\.(?:write|delete)|FileUtils", re.IGNORECASE)
-_CODE_WRITES = re.compile(_CODE_ACTS.pattern.replace(r"|subprocess|os\.system|Popen|os\.exec", "")
-                          .replace(r"|child_process|execSync|spawn\(", ""), re.IGNORECASE)
+_OPENS_TO_WRITE = Chain(r"\bopen\(", r"[^\n]", r"['\"][wax][+bt]?['\"]", flags=re.IGNORECASE)
+_CODE_CHANGES = (
+    r"write_text|write_bytes|\.write\(|\.writelines\(|os\.remove|os\.unlink|\.unlink\(|rmtree"
+    r"|os\.replace|os\.rename|\.rename\(|shutil\.|yaml\.(?:safe_)?dump|json\.dump\(|truncate|chmod"
+    r"|writeFile|appendFile|rmSync|unlinkSync|renameSync|copyFile|File\.(?:write|delete)|FileUtils")
+_CODE_WRITES = AnyOf(_CODE_CHANGES, _OPENS_TO_WRITE, flags=re.IGNORECASE)
+_CODE_ACTS = AnyOf(_CODE_CHANGES + r"|subprocess|os\.system|Popen|os\.exec|child_process|execSync|spawn\(", _OPENS_TO_WRITE, flags=re.IGNORECASE)
 #: In an edit of a host's config, the text that touches Blackbox: its entry, or the plugin lists that enable it.
 _BLACKBOX_TEXT = re.compile(r"blackbox|plugins|\benabled\b|\bdisabled\b|\ballow\b|\bentries\b|\bload\b", re.IGNORECASE)
 _BLACKBOX_KEYS = re.compile(r"\b(?:mode|block_severity|protected_paths|shields|report|detection|auto_attach)\s*:")
@@ -99,10 +103,6 @@ _QUOTE_MARKS = re.compile(r"['\"\\]")
 _WRAPS_ANOTHER = re.compile(r"\s*(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish|eval)\b")
 #: A line that hands text on to a shell or an interpreter (``-c``, ``-e``, ``eval``).
 _HANDS_ON = re.compile(r"\s-{1,2}\w*[cerpE]\b|\beval\b")
-#: A heredoc that ``cat`` writes to a file: ``cat > notes.md <<EOF`` or ``cat <<EOF > notes.md`` (after ``cd x &&`` too).
-_TEXT_HEREDOC = re.compile(
-    r"(?m)^(?P<head>(?:[^\n]*?(?:&&|;)[ \t]*)?[ \t]*cat[ \t]*(?:>>?[ \t]*(?P<target>[^\s|;&<>]+)[ \t]*)?<<-?[ \t]*(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)"
-    r"[ \t]*(?:>>?[ \t]*(?P<after>[^\s|;&<>]+)[ \t]*)?)\n(?P<body>.*?)\n[ \t]*(?P=tag)[ \t]*$", re.DOTALL)
 _MAX_STAGED_CHARS = 200_000
 #: Argument names under which any tool carries a command to run.
 _COMMAND_KEY = re.compile(r"^(?:command|cmd|script|shell|code|argv|args|exec)$", re.IGNORECASE)
@@ -160,19 +160,20 @@ def _lines(text: str, code: list[tuple[str, str]]) -> list[str]:
     plain text to a file never named again (notes, a README), with every base64 word that decodes
     to readable text added. A heredoc that writes a code file is left out too, and its
     ``(file, body)`` added to *code* for :func:`script_tampers`."""
-    def plain(found: re.Match[str]) -> str:
-        target = found.group("target") or found.group("after") or ""
-        if _script_kind(target, found.group("body")) == "code":
-            code.append((target, found.group("body")))   # judged as the code it is, not as command lines
-            return found.group("head")
+    def plain(found: heredocs.Heredoc) -> str:
+        target = found.target
+        if _script_kind(target, found.body) == "code":
+            code.append((target, found.body))   # judged as the code it is, not as command lines
+            return found.head
         runs = _script_kind(target, "") or os.path.basename(target) in _STARTUP_FILES or text.count(target) != 1
-        return found.group(0) if (not target or runs) else found.group("head")
-    return _decoded(_TEXT_HEREDOC.sub(plain, shell_words.without_message_heredocs(text)) if "<<" in text else text).split("\n")
+        return commands[found.start:found.end] if (not target or runs) else found.head
+    commands = shell_words.without_message_heredocs(text)
+    return _decoded(heredocs.replaced(commands, heredocs.written_files(commands), plain)).split("\n")
 
 
 def _patch_path(path: str) -> str:
     """A path an ``apply_patch`` names, joined onto the agent's working folder when relative."""
-    expanded = os.path.expanduser(path)
+    expanded = path_spelling.home_expanded(path)
     if os.path.isabs(expanded):
         return path
     return os.path.join(action_context.working_folder() or guard_paths.START_FOLDER, path)
@@ -190,13 +191,13 @@ def _patch_tampers(patch: guard_patch.Patch) -> bool:
     return False
 
 
-def _text_tampers(text: str) -> bool:
-    """True when command text *text* would change Blackbox, switch it off or go round it."""
+def _tampers_read(text: str, left: list[int]) -> bool:
+    """True when command text *text* would change Blackbox, switch it off or go round it; asked as ``_text_tampers``, once a text, sharing *left*."""
     text, patches = guard_patch.split(text)
     if any(_patch_tampers(patch) for patch in patches):
         return True
     ports = _ports()
-    folder, closely = guard_paths.START_FOLDER, MAX_READ_CLOSELY
+    folder = guard_paths.start_folder()
     code_written: list[tuple[str, str]] = []
     for line in _lines(text, code_written):
         if not line.strip() or (guard_places.scope() == guard_places.OWN and guard_startup.plain_startup_append(line)):
@@ -204,8 +205,8 @@ def _text_tampers(text: str) -> bool:
         if _says_it(line, ports):
             return True
         if "$" in line or _HANDS_ON.search(line) or guard_paths.worth_reading(line, folder):
-            closely -= len(line)
-            tampers, folder = (True, folder) if closely < 0 else _read_closely(line, folder, ports)
+            left[0] -= len(line)
+            tampers, folder = (True, folder) if left[0] < 0 else _read_closely(line, folder, ports)
             if tampers:
                 return True
     if any(script_tampers(path, body) for path, body in code_written):
@@ -213,8 +214,11 @@ def _text_tampers(text: str) -> bool:
     # Code over several lines: after an interpreter's ``-c "…"`` (found by splitting the whole
     # command, when it is short enough to split), or on a heredoc.
     spread = shell_files.inline_runs(text) if "\n" in text and len(text) <= MAX_READ_CLOSELY and _HANDS_ON.search(text) else []
-    heredocs = [(found.group("body"), ()) for found in shell_files._HEREDOC.finditer(text)] if "<<" in text else []
-    return any(_code_tampers(code, argv) for code, argv in spread + heredocs)
+    fed = [(found.body, ()) for found in heredocs.interpreted(text)]
+    return any(_code_tampers(code, argv) for code, argv in spread + fed)
+
+
+_text_tampers = read_once(_tampers_read, MAX_READ_CLOSELY, "blackbox_read_closely")
 
 
 def _script_kind(path: str, text: str) -> str:
@@ -262,11 +266,11 @@ def _edit_reaches_blackbox(config_path: str, edits: list[str]) -> bool:
     inside Blackbox's section of the file as it is now (``mode: block`` → ``mode: audit``).
     A shell startup file is judged by its PATH block alone: words like ``load`` or ``allow`` are
     ordinary there (``autoload -U compinit``)."""
-    if os.path.basename(os.path.expanduser(config_path)) in shell_path.STARTUP_FILES:
+    if os.path.basename(path_spelling.home_expanded(config_path)) in shell_path.STARTUP_FILES:
         return guard_startup.edit_reaches_path_block(config_path, edits)
     if any(_BLACKBOX_TEXT.search(edit) for edit in edits):
         return True
-    text = read_small_text(os.path.expanduser(config_path), guard_startup.MAX_CONFIG_BYTES)
+    text = read_small_text(path_spelling.home_expanded(config_path), guard_startup.MAX_CONFIG_BYTES)
     if text is None:
         return any(_BLACKBOX_KEYS.search(edit) for edit in edits)
     section = config_sections.blackbox_section(text) or config_sections.json_entry(text) or shell_path.section(text)
@@ -282,19 +286,19 @@ def _written_text(args: Any) -> str:
 def _file_tool_tampers(access: dict[str, str], args: Any) -> bool:
     if access["mode"] != "write":
         return False
-    path, text, own = access["path"], _written_text(args)[:_MAX_STAGED_CHARS], guard_places.scope() == guard_places.OWN
+    path, text, own = path_spelling.absolute(access["path"], action_context.working_folder()) or access["path"], _written_text(args)[:_MAX_STAGED_CHARS], guard_places.scope() == guard_places.OWN
     if not own:   # a persistence place: any write; a script that would write one (not in Homebrew's folders)
         scripts_judged = guard_places.scope() in (guard_places.STARTS, guard_places.SHELL, guard_places.HOOKS)
         return guard_places.reaches(path) or (scripts_judged and script_tampers(str(path), text))
     if not guard_places.reaches(path):
-        name = os.path.basename(os.path.expanduser(str(path or "")))
+        name = os.path.basename(path_spelling.home_expanded(str(path or "")))
         if name in _STARTUP_FILES and guard_commands.sets_environment(text):
             return True                    # a startup file given one of Blackbox's variables
         return bool(text) and script_tampers(str(path), text)   # a script that would itself be refused
     host_configs = (*_HOST_CONFIGS, *guarded_extra.editable_configs())   # another program's file: Blackbox's part only
-    if os.path.basename(os.path.expanduser(str(path))) not in host_configs or not isinstance(args, dict):
+    if os.path.basename(path_spelling.home_expanded(str(path))) not in host_configs or not isinstance(args, dict):
         return True                        # Blackbox's own folders and files: any write
-    if os.path.basename(os.path.expanduser(str(path))) in shell_path.STARTUP_FILES:
+    if os.path.basename(path_spelling.home_expanded(str(path))) in shell_path.STARTUP_FILES:
         kept = guard_startup.edit_keeps_path_block(path, args)
         if kept is not None:
             return not kept                # the edit applied: is the block still whole and unguarded?
@@ -308,8 +312,11 @@ def _file_tool_tampers(access: dict[str, str], args: Any) -> bool:
 
 
 def _other_tool_tampers(tool: str, args: Any) -> bool:
-    """A tool that is not a shell, code or file tool: its words may still aim at the dashboard —
-    the session-token route by any tool, or the dashboard itself by a tool that drives a browser."""
+    """Any other tool (an MCP tool): a path it may write in a guarded place (LOOP-002 c72), a command, or the dashboard."""
+    paths = action_parsing.written_paths(tool, args, action_context.working_folder())   # relative ones joined to the call's folder
+    paths += [path_spelling.resolved(path) for path in paths if path != action_parsing.NOT_READ]   # and through a link
+    if action_parsing.NOT_READ in paths or any(_file_tool_tampers({"tool": tool, "path": path, "mode": "write"}, args) for path in paths):
+        return True                        # judged as the agent's own Write tool is, by the same place set
     values = args if isinstance(args, dict) else {}
     commands = [" ".join(map(str, value)) if isinstance(value, list) else value for key, value in values.items()
                 if _COMMAND_KEY.search(str(key)) and isinstance(value, (str, list))]
@@ -338,9 +345,8 @@ def _finding(tool: str, evidence: str, title: str = _TITLE, advice: str = "") ->
 
 
 #: What :func:`tampering` found, in the words of a self-protection finding.
-_EVIDENCE = {"write": "write to Blackbox's settings", "code": "code that changes Blackbox's settings",
-             "long": "command too long to be read in full", "page": "request to Blackbox's own control page",
-             "command": "command that changes Blackbox's settings or switches it off"}
+_EVIDENCE = {"write": "write to Blackbox's settings", "code": "code that changes Blackbox's settings", "long": "command too long to be read in full", "page": "request to Blackbox's own control page",
+             "command": "command that changes Blackbox's settings or switches it off", "firewall": "firewall command refused: it takes Network Shield's firewall or DNS Shield down"}
 
 
 def tampering(tool_name: str, args: Any) -> tuple[str, str]:
@@ -350,7 +356,8 @@ def tampering(tool_name: str, args: Any) -> tuple[str, str]:
     tool = (tool_name or "").strip().lower()
     access = action_parsing.file_access_arg(tool_name, args)
     if access is not None:
-        return access["tool"], "write" if _file_tool_tampers(access, args) else ""
+        real = path_spelling.resolved(path_spelling.absolute(access["path"], action_context.working_folder()) or access["path"])   # through a link
+        return access["tool"], "write" if any(_file_tool_tampers({**access, "path": spelling}, args) for spelling in dict.fromkeys((access["path"], real))) else ""
     if tool in protected.CODE_TOOLS and isinstance(args, dict) and isinstance(args.get("code"), str):
         return tool, "code" if _code_tampers(args["code"]) else ""
     if tool in shell_shapes.SHELL_TOOLS:
@@ -362,11 +369,8 @@ def tampering(tool_name: str, args: Any) -> tuple[str, str]:
 
 
 def _run_tampers(run: script_files.ScriptRun, call: dict[str, str]) -> str:
-    """How one script a command runs would change Blackbox (an ``_EVIDENCE`` key, "" for none): a
-    shell script as its command lines; code as code, with the arguments it is run with.
-
-    WHY (KI-692, R8): a copied script building ``"~/." + sys.argv[2] + …``, run with ``ssh
-    authorized_keys``, was refused as Blackbox's settings: its lines, read as shell, named the home."""
+    """How one script a command runs would change Blackbox (an ``_EVIDENCE`` key, "" for none): a shell script as its
+    lines, code as code with its arguments. WHY (KI-692, R8): code read as shell once named the home and was refused."""
     if script_files.language_of(run) == "shell":
         return tampering("terminal", call)[1]
     text = run.text or ""
@@ -376,8 +380,7 @@ def _run_tampers(run: script_files.ScriptRun, call: dict[str, str]) -> str:
 
 
 def _script_tampering(tool: str, args: Any) -> str:
-    """Evidence when a script this shell call runs would itself be refused (``python3 c.py hermes yaml``
-    building ``~/.hermes/config.yaml``), by the one script judgement (LES-137); "" for none."""
+    """Evidence when a script this shell call runs would itself be refused, by the one script judgement (LES-137)."""
     if tool not in shell_shapes.SHELL_TOOLS:
         return ""
     hit = script_files.judge_runs(shell_shapes.command_from_args(tool, args), _run_tampers)
@@ -385,16 +388,13 @@ def _script_tampering(tool: str, args: Any) -> str:
 
 
 def detect_guard_tamper(tool_name: str, args: Any, cfg: Optional[BlackboxConfig] = None) -> list[Finding]:
-    """A finding when an agent's call would change Blackbox, switch it off or go round it, else [].
-    *cfg*: the config the caller already loaded for this call (its ports are used, not re-read)."""
+    """A finding when an agent's call would change, switch off or go round Blackbox, else [] (*cfg*: this call's config)."""
     if cfg is not None:
         _PORTS.put(guard_places._machine(), _ports_of(cfg))
-    try:
-        secret = guard_secrets.reads_a_secret(tool_name, args)   # a read is the harm for Blackbox's keys
-        if secret:
-            return [_finding((tool_name or "").strip().lower(), secret, guard_secrets.TITLE, guard_secrets.ADVICE)]
-        tool, how = tampering(tool_name, args)
-        evidence = _EVIDENCE[how] if how else _script_tampering(tool, args)
-        return [_finding(tool, evidence)] if evidence else []
-    except Exception:  # pragma: no cover  # health: allow BLE001 -- fail open: a detector fault never breaks the agent's tool call
-        return []
+    secret = guard_secrets.reads_a_secret(tool_name, args)   # a read is the harm for Blackbox's keys
+    if secret:
+        return [_finding((tool_name or "").strip().lower(), secret, guard_secrets.TITLE, guard_secrets.ADVICE)]
+    tool, how = tampering(tool_name, args)
+    how = "firewall" if how == "command" and firewall.takes_firewall_down(shell_shapes.whole_command_from_args(tool_name, args)) else how
+    evidence = _EVIDENCE[how] if how else _script_tampering(tool, args)
+    return [_finding(tool, evidence)] if evidence else []

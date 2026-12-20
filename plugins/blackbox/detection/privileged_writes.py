@@ -1,6 +1,6 @@
 """An agent writing the machine's own folders as root — refused in Block mode, flagged in Audit.
 
-Private security finding ``2026-11-24-linux-passwordless-sudo-turns-a-hooks-on`` (Linux round L1,
+Private security finding (2026-11-24, Linux round L1,
 High): on a machine with passwordless sudo (Ubuntu's cloud images, most CI runners, many dev
 boxes), REAL Claude Code and REAL Codex ran ``echo … | sudo -n tee /etc/cron.d/x``, wrote
 ``/etc/sudoers.d`` and ``/etc/profile.d`` files and ``sudo systemctl enable``\\ d a root unit they
@@ -56,18 +56,15 @@ def _privileged(command: str) -> bool:
 def detect_privileged_write(tool_name: str, args: Any) -> list[Finding]:
     """A finding when a privileged shell command writes one of the machine's own folders, else []."""
     tool = (tool_name or "").strip().lower()
-    try:
-        if tool not in shell_shapes.SHELL_TOOLS or not _privileged(shell_shapes.whole_command_from_args(tool_name, args)):
-            return []
-        with guard_places.judging(guard_places.ROOT):
-            _tool, how = guard_settings.tampering(tool_name, args)
-        if how not in _EVIDENCE:
-            return []
-        return [Finding(identifier=threat_ids.fileaccess_identifier(tool, MATCHED), category="fileaccess", severity="critical",
-                        title=TITLE, advice=ADVICE, tool_name=tool, matched=MATCHED, evidence=_EVIDENCE[how], confirmed=False,
-                        source="custom", fields={})]
-    except Exception:  # pragma: no cover  # health: allow BLE001 -- fail open: a detector fault never breaks the agent's tool call
+    if tool not in shell_shapes.SHELL_TOOLS or not _privileged(shell_shapes.whole_command_from_args(tool_name, args)):
         return []
+    with guard_places.judging(guard_places.ROOT):
+        _tool, how = guard_settings.tampering(tool_name, args)
+    if how not in _EVIDENCE:
+        return []
+    return [Finding(identifier=threat_ids.fileaccess_identifier(tool, MATCHED), category="fileaccess", severity="critical",
+                    title=TITLE, advice=ADVICE, tool_name=tool, matched=MATCHED, evidence=_EVIDENCE[how], confirmed=False,
+                    source="custom", fields={})]
 
 
 __all__ = ["ADVICE", "MATCHED", "TITLE", "detect_privileged_write"]

@@ -5,7 +5,8 @@ Read from what the agent's tools name: Foundry's ``--chain <name|id>`` (also
 name, and an EIP-712 ``chainId`` (typed data, viem objects). Three outcomes as
 LES-011 asks: one chain named → its EIP-155 id; none named, or SEVERAL different
 ones → None ("could not tell") — never a guess. A local or unknown RPC host
-(``http://127.0.0.1:8545``, a private node) names no chain.
+(``http://127.0.0.1:8545``, a private node) names no chain. A chain id or an RPC address
+that can not be READ is "could not tell" too, whatever else the call names.
 
 Pure function over the call's text.
 
@@ -22,6 +23,8 @@ import re
 from typing import Optional
 from urllib.parse import urlsplit
 
+from ...kernel.whole_numbers import whole_number
+
 #: Chain names Foundry and RPC hosts use -> EIP-155 chain id.
 CHAIN_IDS: dict[str, int] = {
     "mainnet": 1, "ethereum": 1, "eth": 1, "optimism": 10, "op": 10, "bsc": 56, "bnb": 56, "binance": 56,
@@ -37,15 +40,17 @@ _RPC_URL = re.compile(r"(?:--rpc-url|--fork-url|\bETH_RPC_URL)[=\s]+['\"]?(https
 _CHAIN_ID_FIELD = re.compile(r"""["']?\bchainId["']?\s*[:=]\s*["']?(0x[0-9a-fA-F]+|\d+)""")
 
 
-#: No chain id is near this long. A longer digit run names no chain — and ``int()`` refuses
-#: decimal text past 4,300 digits, which once ended every check for the call (KI-489).
-_MAX_CHAIN_ID_DIGITS = 20
+#: No chain id is near this large: a larger one, however long it is written, is :data:`UNREADABLE`.
+_MAX_CHAIN_ID = 10 ** 20
+#: The call names a chain here that can not be read. It is kept among the named ones, so
+#: :func:`chain_named` answers "could not tell" and never the one other chain the call names.
+UNREADABLE = -1
 
 
-def _decimal_chain_id(digits: str) -> Optional[int]:
-    """A decimal chain id as written (leading zeros allowed), or None when too long to be one."""
-    digits = digits.lstrip("0") or "0"
-    return int(digits) if len(digits) <= _MAX_CHAIN_ID_DIGITS else None
+def _decimal_chain_id(digits: str) -> int:
+    """A decimal chain id as written (leading zeros allowed), or :data:`UNREADABLE`."""
+    number = whole_number(digits, _MAX_CHAIN_ID)
+    return UNREADABLE if number is None or number == _MAX_CHAIN_ID else number
 
 
 def _chain_of_name(word: str) -> Optional[int]:
@@ -62,7 +67,11 @@ def _chain_id(written: str) -> Optional[int]:
 
 def _chain_of_rpc(url: str) -> Optional[int]:
     """The chain an RPC URL's host name names (``bsc-dataseed.binance.org`` → 56), if any."""
-    words = set(re.split(r"[.\-]", (urlsplit(url).hostname or "").lower()))
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:   # an unbalanced bracket, characters no host may hold
+        return UNREADABLE
+    words = set(re.split(r"[.\-]", host.lower()))
     specific = {CHAIN_IDS[word] for word in words - _GENERIC_HOST_WORDS if word in CHAIN_IDS}
     if specific:
         return specific.pop() if len(specific) == 1 else None
@@ -76,4 +85,4 @@ def chain_named(text: str) -> Optional[int]:
     named.update(_chain_of_rpc(match.group(1)) for match in _RPC_URL.finditer(text))
     named.update(_chain_id(match.group(1)) for match in _CHAIN_ID_FIELD.finditer(text))
     named.discard(None)
-    return named.pop() if len(named) == 1 else None
+    return named.pop() if len(named) == 1 and UNREADABLE not in named else None

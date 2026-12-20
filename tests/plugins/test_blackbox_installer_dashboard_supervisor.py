@@ -74,6 +74,8 @@ class Machine:
             "uname": f"echo {system}",
             "node": "exit 0",
             "hermes": "exit 0",
+            # Recorded, never real: a Linux host's /usr/bin/loginctl is on this PATH (lingering, cf5d2da5d9).
+            "loginctl": f'echo "loginctl $*" >> "{self.calls}"; exit 0',
         }
         for name, body in bodies.items():
             (stubs / name).write_text(f"#!/bin/sh\n{body}\n")
@@ -99,14 +101,20 @@ class Machine:
             f"HOME={self.home}", f"HERMES_HOME={self.home}/.hermes", f"HERMES_BIN={self.stubs}/hermes",
             f"REPO_DIR={self.repo}", f"BLACKBOX_SYSTEMD_DIR={self.home}/etc-systemd", f"BLACKBOX_HOME={self.home}/.hermes/blackbox",
             "BLACKBOX_AUTO_DASHBOARD=1",
+            f"BLACKBOX_SYSTEMD_RUNTIME_DIR={self.home}", f"BLACKBOX_LINGER_DIR={self.home}/linger",   # systemd runs
             _constant("BLACKBOX_SERVICE_SYSTEM_PATH"),
             _constant("BLACKBOX_DASHBOARD_LAUNCHD_LABEL"),
             _constant("BLACKBOX_DASHBOARD_ANSWER_WAIT_SECONDS"),
             _constant("BLACKBOX_DASHBOARD_RESTART_PENDING"),
+            _constant("BLACKBOX_DASHBOARD_UNIT_OWNS"),
             _constant("BLACKBOX_LAUNCHD_GONE_TRIES"),
-            *(_function(name) for name in ("through_engine_link", "blackbox_pycache", "write_service_launcher", "blackbox_launchd_wait_gone", "blackbox_launchd_reload", "blackbox_dashboard_supervisor", "blackbox_dashboard_control",
+            *(_function(name) for name in ("through_engine_link", "blackbox_unit_values_plain", "blackbox_pycache", "write_service_launcher", "blackbox_launchd_wait_gone", "blackbox_launchd_reload", "blackbox_dashboard_supervisor", "blackbox_dashboard_control",
                                            "blackbox_dashboard_answers_within", "start_dashboard",
-                                           "register_dashboard_service", "rollback_restart_dashboard")),
+                                           "blackbox_dashboard_service_path", "linux_dashboard_unit_possible",
+                                           "register_dashboard_service", "rollback_restart_dashboard",
+                                           # what the Linux branch asks first (621d702960) and then (cf5d2da5d9)
+                                           "systemd_unavailable", "can_write_system_units", "linux_services_unavailable",
+                                           "system_sudo", "ensure_user_lingering")),
             *lines,
         ])
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False,
@@ -135,12 +143,69 @@ def test_a_current_unit_and_dashboard_are_only_started_not_restarted(tmp_path):
     assert not any(" restart " in call for call in machine.recorded())
 
 
-def test_a_first_install_launches_the_dashboard_then_hands_it_to_systemd(tmp_path):
+def test_a_first_linux_install_never_launches_a_dashboard_of_its_own_only_the_unit(tmp_path):
+    """BB-LINUX-093 (High, the root of BB-LINUX-081 and e095d3): the installer launched a dashboard in
+    the install shell's session before the unit existed; it held :9700, so the unit crash-looped on
+    address-in-use, each unit process was dumpable while alive, and environment.d never reached the
+    dashboard that served. With a systemd manager that answers, the dashboard runs ONLY as the unit."""
     machine = Machine(tmp_path, answers=None)   # nothing answers yet: no service, nothing running
     result = machine.run("start_dashboard", "register_dashboard_service")
     assert result.returncode == 0, result.stderr
+    assert not machine.launched.exists(), "the installer launched a dashboard of its own beside the unit"
+    calls = machine.recorded()
+    assert "systemctl --user enable blackbox-dashboard" in calls
+    assert any(call.startswith("systemctl --user") and ("restart blackbox-dashboard" in call or "start blackbox-dashboard" in call)
+               for call in calls), calls
+
+
+def test_when_the_unit_can_not_be_started_the_installer_launches_one_dashboard_with_a_warning(tmp_path):
+    """Review FIX FIRST on c943afc0a5: deferring to the unit and then failing to enable or start it left
+    the install with no dashboard, and the final check rolled it back. A failed start falls back to ONE
+    detached copy, named in a warning."""
+    machine = Machine(tmp_path, answers=None)
+    failing = (f'systemctl() {{ echo "systemctl $*" >> "{machine.calls}"; '
+               'case " $* " in *" restart "*|*" start "*) return 1 ;; esac; return 0; }')
+    result = machine.run(failing, "start_dashboard", "register_dashboard_service")
+    assert result.returncode == 0, result.stderr
+    assert machine.launched.exists(), "no dashboard at all: the unit failed and the installer had deferred to it"
+    assert machine.launched.read_text().count("launched") == 1, "more than one copy"
+    assert "WARN" in result.stdout and "blackbox-dashboard" in result.stdout
+
+
+def test_a_unit_that_failed_to_start_is_stopped_before_the_fallback_copy(tmp_path):
+    """Review nit on 1f4bf3e42e: a start that fails by timing out can still bring the unit up later
+    (Restart=always) beside the fallback copy, both on one port. The unit is stopped first."""
+    machine = Machine(tmp_path, answers=None)
+    failing = (f'systemctl() {{ echo "systemctl $*" >> "{machine.calls}"; '
+               'case " $* " in *" restart "*|*" start "*) return 1 ;; esac; return 0; }')
+    in_order = f'run_detached() {{ echo launched >> "{machine.launched}"; echo "LAUNCH" >> "{machine.calls}"; }}'
+    result = machine.run(failing, in_order, "start_dashboard", "register_dashboard_service")
+    assert result.returncode == 0, result.stderr
+    calls = machine.recorded()
+    stops = [index for index, call in enumerate(calls) if call.startswith("systemctl") and " stop blackbox-dashboard" in call]
+    assert stops and stops[0] < calls.index("LAUNCH"), calls
+
+
+@pytest.mark.parametrize("unwritable", [
+    "blackbox_unit_values_plain() { printf '%s' \"$1\"; return 1; }",   # a value a unit would read as syntax
+    "HERMES_BIN=/nonexistent/hermes",                                    # no hermes to put in ExecStart
+])
+def test_when_the_unit_will_not_be_written_the_installer_launches_one_dashboard(tmp_path, unwritable):
+    """The installer defers to the unit only when the service step's own conditions hold: where that
+    step writes no unit, the installer's one copy is the dashboard."""
+    machine = Machine(tmp_path, answers=None)
+    result = machine.run(unwritable, "start_dashboard", "register_dashboard_service")
+    assert result.returncode == 0, result.stderr
+    assert machine.launched.exists() and machine.launched.read_text().count("launched") == 1
+
+
+def test_without_a_systemd_manager_the_installer_still_launches_one_dashboard(tmp_path):
+    """The fallback stays: where no systemd manager answers (no login session), the installer starts
+    the one dashboard itself, as before."""
+    machine = Machine(tmp_path, answers=None)
+    result = machine.run("linux_services_unavailable() { echo 'no manager'; return 0; }", "start_dashboard")
+    assert result.returncode == 0, result.stderr
     assert machine.launched.exists()
-    assert "systemctl --user enable blackbox-dashboard" in machine.recorded()
 
 
 def test_a_slow_starting_dashboard_passes_the_bounded_check(tmp_path):

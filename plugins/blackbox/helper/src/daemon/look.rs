@@ -2,8 +2,18 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::platform::AccessControl;
 
 impl Helper {
+    /// Whether the remote watch runs: while the plan says watch (Network Shield on, SSH access
+    /// controlled, frozen), or while SSH access asks for it where this system controls sshd.
+    /// WHY (live round 3): at flag with the shield off, the default on an organisation's machine, an
+    /// intruder's live session reached neither the engine, the organisation nor the incident report.
+    pub(super) fn watching_remote(&self) -> bool {
+        self.watching.load(Ordering::SeqCst)
+            || (self.access.lock().is_ok_and(|access| access.plan.watch) && self.enforcer.ssh_supported())
+    }
+
     /// One look at SSH and the login files, while the plan says watch; nothing while it does not.
     pub(super) fn look(&self) {
         if self.observer.look(self.watching.load(Ordering::SeqCst)) {
@@ -13,7 +23,7 @@ impl Helper {
 
     /// One look at who is in this system and how, while the plan says watch.
     pub(super) fn look_remote(&self) {
-        if self.observer.look_remote(self.watching.load(Ordering::SeqCst)) {
+        if self.observer.look_remote(self.watching_remote()) {
             self.wake.now();
         }
         self.retry_ends();   // after the look: a session the watch has just seen can be ended now

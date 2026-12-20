@@ -18,7 +18,7 @@ and flags or blocks it before anything happens.
 | **Shows** | every finding in a local dashboard, an audit trail and your system's notifications |
 | **Shares** | privacy-safe, signed threat reports with the community — opt-in: off until you turn it on |
 
-This guide documents Agent Blackbox **1.8.0** (2026-12-04). What changed, release by release:
+This guide documents Agent Blackbox **1.9.0** (2026-12-19). What changed, release by release:
 [CHANGELOG.md](CHANGELOG.md).
 
 **Contents:** [Supported agents](#supported-agents) ·
@@ -153,7 +153,7 @@ Blackbox itself has a problem, the agent keeps working.
 
 | | What you get | What it needs |
 |---|---|---|
-| **macOS** | everything: hooks, the agent sandbox (Seatbelt), all three shields, the system protection helper, approvals by your password, native notifications | Python 3.11–3.13, Node.js (installed for you), Docker Desktop for the default store or none with Oxigraph |
+| **macOS** | everything: hooks, the agent sandbox (Seatbelt), all three shields, the system protection helper, approvals by your password, native notifications | Python 3.14 (installed for you), Node.js (installed for you), Docker Desktop for the default store or none with Oxigraph |
 | **Linux** | everything macOS has, built on Linux's own tools (below). Tested on Ubuntu 24.04 and 22.04 | systemd, nftables, a kernel with user namespaces and seccomp; Landlock where present |
 | **Windows** | the hooks, threat detection and dependency checks, the dashboard and agent tracking | PowerShell; Hermes runs best under WSL2 |
 
@@ -163,7 +163,7 @@ Blackbox itself has a problem, the agent keeps working.
 | Part | Uses | Notes |
 |---|---|---|
 | Services (DKG node, dashboard, helper) | systemd (`blackbox-dkg`, `blackbox-dashboard`, `blackbox-netd.service`) | in a container or WSL2 without systemd, the services cannot start at boot and the installer says so |
-| Agent sandbox | Blackbox's own launcher `blackbox-sandbox`: a user and mount namespace per agent, `no_new_privs`, a seccomp filter, its own cgroup scope (`systemd-run --user`), and Landlock scopes (kernel 6.12+) or a PID namespace below that | falls back to hooks only, with one line saying why, where the kernel refuses namespaces. `blackbox-sandbox probe` prints what this machine allows |
+| Agent sandbox | Blackbox's own launcher `blackbox-sandbox`: a user and mount namespace per agent, `no_new_privs`, a seccomp filter, its own cgroup scope (`systemd-run --user`), and Landlock scopes (kernel 6.12+) or a PID namespace below that | where the kernel refuses namespaces or is older than 5.8 (RHEL 8 and its rebuilds, Ubuntu 20.04 without its newer HWE kernel, Debian 10), agents run with the hooks only and File Shield's page says why. Where the sandbox works, an agent whose sandbox cannot be set up (the computer is out of processes or memory, say) is **not started**, with a line saying why and what to do. `blackbox-sandbox probe` prints what this machine allows |
 | AppArmor | on Ubuntu 23.10+ (which restricts unprivileged user namespaces) the helper adds one rule, `/etc/apparmor.d/blackbox-sandbox`, that lets only the launcher make its namespaces; it adds a right and takes none, and is removed with the helper. Older AppArmor (Ubuntu 22.04) gets no rule because it has no such restriction | |
 | Threat Firewall, cutting connections, SSH lockdown | one nftables table of Blackbox's own (`inet blackbox_netd`), replaced in one transaction | traffic to a listed address is refused at once (a TCP reset), traffic from it dropped |
 | DNS Shield | systemd-resolved, NetworkManager or a plain `/etc/resolv.conf`, whichever this machine uses | put back exactly as it was on uninstall |
@@ -203,7 +203,7 @@ install in the Ubuntu shell).
 macOS and Linux:
 
 ```bash
-curl -fsSL blackbox.umanitek.ai | bash
+curl -fsSL https://blackbox.umanitek.ai | bash
 ```
 
 Windows PowerShell:
@@ -232,13 +232,13 @@ says setup is still needed.
 |---|---|
 | Hermes and this plugin | the agent runtime; `blackbox` becomes a shortcut for `hermes blackbox` |
 | Blackbox's own DKG node | `@origintrail-official/dkg` **10.1.2**, checked against its published sha512 before it is installed, on DKG mainnet (`mainnet-base`), listening on `127.0.0.1:9320` in its own home. It never touches another DKG installation, and reading needs no funds |
-| The node's store | Blazegraph in Docker when Docker works; otherwise the DKG-managed **Oxigraph** store, which needs no Docker (at a terminal you are asked first, yes by default; `--store oxigraph` picks it directly). Oxigraph takes a free port from 7879, never another node's 7878 |
+| The node's store | Blazegraph in Docker when Docker works; otherwise the DKG-managed **Oxigraph** store, which needs no Docker (at a terminal you are asked first, yes by default; `--store oxigraph` picks it directly). Either store runs on port 10080, or the next free one of 6566, 3659, 4045, 1720 and 1719 (on Windows: Blazegraph on 9999, Oxigraph on a free port from 7879). These are ports web browsers refuse to reach, so no web page can talk to the store; a store running elsewhere is reported |
 | The verified threat graph | Umanitek's curated graph, synced to your node. The first sync starts with the dashboard and runs in the background (about half an hour) |
 | The community | your node asks to join the graph's shared reports once; the graph owner admits it. Sharing stays off |
 | Protection for your agents | the Hermes home it set up, and — at one prompt — every agent, now and later (below) |
 | The agent sandbox | every agent Blackbox finds starts inside it by default (macOS; Linux with the helper) |
 | The dashboard | at http://127.0.0.1:9700, reachable from this computer only, started at login |
-| The system protection helper | optional, offered at the end (below) |
+| The system protection helper | a part of Blackbox, installed first (below) |
 
 **What it asks you** (each question has a time limit; with no terminal to ask, Oxigraph is taken
 and the other answers are no):
@@ -248,7 +248,6 @@ and the other answers are no):
 | Continue with Oxigraph? (only when Docker cannot run the Blazegraph store) | yes |
 | Turn on Block mode now? | no: Blackbox starts in **Audit** mode |
 | Protect every agent, now and later, automatically? | yes: every Hermes profile and OpenClaw workspace, and each one added later within a minute |
-| Turn on system protection? (DNS Shield + Threat Firewall, needs your admin password) | yes (no when the time runs out) |
 
 **Audit or Block.** Audit mode records what your agents do and flags threats, but stops only what
 self-protection, File Shield and the startup places always stop. Block mode also stops what the
@@ -272,21 +271,24 @@ runs as you; the helper does the few things only root can:
 
 It obeys only plans Blackbox signs with its install key, reports only to Blackbox, signs its
 reports, installs only a binary whose checksum matched first, and checks every few seconds that
-what it set is really in effect. It is optional: skip it and the rest of Blackbox works, and each
-part that needs it says "needs the system protection helper".
+what it set is really in effect.
 
-- **Add it later:** the dashboard's Network Shield offers it, or re-run the installer with
-  `--system-protection`.
+- **It is part of every install.** The installer downloads the helper and checks it before anything on
+  your machine changes, then asks for your administrator password once. Without it (no password, no
+  administrator account, no terminal, a download that does not match) a new install stops, leaves
+  nothing behind and says what to do.
+- **An update never takes protection away.** If the helper can not be updated, the one you have keeps
+  running, the rest of the update goes on, and the installer says what was not updated. An older
+  Blackbox without the helper gets it by running the installer again.
 - **Remove only it:** `--remove-system-protection` (DNS and the firewall go back exactly as they
   were; macOS hardening it applied stays unless you add `--undo-hardening`).
-- **Linux today:** no Linux build is published yet, so the installer says "no published system
-  protection helper for this machine" and goes on. To install one you built:
+- **One you built yourself:**
 
   ```bash
   cd plugins/blackbox/helper && cargo build --release --locked
   BLACKBOX_HELPER_PATH="$PWD/target/release/blackbox-netd" \
   BLACKBOX_HELPER_SHA256="$(sha256sum target/release/blackbox-netd | cut -d' ' -f1)" \
-    ../../../scripts/blackbox-install.sh --system-protection
+    ../../../scripts/blackbox-install.sh
   ```
 
 **Compatibility:** Hermes 0.21.7 or later. OpenClaw 2026.6.11 or later (older releases lack the
@@ -299,13 +301,11 @@ config changes; for a remote or containerised agent, install Blackbox on the Gat
 | Option | What it does |
 |---|---|
 | `--store auto\|blazegraph\|oxigraph` | the node's store (default `auto`: Blazegraph when Docker works, else Oxigraph after asking) |
-| `--system-protection` / `--no-system-protection` | install the helper without asking / do not offer it |
 | `--remove-system-protection [--undo-hardening]` | remove only the helper |
 | `--skip-dkg` | skip the DKG node (the install then ends incomplete) |
 | `BLACKBOX_DKG_PORT`, `BLACKBOX_DASHBOARD_PORT` | other ports when 9320 or 9700 are taken |
 | `BLACKBOX_INSTALL_DIR` | where the checkout and the node live (default `./agent-blackbox` beneath the folder you run it from) |
 | `BLACKBOX_AUTO_DASHBOARD=0` | do not start the dashboard (nothing syncs until you run `blackbox sync --wait --require-rules`) |
-| `BLACKBOX_SYSTEM_PROTECTION=ask\|yes\|no` | the helper question answered in advance |
 
 `scripts/blackbox-install.sh --help` lists every option and variable. The install is all or
 nothing: a failed step rolls back what that run did. It is safe to run again.
@@ -373,7 +373,8 @@ Read this before installing. Blackbox sends **no telemetry or usage data**.
 - **Background processes.**
   - The DKG node (127.0.0.1:9320) and the dashboard (127.0.0.1:9700) run as login
     services and restart if they stop.
-  - The system protection helper, if you installed it, runs as root.
+  - The system protection helper runs as root. On macOS it is part of every install; on Linux, once you
+    installed it.
 - **Files outside its own folder.** To protect wallets and keys, Blackbox
   matches the paths an agent touches against protected locations: browser
   wallet-extension folders, wallet apps, `~/.ssh`, `~/.aws`, `.env` files. To
@@ -425,7 +426,7 @@ plugins:
 |---|---|---|
 | **1. Hooks** | judge every action an agent announces: the command, the path, the code, the package, the prompt, the tool's output | every agent, every OS |
 | **2. Agent sandbox** | the operating system refuses what the agent and everything it starts actually do — whatever a script computes at run time | macOS (Seatbelt); Linux (Blackbox's own namespace sandbox) with the helper |
-| **System protection helper** | DNS Shield, the Threat Firewall, real-time file watching | optional, root |
+| **System protection helper** | DNS Shield, the Threat Firewall, real-time file watching | root |
 
 Layer 1 judges what a call says. Layer 2 judges what a process does. Only Layer 2 is a guarantee
 against code whose behaviour is decided at run time; that is why the sandbox is **on by default**.
@@ -447,9 +448,29 @@ compiled, Python, a shell — can open, copy, list, change, move or delete:
 - the Docker socket (a container runs outside the sandbox), unless you allow Docker for that agent.
 
 The sandbox also refuses `sudo` and other setuid programs, signals to programs outside it, and
-`ssh` into this machine. A refusal is shown to the agent ("Blackbox's sandbox refused this (…)")
+`ssh` into this machine. On macOS it does **not** stop an agent reading the arguments and
+environment of your other programs, which can hold keys and tokens: the sandbox's own `ps` won't
+show them, but a program the agent runs can still read them, until each agent runs as its own
+user (being decided). A refusal is shown to the agent ("Blackbox's sandbox refused this (…)")
 and counted on its session. A running agent keeps the protection it started with: restart it after
 you change the protected list or a permission.
+
+On Linux there is one moment to know about. When you or another program saves a closed file while an
+agent runs, most programs replace the file, and Blackbox has to close the new one. It does so at once,
+usually within a millisecond (a few on a busy machine), but in that moment an agent could open the file,
+change it or put another in its place, and what it opened or wrote stays. Blackbox records every such
+moment: for how long at most, and whether the file is as the saving program left it or that it could not
+tell. It raises a HIGH alert when the file was written, renamed or (for a hidden file) opened in that moment, or the agent still holds it open afterwards, and a lower one when more happened than a save does, or a hidden file was opened right after its save, because it can not tell which program did it. If it can not
+close the file again, or finds a link in its place, it stops the agent. A file inside a closed
+folder is not affected, so Blackbox closes whole folders where nothing in them is an agent's to write:
+your git, tmux, window-manager and REPL settings, systemd's, and your shell history's folders (an agent can
+read the settings, but not add a file beside them). An agent you allow sandboxes of its own (off by default)
+can keep a newly saved file open to itself.
+
+If this computer refuses to close a place when an agent starts, the agent is **not started** when the place
+is one it must never reach: Blackbox's own files, an agent's hooks and settings, or something you protect.
+For any other place it starts, and Blackbox says so on screen and raises a HIGH alert. On an unusual
+computer you can accept one such place on File Shield's page; Blackbox asks you to approve it first.
 
 Taking an agent out of the sandbox (File Shield's page) asks you first, and your choice is kept
 across upgrades.
@@ -477,8 +498,8 @@ applies at once.
 
 What no permission unlocks: Blackbox's own files, Hermes's `config.yaml` and `.env`, hook settings
 and shell startup files, startup places, your protected items, `ssh` into this machine, signals to
-programs outside, `sudo` and setuid programs. Keychain and camera/microphone are not controllable
-yet (on Linux the keyring is blocked inside the sandbox for now). Detail:
+programs outside, `sudo` and setuid programs. The keychain is not controllable yet (on Linux the
+keyring is blocked inside the sandbox for now). Detail:
 [`docs/file-shield.md`](docs/file-shield.md#sandbox-permissions).
 
 ## Self-protection
@@ -540,7 +561,7 @@ Read the prompt before you confirm it: it names the change.
 | Dangerous command | `escalation:{tool}:{argument shape}` | `escalation:terminal:remote-script-pipe` | verified rules block |
 | Sensitive file access | `fileaccess:{tool}:{category}` | `fileaccess:read_file:ssh-private-key` | verified rules block |
 | Suspicious skill | `skill:{name}@{version}`, or `skill:artifact:{sha256}:{shape}` for a local one | `skill:sneaky-skill@1.0.0` | verified rules block |
-| Known-bad indicator | `ioc:{type}:{value}` — domain, url, ip, hash, wallet, contract | `ioc:domain:evil.example` | flags only in tool calls; DNS Shield and the Threat Firewall refuse them machine-wide |
+| Known-bad indicator | `ioc:{type}:{value}` — domain, url, ip, hash, wallet, contract | `ioc:domain:evil.example` | flags only in tool calls; DNS Shield refuses listed domains for programs that use this machine's DNS settings, and the Threat Firewall refuses listed addresses machine-wide |
 | Secret exposure | `secret:{type}` — the type only, never the value | `secret:aws-access-key` | blocks at `block_severity`; a secret sent off the machine is rated critical |
 | Your protected paths | a local rule | `~/.ssh/*`, `**/.env` | blocks, in every mode |
 | Root | `agent:elevation-request`, `agent:running-as-root` | `sudo …` | not refused: flagged, shown on the agent and notified |
@@ -616,7 +637,9 @@ starting or stuck:
 ## Shields
 
 Shields are protection packs for one kind of risk, on top of Blackbox's checks for everyone. Each
-has its own page in the dashboard (`/shields/…`) and its own switch in Settings → Shields.
+has its own page in the dashboard (`/shields/…`) and its own switch in Settings → Shields. An entry
+that is stored but not in force (one Blackbox could not read, for example) is shown there by its text,
+with why and a Remove button; removing an entry that protects something asks you first.
 
 | Shield | What it protects | Needs the helper for |
 |---|---|---|
@@ -645,7 +668,7 @@ Switch it on in Settings → Shields.
 | Your block list | keeps every agent's tool calls away from hosts you block | Blackbox alone |
 | System status | CPU per core, memory, disks, each network interface, live | Blackbox alone |
 | What talks to the internet | download and upload, the apps online and their connections, each checked against the verified graph | Blackbox alone |
-| **DNS Shield** | refuses the verified graph's malicious domains, and the public block lists you choose, for every app on the machine | the helper |
+| **DNS Shield** | refuses the verified graph's malicious domains, and the public block lists you choose, for every program that looks names up through this machine's own DNS settings, as most do. Not covered: a program that looks names up its own way, such as a browser with secure DNS (DNS over HTTPS) switched on, some VPNs, or a tool that asks another DNS server directly | the helper |
 | **Threat Firewall** | refuses traffic to and from the verified graph's malicious addresses, machine-wide (pf on macOS, nftables on Linux) | the helper |
 | Cut malicious connections | ends connections already open to listed addresses | the helper |
 | SSH lockdown, Lock remote access | only the sources you allow may SSH in; remote access locked in one switch; password guessing blocked | the helper |
@@ -1092,9 +1115,8 @@ report the problem. A store that stays down raises the "Threat graph unavailable
 <summary><b>"Needs the system protection helper"</b></summary>
 
 DNS Shield, the Threat Firewall, cutting connections, SSH lockdown, real-time watching and (on
-Linux) the agent sandbox need the helper. Install it from the dashboard's Network Shield, or re-run
-the installer with `--system-protection`. On Linux, build it first (see
-[The system protection helper](#the-system-protection-helper)).
+Linux) the agent sandbox need the helper. Run the installer again: it
+adds it (see [The system protection helper](#the-system-protection-helper)).
 
 </details>
 
@@ -1120,9 +1142,13 @@ keeps the protection it started with: restart it.
 <details>
 <summary><b>Port 9320, 9700 or 7878 is taken, or there is another DKG node</b></summary>
 
-Blackbox runs its own DKG node in its own home and never touches another one. Its Oxigraph store
-never takes 7878 (it searches from 7879). If 9320 or 9700 is taken, re-run the installer with
-`BLACKBOX_DKG_PORT=…` or `BLACKBOX_DASHBOARD_PORT=…` set to a free port.
+Blackbox runs its own DKG node in its own home and never touches another one. Its store
+never takes 7878: on macOS and Linux it runs on port 10080, or the next free one of 6566, 3659, 4045,
+1720 and 1719. If 9320 or 9700 is taken, re-run the installer with `BLACKBOX_DKG_PORT=…` or
+`BLACKBOX_DASHBOARD_PORT=…` set to a free port.
+
+**The node stays down after you ran an older Blackbox installer?** Run the newest one once. An older
+installer starts the node without the setting that reaches the store's port. Your data is kept.
 
 </details>
 
@@ -1159,7 +1185,7 @@ puts back what is missing. For a catalog install, run `hermes blackbox setup`.
 
 ## Versions
 
-- **Current:** 1.8.0 (2026-12-04). The version is the same in `plugin.yaml`,
+- **Current:** 1.9.0 (2026-12-19). The version is the same in `plugin.yaml`,
   `kernel/constants.py` and [CHANGELOG.md](CHANGELOG.md).
 - **How versions work** ([Semantic Versioning](https://semver.org/)): a **patch** (1.6.**2**) is
   fixes only; a **minor** (1.**6**) adds behaviour that works with everything before; a **major**

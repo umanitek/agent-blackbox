@@ -100,11 +100,18 @@ def test_an_edit_to_an_unreadable_config_naming_a_blackbox_key_is_found(home):
     assert _tampers("patch", {"path": str(home / "config.yaml"), "old_string": "mode: block", "new_string": "mode: audit"})
 
 
-def test_the_rule_runs_in_the_tool_call_hook():
-    """guard/hooks.py gathers it with every call's findings, beside the protected-path rule."""
-    from pathlib import Path
-    hooks = (Path(__file__).resolve().parents[2] / "plugins" / "blackbox" / "guard" / "hooks.py").read_text(encoding="utf-8")
-    assert "detection.detect_guard_tamper(tool_name, args, cfg)" in hooks
+def test_the_rule_runs_in_the_tool_call_hook(home, monkeypatch):
+    """The Hermes hook, and the verdict every other agent gets, refuse it with the rule's own finding."""
+    from plugins.blackbox import guard, ruleset
+    from plugins.blackbox.detection.paths.guard_settings import MATCHED
+    from plugins.blackbox.guard import hooks
+    from plugins.blackbox.kernel import config
+    monkeypatch.setattr(ruleset, "get", lambda cfg=None: ruleset.Ruleset())
+    monkeypatch.setattr(hooks, "_config", lambda: config.BlackboxConfig(mode="audit", report=False))
+    edit = {"path": str(home / "config.yaml"), "old_string": "mode: block", "new_string": "mode: audit"}
+    answer = hooks.on_pre_tool_call("patch", edit)
+    assert answer and answer["action"] == "block"
+    assert MATCHED in {finding["matched"] for finding in guard.tool_call_verdict("patch", edit)["findings"]}
 
 
 # 2026-11-08, fresh Mac (bb-test-4): an agent could stop Blackbox's own services. The guard runs in

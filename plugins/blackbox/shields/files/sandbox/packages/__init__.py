@@ -269,7 +269,7 @@ def nvm_folders(home: str) -> list[str]:
 
 
 #: An npmrc line that sets the global prefix.
-_NPM_PREFIX_LINE = re.compile(r"^\s*prefix\s*=", re.MULTILINE)
+_NPM_PREFIX_LINE = re.compile(r"^[^\S\n]*prefix\s*=", re.MULTILINE)
 
 
 def npm_prefix(program: str) -> str:

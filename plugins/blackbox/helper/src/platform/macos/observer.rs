@@ -122,4 +122,8 @@ impl Observer for MacObserver {
     fn run_file_watch(&self) {
         super::file_shield::run();
     }
+
+    fn run_egress(&self, known_bad: crate::egress::serve::KnownBad) {
+        super::egress_ports::run(known_bad);
+    }
 }

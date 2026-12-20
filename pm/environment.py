@@ -8,7 +8,7 @@ from __future__ import annotations
 import codecs
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import io
 import os
 from pathlib import Path
@@ -46,6 +46,18 @@ _RESOLVER_MARKERS = (
 )
 
 
+# uv also says "no solution found" when nothing it could choose from was offered. Offline, that says
+# nothing about the package. Otherwise it reads the same from an index that lacks the version and from
+# a 401/403/404 mirror or a sign-in page answering in its place, so it is NothingOffered and the caller
+# asks PythonEnvironment.index_answers which it was. Both outrank _RESOLVER_MARKERS.
+_OFFLINE_MARKERS = ("was not found in the cache", "the network was disabled")
+_NOTHING_OFFERED_MARKERS = (
+    "was not found in the package registry",
+    "there are no versions of",
+    "there is no version of",
+)
+
+
 # A package's own build ran and failed; a fetch/download failure never prints this.
 _BUILD_MARKERS = ("the build backend returned an error",)
 
@@ -67,11 +79,30 @@ _BYTECODE_COMPILE_MARKER = "failed to bytecode-compile"
 # Streamed uv output keeps only the last 2000 characters. Resolver markers are
 # stitched back if a later verbose flood evicts them; the bytecode marker has
 # to ride the same path or repair/bootstrap never sees the retry signal.
-_STREAM_TAIL_MARKERS = _RESOLVER_MARKERS + (_BYTECODE_COMPILE_MARKER,)
+_STREAM_TAIL_MARKERS = _RESOLVER_MARKERS + (_BYTECODE_COMPILE_MARKER, *_OFFLINE_MARKERS, *_NOTHING_OFFERED_MARKERS)
+
+
+# How long an update waits to learn whether the package index works at all.
+INDEX_CHECK_SECONDS = 45
+
+# What uv says when the lock file itself is the problem, not the packages it names.
+_DAMAGED_LOCK_MARKERS = ("failed to parse `uv.lock`", "hash mismatch")
+
+
+def blames_the_lock(failure: InstallError) -> bool:
+    """Whether uv failed on the lock it was given (unreadable, or hashes no download can match)."""
+    return any(marker in _unwrapped(failure.cause) for marker in _DAMAGED_LOCK_MARKERS)
 
 
 class ResolutionConflict(InstallError):
     """uv's resolver proved the union has no valid solution."""
+
+
+class NothingOffered(InstallError):
+    """The index named no such package or version: it does not exist, or the index never answered.
+    ``wanted`` is the package uv could not find ("" when its report does not say)."""
+
+    wanted = ""
 
 
 class BuildFailure(InstallError):
@@ -92,17 +123,33 @@ def _is_bytecode_compile_failure(result: subprocess.CompletedProcess) -> bool:
     return _BYTECODE_COMPILE_MARKER in text
 
 
+def _unwrapped(output: str) -> str:
+    """*output* lowered, with uv's line wrapping (and its ``│`` gutter) undone, so a marker
+    that uv broke over two lines is still found."""
+    return " ".join(output.lower().replace("│", " ").split())
+
+
 def classify_uv_failure(stage: str, returncode: int, output: str) -> InstallError:
     """Turn a failed `uv <stage>` into the right classified error.
 
     Resolver-conflict output → ResolutionConflict; a build backend that ran and
     failed → BuildFailure; anything else (fetch, tooling) → plain InstallError
-    with the tail of the output.
+    with the tail of the output. A resolver that was killed or offline proved nothing
+    about versions: plain InstallError too. An index without the package → NothingOffered.
     """
     cause = f"uv {stage} exited {returncode}: {output.strip()[-600:]}"
-    lowered = output.lower()
+    lowered = _unwrapped(output)
     if _UNDATED_PIN in lowered or all(marker in lowered for marker in _UNDATED_FILE):
         return InstallError("venv", cause, UNDATED_INDEX_HINT)
+    if returncode < 0 or any(marker in lowered for marker in _OFFLINE_MARKERS):
+        return InstallError("venv", cause)
+    if any(marker in lowered for marker in _NOTHING_OFFERED_MARKERS):
+        import re
+
+        failure = NothingOffered("venv", cause)
+        named = re.search(r"there (?:is no version|are no versions) of ([a-z0-9][a-z0-9._-]*)", lowered)
+        failure.wanted = named.group(1) if named else ""
+        return failure
     if any(marker in lowered for marker in _RESOLVER_MARKERS):
         return ResolutionConflict("venv", cause)
     if any(marker in lowered for marker in _BUILD_MARKERS):
@@ -184,7 +231,7 @@ def _run_streaming(command: list[str], *, cwd: Path, env: dict[str, str],
     pipe = proc.stdout
     assert isinstance(pipe, io.TextIOWrapper)  # Popen was given stdout=PIPE and text=True.
     tail = ""
-    conflict = ""
+    observed: dict[str, None] = {}  # every tail marker the stream showed, in order
     try:
         # A descendant can keep stdout open after proc exits. Nonblocking reads
         # bound that drain without leaving a thread stuck in readline()/close().
@@ -204,11 +251,10 @@ def _run_streaming(command: list[str], *, cwd: Path, env: dict[str, str],
                 continue
             text = decoder.decode(data, final=not data)
             if text:
-                # Preserve an observed resolver marker even after verbose output
-                # evicts it. Scan across read boundaries, never retain the full log.
-                if not conflict:
-                    lowered = (tail + text).lower()
-                    conflict = next((marker for marker in _STREAM_TAIL_MARKERS if marker in lowered), "")
+                # Remember each marker even after verbose output evicts it past 2000 chars.
+                # Scan across read boundaries, never retain the full log.
+                seen = _unwrapped(tail + text)
+                observed.update(dict.fromkeys(marker for marker in _STREAM_TAIL_MARKERS if marker in seen))
                 tail = (tail + text)[-2000:]
                 output.write(text)
                 output.flush()
@@ -225,8 +271,11 @@ def _run_streaming(command: list[str], *, cwd: Path, env: dict[str, str],
         raise
     finally:
         pipe.close()
-    if conflict and conflict not in tail.lower():
-        tail = conflict + "\n" + tail[-(2000 - len(conflict) - 1):]
+    if any(marker not in _unwrapped(tail) for marker in observed):
+        # Restore every observed marker, not only the missing ones: the room the prefix takes
+        # comes off the head of the tail, where another marker may be sitting.
+        prefix = "\n".join(observed) + "\n"
+        tail = prefix + tail[-(2000 - len(prefix)):]
     return subprocess.CompletedProcess(command, code, "", tail)
 
 
@@ -272,7 +321,7 @@ def managed_environment(destination: Path, *, python: Path | None = None,
 
 
 @contextmanager
-def _fresh_build(environment: PythonEnvironment, *, sealed: bool) -> Iterator[None]:
+def _fresh_build(environment: PythonEnvironment, *, sealed: bool, lock: Path | None = None) -> Iterator[None]:
     """Own only the output claimed by this build, including failed validation."""
     out = environment.destination
     # A concurrent creator wins intact: never enter cleanup before mkdir succeeds.
@@ -280,7 +329,7 @@ def _fresh_build(environment: PythonEnvironment, *, sealed: bool) -> Iterator[No
     try:
         environment.create()
         yield
-        environment.check()
+        environment.check(lock)
         if sealed:
             prune_site_pth(out)
     except BaseException:
@@ -378,13 +427,43 @@ class PythonEnvironment:
         if result.returncode:
             raise InstallError("venv", f"uv venv failed: {result.stderr[-600:]}")
 
-    def lock(self, source: Path, *, upgrade: bool = False, timeout: int = 1800) -> None:
+    def lock(self, source: Path, *, upgrade: bool = False, upgrade_packages: Sequence[str] = (),
+             timeout: int = 1800) -> None:
         command = ["lock", "--python", str(self.python)]
         if upgrade:
             command.append("--upgrade")
+        for requirement in upgrade_packages:
+            command += ["--upgrade-package", requirement]
         result = self._run(command, cwd=source, timeout=timeout)
         if result.returncode:
             raise classify_uv_failure("lock", result.returncode, result.stderr or result.stdout)
+
+    def index_answers(self, source: Path, package: str | None = None) -> bool:
+        """Whether the package index works right now: asked, past every cache, for any version of *package*,
+        or for a package that *source*'s own lock says exists. False when it does not answer for that one either, or when the
+        lock names no index package to ask for (nothing can be shown then)."""
+        import tomllib
+
+        import tomli_w
+
+        packages = tomllib.loads((source / "uv.lock").read_text(encoding="utf-8")).get("package", [])
+        known = package or next((f"{row['name']}=={row['version']}" for row in packages
+                      if "registry" in row.get("source", {}) and row.get("wheels")), None)
+        if known is None:
+            return False
+        policy = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8-sig")).get("tool", {}).get("uv", {})
+        index = {key: policy[key] for key in ("index", "index-url", "extra-index-url", "find-links", "no-index")
+                 if key in policy}
+        with tempfile.TemporaryDirectory(prefix="pm-index-") as temporary:
+            root = Path(temporary)
+            (root / "pyproject.toml").write_text(tomli_w.dumps({"tool": {"uv": index}}), encoding="utf-8")
+            (root / "known.txt").write_text(known + "\n", encoding="utf-8")
+            try:
+                return replace(self, output=None)._run(
+                    ["pip", "compile", "--no-cache", "--no-deps", "--prerelease", "allow", "--python", str(self.python), str(root / "known.txt")],
+                    cwd=root, timeout=INDEX_CHECK_SECONDS).returncode == 0
+            except InstallError:
+                return False
 
     def check_lock(self, source: Path) -> None:
         result = self._run(["lock", "--check", "--python", str(self.python)],
@@ -395,14 +474,15 @@ class PythonEnvironment:
     def sync(self, source: Path, *, extras: Sequence[str] = (), groups: Sequence[str] = (),
              timeout: int = 1800, frozen: bool = True, all_extras: bool = False,
              no_install_project: bool = False, locked: bool = False,
-             no_default_groups: bool = False) -> None:
+             no_default_groups: bool = False, upgrade: Sequence[str] = ()) -> None:
         """Install the root and every member; resolve only in a writable workspace.
 
         ``frozen=False`` is reserved for the caller-owned generated workspace,
-        never the original project's lock. Seed/replay policy belongs to PM.
+        never the original project's lock. Seed/replay policy belongs to PM;
+        *upgrade* is that policy's ``uv lock -P`` list.
         """
         if not frozen:
-            self.lock(source, timeout=timeout)
+            self.lock(source, upgrade_packages=upgrade, timeout=timeout)
         # Locking members alone is insufficient: plain sync only installs root deps.
         # uv writes no __pycache__ (pip does): without --compile-bytecode the first import
         # of every module in the foreground of a user request compiles it (#100461).
@@ -451,19 +531,33 @@ class PythonEnvironment:
         if result.returncode:
             raise classify_uv_failure("export", result.returncode, result.stderr or result.stdout)
 
-    def install_requirements(self, requirements: Sequence[str], *, wheelhouse: Path | None = None) -> None:
+    def install_requirements(self, requirements: Sequence[str], *, wheelhouse: Path | None = None,
+                             lock: Path | None = None) -> None:
         if not requirements:
             return
         # A file avoids command-line length limits and shell/marker quoting.
         with tempfile.TemporaryDirectory(prefix="pm-requirements-") as temporary:
             requirements_file = Path(temporary) / "requirements.txt"
             requirements_file.write_text("\n".join(requirements) + "\n", encoding="utf-8")
-            self._install_requirements_file(requirements_file, wheelhouse=wheelhouse)
+            self._install_requirements_file(requirements_file, wheelhouse=wheelhouse, lock=lock)
 
     def _install_requirements_file(self, requirements: Path, *, wheelhouse: Path | None = None,
-                                   timeout: int = 1800) -> None:
+                                   lock: Path | None = None, timeout: int = 1800) -> None:
+        """Install *requirements*; *lock* is the uv.lock they were exported from.
+
+        `uv pip install` re-resolves the export, so the lock's manifest overrides
+        must come back as `--overrides` or the graph the lock resolved is rejected.
+        """
         command = ["pip", "install", "--no-config", "--python", str(self.executable),
                    "--requirements", str(requirements)]
+        if lock is not None:
+            from pm.pip_check import override_requirements
+
+            overrides = override_requirements(lock)
+            if overrides:
+                overrides_file = requirements.with_name("overrides.txt")
+                overrides_file.write_text("\n".join(overrides) + "\n", encoding="utf-8")
+                command += ["--overrides", str(overrides_file)]
         if wheelhouse is not None:
             command += ["--no-index", "--only-binary", ":all:",
                         "--find-links", str(wheelhouse.absolute())]
@@ -475,8 +569,9 @@ class PythonEnvironment:
         """Install rebuilt wheels whose hashes the bundle manifest owns, not uv.lock."""
         requirements = source / "requirements.txt"
         self.export_requirements(source, requirements, timeout=timeout)
-        self._install_requirements_file(requirements, wheelhouse=wheelhouse, timeout=timeout)
-        self.check()
+        self._install_requirements_file(requirements, wheelhouse=wheelhouse, lock=source / "uv.lock",
+                                        timeout=timeout)
+        self.check(source / "uv.lock")
 
     def prune_cache(self, *, ci: bool = False) -> None:
         command = ["cache", "prune", "--no-config"]
@@ -486,10 +581,23 @@ class PythonEnvironment:
         if result.returncode:
             raise InstallError("uv", f"cache pruning failed: {result.stderr[-600:]}")
 
-    def check(self) -> None:
-        result = self._run(
-            ["pip", "check", "--no-config", "--python", str(self.executable)],
+    def check(self, lock: Path | None = None) -> None:
+        """`uv pip check` the environment; *lock* is the uv.lock it was installed from.
+
+        Mismatches the lock's manifest overrides account for are expected (pm.pip_check).
+        The check is a quiet step, so it runs captured even for a streaming environment:
+        a streamed run keeps only the output's tail, which can drop the report's head.
+        """
+        result = replace(self, output=None)._run(
+            # Forced colour (FORCE_COLOR/CLICOLOR_FORCE) would wrap the report in ANSI pm.pip_check cannot read.
+            ["pip", "check", "--no-config", "--color", "never", "--python", str(self.executable)],
             cwd=self.destination.parent, timeout=60,
         )
-        if result.returncode:
+        if not result.returncode:
+            return
+        from pm.pip_check import unexpected_incompatibilities
+        unexpected = unexpected_incompatibilities(f"{result.stdout or ''}\n{result.stderr or ''}", lock)
+        if unexpected is None:
             raise InstallError("venv", f"dependency validation failed: {result.stderr[-600:]}")
+        if unexpected:
+            raise InstallError("venv", "dependency validation failed: " + "\n".join(unexpected)[-600:])

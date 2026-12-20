@@ -10,9 +10,11 @@ hooks-only agents get folder rules and the persistence places only (F9).
 
 ``controllable`` is False where Blackbox can not yet prove the OS enforces it (probed on macOS
 27.2, 2026-11-23): such a permission is listed as "not controllable yet" and no rule for it is
-accepted, so the page never promises what the kernel does not do. It is per OS: on Linux the
-camera and microphone ARE controllable (their devices and sound servers are hidden inside the
-sandbox), and the keychain is blocked whatever the rule (the session bus that reaches the keyring
+accepted, so the page never promises what the kernel does not do. It is per OS: the camera and
+microphone are controllable on both (Linux hides their devices and sound servers inside the sandbox;
+macOS refuses Seatbelt's camera and microphone operations and the camera and audio services, proven
+2026-12-12); the keychain is controllable on macOS (the keychain daemon and the person's keychain files are
+refused while it is blocked, proven 2026-12-12), and on Linux it is blocked whatever the rule (the session bus that reaches the keyring
 is hidden in phase 1, founder decision F4). The sentences name the machine as a person does on it
 (``kernel.os_layout.machine_words``: "this Mac", "this computer").
 
@@ -26,11 +28,17 @@ from __future__ import annotations
 
 import sys
 
-from .....kernel import constants, persistence_places
+from .....kernel import constants, persistence_places, protected_defaults
 from .....kernel.os_layout import machine_words
 from .model import Mode, Never, Permission, Route
 
 LINUX = sys.platform.startswith("linux")
+MACOS = sys.platform == "darwin"
+#: Why ``internet`` is not controllable here: the internet limit is the helper's proxy (DEC-142)
+#: plus each OS's own refusal of everything else — macOS's Seatbelt profile, Linux's agent guard
+#: (LOOP-003 N3: shipped with the helper that reads the policy's ``egress-port``). Other systems
+#: have neither.
+INTERNET_ELSEWHERE = "this system limits each agent's network its own way"
 #: "this Mac" / "this computer".
 THIS_MACHINE = machine_words()
 
@@ -47,6 +55,14 @@ KIND_DOCKER, KIND_LOCAL_PORT, KIND_TOOL_FOLDER = "docker", "local-port", "tool-f
 KIND_OPEN_APP, KIND_APP_DRIVER, KIND_SIGNAL = "open-app", "app-driver", "signal"
 #: Linux: the display server refused (the clipboard is the display there).
 KIND_DISPLAY = "display"
+#: A tool sign-in in the home folder refused under strict home (``kernel.protected_defaults.HOME_SIGN_INS``).
+KIND_SIGN_IN = "tool-sign-in"
+
+#: What the nested-sandboxes permission can not do on Linux (BB-LINUX-096, decided: say so): rootless
+#: Podman needs the setuid newuidmap, and no process in Blackbox's sandbox may gain privileges
+#: (no_new_privs), so allowing it does not make Podman work; bubblewrap and a browser's sandbox do.
+NESTED_PODMAN_NOTE = ("rootless Podman does not run inside even when this is allowed: it needs the setuid newuidmap, "
+                      "and nothing in Blackbox's sandbox may gain privileges")
 
 PERMISSIONS: tuple[Permission, ...] = (
     Permission("homebrew", "Homebrew installs", "brew install, upgrade, reinstall and uninstall, done by Blackbox for the agent",
@@ -78,14 +94,48 @@ PERMISSIONS: tuple[Permission, ...] = (
                "a wrong process id would stop a program you are using", Route.BROKER, Mode.ASK, BLOCK_ASK_ALLOW,
                refusal_kinds=(KIND_SIGNAL,), acts_on_answer=True,
                when_blocked="the agent can not stop a program outside the sandbox; you stop it yourself"),
-    Permission("docker", "Docker", "docker and colima: the container engine's socket",
-               "a container runs outside the sandbox and can mount any folder, protected ones too",
+    Permission("docker", "Docker",
+               "docker, podman, colima, lima, tart and the other container and VM tools: their control sockets",
+               "a container or VM runs outside the sandbox and can mount any folder, protected ones too",
                Route.PROFILE, Mode.ASK, BLOCK_ASK_ALLOW, refusal_kinds=(KIND_DOCKER,),
-               when_blocked="docker and colima commands fail: the container engine's socket is closed"),
+               when_blocked="docker, podman, colima, lima and tart commands fail: their control sockets are closed"),
+    # DEC-165 (DN-0272): a sandbox the agent makes for itself — Claude Code's bubblewrap, Chromium's
+    # own sandbox, rootless Podman — needs new user and network namespaces and the mount calls, which
+    # the Linux launcher's seccomp filter refuses unless this is allowed for that agent.
+    Permission("nested-sandboxes", "Sandboxes of the agent's own", "making its own sandbox inside Blackbox's: Claude Code's "
+               "bubblewrap, a browser's sandbox (new namespaces and mounts)",
+               "the kernel code those calls reach is a frequent way out of a sandbox, and the kernel's machine-wide /proc files "
+               "(its keyrings, timers and kernel addresses) are no longer hidden from that agent: its own sandbox could not mount "
+               "/proc over them. Even allowed, Blackbox's netlink limits hold inside it: nft and conntrack in the agent's own "
+               "network fail, and hot-plug listeners (udevadm monitor) hear nothing. A protected file that another program saves while "
+               "that agent runs may stay open to it: its own sandbox can keep Blackbox from closing the new file",
+               Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW,
+               controllable=LINUX, note=NESTED_PODMAN_NOTE if LINUX else "Linux only",
+               when_blocked="the agent's own sandboxing fails inside: run a browser with --no-sandbox, or allow this for the agent"),
     Permission("local-ports", f"Services on {THIS_MACHINE}", f"connecting to programs listening on {THIS_MACHINE} (databases, dev servers)",
                f"the agent can talk to anything listening on {THIS_MACHINE}", Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
                refusal_kinds=(KIND_LOCAL_PORT,), ports=True,
                when_blocked="connections to databases and dev servers on this machine fail, except the ports you list"),
+    Permission("internet", "Internet without Blackbox's check", "connecting to any address on the internet directly, "
+               "not through Blackbox's proxy",
+               "the agent can reach any server, known-bad ones too, and send out what it can read",
+               Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW, controllable=MACOS or LINUX, note="" if MACOS or LINUX else INTERNET_ELSEWHERE,
+               when_blocked="the agent reaches the internet only through Blackbox's proxy, which refuses known-bad hosts; "
+                            "tools that ignore proxy settings can not connect"),
+    Permission("terminal-permissions", "Your terminal's privacy permissions",
+               "the agent uses what you allowed your terminal app: Full Disk Access, ~/Documents, ~/Desktop, ~/Downloads, "
+               "the camera and the others in Privacy & Security, without asking you again",
+               "whatever your terminal may open, the agent opens too, silently",
+               Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW, controllable=MACOS, note="" if MACOS else "macOS only",
+               when_blocked="the first time an agent program opens a protected folder or device, macOS asks you, naming "
+                            "that program; your answer counts for it from then on"),
+    Permission("unlisted-system-services", "System services Blackbox has not listed",
+               "every macOS system service, device driver and shared-memory channel beyond the few that git, python, "
+               "npm, curl, ssh and compilers need (STRICT sandbox while blocked)",
+               "the agent can reach any system service on this Mac that Blackbox does not refuse by name",
+               Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW, controllable=MACOS, note="" if MACOS else "macOS only",
+               when_blocked="the agent runs in the strict sandbox: a tool that needs an unlisted system service fails, "
+                            "and the refusal names the service"),
     Permission("clipboard", "Clipboard", "pbpaste and reading what you last copied",
                "what you last copied may be a password or a key (blocking it also stops copy and paste inside an editor "
                "opened in the sandbox)", Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
@@ -93,12 +143,49 @@ PERMISSIONS: tuple[Permission, ...] = (
                when_blocked="pbpaste and reading what you copied fail (copy and paste inside a sandboxed editor stops too)"),
     Permission("keychain", "Keychain", "security, git's keychain helper and agent sign-ins that use your keychain",
                "the agent can use keychain items that trust the tool it runs", Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
-               controllable=False, note=KEYCHAIN_BLOCKED if LINUX else UNPROVEN,
-               when_blocked="keychain reads fail; git and gh fall back to their own token files"),
+               controllable=not LINUX, note=KEYCHAIN_BLOCKED if LINUX else "",
+               when_blocked="keychain reads fail: git's keychain helper, gh and agents that keep their sign-in in the "
+                            "keychain (Claude Code) are signed out inside the sandbox; use a token in the environment "
+                            "or a file instead"),
+    Permission("mounts", "Mounting disk images and network shares", "attaching a disk image (hdiutil attach) or mounting a "
+               "network share (smb, nfs, afp) from inside the sandbox",
+               "a crafted disk image puts the system's filesystem code in the agent's reach, a share can carry your stored "
+               "sign-in to a server the agent names, and a mounted volume outlives the agent",
+               Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW, controllable=MACOS, note="" if MACOS else "macOS only",
+               when_blocked="disk images can not be made, attached or mounted and network shares can not be mounted "
+                            "(create-dmg and other disk-image builds fail; diskutil can not list disks)"),
+    Permission("screen", "Using the screen", "opening windows and apps, and the window server every keystroke, click "
+               "and screenshot goes through",
+               "with your terminal's Accessibility, the agent can post keystrokes and clicks into your other apps (your "
+               "Terminal runs them outside the sandbox)",
+               Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW, controllable=MACOS, note="" if MACOS else "macOS only",
+               when_blocked="nothing the agent starts can open a window or an app (a test browser, a plot window, an editor "
+                            "it launches); command-line work keeps working"),
+    Permission("home-files", "Your whole home folder", "writing anywhere in your home folder and reading its hidden files "
+               "(other tools' settings, sign-ins and histories, other agents' folders), not only the project, caches and "
+               "the agent's own folders", "the agent can change any tool's settings in your home, write into your other "
+               "projects and read other agents' and tools' files", Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
+               controllable=MACOS, note="" if MACOS else "macOS only",
+               when_blocked="strict home: the agent writes only in the folder it started in, its caches and its own "
+                            "folders, and reads hidden files only from a measured list (git, shells, ssh config, language "
+                            "tools); gh, docker and npm sign-ins are asked for once (tool sign-ins)"),
+    Permission("tool-sign-ins", "Tool sign-ins (strict home)", "reading the gh, docker, npm and .netrc sign-ins in your "
+               "home folder while it is strict for this agent", "the agent can act as you on GitHub, Docker registries "
+               "and npm", Route.PROFILE, Mode.ASK, BLOCK_ASK_ALLOW, controllable=MACOS, note="" if MACOS else "macOS only",
+               refusal_kinds=(KIND_SIGN_IN,),
+               when_blocked="with strict home on, gh, git push over https through gh, docker's contexts and registry "
+                            "logins, and private npm packages fail"),
+    Permission(protected_defaults.DEV_TOKENS, "Developer tokens",
+               "the token files git, gh and the package tools read: ~/.git-credentials, gh's hosts.yml, ~/.pypirc, "
+               "cargo's and RubyGems' credentials, ~/.vault-token, Terraform Cloud's",
+               "the agent can push code, publish a package or read a vault as you", Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW,
+               refusal_kinds=(protected_defaults.DEV_TOKENS,),
+               when_blocked="git pushes through the store helper, twine upload, cargo publish, private registries, gem push, "
+                            "vault and Terraform Cloud fail inside the sandbox (git through your keychain and gh with its "
+                            "keyring still work); allowing it opens these files to that agent"),
     Permission("camera-mic", "Camera and microphone", "recording from the camera or the microphone",
-               "the agent could record you", Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW, controllable=LINUX,
-               note="" if LINUX else UNPROVEN,
-               when_blocked="the camera and microphone can not be opened"),
+               "the agent could record you", Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW,
+               when_blocked="the camera and microphone can not be opened (no sound plays inside the sandbox either)"),
     Permission("user-apps", "Opening apps you installed", "open an app you put in Applications yourself (Brave, Slack, an app "
                "you dragged in), not only the system's and the ones an administrator installed",
                "an app you own can be replaced by any program running as you; an agent that swapped one in could have it "
@@ -106,7 +193,7 @@ PERMISSIONS: tuple[Permission, ...] = (
                when_blocked="only system apps and apps an administrator installed can be opened; the agent tells you which "
                "app it wanted"),
     Permission("startup-items", "Adding things that start by themselves", "add launchd jobs, login items, cron and at jobs, "
-               "systemd units and SSH login files, for an agent that runs outside the sandbox",
+               "systemd units, SSH login files and git's settings, for an agent that runs outside the sandbox",
                "what it adds runs later by itself, outside Blackbox's checks, until you find and remove it", Route.HOOK,
                Mode.BLOCK, BLOCK_ALLOW, hook_findings=(persistence_places.STARTUP_ITEM,),
                when_blocked="the change is refused in every mode and the agent tells you to make it yourself; inside the "
@@ -181,7 +268,8 @@ ALWAYS_ON: tuple[Never, ...] = (
 #: What Blackbox can not control from the sandbox at all (shown for information).
 NOT_CONTROLLABLE: tuple[Never, ...] = (
     Never("screen", "Screen capture", "on X11 any program with the display can read the screen; Wayland asks you through "
-          "the desktop portal" if LINUX else "macOS asks you for the terminal app itself (Privacy & Security), not for the agent"),
+          "the desktop portal" if LINUX else "PARTIAL: the sandbox refuses ScreenCaptureKit and the screencapture tool; the "
+          "older CoreGraphics calls stay open. Both need the Screen Recording grant macOS gives the terminal app itself"),
     Never("setuid", "setuid tools", "they run without their privileges inside the sandbox (sudo, su, pkexec, crontab)" if LINUX
           else "macOS never runs them inside a sandbox (sudo, top, crontab)"),
 )
@@ -192,6 +280,6 @@ def profile_permissions() -> tuple[Permission, ...]:
     return tuple(each for each in PERMISSIONS if each.route is Route.PROFILE and each.controllable)
 
 
-__all__ = ["ALWAYS_ON", "BLOCK_ALLOW", "BLOCK_ASK_ALLOW", "BY_ID", "KEYCHAIN_BLOCKED", "KIND_APP_DRIVER", "KIND_DISPLAY", "KIND_DOCKER",
-           "KIND_LOCAL_PORT", "KIND_OPEN_APP", "KIND_SIGNAL", "KIND_TOOL_FOLDER", "LINUX", "NEVER", "NOT_CONTROLLABLE", "PERMISSIONS",
-           "THIS_MACHINE", "UNPROVEN", "profile_permissions"]
+__all__ = ["ALWAYS_ON", "BLOCK_ALLOW", "BLOCK_ASK_ALLOW", "BY_ID", "INTERNET_ELSEWHERE", "KEYCHAIN_BLOCKED", "KIND_APP_DRIVER",
+           "KIND_DISPLAY", "KIND_DOCKER", "KIND_LOCAL_PORT", "KIND_OPEN_APP", "KIND_SIGNAL", "KIND_SIGN_IN", "KIND_TOOL_FOLDER", "LINUX",
+           "MACOS", "NEVER", "NOT_CONTROLLABLE", "PERMISSIONS", "THIS_MACHINE", "UNPROVEN", "profile_permissions"]

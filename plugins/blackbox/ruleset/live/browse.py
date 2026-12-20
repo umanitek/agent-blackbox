@@ -36,7 +36,8 @@ from ...kernel.sparql_text import is_safe_iri, sparql_string_literal as literal
 from ...kernel.store import StoreClient
 from .. import row_adapters
 from ..partitions import rows_from_triples
-from .scope import ECOSYSTEM_COUNT_PREFIX, VerifiedScope
+from .asset_facts import ECOSYSTEM_COUNT_PREFIX
+from .scope import VerifiedScope
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,40 @@ def _kind_matches(kind: str, category: str, ecosystem: str) -> bool:
     return not (ecosystem.strip() and kind != "dependency")   # ecosystems belong to dependencies
 
 
+def subject_pattern(kind: str, ecosystem: str, needle: str, prefix: str) -> str:
+    """The subject pattern of *kind* (``dependency`` or an IOC kind) inside ``GRAPH ?g``, with the
+    filters applied: an *ecosystem* and a searched *needle* when given, the assets under *prefix*."""
+    # The ecosystem and the searched name are BOUND as literals (index lookups), never a
+    # FILTER over every row; each UNION branch carries its own VALUES (LES-184).
+    if kind == "dependency":
+        eco = literal(ecosystem) if ecosystem else "?eco"
+        pkg = literal(needle) if needle else "?pkg"
+        pattern = f"?t <{_TYPE}> <urn:defender:DependencySignal> ; <{_DP}package> {pkg} ; <{_DP}ecosystem> {eco} ."
+    else:
+        value = f"VALUES ?val {{ {literal(needle)} }} " if needle else ""
+        pattern = (f"{{ {value}?t <{_TYPE}> <urn:defender:IocSignal> ; <{_DP}value> ?val . }} UNION "
+                   f'{{ {value}?t <{_TYPE}> <urn:blackbox:SourceObservation> ; <{_BP}lifecycleStatus> "active" ; '
+                   f"<{_BP}normalizedValue> ?val . }}")
+    return f"GRAPH ?g {{ {pattern} }} FILTER(STRSTARTS(STR(?g), {literal(prefix)}))"
+
+
+def search_sparql(pattern: str, depth: int) -> str:
+    """A search's matches of *pattern* (:func:`subject_pattern`), up to *depth* + 1."""
+    return f"SELECT ?g ?t WHERE {{ {pattern} }} LIMIT {depth + 1}"
+
+
+def window_sparql(pattern: str, offset: int, limit: int) -> str:
+    """*limit* subjects of *pattern* after *offset* (a page without a search)."""
+    return f"SELECT ?g ?t WHERE {{ {pattern} }} OFFSET {int(offset)} LIMIT {int(limit)}"
+
+
+def triples_sparql(pairs: Sequence[tuple[str, str]]) -> str:
+    """Every triple of the ``(graph, subject)`` *pairs* (both IRIs the caller checked)."""
+    values = " ".join(f"(<{g}> <{t}>)" for g, t in pairs)
+    return (f"SELECT ?g ?t ?p ?o WHERE {{ VALUES (?g ?t) {{ {values} }} GRAPH ?g {{ ?t ?p ?o }} }} "
+            f"LIMIT {len(pairs) * _TRIPLES_PER_SUBJECT}")
+
+
 class _Browser:
     """The queries behind one page (one scope, one store, one set of filters)."""
 
@@ -133,18 +168,7 @@ class _Browser:
 
     def _pattern(self, kind: str) -> str:
         """The subject pattern of *kind* with the filters applied, inside ``GRAPH ?g``."""
-        # The ecosystem and the searched name are BOUND as literals (index lookups), never a
-        # FILTER over every row; each UNION branch carries its own VALUES (LES-184).
-        if kind == "dependency":
-            eco = literal(self.ecosystem) if self.ecosystem else "?eco"
-            pkg = literal(self.needle) if self.needle else "?pkg"
-            pattern = f"?t <{_TYPE}> <urn:defender:DependencySignal> ; <{_DP}package> {pkg} ; <{_DP}ecosystem> {eco} ."
-        else:
-            value = f"VALUES ?val {{ {literal(self.needle)} }} " if self.needle else ""
-            pattern = (f"{{ {value}?t <{_TYPE}> <urn:defender:IocSignal> ; <{_DP}value> ?val . }} UNION "
-                       f'{{ {value}?t <{_TYPE}> <urn:blackbox:SourceObservation> ; <{_BP}lifecycleStatus> "active" ; '
-                       f"<{_BP}normalizedValue> ?val . }}")
-        return f"GRAPH ?g {{ {pattern} }} FILTER(STRSTARTS(STR(?g), {literal(self.prefix)}))"
+        return subject_pattern(kind, self.ecosystem, self.needle, self.prefix)
 
     def _select(self, sparql: str) -> Optional[list[dict[str, str]]]:
         answer = self.store.select(sparql, timeout=BROWSE_TIMEOUT_SECONDS)
@@ -174,7 +198,7 @@ class _Browser:
     def _search(self, kind: str) -> Optional[list[tuple[str, str]]]:
         """The search's exact matches of *kind*, read once: up to the page's end + 1."""
         if kind not in self._matches:
-            rows = self._select(f"SELECT ?g ?t WHERE {{ {self._pattern(kind)} }} LIMIT {self.depth + 1}")
+            rows = self._select(search_sparql(self._pattern(kind), self.depth))
             if rows is None:
                 return None
             self._matches[kind] = [(extract_binding(r.get("g")), extract_binding(r.get("t"))) for r in rows]
@@ -204,16 +228,14 @@ class _Browser:
                 return None
             pairs = matches[offset:offset + limit]
         else:
-            window = self._select(f"SELECT ?g ?t WHERE {{ {self._pattern(kind)} }} OFFSET {int(offset)} LIMIT {int(limit)}")
+            window = self._select(window_sparql(self._pattern(kind), offset, limit))
             if window is None:
                 return None
             pairs = [(extract_binding(row.get("g")), extract_binding(row.get("t"))) for row in window]
         pairs = [(g, t) for g, t in pairs if g in self.scope.assertion_graphs and _iri(g) and _iri(t)]
         if not pairs:
             return []
-        values = " ".join(f"(<{g}> <{t}>)" for g, t in pairs)
-        rows = self._select(f"SELECT ?g ?t ?p ?o WHERE {{ VALUES (?g ?t) {{ {values} }} GRAPH ?g {{ ?t ?p ?o }} }} "
-                            f"LIMIT {len(pairs) * _TRIPLES_PER_SUBJECT}")
+        rows = self._select(triples_sparql(pairs))
         return None if rows is None else self._entries(rows)
 
     def _entries(self, rows: Sequence[dict[str, str]]) -> list[dict[str, Any]]:

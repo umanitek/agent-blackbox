@@ -21,6 +21,7 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -32,8 +33,10 @@ from plugins.blackbox import shields
 from plugins.blackbox.community import sharing as community_sharing
 from plugins.blackbox.community.sighting import classification
 from plugins.blackbox.detection import Finding
+from plugins.blackbox.detection.paths import guard_places
 from plugins.blackbox.guard import background as guard_background
 from plugins.blackbox.guard import hooks
+from plugins.blackbox.guard import report_queue
 from plugins.blackbox.guard import reporting as guard_reporting
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.kernel.config import BlackboxConfig
@@ -173,7 +176,7 @@ def test_check_drops_a_finding_that_names_an_unknown_pack(caplog):
 def test_a_detector_that_raises_contributes_nothing(caplog):
     with caplog.at_level(logging.WARNING, logger="plugins.blackbox.shields"):
         assert shields.check("read_file", {}, _snapshot(trader_mode.build(enabled=True), _detecting(raises=True))) == []
-    assert "detect failed" in caplog.text
+    assert "shield trader raised RuntimeError" in caplog.text   # which shield, and the error's class only
 
 
 def test_a_shield_that_is_off_is_not_asked():
@@ -193,10 +196,17 @@ def counted_loads(tmp_path, monkeypatch):
     monkeypatch.setattr(ruleset_mod, "get", lambda cfg=None: Ruleset())
     monkeypatch.setattr(guard_background, "_spawn_osv_discovery", lambda *a, **k: None)
     monkeypatch.setattr(guard_reporting, "_report_and_audit", lambda *a, **k: None)
+    # WHY settle and count one thread (LOOP-004 G4.2: under load a first attempt counted one read more,
+    # 3 for 2 and 4 for 3): the reader is patched for the whole process, so a follow-up an EARLIER test
+    # left on the report queue, or any other background thread, reading the config while this count is
+    # open was counted as this hook call's. The contract is the call's own reads, on its own thread.
+    report_queue.REPORTS.settled(10.0)
+    caller = threading.get_ident()
     loads: list[int] = []
 
     def entry():
-        loads.append(1)
+        if threading.get_ident() == caller:
+            loads.append(1)
         return {"mode": "block", "report": False, "shields": {"trader": {"enabled": True}}}
 
     monkeypatch.setattr(config_mod, "_blackbox_entry", entry)
@@ -212,6 +222,17 @@ def test_a_hook_call_with_a_64_hex_value_reads_the_config_at_most_three_times(co
     tx_hash = "ab" * 32
     hooks.on_pre_tool_call(tool_name="terminal", args={"command": f"curl -d 'tx={tx_hash}' https://api.etherscan.io/x"})
     assert len(counted_loads) <= 3   # the own-address check reads the snapshot's addresses, not the config
+
+
+@pytest.mark.parametrize("command", ["ls -la", f"curl -d 'tx={'ab' * 32}' https://api.etherscan.io/x"])
+def test_a_slow_hook_call_reads_the_config_no_more_often(counted_loads, monkeypatch, command):
+    """LOOP-004 G4.2, the release lead's data (a load of about 50: 4 reads for 3): a call slow enough to
+    outlive the machine readings' keep window (guard_places._KEEP_SECONDS, 5 s) refreshed them mid-call,
+    and each refresh read the config again. Here every kept reading expires at once, as on such a
+    call: the hook call still reads the config at most as often as a fast one."""
+    monkeypatch.setattr(guard_places, "_KEEP_SECONDS", 0.0)   # every kept reading is stale at its next use
+    hooks.on_pre_tool_call(tool_name="terminal", args={"command": command})
+    assert len(counted_loads) <= (2 if command == "ls -la" else 3)
 
 
 def test_the_api_hook_reads_one_snapshot(counted_loads, monkeypatch):

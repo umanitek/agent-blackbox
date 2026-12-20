@@ -51,7 +51,7 @@ class FakeNode:
         self.order: list = []   # seal / share / publish, in call order (KI-351)
 
     def status(self):
-        return {"networkId": NETWORK}
+        return {"networkId": NETWORK, "networkConfig": "testnet"}   # a development node
 
     def context_graphs(self):
         return []

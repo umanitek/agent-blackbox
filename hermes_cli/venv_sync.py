@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import subprocess
+from contextlib import suppress
 from pathlib import Path
 
 from hermes_cli.steward import UPDATE_MECHANISMS
@@ -192,7 +193,7 @@ def _completion_attempts_path(project_root: Path) -> Path:
     return completion_pending_path(project_root).with_name("source-completion-attempts")
 
 
-def _record_completion_attempt(root: Path, *, failed: bool) -> None:
+def _record_completion_attempt(root: Path, *, failed: bool, reason: str = "") -> None:
     """Track consecutive completion-tail failures beside the pending marker.
 
     The pending marker itself is armed *before* the tail runs (a crash between
@@ -205,13 +206,28 @@ def _record_completion_attempt(root: Path, *, failed: bool) -> None:
         record.unlink(missing_ok=True)
         return
     try:
-        attempts = int(record.read_text(encoding="utf-8-sig").strip() or "0") + 1
+        attempts = int(record.read_text(encoding="utf-8-sig").split("\n", 1)[0].strip() or "0") + 1
     except (OSError, ValueError):
         attempts = 1
     try:
-        record.write_text(f"{attempts}\n", encoding="utf-8")
+        record.write_text(f"{attempts}\n" + (f"{' '.join(reason.split())}\n" if reason else ""), encoding="utf-8")
     except OSError:
         pass  # a read-only install state degrades to unbounded retries, never blocks boot
+
+
+def _last_sync_failure(root: Path) -> str:
+    """Why the last launch could not sync: the attempts record's second line."""
+    try:
+        return (_completion_attempts_path(root).read_text(encoding="utf-8-sig").splitlines()[1:] or ["unknown"])[0]
+    except (OSError, ValueError):
+        return "unknown"
+
+
+def _try_a_changed_lock_at_once(root: Path) -> None:
+    """Forget the failed attempts when the lock they tried to install has changed since."""
+    with suppress(OSError):
+        if (root / "uv.lock").stat().st_mtime > _completion_attempts_path(root).stat().st_mtime:
+            _record_completion_attempt(root, failed=False)
 
 
 def completion_retry_state(project_root: Path, *, now=None) -> tuple[bool, int, int]:
@@ -225,7 +241,7 @@ def completion_retry_state(project_root: Path, *, now=None) -> tuple[bool, int, 
 
     record = _completion_attempts_path(project_root)
     try:
-        attempts = int(record.read_text(encoding="utf-8-sig").strip() or "0")
+        attempts = int(record.read_text(encoding="utf-8-sig").split("\n", 1)[0].strip() or "0")
     except (OSError, ValueError):
         return True, 0, 0
     if attempts <= 0:
@@ -386,6 +402,8 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
         return _prepare_borrowed_launch(root, owner, current=current)
     pending = completion_pending_path(root)
     owed_to_cli = current and pending.is_file() and _supervised_child()
+    if not current:
+        _try_a_changed_lock_at_once(root)
     _may_retry, _attempts, _backoff = completion_retry_state(root)
     if not _may_retry and _attempts >= COMPLETION_RETRY_MAX_ATTEMPTS:
         # The tail has failed often enough that every relaunch re-running it
@@ -438,6 +456,13 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
     # venv interpreter symlinked to the same binary is still a different
     # interpreter (its own sys.prefix) and must re-exec once.
     same = os.path.normcase(os.path.abspath(python)) == os.path.normcase(os.path.abspath(sys.executable))
+    if not current and not _may_retry and same:
+        # Nothing was synced above, so a relaunch would land back here, forever.
+        wait = f"tried again in about {_backoff // 60 + 1} min" if _backoff else "not tried again by itself"
+        print(f"hermes: the last update's packages are still missing ({_attempts} failed attempts, {wait}); running with "
+              f"the previous ones. `hermes update` tries now. Last reason: {_last_sync_failure(root)}",
+              file=sys.stderr, flush=True)
+        return None
     if not current or not same:
         publish_launchers(root)
         return python
@@ -467,6 +492,9 @@ def _prepare_borrowed_launch(root: Path, owner: Path, *, current: bool) -> Path 
     from hermes_cli.update_lock import UpdateLock
 
     if not current:
+        _try_a_changed_lock_at_once(root)
+        if not completion_retry_state(root)[0]:
+            raise RuntimeError(f"dependency sync keeps failing and waits before the next try: {_last_sync_failure(root)}")
         lock = UpdateLock(install_root=root, checkout_first=False)  # R6, as in prepare_launch
         if not lock.acquire():
             raise RuntimeError("an update is still running; wait for it to exit, then relaunch Hermes")
@@ -576,8 +604,14 @@ def _sync_source_dependencies(root: Path, *, arm: bool, borrowed_from: Path | No
     extras = legacy_selection(root) if not runtime_facts_path(root).is_file() else None
     # Same order as `hermes update`: an interrupted update or a hand-run
     # `git pull` leaves this tree's lockfile ahead of the installed tools.
-    ensure_tools_for_sync()
-    pm.sync_venv(extras, explicit=True, project_root=root, evict_incompatible_plugins=True)
+    try:
+        ensure_tools_for_sync()
+        pm.sync_venv(extras, explicit=True, project_root=root, evict_incompatible_plugins=True)
+    except Exception as exc:
+        # Counted like a failed tail: launches back off instead of building the same failure every time.
+        _record_completion_attempt(root, failed=True, reason=str(exc))
+        raise
+    _record_completion_attempt(root, failed=False)
     collect_superseded_generations(root)
     if borrowed_from is not None:
         return  # The checkout's markers describe the owner's environment, not this one.

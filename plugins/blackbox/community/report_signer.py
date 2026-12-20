@@ -74,7 +74,7 @@ def network_environment(status: Optional[Mapping[str, object]]) -> str:
     """The signing environment for a node status: its DKG network id ("" when
     unknown). THE one definition — writers sign with it, readers verify with
     it, so the two can never disagree."""
-    return str((status or {}).get("networkId") or "")
+    return signing.NodeNetwork.from_status(status).environment
 
 
 def resolve_report_signer(client: DkgClient, graph: str) -> Optional[ReportSigner]:

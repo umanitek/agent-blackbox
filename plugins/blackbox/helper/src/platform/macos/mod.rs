@@ -5,6 +5,7 @@
 //! Shield's real-time watch loop.
 //! Compiled only for macOS (`super`'s `#[cfg(target_os)]`).
 
+pub mod egress_ports;
 pub mod enforce;
 mod enforcer;
 pub(crate) mod file_shield;

@@ -24,7 +24,7 @@ surfaces), see the root `SECURITY.md`. This document covers Blackbox only.
   agent inside the operating system's own sandbox, built from the protected list. The kernel then
   refuses the open, the write or the job, whatever a program computes at run time. It is on by
   default where it is available.
-- **The system protection helper.** An optional root helper watches protected items with the
+- **The system protection helper.** A root helper watches protected items with the
   operating system's file events and enforces some Network Shield plans. Its reports are signed.
 
 Layer 1 judges what a call says. Layer 2 judges what a process does. Only Layer 2 is a guarantee
@@ -112,7 +112,8 @@ dashboard's approval prompt.
 
 ### T1. Editing Blackbox's settings or config
 
-An agent changes Blackbox's mode, turns a shield off, or rewrites the config that holds them.
+An agent changes Blackbox's mode, turns a shield off, rewrites the config that holds them, or changes
+Hermes' saved plugin catalogue, which decides whether Hermes loads Blackbox.
 
 - **Enforced at:** `plugins/blackbox/detection/paths/guard_settings.py` and `guard_places.py`
   (Layer 1); `plugins/blackbox/shields/files/sandbox/places.py` (Layer 2: Blackbox's places are
@@ -125,6 +126,7 @@ An agent changes Blackbox's mode, turns a shield off, or rewrites the config tha
   `tests/plugins/test_blackbox_self_protection_scripts.py`,
   `tests/plugins/test_blackbox_agent_sandbox_own_settings.py`,
   `tests/plugins/test_blackbox_addon_self_protection.py`,
+  `tests/plugins/test_blackbox_hermes_catalog_places.py`,
   `tests/plugins/test_blackbox_tamper_counts.py`.
 - **Residual:** on hooks only, a change built from pieces the rule cannot join, or made later by a
   program started earlier, is not seen (see U1).
@@ -218,7 +220,7 @@ An agent reads the key that signs reports or the helper's key folder.
 An agent's file tool, shell command or MCP tool names a protected item, a folder above it, or a
 spelling that resolves to it.
 
-- **Enforced at:** `plugins/blackbox/detection/paths/protected.py`, `plugins/blackbox/shields/files`.
+- **Enforced at:** `plugins/blackbox/detection/paths/protected/`, `plugins/blackbox/shields/files`.
 - **Refusal:** blocked in every mode with "Access to a user-protected path". A whole-tree command
   over a folder that holds a protected item is refused with advice to name the subfolders instead.
 - **Counted by:** findings log (`files:file-hit`, `files:folder-hit`, never with file contents).
@@ -420,8 +422,12 @@ These are known limits, stated plainly. They are not secret; they are why Layer 
   The guard lists these in `KNOWN_LIMITS` (`plugins/blackbox/detection/paths/guard_settings.py`).
   The sandbox closes them for sandboxed agents.
 - **U2. macOS sandbox limits.** Setuid programs cannot run inside the sandbox. Programs the agent
-  compiles that drive other apps through the system's own frameworks are not fully closed. Keychain
-  and camera/microphone permissions are not controllable yet.
+  compiles that drive other apps through the system's own frameworks are not fully closed. The
+  keychain permission is not controllable yet. A sandboxed agent can still read the arguments and
+  environment of the person's other programs (the `KERN_PROCARGS2` call: Seatbelt never mediates it,
+  and the kernel checks only that both run as the same user), and environments can hold keys and
+  tokens. The sandbox's own `ps` will not show environments, but a program can make the call
+  itself. Only running each agent as its own user id closes it (decision pending, DEC-172).
 - **U3. Linux.** The sandbox's Linux port (`blackbox-sandbox`: namespaces, seccomp, Landlock) is
   newer than macOS's and less proven on real machines. It needs kernel support (Landlock at a
   recent ABI) and falls back to hooks only where that is missing. Some network rules depend on

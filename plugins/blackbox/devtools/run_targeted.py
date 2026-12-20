@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Run a targeted list of Blackbox test files, safely: the team's one way in.
+
+Usage (from the repository root, or any worktree of it)::
+
+    python3 plugins/blackbox/devtools/run_targeted.py \\
+        tests/plugins/test_blackbox_architecture.py \\
+        'tests/plugins/test_blackbox_shields_*.py' -- -q --tb=short
+
+Each argument before ``--`` is a test file or a glob, relative to the repository root.
+QUOTE globs, so this script expands them, not the shell. Everything after ``--`` goes to
+pytest unchanged.
+
+It wraps ``scripts/run_tests.sh``, which Hermes owns and which runs the WHOLE repository
+(about ten minutes) when its ``--files`` list is empty. That has happened when a zsh glob
+came out empty (LES-146, LES-152). This wrapper:
+
+1. **Expands the list itself and refuses** an empty list, a pattern that matches nothing
+   (even when the others match), and anything that is not a ``test_*.py`` file. Then it
+   prints the count.
+2. **Pins the interpreter.** It sets ``HERMES_PYTHON`` to the team's ``.venv-test`` in the
+   main checkout (or ``--python``), checks that interpreter has pytest and
+   ``rdflib==7.6.0``, and stops the run unless the runner names that interpreter
+   (LES-234). The runner ignores ``HERMES_PYTHON`` without saying so in two cases: when
+   the shell was activated, or when the interpreter has no pytest.
+3. **Prints every skip reason** at the end (LES-204). It also fails the run when a file
+   skipped because a module could not be imported, because a skipped file has not passed.
+
+Exit status: 0 only when the runner passed, every file reported, and no skip came from a
+missing module. 2 means the list or the interpreter was refused before anything ran.
+
+This is a stdlib-only script, not a package: nothing in the plugin imports it.
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Optional, Sequence
+
+REFUSED = 2
+RUNNER = Path("scripts") / "run_tests.sh"
+TEAM_VENV = ".venv-test"
+RDFLIB_VERSION = "7.6.0"  # what CI installs for the Blackbox lane
+# The runner prints this line only when it really uses HERMES_PYTHON.
+NAMED_PREFIX = "using HERMES_PYTHON: "
+# Each of these lines means the runner has chosen another interpreter, or has already
+# started without naming ours.
+OTHER_INTERPRETER_MARKERS = (
+    "re-running under run-in-hermes-env",
+    "running per-file parallel test suite",
+    "launching test runner",
+)
+# How a skip caused by a missing dependency reads (pytest.importorskip, ImportError).
+MISSING_MODULE_MARKERS = ("could not import", "no module named")
+PROBE_TIMEOUT_S = 60  # git and the interpreter probe answer in well under a second
+# Once the runner closes its output it is exiting; this only bounds a wedged exit.
+EXIT_TIMEOUT_S = 120
+
+
+class Refused(Exception):
+    """The run was refused before anything started. The message says why."""
+
+
+@dataclass(frozen=True)
+class Skip:
+    """One skipped test: the file it is in, its name, and pytest's reason."""
+
+    file: str
+    test: str
+    reason: str
+
+    @property
+    def missing_module(self) -> bool:
+        return any(marker in self.reason.lower() for marker in MISSING_MODULE_MARKERS)
+
+
+# ---------------------------------------------------------------- the list
+
+
+def expand(patterns: Sequence[str], repo_root: Path) -> list[str]:
+    """Expand *patterns* (files or globs, relative to *repo_root*) into repo-relative test files.
+
+    Raises :class:`Refused` for an empty list, any pattern that matches nothing, or a match
+    that is not a ``test_*.py`` file. Duplicates are kept once, in first-seen order.
+    """
+    if not patterns:
+        raise Refused("no test files given (an empty list would run the WHOLE repository suite)")
+    files: list[str] = []
+    unmatched: list[str] = []
+    for pattern in patterns:
+        # WHY not glob(root_dir=...): that needs Python 3.10, and macOS's own python3 is older.
+        found = glob.glob(os.path.join(glob.escape(str(repo_root)), pattern), recursive=True)
+        matches = sorted(os.path.relpath(path, repo_root) for path in found)
+        if not matches:
+            unmatched.append(pattern)
+        files.extend(matches)
+    if unmatched:
+        raise Refused("these patterns match no file: " + ", ".join(unmatched))
+    not_tests = [f for f in files if not _is_test_file(repo_root / f)]
+    if not_tests:
+        raise Refused("not a test_*.py file: " + ", ".join(not_tests))
+    return list(dict.fromkeys(files))
+
+
+def _is_test_file(path: Path) -> bool:
+    return path.is_file() and path.name.startswith("test_") and path.suffix == ".py"
+
+
+# ---------------------------------------------------------------- the interpreter
+
+
+def default_python(repo_root: Path) -> Path:
+    """The team's ``.venv-test`` interpreter, in the MAIN checkout (worktrees have none).
+
+    The main checkout is the parent of git's common directory, so a Foreman worktree finds
+    the same environment as the checkout it was cut from.
+    """
+    common = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=repo_root, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT_S,
+    ).stdout.strip()
+    main_checkout = Path(common).parent if common else repo_root
+    return main_checkout / TEAM_VENV / "bin" / "python"
+
+
+def check_python(python: Path) -> None:
+    """Refuse an interpreter that is missing, has no pytest, or has a different rdflib."""
+    if not os.access(python, os.X_OK):
+        raise Refused(f"test interpreter not found: {python} (pass --python)")
+    probe = subprocess.run(
+        [str(python), "-c", "import pytest, rdflib; print(rdflib.__version__)"],
+        capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT_S,
+    )
+    if probe.returncode != 0:
+        raise Refused(f"{python} cannot import pytest and rdflib (LES-204/234)")
+    version = probe.stdout.strip()
+    if version != RDFLIB_VERSION:
+        raise Refused(f"{python} has rdflib {version}; the Blackbox lane needs {RDFLIB_VERSION}")
+
+
+# ---------------------------------------------------------------- the run
+
+
+def runner_command(repo_root: Path, files: Sequence[str], passthrough: Sequence[str],
+                   report_dir: Path) -> list[str]:
+    """The ``run_tests.sh`` command, with a JUnit report per file under *report_dir*.
+
+    WHY ``$TMPDIR`` in the report path: the runner gives each file's pytest process its
+    own fresh ``TMPDIR`` and passes no other variable of ours through its clean
+    environment. pytest expands variables in ``--junitxml``, so each file writes its own
+    report and none overwrites another.
+    """
+    report = f"--junitxml={report_dir}${{TMPDIR}}.xml"
+    # xunit1 writes each case's ``file``, so a report is matched to its file exactly.
+    return [str(repo_root / RUNNER), "--files", ":".join(files), "--", *passthrough,
+            "-o", "junit_family=xunit1", report]
+
+
+def run(command: Sequence[str], python: Path, repo_root: Path) -> int:
+    """Run the runner, echo its output, and stop it if it does not name *python*.
+
+    Returns the runner's exit status. Raises :class:`Refused` when the runner picked
+    another interpreter.
+    """
+    env = dict(os.environ, HERMES_PYTHON=str(python))
+    # WHY: the runner prefers an activated environment over HERMES_PYTHON, without a word.
+    env.pop("__HERMES_ACTIVATED", None)
+    proc = subprocess.Popen(command, cwd=repo_root, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    named = False
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+        if not named and NAMED_PREFIX + str(python) in line:
+            named = True
+        elif not named and any(marker in line for marker in OTHER_INTERPRETER_MARKERS):
+            _stop(proc)
+            raise Refused(f"the runner did not name {python} as HERMES_PYTHON; stopped it (LES-234)")
+    status = proc.wait(timeout=EXIT_TIMEOUT_S)
+    if not named:
+        raise Refused(f"the runner never named {python} as HERMES_PYTHON (LES-234)")
+    return status
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    """Stop the runner this script started, with its whole process group.
+
+    POSIX only, like the bash runner it wraps (run_tests.sh does not run on Windows).
+    """
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)  # windows-footgun: ok -- wraps a bash script, POSIX only
+    except ProcessLookupError:
+        pass
+    try:
+        proc.wait(timeout=EXIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)  # windows-footgun: ok -- as above
+        proc.wait(timeout=EXIT_TIMEOUT_S)
+
+
+# ---------------------------------------------------------------- the reports
+
+
+def read_reports(report_dir: Path) -> tuple[set[str], list[Skip]]:
+    """Read every JUnit report under *report_dir*: the files that reported, and every skip."""
+    reported: set[str] = set()
+    skips: list[Skip] = []
+    for report in sorted(report_dir.rglob("*.xml")):
+        for case in ET.parse(report).getroot().iter("testcase"):
+            file = case.get("file") or _file_from_classname(case.get("classname", ""))
+            reported.add(file)
+            for skipped in case.findall("skipped"):
+                reason = skipped.get("message") or (skipped.text or "").strip()
+                skips.append(Skip(file, case.get("name", ""), reason))
+    return reported, skips
+
+
+def _file_from_classname(classname: str) -> str:
+    """``tests.plugins.test_x.TestY`` → ``tests/plugins/test_x.py`` (pytest's default naming)."""
+    parts = classname.split(".")
+    while parts and not parts[-1].startswith("test_"):
+        parts.pop()
+    return "/".join(parts) + ".py" if parts else classname
+
+
+def summarise(files: Sequence[str], reported: Iterable[str], skips: Sequence[Skip],
+              selecting: bool = False) -> list[str]:
+    """Print the skip reasons and return the problems that make the run not green.
+
+    A file that wrote no report is could-not-tell, and that is a problem, unless *selecting*
+    is set (``-k``/``-m`` was passed). With a selection, a file whose tests were all
+    deselected is expected to stay silent, so it gets a warning instead.
+    """
+    print(f"\n▶ skip reasons ({len(skips)} skipped)")
+    for skip in skips:
+        print(f"  SKIPPED {skip.file}::{skip.test} — {skip.reason}")
+    problems = [f"skipped for a missing module: {s.file}::{s.test}" for s in skips if s.missing_module]
+    silent = sorted(set(files) - set(reported))
+    if silent and selecting:
+        print("  note: no tests selected in: " + ", ".join(silent))
+    elif silent:
+        problems.append("no report from (could not tell): " + ", ".join(silent))
+    return problems
+
+
+# ---------------------------------------------------------------- entry
+
+
+def main(argv: Optional[Sequence[str]] = None, repo_root: Optional[Path] = None) -> int:
+    """Parse *argv*, check the list and the interpreter, run, and report. Returns the exit status."""
+    args = _parse(argv)
+    root = (repo_root or Path.cwd()).resolve()
+    try:
+        files = expand(args.patterns, root)
+        print(f"▶ {len(files)} test file(s):")
+        for file in files:
+            print(f"  {file}")
+        python = Path(args.python) if args.python else default_python(root)
+        check_python(python)
+        with tempfile.TemporaryDirectory(prefix="bb-targeted-") as reports:
+            status = run(runner_command(root, files, args.passthrough, Path(reports)), python, root)
+            reported, skips = read_reports(Path(reports))
+    except Refused as refusal:
+        print(f"✗ refused: {refusal}", file=sys.stderr)
+        return REFUSED
+    selecting = any(arg in ("-k", "-m") or arg.startswith(("-k=", "-m=")) for arg in args.passthrough)
+    problems = summarise(files, reported, skips, selecting)
+    for problem in problems:
+        print(f"✗ {problem}", file=sys.stderr)
+    return status or (1 if problems else 0)
+
+
+def _parse(argv: Optional[Sequence[str]]) -> argparse.Namespace:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    passthrough: list[str] = []
+    if "--" in argv:
+        cut = argv.index("--")
+        argv, passthrough = argv[:cut], argv[cut + 1:]
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("patterns", nargs="*", help="test files or quoted globs, repo-relative")
+    parser.add_argument("--python", help=f"test interpreter (default: the main checkout's {TEAM_VENV})")
+    args = parser.parse_args(argv)
+    args.passthrough = passthrough
+    return args
+
+
+if __name__ == "__main__":
+    sys.exit(main())

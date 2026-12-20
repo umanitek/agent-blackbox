@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 import os
-import secrets
 import socket
 import subprocess
 import threading
@@ -27,12 +26,11 @@ from pathlib import Path
 from typing import Any
 
 from ..kernel import constants, sparql_text, threat_ids
-from ..kernel.browser_boundary import LOOPBACK_HOSTS, BrowserBoundary
 from ..kernel.host_command import hermes_argv
 from .. import attach, shields
 from ..sync import WAIT_CEILING_SECONDS, read_durable_progress
 from . import (agent_coverage_routes, agent_hooks_routes, approval_routes, community_routes, direct_reads, docs_routes, frame_guard, graph_pages, guard_routes, lifecycle, model_connect_routes,
-               notify_routes, playground_routes, protection_routes, security_routes, shields_routes, sync_meter, sync_timing)
+               notify_routes, playground_routes, protection_routes, security_routes, session_gate, shields_routes, sync_meter, sync_timing, verified_listing_routes)
 from .assistant import runner as assistant_runner
 from .graph_pages import _balanced_graph_entries, _graph_entries
 from .network_sync import network_sync_argv as _network_sync_argv
@@ -72,7 +70,7 @@ _FONT_FILES = frozenset({
     "ibm-plex-mono-600-latin.woff2", "ibm-plex-mono-600-latin-ext.woff2",
 })
 #: The sub-packages that add their own routes and pages, each through ``register(app, swr)``.
-_ROUTE_PACKAGES = (shields_routes, docs_routes, playground_routes, model_connect_routes, agent_coverage_routes, guard_routes, agent_hooks_routes, approval_routes, notify_routes, protection_routes, security_routes)
+_ROUTE_PACKAGES = (shields_routes, docs_routes, playground_routes, model_connect_routes, agent_coverage_routes, guard_routes, agent_hooks_routes, approval_routes, notify_routes, protection_routes, security_routes, verified_listing_routes)
 def _dkg_durable_progress(dkg_home: str, context_graph_id: str) -> dict[str, Any]:
     """Read the latest resumable VM offset reported by the managed DKG."""
     return read_durable_progress(dkg_home, context_graph_id)
@@ -680,19 +678,10 @@ def create_app(*, manage_blackbox: bool = False):
 
     app = FastAPI(title="Agent Blackbox", docs_url=None, redoc_url=None)
 
-    # Browser-boundary hardening (KI-028 / LES-006): Host + Origin allowlist
-    # and a per-process change token on every state-changing request. The UI
-    # receives the token via /api/session (same-origin only, unreachable
-    # through DNS rebinding thanks to the Host gate).
-    _session_token = secrets.token_urlsafe(32)
-    BrowserBoundary(LOOPBACK_HOSTS, lambda _request: _session_token).install(app)   # loopback Hosts only
+    # Browser-boundary hardening (KI-028 / LES-006): Host + Origin allowlist and a per-process change
+    # token on every state-changing request, given only to a browser the person paired (session_gate).
+    session_gate.install(app)   # loopback Hosts only
     frame_guard.install(app)   # outermost: no other page frames the dashboard, refusals included (clickjacking)
-
-    @app.get("/api/session")
-    async def session():   # async: every hook asks this first; it must never wait for a pool thread (KI-552)
-        """Hand the UI its mutation token. Reachable only by genuine local
-        origins (the middleware rejects rebound/foreign hosts first)."""
-        return {"token": _session_token}
 
     _rescan_state: dict[str, Any] = {"stop": False}   # the background loops' "shutting down" flag
     _agent_rescan = agent_coverage_routes.AgentRescan(stopped=lambda: _rescan_state["stop"])
@@ -992,7 +981,7 @@ def create_app(*, manage_blackbox: bool = False):
         malformed body can't corrupt config.
         """
         try:
-            result = settings.write_settings(payload, sharing_consent=community.consent.for_settings(payload), validators=shields.settings_validators())   # on = opt back in
+            result = community.consent.save_settings(payload, validators=shields.settings_validators())   # turning sharing on = opting in
             if result.get("ok"):
                 shields_routes.refresh_after_save(_swr_store)
             return JSONResponse(shields_routes.with_shields(community_routes.effective_sharing(result)), status_code=200 if result.get("ok") else 400)
@@ -1380,23 +1369,12 @@ def create_app(*, manage_blackbox: bool = False):
 
     @app.post("/api/agents/protection")
     def save_agent_protection(payload: dict[str, Any] = Body(...)) -> Any:
-        """Apply desired protection for selected targets — under the one attach lock, so a sweep already under way never re-attaches a target switched off meanwhile."""
-        rows: list[dict[str, Any]] = []
-        with attach.ATTACH_LOCK:
-            for item in payload.get("targets") or []:
-                if not isinstance(item, dict):
-                    continue
-                kind = str(item.get("kind") or "").lower()
-                target = str(item.get("target") or "").strip()
-                if not target:
-                    continue
-                found = attach.discovered_target(kind, target)   # only an agent this machine has, by its discovered folder
-                if found is None:
-                    rows.append({"kind": kind, "target": target, "ok": False, "error": "not an agent Blackbox found on this machine"})
-                    continue
-                row = attach.set_protection(kind, str(found), bool(item.get("enabled")))
-                if row is not None:
-                    rows.append(row)
+        """Apply desired protection for selected targets (``attach.apply_switches``: the agents the approval gate judged)."""
+        try:
+            wanted = attach.switches(payload.get("targets"))   # every row read before any is applied
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc), "targets": []}, status_code=400)
+        rows = attach.apply_switches(wanted)
         ok = all(row.get("ok") for row in rows) if rows else False
         return JSONResponse({"ok": ok, "targets": rows}, status_code=200 if ok else 400)
 
@@ -1633,13 +1611,11 @@ def create_app(*, manage_blackbox: bool = False):
     return app
 
 
-def start_dashboard(port: int = constants.DEFAULT_DASHBOARD_PORT) -> None:
-    """Run the dashboard with uvicorn on ``127.0.0.1:{port}`` (blocking)."""
+def start_dashboard(port: int = constants.DEFAULT_DASHBOARD_PORT, prepare: Any = None) -> None:
+    """Run the dashboard with uvicorn on ``127.0.0.1:{port}`` (blocking); *prepare* gets the server first."""
     import uvicorn
 
-    uvicorn.run(
-        create_app(manage_blackbox=True),
-        host="127.0.0.1",
-        port=int(port),
-        log_level="warning",
-    )
+    server = uvicorn.Server(uvicorn.Config(create_app(manage_blackbox=True), host="127.0.0.1", port=int(port), log_level="warning"))
+    if prepare is not None:
+        prepare(server)   # e.g. ``command.record_when_serving``: something to do once the port is bound
+    server.run()

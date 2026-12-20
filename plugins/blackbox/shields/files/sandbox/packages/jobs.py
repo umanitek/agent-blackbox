@@ -106,7 +106,7 @@ PERSONS_PREFERENCES = frozenset({
     "HOMEBREW_NO_COLOR", "HOMEBREW_NO_GITHUB_API", "HOMEBREW_NO_INSECURE_REDIRECT",
 })
 #: ``export NAME=value`` / ``NAME=value`` in a shell startup file, the value plain or quoted.
-_PREFERENCE_LINE = re.compile(r"^\s*(?:export\s+)?(HOMEBREW_NO_[A-Z_]+)=([\"']?)([A-Za-z0-9]{1,8})\2\s*(?:#.*)?$", re.MULTILINE)
+_PREFERENCE_LINE = re.compile(r"^[^\S\n]*(?:export\s+)?(HOMEBREW_NO_[A-Z_]+)=([\"']?)([A-Za-z0-9]{1,8})\2\s*(?:#.*)?$", re.MULTILINE)
 _MAX_STARTUP_BYTES = 256 * 1024
 
 

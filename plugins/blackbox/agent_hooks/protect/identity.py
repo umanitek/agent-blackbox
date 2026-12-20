@@ -1,8 +1,11 @@
-"""Which instance and which agent a hook event belongs to — the runner's sibling (standard
+"""Which instance a hook event belongs to — the runner's sibling (standard
 library only; copied beside ``runner.py`` into Blackbox's data folder).
 
 ``identity`` reads the fields each agent's documented payload names an instance by;
-``effective_agent`` tells a Devin session that runs Claude Code's hook file from Claude Code.
+whose event it is when another agent runs this hook file is decided from the process that ran it
+(``observe.hook_program``), never here from a variable;
+``prove_dashboard`` tells the runner whether what answers on the dashboard's port is Blackbox's own
+dashboard (DEC-176), before it takes a verdict from it.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import os
 import re
 import stat
 from pathlib import Path
+from urllib.parse import urlsplit
 
 #: The environment variable that moves each agent's config home — its PROFILE (the catalogue's
 #: ``Host.home_env``, repeated here because the runner imports nothing of the plugin).
@@ -44,6 +48,9 @@ def identity(agent: str, payload: dict, _first) -> dict:
         "profile": os.environ.get(HOME_ENV.get(agent, ""), "")[:500] if agent in HOME_ENV else "",
         "entry": os.environ.get("CLAUDE_CODE_ENTRYPOINT", "")[:40] if agent == "claude-code" else "",
         "pid": os.getppid(),
+        # The runner itself: the dashboard checks that THIS process holds the connection the event
+        # came in on, before it records anything (DEC-144).
+        "runner_pid": os.getpid(),
     }
 
 
@@ -65,31 +72,6 @@ def workspace(payload: dict, _first) -> str:
     except OSError:
         return ""
     return "" if here in ("/", str(Path.home())) else here
-
-
-#: Devin CLI sets this for every hook it runs.
-DEVIN_ENV = "DEVIN_PROJECT_DIR"
-
-
-def devin_config() -> Path:
-    """Devin's user config (read at call time: the home folder can differ per profile)."""
-    return Path.home() / ".config" / "devin" / "config.json"
-
-
-def effective_agent(agent: str) -> str:
-    """The agent an event really comes from. WHY: Devin CLI reads Claude Code's hook files by
-    default, so a Devin session runs the hook written for Claude Code. That event is Devin's —
-    and it is DROPPED ("") when Devin's own config already carries Blackbox's hooks, so one
-    action is never checked and counted twice."""
-    if agent != "claude-code" or not os.environ.get(DEVIN_ENV):
-        return agent
-    try:
-        with open(devin_config(), encoding="utf-8-sig") as handle:
-            if "agent-hooks" in handle.read(256 * 1024):
-                return ""
-    except OSError:
-        pass
-    return "devin"
 
 
 #: Events after which the agent's transcript holds a model answer (and so the model's name).
@@ -199,3 +181,84 @@ def inside_sandbox(canary: Path) -> bool:
             refused.errno == errno.EPERM or (refused.errno == errno.EACCES and facts.st_dev != folder.st_dev))
     except OSError:
         return False
+
+
+#: The dashboard's record of its own process (``dashboard.command.DASHBOARD_RECORD_FILE``, repeated
+#: here because the runner imports nothing of the plugin), beside the runner.
+DASHBOARD_RECORD = "dashboard.json"
+#: This OS's lookup of who listens on a port, copied beside the runner where the OS has one
+#: (``agent_hooks.RUNNER_LOOKUPS``; its ``listening_owner(port)`` answers a pid or None).
+LOOKUP_FILE = "dashboard_lookup.py"
+#: Why a listener was not taken as the dashboard: another of this user's processes holds the port,
+#: or the lookup could not tell (another user's listener, two holders, no record of the dashboard).
+NOT_OURS, COULD_NOT_TELL = "not-ours", "could-not-tell"
+#: The event field that carries why the runner judged it here (one of the two above).
+UNPROVEN_KEY = "dashboard_unproven"
+
+
+class UnprovenDashboard(Exception):
+    """The listener on the dashboard's port is not proven to be Blackbox's dashboard; its ``args[0]``
+    is :data:`NOT_OURS` or :data:`COULD_NOT_TELL`. The runner then judges the call itself."""
+
+
+def _lookup():
+    """This OS's ``listening_owner``, loaded from :data:`LOOKUP_FILE` beside this file; None where
+    there is none (macOS until its lookup lands, Windows): the dashboard is then not checked, as
+    the status page says ("dashboard identity not checked on this system")."""
+    path = Path(__file__).with_name(LOOKUP_FILE)
+    if not path.is_file():
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("blackbox_dashboard_lookup", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return getattr(module, "listening_owner", None)
+
+
+def _recorded(port: int) -> tuple | None:
+    """``(pid, start)`` the dashboard recorded for *port* (start None where the OS keeps none); None:
+    no record, unreadable, or another port."""
+    try:
+        with open(Path(__file__).with_name(DASHBOARD_RECORD), encoding="utf-8-sig") as handle:
+            record = json.loads(handle.read(4096))
+        start = record.get("start")
+        return (int(record["pid"]), None if start is None else int(start)) if int(record["port"]) == port else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _started(pid: int) -> int | None:
+    """When *pid* started (``/proc/<pid>/stat`` field 22), as the dashboard recorded its own
+    (``dashboard.command.started_ticks``); None where it can not be read."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            return int(handle.read(4096).rsplit(b")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def prove_dashboard(url: str, lookup=None, body: dict | None = None) -> None:
+    """Return when the ONE process listening on *url*'s port is the one the dashboard recorded, or when
+    this OS has no lookup (today's behaviour); raise :class:`UnprovenDashboard` otherwise.
+
+    WHY (LOOP-004 N1, CWE-940): any local program that binds the dashboard's port first — before
+    the dashboard starts or after it stopped — answered ``allow`` to every agent's every call. A
+    lookup that can not tell is unproven too (DEC-176): judging here is the safe side, and it is
+    said as could-not-tell, never as a finding. *body* (the event) is marked with why
+    (:data:`UNPROVEN_KEY`), so the plugin that records it counts it (``protect.unverified``)."""
+    lookup = lookup or _lookup()
+    if lookup is None:
+        return
+    port = urlsplit(url).port
+    if port is None:
+        port = -1   # no port: the lookup can not tell
+    owner, recorded = lookup(port), _recorded(port)
+    if owner is None or recorded is None:
+        reason = COULD_NOT_TELL
+    elif owner != recorded[0] or (recorded[1] is not None and _started(owner) != recorded[1]):   # or the pid reused
+        reason = NOT_OURS
+    else:
+        return
+    if body is not None:
+        body[UNPROVEN_KEY] = reason
+    raise UnprovenDashboard(reason)

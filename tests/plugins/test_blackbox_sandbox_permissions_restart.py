@@ -25,6 +25,7 @@ from plugins.blackbox import approvals
 from plugins.blackbox.agent_hooks import observe, owners, tracking
 from plugins.blackbox.agent_hooks.instances import store
 from plugins.blackbox.agent_hooks.protect import events as hook_events, runner
+from plugins.blackbox.agent_hooks.protect import event_fields
 from plugins.blackbox.dashboard.shields_routes import api_routes
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.kernel import settings as kernel_settings
@@ -101,9 +102,9 @@ def test_a_hook_inside_a_linux_pid_namespace_is_recorded_under_its_host_pid(home
     monkeypatch.setattr(runner, "sandboxed", lambda: True)
     body = runner.summary("claude-code", "session_start", {"session_id": "s", "cwd": str(home)})
     assert body["sandbox_id"] == scope
-    monkeypatch.setattr(hook_events, "host_pid", lambda sandbox_id, pid: 7001 if (sandbox_id, pid) == (scope, 2) else pid)
-    assert hook_events._identity({**body, "pid": 2})["pid"] == 7001
-    assert hook_events._identity({**body, "pid": 2, "sandboxed": False})["pid"] == 2, "only a canary-proven hook is mapped"
+    monkeypatch.setattr(event_fields, "host_pid", lambda sandbox_id, pid: 7001 if (sandbox_id, pid) == (scope, 2) else pid)
+    assert event_fields._identity({**body, "pid": 2})["pid"] == 7001
+    assert event_fields._identity({**body, "pid": 2, "sandboxed": False})["pid"] == 2, "only a canary-proven hook is mapped"
     monkeypatch.setattr(runner, "sandboxed", lambda: False)
     assert "sandbox_id" not in runner.summary("claude-code", "session_start", {"session_id": "s"}), "only from inside"
 

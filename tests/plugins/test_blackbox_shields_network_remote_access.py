@@ -7,10 +7,15 @@ failed logins count per source in a window and auto-block only when switched on 
 always-allowed address); the plan's remote part is all-off while the shield is off and follows
 the lock (relay domains refused only with DNS Shield) — switching the lock off undoes it; ending
 a session accepts only a live session of a kind with its own process, once, expiring; remote-
-control apps and tunnels are recognised by the program; the reads and writes refuse while off.
+control apps and tunnels are recognised by the program; the reads and writes refuse while off —
+except while SSH access (strict or maximum) keeps the remote part in force with the shield off: the
+page is open exactly while the plan applies its blocks, so a block in force can always be seen and
+lifted (BB-018).
 """
 
 from __future__ import annotations
+
+import time
 
 import pytest
 
@@ -259,6 +264,42 @@ def test_the_remote_reads_and_writes_refuse_while_the_shield_is_off(monkeypatch)
         assert refused.value.status == 409
 
 
+def test_with_the_shield_off_an_auto_block_ssh_access_applies_can_be_seen_and_lifted(monkeypatch):
+    """BB-018 (live round 4, 2026-12-10): at SSH access strict with Network Shield off, failed logins
+    auto-blocked an address and the block was in force, but the remote-access read and
+    ``unblock-address`` answered 409 "Switch Network Shield on" — only the block's expiry lifted it."""
+    monkeypatch.setattr(network_mode, "current", lambda: network_mode.build(enabled=False))
+    monkeypatch.setattr(network_mode, "stored_section", lambda: {"ssh_level": "strict"})
+    now = time.time()
+    failures = [_failed("203.0.113.66", now - i) for i in range(6)]
+    remote_access.record(remote_access.validate(_remote(sessions=(), events=failures), now), now)
+    assert remote_lock.check_failures(now) == ["203.0.113.66"]
+    assert "203.0.113.66" in enforcement.plan(network_mode.current(), None)["remote"]["block"], "in force, shield off"
+
+    assert [b["ip"] for b in api.remote(None, {})["blocked"]] == ["203.0.113.66"], "the person sees the block"
+    api.API.writes["unblock-address"](None, {"ip": "203.0.113.66"})
+    assert enforcement.plan(network_mode.current(), None)["remote"]["block"] == [], "and lifts it"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("level", ["flag", "strict", "maximum"])
+def test_the_remote_access_page_is_open_exactly_while_the_plan_applies_its_blocks(monkeypatch, enabled, level):
+    """BB-018: one definition of "the remote part is in force" for the plan and for the page, so a
+    block the helper applies is never out of the person's reach (and the page never offers controls
+    that apply nothing)."""
+    monkeypatch.setattr(network_mode, "current", lambda: network_mode.build(enabled=enabled))
+    monkeypatch.setattr(network_mode, "stored_section", lambda: {"ssh_level": level})
+    remote_lock.block("198.51.100.9", 60)
+    applied = "198.51.100.9" in enforcement.plan(network_mode.current(), None)["remote"]["block"]
+    try:
+        api.remote(None, {})
+        open_now = True
+    except ShieldApiError as refused:
+        assert refused.status == 409
+        open_now = False
+    assert open_now == applied, f"shield {'on' if enabled else 'off'}, SSH access {level}"
+
+
 def test_the_status_says_remote_access_is_locked_only_while_the_helper_reports_it_applied():
     """Review 2026-11-21, finding 6b: enforcer_status.summary() had no remote_lock_active, so the
     posture check marked Remote Login "bad" while Blackbox's lock was on."""
@@ -279,3 +320,22 @@ def test_a_macos_system_program_is_never_taken_for_a_remote_control_app():
     ])
     parsec = [app for app in found["apps"] if app["id"] == "parsec"]
     assert len(parsec) == 1 and parsec[0]["pids"] == [20]
+
+
+@pytest.mark.parametrize("switch", [True, False])
+@pytest.mark.parametrize("level", ["flag", "strict", "maximum"])
+def test_the_page_reads_auto_block_as_in_force_exactly_while_failures_are_blocked(monkeypatch, switch, level):
+    """BB-026 (live round 5, 2026-12-10): at SSH access strict the remote-access read said
+    ``brute_force.enabled: false`` while auto-block was refusing addresses. The read reports what
+    is in force, from the one definition :func:`remote_lock.check_failures` acts on (LES-225)."""
+    monkeypatch.setattr(network_mode, "current", lambda: network_mode.build(enabled=True))
+    monkeypatch.setattr(network_mode, "stored_section", lambda: {"ssh_level": level})
+    remote_lock.update({"brute_force": {"enabled": switch}})
+    now = time.time()
+    remote_access.record(remote_access.validate(_remote(sessions=(), events=[_failed("203.0.113.77", now - i) for i in range(6)]), now), now)
+    blocked = remote_lock.check_failures(now) == ["203.0.113.77"]
+
+    shown = api.remote(None, {})["auto_block"]
+    assert shown["in_force"] is blocked, f"switch {switch}, SSH access {level}"
+    assert shown["because"] == ("switch" if switch else "ssh-access" if blocked else "")
+    assert api.remote(None, {})["brute_force"]["enabled"] is switch, "the switch itself still reads as set"

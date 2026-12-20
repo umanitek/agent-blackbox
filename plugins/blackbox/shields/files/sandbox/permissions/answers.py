@@ -24,15 +24,17 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 from typing import Any, Callable, Mapping
 
 from ..... import audit
 from .....kernel.agent_hosts import product_name
+from .....kernel.display_safety import Worded, named
 from .....kernel.settings import write_settings
 from ....shield_api import ShieldApiError
 from . import grants, requests
 from .catalogue import BY_ID
-from .model import Choice, Mode, OnceGrant, PermissionRequest, Route, Rule, Scope, Settings
+from .model import Choice, Mode, OnceGrant, PermissionRequest, Route, Rule, Scope
 from .section import SECTION, as_section, current
 
 logger = logging.getLogger(__name__)
@@ -87,10 +89,10 @@ def weakening(body: Mapping[str, Any]) -> list[str]:
         return []
     if choice is Choice.KEEP_BLOCKED:
         return []
-    who = asker(request)
+    who = asker(replace(request, project=named(request.project)))
     how = "once" if choice is Choice.ONCE else "from now on"
-    quoted = f' ("{request.what}")' if request.what else ""
-    return [f"Let {who} use {BY_ID[request.permission].name} {how}{quoted}"]
+    quoted = f' ("{named(request.what)}")' if request.what else ""
+    return [Worded(f"Let {who} use {BY_ID[request.permission].name} {how}{quoted}", [request.project, request.what])]
 
 
 def answer(body: Mapping[str, Any], act: Act) -> dict[str, Any]:
@@ -101,7 +103,7 @@ def answer(body: Mapping[str, Any], act: Act) -> dict[str, Any]:
         scope = Scope(agent=request.agent, project=request.project)
         now = current()
         kept = tuple(each for each in now.rules if (each.permission, each.scope) != (request.permission, scope))
-        result = write_settings({SECTION: as_section(Settings(kept + (Rule(request.permission, Mode.ALLOW, scope),), now.folders))})
+        result = write_settings({SECTION: as_section(replace(now, rules=kept + (Rule(request.permission, Mode.ALLOW, scope),)))})
         if not result.get("ok"):
             raise ShieldApiError(400, "; ".join(result.get("errors") or ["the permission could not be saved"]))
         if permission.acts_on_answer:

@@ -63,10 +63,16 @@
     if (button) button.click();
   }
 
+  // Why the server refused, in its own words: its errors, its error, or each agent's.
+  function why(body) {
+    var rows = (body.targets || []).map(function (row) { return row && row.error; }).filter(Boolean);
+    return (body.errors || []).concat(body.error || [], rows).join(" · ") || "That did not work.";
+  }
+
   function act(request) {
     working = true; error = ""; drawn = ""; draw(last);
     request.then(function (res) {
-      if (!res.ok) error = res.body.error || "That did not work.";
+      if (!res.ok) error = why(res.body);
       else refreshAgents();
     }, function (err) { error = (err && err.message) || "That did not work."; })
       .then(function () { working = false; drawn = ""; return load(); });

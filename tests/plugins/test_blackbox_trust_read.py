@@ -68,7 +68,7 @@ class SlowNode:
         self.clock, self.answers, self.seconds, self.calls = clock, list(answers), seconds, 0
 
     def status(self):
-        return {"networkId": NETWORK}
+        return {"networkId": NETWORK, "networkConfig": "testnet"}
 
     def context_graphs(self):
         return [{"id": GRAPH, "subscribed": True, "synced": True}]
@@ -146,7 +146,7 @@ class Reports:
         self.rows = list(rows)
 
     def status(self):
-        return {"networkId": NETWORK}
+        return {"networkId": NETWORK, "networkConfig": "testnet"}
 
     def context_graphs(self):
         return [{"id": GRAPH, "subscribed": True, "synced": True}]
@@ -290,7 +290,7 @@ class MigrationNode:
         self.rows, self.failing, self.subscribed = list(rows), failing, []
 
     def status(self):
-        return {"networkId": NETWORK}
+        return {"networkId": NETWORK, "networkConfig": "testnet"}
 
     def query(self, sparql, cg_id, view=None, on_error=None, **kw):
         if self.failing:

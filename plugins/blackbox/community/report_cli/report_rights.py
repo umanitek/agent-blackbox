@@ -104,13 +104,10 @@ def set_sharing(on: bool) -> int:
     """``--enable-sharing`` / ``--disable-sharing``: the ``report`` switch (KI-299).
 
     Sharing is opt-in (2026-10-16). Turning it ON is the operator's opt-in, so it
-    records an acceptance of the reporter terms first (``consent.for_settings``);
-    the write goes through ``kernel.settings.write_settings``, the path the
+    records an acceptance of the reporter terms with it: ``consent.save_settings``, the path the
     dashboard toggle uses, with the resulting state. No other path records it.
     """
-    from ...kernel import settings
-    payload = {"report": on}
-    result = settings.write_settings(payload, sharing_consent=consent.for_settings(payload))
+    result = consent.save_settings({"report": on})
     if not result.get("ok"):
         for error in result.get("errors") or ["the setting could not be saved"]:
             print(f"Not changed: {error}")

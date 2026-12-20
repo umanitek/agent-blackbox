@@ -8,8 +8,8 @@
 //! scope with [`unit_name`] / [`systemd_run_argv`], the helper finds it with [`digest_of_unit`] and
 //! [`slice_cgroup_path`]. WHY the last one exists: systemd nests a slice by the dashes in its name —
 //! `blackbox-agents.slice` lives at `blackbox.slice/blackbox-agents.slice` — and Linux round L2
-//! found the helper looking one level up, so no agent's rules ever loaded (security Critical
-//! 2026-11-24-linux-sandbox-the-helper-never-finds-an-).
+//! found the helper looking one level up, so no agent's rules ever loaded (private security
+//! finding (2026-11-24, Critical)).
 //!
 //! The launcher waits a short, bounded time for the helper to say a scope's rules are loaded
 //! ([`READY_FOLDER`]`/<unit>.ready`, [`wait_ready`]); a machine without the helper waits for nothing.
@@ -40,6 +40,13 @@ pub const UNBOUND_FOLDER: &str = "blackbox/sandbox-unbound";
 /// with their network rules NOT applied; a start waits longer only while the rules are not there,
 /// and every millisecond of that wait is one the agent's connections are not left unguarded.
 pub const READY_WAIT: Duration = Duration::from_millis(2000);
+/// How long the launcher keeps waiting past [`READY_WAIT`] while the helper is ALIVE (its ready
+/// folder is there: only its running agent guard makes it). WHY (review of eeb0133521): a new
+/// policy digest (any permission change) is bound only after the helper's next plan fetch (every
+/// 2 s), and an agent that misses it starts with no network; a live helper is waited for instead.
+pub const ALIVE_WAIT: Duration = Duration::from_secs(15);
+/// Said once on stderr when the launcher waits past [`READY_WAIT`].
+pub const WAITING_LINE: &str = "blackbox: waiting for Blackbox's network rules for this agent (at most 15 s)…";
 const READY_POLL: Duration = Duration::from_millis(10);
 /// The digest characters a unit name carries.
 pub const DIGEST_CHARS: usize = 12;
@@ -92,21 +99,31 @@ pub enum Ready {
     NotBound,
 }
 
-/// Waits at most *wait* for the helper's mark for *unit* in *folder*. *helper_installed*: whether
-/// the helper is on this machine (its program, or its folder, is there) — then a missing mark is
-/// [`Ready::NotBound`], never a silent pass.
-pub fn wait_ready(folder: &Path, unit: &str, helper_installed: bool, wait: Duration) -> Ready {
+/// Waits at most *wait* for the helper's mark for *unit* in *folder*, and up to *alive_wait* while
+/// the helper is alive (*folder* exists), calling *say* once when it waits past *wait*.
+/// *helper_installed*: whether the helper is on this machine (its program, or its folder, is there)
+/// — then a missing mark is [`Ready::NotBound`], never a silent pass.
+pub fn wait_ready(folder: &Path, unit: &str, helper_installed: bool, wait: Duration, alive_wait: Duration,
+                  say: &mut dyn FnMut()) -> Ready {
     if !helper_installed && !folder.is_dir() {
         return Ready::NoHelper;
     }
     let mark = ready_mark(folder, unit);
     let started = Instant::now();
+    let mut said = false;
     loop {
         if mark.exists() {
             return Ready::Bound;
         }
-        if started.elapsed() >= wait {
-            return Ready::NotBound;
+        let waited = started.elapsed();
+        if waited >= wait {
+            if !folder.is_dir() || waited >= alive_wait {
+                return Ready::NotBound;
+            }
+            if !said {
+                say();
+                said = true;
+            }
         }
         std::thread::sleep(READY_POLL);
     }
@@ -114,8 +131,8 @@ pub fn wait_ready(folder: &Path, unit: &str, helper_installed: bool, wait: Durat
 
 /// What the launcher says on stderr when an agent starts without its rules.
 pub const NOT_BOUND_LINE: &str = "blackbox: WARNING — the system protection helper did not apply this agent's network rules \
-                                  in time, so ssh back into this computer, its local ports and Docker's TCP port are NOT refused for \
-                                  it. Restart the agent; if this stays, run `blackbox status`.";
+                                  in time, so it starts with no network but its own (nothing it should be refused is reachable). \
+                                  Restart the agent; if this stays, run `blackbox status`.";
 
 /// Records *outcome* for *unit* in *runtime*'s [`UNBOUND_FOLDER`]: a mark for a start without its
 /// rules; every mark cleared by one with them. Best effort: a mark that can not be written only
@@ -168,17 +185,38 @@ mod tests {
         assert!(own.contains(&format!("/user@1000.service/{}/blackbox-agent-", slice_cgroup_path(SLICE))), "{own}");
     }
 
+    /// Review of eeb0133521: a live helper binds a new policy's rules at its next plan fetch; the
+    /// launcher waits for that (saying so) instead of starting the agent with no network.
+    #[test]
+    fn a_live_helper_is_waited_for_past_the_short_wait_and_the_wait_is_said() {
+        let folder = std::env::temp_dir().join(format!("bb-scope-alive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let unit = "blackbox-agent-0123456789ab-7.scope";
+        let mark = ready_mark(&folder, unit);
+        // Event-based: the helper's mark appears only once the launcher has said it is waiting.
+        let mut said = 0;
+        let ready = wait_ready(&folder, unit, true, Duration::ZERO, Duration::from_secs(10), &mut || {
+            said += 1;
+            std::fs::write(&mark, b"1\n").unwrap();
+        });
+        assert_eq!((ready, said), (Ready::Bound, 1), "bound once the live helper wrote its mark; the wait said once");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn a_start_without_its_rules_is_never_silent_when_the_helper_is_installed() {
         let folder = std::env::temp_dir().join(format!("bb-scope-ready-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let unit = "blackbox-agent-0123456789ab-1.scope";
-        assert_eq!(wait_ready(&folder, unit, false, Duration::ZERO), Ready::NoHelper, "no helper, no folder: nothing to wait for");
-        assert_eq!(wait_ready(&folder, unit, true, Duration::ZERO), Ready::NotBound, "the helper is installed: a missing mark is said");
+        let mut quiet = || {};
+        assert_eq!(wait_ready(&folder, unit, false, Duration::ZERO, Duration::ZERO, &mut quiet), Ready::NoHelper, "no helper, no folder: nothing to wait for");
+        assert_eq!(wait_ready(&folder, unit, true, Duration::ZERO, Duration::from_secs(5), &mut quiet), Ready::NotBound,
+                   "the helper is installed but not alive (no folder): not waited for past the short wait");
         std::fs::create_dir_all(&folder).unwrap();
-        assert_eq!(wait_ready(&folder, unit, false, Duration::ZERO), Ready::NotBound, "the helper's folder is there");
+        assert_eq!(wait_ready(&folder, unit, false, Duration::ZERO, Duration::ZERO, &mut quiet), Ready::NotBound, "the helper's folder is there");
         std::fs::write(ready_mark(&folder, unit), b"1\n").unwrap();
-        assert_eq!(wait_ready(&folder, unit, true, Duration::ZERO), Ready::Bound);
+        assert_eq!(wait_ready(&folder, unit, true, Duration::ZERO, Duration::ZERO, &mut quiet), Ready::Bound);
         let runtime = folder.join("runtime");
         record(&runtime, unit, Ready::NotBound);
         assert!(runtime.join(UNBOUND_FOLDER).join(unit).exists(), "the status page can count it");

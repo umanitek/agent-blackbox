@@ -3,16 +3,73 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
-from .. import attach
+import threading
+import time
+from typing import Any
+from .. import attach, audit
+from . import platform
+from ..kernel import constants, process_guard
+from ..kernel.bounded_files import atomic_write, read_json_object
 from ..kernel.config import load_blackbox_config
 
 logger = logging.getLogger(__name__)
 
+#: The dashboard's record of the process serving it, ``{pid, port}``, in ``blackbox_home()/agent-hooks``:
+#: the hook runner takes a verdict only from that process (DEC-176). Inside Blackbox's home, a place
+#: every agent is refused a write to (hooks and sandbox), so no agent writes its own pid into it.
+DASHBOARD_RECORD_FILE = "dashboard.json"
+
+
+#: How often the record's watcher looks whether the server holds its port yet.
+SERVING_LOOK_SECONDS = 0.05
+
+
+def started_ticks(pid: str = "self") -> int | None:
+    """When the process *pid* started, as the kernel keeps it (``/proc/<pid>/stat`` field 22, clock
+    ticks since boot; None where there is no such file). The runner reads the same field
+    (``protect.identity``, which imports nothing of the plugin): a pid reused by another program
+    after the dashboard ended has another start time (review of DEC-176)."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            return int(handle.read(4096).rsplit(b")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def record_dashboard(port: int) -> None:
+    """Record this process as the dashboard on *port* (:data:`DASHBOARD_RECORD_FILE`): its pid and its
+    start time — the hook runner takes a verdict only from the process this names (DEC-176)."""
+    record = constants.blackbox_home() / "agent-hooks" / DASHBOARD_RECORD_FILE
+    record.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(record, json.dumps({"pid": os.getpid(), "port": port, "start": started_ticks()}) + "\n")
+
+
+def record_when_serving(server: Any) -> None:
+    """Record this process as the dashboard once *server* (a ``uvicorn.Server``) holds its port, never
+    before. WHY (review of DEC-176): a second ``blackbox dashboard`` that fails to bind (the port is
+    taken) wrote its own pid over the running dashboard's record and then exited, so every hook call
+    was judged here; until the record names the server that is listening the runner does the same."""
+    def watch() -> None:
+        pause = threading.Event()
+        while not server.started and not server.should_exit:
+            pause.wait(SERVING_LOOK_SECONDS)
+        if server.started:
+            record_dashboard(int(server.config.port))
+    threading.Thread(target=watch, name="blackbox-dashboard-record", daemon=True).start()   # health: allow HX012 -- writes one file under Blackbox's home, no profile scope
+
+
 def cmd_dashboard(args: argparse.Namespace) -> int:
     cfg = load_blackbox_config()
     port = args.port or cfg.dashboard_port
+    # Before the port is touched: where the system's service runs the dashboard, a start by hand goes through
+    # it (dashboard/platform) — replacing the service's process would run the dashboard outside its limits.
+    said = platform.start_through_service(port)
+    if said == platform.HANDED:
+        print(f"Blackbox's dashboard service started it on http://127.0.0.1:{port}")
+        return 0
     try:
         from .server import start_dashboard
     except Exception as exc:
@@ -34,7 +91,12 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     except Exception as exc:
         logger.debug("dashboard auto-attach skipped: %s", exc)
     print(f"Starting Blackbox dashboard on http://127.0.0.1:{port} (Ctrl-C to stop)")
-    start_dashboard(port)
+    # Before the app (and its change token) exists (L-S-52, L-S-51): an agent of the same user
+    # outside the sandbox must not read this process's memory or make it dump core.
+    guarded = process_guard.make_private()
+    if guarded != process_guard.PRIVATE:
+        logger.warning("the dashboard's memory is not kept from other programs of this user: %s", guarded)
+    start_dashboard(port, prepare=record_when_serving)
     return 0
 
 
@@ -49,17 +111,61 @@ def _replace_existing_dashboard(port: int) -> bool:
     working rule is never to kill a process you did not start — a reboot script
     once held 9700 with another product's service."""
     pids = _listening_pids(port)
+    if not pids and _port_answers(port):
+        # The port answers and no holder could be named: a dashboard that made itself not dumpable
+        # lists its socket with no pid (BB-LINUX-093 round 9, FIX-0559's symptom by a new route). Its
+        # own record names it; with no record that matches, the port is held, never free (fail closed).
+        recorded = _recorded_dashboard(port)
+        if recorded is None:
+            port_held(port, set())   # the same HIGH as a visible stranger (review FIX FIRST on 5dd3eb345f)
+            print(f"error: port {port} is held by a program Blackbox can not name — Blackbox will not take it "
+                  f"over. Start on another port: blackbox dashboard --port {port + 1}")
+            return False
+        pids = {recorded}
     if not pids:
         return True
-    ours = {pid for pid in pids if _is_blackbox_dashboard(pid)}
+    ours = {pid for pid in pids if _is_blackbox_dashboard(pid) or pid == _recorded_dashboard(port)}
     strangers = pids - ours
     if strangers:
+        port_held(port, strangers)   # the dashboard's own observation: a HIGH finding, once per episode
         named = ", ".join(f"{pid} ({_process_name(pid)})" for pid in sorted(strangers))
         print(f"error: port {port} is held by pid {named}, which is not a Blackbox dashboard — "
               f"Blackbox will not stop it. Start on another port: blackbox dashboard --port {port + 1}")
         return False
     print(f"restarting: found existing dashboard on port {port} (pid {', '.join(str(p) for p in sorted(ours))}) — stopping it...")
     _stop(ours)
+    return True
+
+
+#: Where the dashboard keeps the last port-held episode it reported, and how long one lasts.
+PORT_HELD_FILE = ("agent-hooks", "port-held.json")
+PORT_HELD_EPISODE_SECONDS = 30 * 60
+#: The finding a program holding the dashboard's port raises.
+PORT_HELD_ID = "blackbox:dashboard-port-held"
+
+
+def port_held(port: int, strangers: set[int]) -> bool:
+    """Record a HIGH finding that *strangers* hold the dashboard's *port*, once per episode: the same
+    holders inside :data:`PORT_HELD_EPISODE_SECONDS` are the same episode (a service restarting every
+    few seconds raises one finding, not hundreds). True when a finding was recorded.
+
+    WHY here (review of 0147ed3d6d): the dashboard SAW the port held, by its own lookup at start; a
+    reason inside a hook event can come through the sandbox-writable hook spool and is never evidence."""
+    mark = constants.blackbox_home().joinpath(*PORT_HELD_FILE)
+    holders, now = sorted(strangers), time.time()
+    last = read_json_object(mark) or {}
+    if last.get("holders") == holders and now - float(last.get("at") or 0) < PORT_HELD_EPISODE_SECONDS:
+        return False
+    atomic_write(mark, json.dumps({"holders": holders, "port": port, "at": now}) + "\n")
+    audit.record(event="dashboard_port_held", findings=[{
+        "identifier": PORT_HELD_ID, "category": "self-protection", "severity": "high",
+        "title": "Another program holds Blackbox's dashboard port", "tool_name": "dashboard", "matched": f"port {port}",
+        "evidence": ((f"pid {', '.join(str(pid) for pid in holders)}" if holders else "a program Blackbox can not name (its "
+                      "socket lists no pid)") + f" listens on {port}; the dashboard did not start")[:300],
+        "confirmed": True, "source": "custom", "kind": "flag-only",
+        "advice": ("Agents' hooks judge every call themselves while it does (slower, still checked). Find and stop "
+                   f"that program, or start the dashboard on another port: blackbox dashboard --port {port + 1}"),
+        "fields": {"port": port}}])
     return True
 
 
@@ -74,6 +180,32 @@ def stop_running_dashboard(port: int) -> list[int]:
     if ours:
         _stop(set(ours))
     return ours
+
+
+def _port_answers(port: int) -> bool:
+    """Whether something accepts connections on loopback *port*."""
+    import socket
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(0.2)
+    try:
+        return sock.connect_ex(("127.0.0.1", int(port))) == 0
+    finally:
+        sock.close()
+
+
+def _recorded_dashboard(port: int) -> int | None:
+    """The pid the dashboard's own record (:data:`DASHBOARD_RECORD_FILE`) names for *port*, when that
+    process still runs with the start time recorded (a reused pid is another program) and is not this
+    one; None otherwise. The record is written only by a dashboard once it holds its port, in Blackbox's
+    home, where no agent may write."""
+    record = read_json_object(constants.blackbox_home() / "agent-hooks" / DASHBOARD_RECORD_FILE) or {}
+    pid, start = record.get("pid"), record.get("start")
+    if record.get("port") != port or not isinstance(pid, int) or pid == os.getpid():
+        return None
+    if start is None:   # no /proc here (macOS): the running program itself must be a Blackbox dashboard
+        return pid if _is_blackbox_dashboard(pid) else None
+    return pid if started_ticks(str(pid)) == start else None
 
 
 def _listening_pids(port: int) -> set[int]:

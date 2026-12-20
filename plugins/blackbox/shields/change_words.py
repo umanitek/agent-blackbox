@@ -14,14 +14,16 @@ from __future__ import annotations
 import fnmatch
 from typing import Any, Optional
 
+from ..kernel.display_safety import counted
+
 
 def describe_change(shield_id: str, option: str, values: list[str], added: bool) -> str:
     """The sentence the approval dialog shows for a weakening change of list *option*: the
     shield's own words when it has them, else one built from its name (never internal ids alone)."""
     shield = _shield(shield_id)
-    shown = ", ".join(map(str, values[:4]))
     if shield is not None and shield.describe_change is not None:
         return shield.describe_change(option, values, added)
+    shown = counted(values)
     name = shield.name if shield is not None else shield_id
     label = option.replace("_", " ")
     return f"Allow {shown} ({label}, {name})" if added else f"Remove {shown} from {label} ({name})"

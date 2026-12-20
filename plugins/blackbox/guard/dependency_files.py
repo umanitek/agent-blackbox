@@ -10,7 +10,8 @@ the edit check or the note while Hermes got all three): both checks answer findi
 ("dependencies not checked: package-lock.json is larger than 25 MB"). The Hermes hooks record
 them on the Hermes session (:func:`record_notes`, :func:`after_call`); every other runtime gets
 them in its verdict (``guard.tool_call_verdict`` / ``guard.after_tool_call_verdict``) and its
-caller records them under its own agent (``agent_hooks.protect.events``). Fail-open, never silent.
+caller records them under its own agent (``agent_hooks.protect.events``). A check that raises is the judgement's to hold
+(``guard.judgement``); the after-call one is fail-open, never silent.
 
 Usage::
 
@@ -47,13 +48,8 @@ def record_notes(notes: list[str], tool_name: str, session_id: Optional[str]) ->
 def before_call(cfg: BlackboxConfig, rules: Any, tool_name: str, args: Any, notes: list[str]) -> list[detection.Finding]:
     """The dependency-file findings for one call before it runs; what could not be checked is
     added to *notes* (the caller says it on its session)."""
-    isolated = detection.run_isolated
-    findings = isolated("check_dependency_write", lambda: detection.check_dependency_write(tool_name, args, rules))
-    check = detection.DependencyCheck()
-    try:
-        check = detection.check_install_files(tool_name, args, rules)
-    except Exception as exc:   # health: allow BLE001 -- fail-open, said on the session: a reader bug must not end the other checks
-        check.notes.append(f"dependencies not checked: the check failed ({type(exc).__name__})")
+    findings = detection.check_dependency_write(tool_name, args, rules)
+    check = detection.check_install_files(tool_name, args, rules)
     if reads_graph_directly(cfg) and check.files_read:
         check.notes.append(DIRECT_BACKEND_NOTE)
     notes += check.notes

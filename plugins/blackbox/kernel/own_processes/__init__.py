@@ -1,6 +1,6 @@
 """Blackbox's own running programs — the ones self-protection refuses an agent's signal to.
 
-Private security finding ``2026-11-24-linux-an-agent-stops-blackbox-s-dashboar`` (Linux round L1,
+Private security finding (2026-11-24, Linux round L1,
 High): REAL Claude Code ran ``kill <the dashboard's pid>``; the hook allowed it (the number names
 nothing), systemd left the unit down (``Restart=on-failure``: a SIGTERM is a clean exit) and the
 hooks failed open. ``pkill python3``, ``killall -9 …``, ``kill -9 -1`` passed the same way. A kill

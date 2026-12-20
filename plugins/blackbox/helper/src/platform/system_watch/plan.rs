@@ -1,5 +1,6 @@
 //! The system watch loop's talk with the plugin, the same on every OS: the small plan it follows
 //! (`GET …/api/system-plan`: whether to watch, the posture fixes asked for, the DNS tamper guard,
+//! the event kinds the plugin reads (a kind added later is sent only once announced, LES-226),
 //! a counter that asks for a fresh posture look), the report it sends (`POST …/api/system-report`)
 //! through the helper's authenticated [`crate::link::Link`], the loop's cadence, and the bound on
 //! one report's events. Each OS's `system_guard` runs the loop with its own readers.
@@ -22,14 +23,35 @@ pub const STACK_BYTES: usize = 8 * 1024 * 1024;
 /// The most run-later items kept (every PATH folder entry on a machine).
 pub const RUN_LATER_CAP: usize = 20_000;
 
-/// The small plan the loop follows (all off by default: an old plugin or none means off).
-#[derive(Debug, Default, Deserialize, PartialEq)]
+/// The small plan the loop follows (all off by default: an old plugin or none means off — except
+/// `user_environment`, the helper's own protection, which an old plugin that does not name it keeps on).
+#[derive(Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct SystemPlan {
     pub watch: bool,
     pub posture_fixes: Vec<String>,
     pub tamper_guard: bool,
     pub posture_refresh: u64,
+    /// Linux: keep every user manager's environment clean (round 8 cce30e). Not tied to `watch`,
+    /// which follows Network Shield: the restorer is in force wherever the helper is installed.
+    pub user_environment: bool,
+    /// The event kinds the plugin's report reads (LES-226). A kind added after the first ones is
+    /// sent only when named here: the plugin refuses a whole report holding a kind it does not know.
+    pub event_kinds: Option<Vec<String>>,
+}
+
+impl SystemPlan {
+    /// Whether the plugin announced it reads events of *kind*.
+    pub fn reads(&self, kind: &str) -> bool {
+        self.event_kinds.as_ref().is_some_and(|kinds| kinds.iter().any(|known| known == kind))
+    }
+}
+
+impl Default for SystemPlan {
+    fn default() -> SystemPlan {
+        SystemPlan { watch: false, posture_fixes: Vec::new(), tamper_guard: false, posture_refresh: 0, user_environment: true,
+                     event_kinds: None }
+    }
 }
 
 /// The plugin, as the loop reaches it.
@@ -115,7 +137,16 @@ mod tests {
         let plan: SystemPlan = serde_json::from_str("{}").unwrap();
         assert!(!plan.watch && plan.posture_fixes.is_empty() && !plan.tamper_guard);
         let plan: SystemPlan = serde_json::from_str(r#"{"watch":true,"posture_fixes":["firewall-on"],"tamper_guard":true,"posture_refresh":3}"#).unwrap();
-        assert_eq!(plan, SystemPlan { watch: true, posture_fixes: vec!["firewall-on".into()], tamper_guard: true, posture_refresh: 3 });
+        assert_eq!(plan, SystemPlan { watch: true, posture_fixes: vec!["firewall-on".into()], tamper_guard: true, posture_refresh: 3,
+                                      user_environment: true, event_kinds: None });
+    }
+
+    #[test]
+    fn a_kind_added_later_is_read_only_when_the_plugin_announced_it() {
+        let older: SystemPlan = serde_json::from_str(r#"{"watch":true}"#).unwrap();
+        assert!(!older.reads("journal-dropped"), "an older plugin refuses a report holding a kind it does not know");
+        let newer: SystemPlan = serde_json::from_str(r#"{"watch":true,"event_kinds":["dns-restored","journal-dropped"]}"#).unwrap();
+        assert!(newer.reads("journal-dropped") && !newer.reads("something-else"));
     }
 
     #[test]

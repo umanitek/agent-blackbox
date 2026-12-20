@@ -8,7 +8,7 @@
 # sensible config defaults — so onboarding is one command and dead simple.
 #
 # Usage:
-#   curl -fsSL blackbox.umanitek.ai | bash
+#   curl -fsSL https://blackbox.umanitek.ai | bash
 #   # or, from a clone:
 #   ./scripts/blackbox-install.sh [--help]
 #
@@ -31,19 +31,294 @@ REPO_BRANCH="${BLACKBOX_REPO_BRANCH:-main}"
 BLACKBOX_SETUP_ONLY="${BLACKBOX_SETUP_ONLY:-false}"
 REPO_DIR=""   # set by resolve_repo; setup-only mode has no checkout
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
+# Run a command, giving up after SECONDS (macOS has no timeout(1)). Returns its exit code,
+# or non-zero when it had to be stopped (and then says so on stderr: "blackbox: stopped after …").
+run_with_timeout() {
+    local seconds="$1" pid watcher rc
+    shift
+    "$@" &
+    pid=$!
+    # The watcher takes its sleep down with it when it is stopped: a sleep left behind would keep a
+    # caller's $(…) or pipe open for the whole limit after the command had already finished.
+    ( trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+      sleep "$seconds" >/dev/null 2>&1 & sleeper=$!
+      wait "$sleeper"
+      kill "$pid" 2>/dev/null && echo "blackbox: stopped after ${seconds}s: $1" >&2 ) >/dev/null &
+    watcher=$!
+    wait "$pid"
+    rc=$?
+    kill "$watcher" 2>/dev/null
+    wait "$watcher" 2>/dev/null
+    return "$rc"
+}
+
+# How long a hermes command may take to say where it is installed.
+BLACKBOX_HERMES_ANSWER_SECONDS=30
+
+# The folder the hermes command $1 says it is installed in (`--version`: "Install directory: …");
+# nothing when it fails, says nothing or does not answer in time.
+hermes_install_dir() {
+    local answer
+    answer="$(mktemp)" || return 0
+    run_with_timeout "$BLACKBOX_HERMES_ANSWER_SECONDS" "$1" --version </dev/null >"$answer" 2>/dev/null || true
+    sed -n -e '/^Install directory: */{' -e 's///p' -e 'q' -e '}' "$answer"
+    rm -f "$answer"
+}
+
+# ── Reading a command file without running it ────────────────────────────────────────────────
+# Hermes and this installer write launchers of one shape only, and only that shape is read:
+#
+#     #!/bin/sh                      (or bash, or either through /usr/bin/env)
+#     unset PYTHONPATH               (Hermes until 2026-09; PYTHONHOME too)
+#     exec <program> <fixed words> "$@"
+#
+# Every word is fixed text, so nothing but <program> can run. A file with anything else in it — a
+# condition, a second command, a variable, a comment — is the person's own and is never read as a
+# launcher. Pip's console scripts (a Python shebang and pip's own lines) are the one other shape.
+LAUNCHER_REST=""      # what is still to be read
+LAUNCHER_WORD=""      # the word just read, its quotes taken away
+LAUNCHER_PROGRAM=""   # launcher_read's answer: the program, as an absolute path
+LAUNCHER_CODE=""      # … and the Python code handed to it with -c, when it is given any
+
+# Reads one fixed shell word and the space after it off LAUNCHER_REST; fails on anything the shell
+# would expand or act on.
+launcher_next_word() {
+    local LC_ALL=C rest="$LAUNCHER_REST" part
+    LAUNCHER_WORD=""
+    while :; do
+        case "$rest" in
+            \'*\'*) rest="${rest#?}"; part="${rest%%\'*}"; rest="${rest#*\'}" ;;
+            \"*\"*)
+                rest="${rest#?}"; part="${rest%%\"*}"; rest="${rest#*\"}"
+                case "$part" in *[\$\`\\]*) return 1 ;; esac ;;
+            [A-Za-z0-9_@%+=:,./-]*) part="${rest%%[!A-Za-z0-9_@%+=:,./-]*}"; rest="${rest#"$part"}" ;;
+            *) break ;;
+        esac
+        LAUNCHER_WORD="$LAUNCHER_WORD$part"
+    done
+    [ "$rest" != "$LAUNCHER_REST" ] && [ "${rest# }" != "$rest" ] || return 1
+    LAUNCHER_REST="${rest# }"
+}
+
+# Reads the command file $1 into LAUNCHER_PROGRAM and LAUNCHER_CODE; fails, leaving both empty,
+# when it is not exactly one of the shapes above.
+launcher_read() {
+    local text first previous="" program="" code=""
+    LAUNCHER_PROGRAM="" LAUNCHER_CODE=""
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] || return 1
+    text="$(LC_ALL=C head -c 65536 "$1" 2>/dev/null | LC_ALL=C tr -d '\000'; printf .)"   # the dot keeps the last line end
+    text="${text%.}"
+    first="${text%%$'\n'*}"
+    LAUNCHER_REST="${text#*$'\n'}"
+    case "$first" in
+        '#!/bin/sh'|'#!/bin/'bash|'#!/usr/bin/env sh'|'#!/usr/bin/env bash') ;;
+        '#!/bin/'*|'#!/usr/bin/'*) return 1 ;;   # the system's own python3, env …: says nothing
+        '#!/'*)
+            launcher_is_console_script "$LAUNCHER_REST" || return 1
+            LAUNCHER_PROGRAM="${first#\#!}"
+            return 0 ;;
+        *) return 1 ;;
+    esac
+    while :; do
+        case "$LAUNCHER_REST" in
+            $'unset PYTHONPATH\n'*|$'unset PYTHONHOME\n'*) LAUNCHER_REST="${LAUNCHER_REST#*$'\n'}" ;;
+            'exec /'*|'exec "/'*|"exec '/"*) LAUNCHER_REST="${LAUNCHER_REST#exec }"; break ;;
+            *) return 1 ;;
+        esac
+    done
+    while [ "$LAUNCHER_REST" != $'"$@"\n' ] && [ "$LAUNCHER_REST" != '"$@"' ]; do
+        launcher_next_word || return 1
+        [ -n "$program" ] || program="$LAUNCHER_WORD"
+        [ "$previous" != -c ] || code="$LAUNCHER_WORD"
+        previous="$LAUNCHER_WORD"
+    done
+    LAUNCHER_PROGRAM="$program" LAUNCHER_CODE="$code"
+    [ -n "$program" ]
+}
+
+# Whether the text $1 is what pip or uv write under the shebang of a hermes console script: only
+# their lines, and the import of Hermes's own entry point among them.
+launcher_is_console_script() {
+    grep -qxE 'from (hermes_cli\.main|acp_adapter\.entry) import main' <<<"$1" &&
+        ! grep -qvxE "from (hermes_cli\.main|acp_adapter\.entry) import main|import (re|sys)|# -\*- coding: utf-8 -\*-|if __name__ == ['\"]__main__['\"]:| +(el)?if sys\.argv\[0\]\.endswith\(\"(-script\.pyw|\.exe)\"\):| +sys\.argv\[0\] = (sys\.argv\[0\]\[:-(11|4)\]|re\.sub\(r'\(-script\\\.pyw\|\\\.exe\)\?\\$', '', sys\.argv\[0\]\))| +sys\.exit\(main\(\)\)|" <<<"$1"
+}
+
+# PATH with the links of its existing folders resolved; a part that does not exist stays as written.
+real_path_of() {
+    local path="$1" rest=""
+    while [ "$path" != / ] && [ "$path" != . ] && [ ! -d "$path" ]; do
+        rest="/$(basename "$path")$rest"
+        path="$(dirname "$path")"
+    done
+    path="$(cd "$path" 2>/dev/null && pwd -P || printf '%s' "$path")"
+    printf '%s\n' "${path%/}$rest"
+}
+
+# The program the command file or link $1 runs, as an absolute path; nothing when that is not certain.
+launcher_program() {
+    local path="$1" target hops=0
+    if [ -L "$path" ]; then
+        while [ -L "$path" ] && [ "$hops" -lt 40 ]; do
+            target="$(readlink "$path")"
+            [ "${target#/}" != "$target" ] || target="$(dirname "$path")/$target"
+            path="$target"
+            hops=$((hops + 1))
+        done
+        real_path_of "$path"
+    elif launcher_read "$path"; then
+        printf '%s\n' "$LAUNCHER_PROGRAM"
+    fi
+}
+
+# The checkout an earlier Hermes launcher loads: those run the store's Python, which outlives the
+# checkout, with `sys.path.insert(0, '<checkout>')` in their code. Nothing for any other file.
+launcher_loaded_checkout() {
+    launcher_read "$1" && [ -n "$LAUNCHER_CODE" ] || return 0
+    LC_ALL=C sed -n -e "s/.*sys\.path\.insert(0, '\(\/[^']*\)').*/\1/p" \
+        -e 's/.*sys\.path\.insert(0, "\(\/[^"]*\)").*/\1/p' <<<"$LAUNCHER_CODE" | sed -n 1p
+}
+
+# The folder the live launcher $1 belongs to, or its program when that is in no Hermes layout.
+launcher_owner() {
+    local program owner part
+    owner="$(launcher_loaded_checkout "$1")"
+    program="$(launcher_program "$1")"
+    for part in /.hermes/bin/ /.venv/bin/ /venv/bin/; do
+        [ -n "$owner" ] || [ "${program%"$part"*}" = "$program" ] || owner="${program%"$part"*}"
+    done
+    printf '%s\n' "${owner:-$program}"
+}
+
+# Whether the folder $1 is an Agent Blackbox checkout, whole or damaged. Blackbox's own files say so; any
+# Hermes may have a folder of that name.
+is_blackbox_checkout() {
+    [ -f "$1/plugins/blackbox/plugin.yaml" ] || [ -d "$1/plugins/blackbox/kernel" ]
+}
+
+# The Blackbox checkout the command $1 leads to, read from the command itself, so it counts whatever its
+# state: a link whose program is missing, a file that is no program any more. A link is judged at each
+# step as written, because a checkout's venv can itself be a link into Hermes's environment store.
+# Fails when it leads nowhere certain or that checkout is gone.
+launcher_blackbox_checkout() {
+    local path="$1" target owner part hops=0
+    while [ -L "$path" ] && [ "$hops" -lt 40 ]; do
+        target="$(readlink "$path")"
+        [ "${target#/}" != "$target" ] || target="$(dirname "$path")/$target"
+        path="$target"
+        hops=$((hops + 1))
+        for part in /.hermes/bin/ /.venv/bin/ /venv/bin/; do
+            owner="${path%"$part"*}"
+            [ "$owner" != "$path" ] && is_blackbox_checkout "$owner" || continue
+            real_path_of "$owner"
+            return 0
+        done
+    done
+    owner="$(launcher_owner "$1")"
+    [ -n "$owner" ] && is_blackbox_checkout "$owner" || return 1
+    printf '%s\n' "$owner"
+}
+
+# A name beside $1 that nothing has: "$1<suffix>", then "$1<suffix>.2", …
+free_name_beside() {
+    local name="$1$2" number=2
+    while install_path_exists "$name"; do
+        name="$1$2.$number"
+        number=$((number + 1))
+    done
+    printf '%s\n' "$name"
+}
+
 # The Hermes this installer put here earlier (an Agent Blackbox checkout behind ~/.local/bin/hermes).
 our_installed_hermes_dir() {
     local launcher="$HOME/.local/bin/hermes" dir=""
     [ -x "$launcher" ] || return 1
-    dir="$("$launcher" --version 2>/dev/null | sed -n 's/^Install directory: *//p' | head -n 1)"
+    dir="$(hermes_install_dir "$launcher")"
     [ -n "$dir" ] && [ -f "$dir/plugins/blackbox/plugin.yaml" ] || return 1
     printf '%s\n' "$dir"
+}
+
+# The checkout a re-run installs into: the one that answers, or the one a hermes command that does
+# not answer leads to — a broken Blackbox is repaired where it is, never replaced or handed over —
+# when this installer can prove it made it.
+installed_blackbox_checkout() {
+    local launcher="$HOME/.local/bin/hermes" dir=""
+    if ! dir="$(our_installed_hermes_dir)"; then
+        dir=""
+        [ ! -x "$launcher" ] || dir="$(hermes_install_dir "$launcher")"
+        [ -z "$dir" ] || [ ! -d "$dir" ] || return 1   # it answers: another Hermes
+        dir="$(launcher_blackbox_checkout "$launcher")" || return 1
+    fi
+    # The command only points there; a developer's own clone has one too. Only the installer's proof counts.
+    installer_made_checkout "$dir" || return 1
+    printf '%s\n' "$dir"
+}
+
+# Written into an install's own checkout when it is done (inside .git: no file of the checkout changes),
+# and, while Blackbox moves onto another Hermes, the folder it is leaving: proof that they are ours.
+BLACKBOX_CHECKOUT_MARK=".git/blackbox-installed"
+blackbox_moving_from_file() { printf '%s\n' "${BLACKBOX_HOME:-$HERMES_HOME/blackbox}/moving-from"; }
+
+# Whether an earlier run of this installer put the folder $1 there. Only proof counts: the mark, the install
+# manifest, a move it had begun, or a service of Blackbox's that leads into it. That it
+# holds Blackbox's source proves nothing: it can be the person's own clone, with work in it.
+installer_made_checkout() {
+    local dir="$1" real home="${BLACKBOX_HOME:-$HERMES_HOME/blackbox}" name file
+    [ -d "$dir" ] || return 1
+    real="$(real_path_of "$dir")"
+    [ ! -e "$dir/$BLACKBOX_CHECKOUT_MARK" ] || return 0
+    for name in "$dir" "$real"; do
+        ! grep -qxF -- "$(printf 'host\t%s' "$name")" "$home/install-manifest/manifest.tsv" 2>/dev/null || return 0
+        ! grep -qxF -- "$name" "$(blackbox_moving_from_file)" 2>/dev/null || return 0
+        for file in "$HOME"/Library/LaunchAgents/ai.umanitek.blackbox-*.plist "$HOME"/.config/systemd/user/blackbox-*.service \
+            /etc/systemd/system/blackbox-*.service; do
+            ! grep -qF -- "$name/" "$file" 2>/dev/null || return 0
+        done
+    done
+    # A hermes command that leads into it is not proof: a clone's own ./setup-hermes.sh makes one.
+    return 1
+}
+
+# Whether nothing is in the way at $1: no such path, or an empty folder.
+install_place_is_free() {
+    { [ ! -e "$1" ] && [ ! -L "$1" ]; } || { [ -d "$1" ] && [ -z "$(ls -A "$1" 2>/dev/null)" ]; }
+}
+
+# Sets BLACKBOX_INSTALL_ROOT, the checkout this run installs into: the folder the person named; else a
+# Blackbox of ours right here; else the one already installed; else a new ./agent-blackbox. A folder that is
+# there without proof that it is ours is left alone (BLACKBOX_LEFT_ALONE, said by main), and Blackbox goes
+# to the installed one, or to a free place in the home folder.
+BLACKBOX_LEFT_ALONE=""
+choose_install_root() {
+    local here="$PWD/agent-blackbox"
+    BLACKBOX_LEFT_ALONE=""
+    if [ -n "${BLACKBOX_INSTALL_DIR:-}" ]; then
+        BLACKBOX_INSTALL_ROOT="$BLACKBOX_INSTALL_DIR"
+        return 0
+    fi
+    if [ -f "$PWD/pyproject.toml" ] && [ -d "$PWD/plugins/blackbox" ]; then
+        here="$PWD"
+    elif [ -n "$BLACKBOX_INSTALLED_CHECKOUT" ]; then
+        BLACKBOX_INSTALL_ROOT="$BLACKBOX_INSTALLED_CHECKOUT"
+        return 0
+    fi
+    if install_place_is_free "$here" || installer_made_checkout "$here"; then
+        BLACKBOX_INSTALL_ROOT="$here"
+        return 0
+    fi
+    BLACKBOX_LEFT_ALONE="$here"
+    if [ -n "$BLACKBOX_INSTALLED_CHECKOUT" ]; then
+        BLACKBOX_INSTALL_ROOT="$BLACKBOX_INSTALLED_CHECKOUT"
+    elif install_place_is_free "$HOME/agent-blackbox" || installer_made_checkout "$HOME/agent-blackbox"; then
+        BLACKBOX_INSTALL_ROOT="$HOME/agent-blackbox"
+    else
+        BLACKBOX_INSTALL_ROOT="$(free_name_beside "$HOME/agent-blackbox" -installed)"
+    fi
 }
 
 # The checkout an earlier run of this installer installed ("" = none): a re-run installs THERE.
 BLACKBOX_INSTALLED_CHECKOUT=""
 if [ "$BLACKBOX_SETUP_ONLY" != true ]; then
-    BLACKBOX_INSTALLED_CHECKOUT="$(our_installed_hermes_dir || true)"
+    BLACKBOX_INSTALLED_CHECKOUT="$(installed_blackbox_checkout || true)"
 fi
 # Keep the managed npm DKG package and node state inside the Agent Blackbox
 # checkout. For a local script this is the current repository; when Blackbox is
@@ -52,21 +327,14 @@ fi
 # failed in Hermes's launcher step); for a first curl | bash install the default
 # is ./agent-blackbox beneath the directory where the user invoked the
 # installer. BLACKBOX_INSTALL_DIR remains the explicit override.
-if [ -n "${BLACKBOX_INSTALL_DIR:-}" ]; then
-    BLACKBOX_INSTALL_ROOT="$BLACKBOX_INSTALL_DIR"
-elif [ -f "$PWD/pyproject.toml" ] && [ -d "$PWD/plugins/blackbox" ]; then
-    BLACKBOX_INSTALL_ROOT="$PWD"
-elif [ -n "$BLACKBOX_INSTALLED_CHECKOUT" ]; then
-    BLACKBOX_INSTALL_ROOT="$BLACKBOX_INSTALLED_CHECKOUT"
-else
-    BLACKBOX_INSTALL_ROOT="$PWD/agent-blackbox"
-fi
+choose_install_root
 BLACKBOX_INSTALL_SCRIPT="${BASH_SOURCE[0]:-}"
 if [ -n "$BLACKBOX_INSTALL_SCRIPT" ] && [ -f "$BLACKBOX_INSTALL_SCRIPT" ]; then
     _blackbox_script_root="$(cd "$(dirname "$BLACKBOX_INSTALL_SCRIPT")/.." && pwd)"
     if [ -f "$_blackbox_script_root/pyproject.toml" ] &&
         [ -d "$_blackbox_script_root/plugins/blackbox" ]; then
         BLACKBOX_INSTALL_ROOT="$_blackbox_script_root"
+        BLACKBOX_LEFT_ALONE=""   # run from that checkout on purpose
     fi
     unset _blackbox_script_root
 fi
@@ -90,7 +358,9 @@ BLACKBOX_DKG_PORT_EXPLICIT=false
 BLACKBOX_DKG_STORE_URL_EXPLICIT=false
 [ -n "${BLACKBOX_DKG_STORE_URL+x}" ] && BLACKBOX_DKG_STORE_URL_EXPLICIT=true
 BLACKBOX_DKG_PORT="${BLACKBOX_DKG_PORT:-9320}"
-BLACKBOX_DKG_STORE_PORT="${BLACKBOX_DKG_STORE_PORT:-9999}"
+# The Blazegraph container's port: `listed` is the first free one of the store's listed ports
+# (sync/store_port). A container still on another port is recovered there, and moved at the end.
+BLACKBOX_DKG_STORE_PORT="${BLACKBOX_DKG_STORE_PORT:-listed}"
 BLACKBOX_DKG_STORE_URL="${BLACKBOX_DKG_STORE_URL:-}"
 BLACKBOX_DKG_STORE_MANAGED_BY_DKG=false
 BLACKBOX_DKG_STORE_NAMESPACE="agent-blackbox"
@@ -101,6 +371,10 @@ BLACKBOX_DKG_ACCEPT_STORE_RESET=false
 BLACKBOX_DKG_HOME="$BLACKBOX_INSTALL_ROOT/.dkg"
 BLACKBOX_DKG_CLI_DIR="$BLACKBOX_INSTALL_ROOT/dkg"
 BLACKBOX_DKG_BIN="$BLACKBOX_DKG_CLI_DIR/node_modules/.bin/dkg"
+# A folder at the front of the DKG node's PATH that holds an `oxigraph` only on a glibc Linux the
+# node mistakes for musl (provide_dkg_oxigraph_on_path, BB-LINUX-052). Blackbox's own node
+# restarts read the same folder name (sync/managed_node.py OXIGRAPH_PATH_FOLDER).
+BLACKBOX_DKG_OXIGRAPH_PATH_DIR="$BLACKBOX_DKG_HOME/oxigraph-on-path"
 # The DKG node release this Blackbox installs and the sha512 the downloaded package must
 # have (`npm view <package> dist.integrity`). The hash is checked on the tarball npm will
 # install, never on the registry's own claim about it. Another BLACKBOX_DKG_PACKAGE needs
@@ -235,6 +509,27 @@ blackbox_helper() {
     printf '%s/%s' "${BLACKBOX_HELPER_DIR:-$REPO_DIR/scripts}" "$1"
 }
 
+# The node unit's memory lines below 8 GB (empty on 8 GB and up): Oxigraph runs as the node's child,
+# so the cap holds both; MemoryHigh reclaims first, MemoryMax keeps a kill inside Blackbox's cgroup.
+# The cap is the backstop; two lines make a kill both rarer and cheaper (BB-028, round 6):
+#   MALLOC_ARENA_MAX - the pinned Oxigraph (0.5.8, linux_gnu) allocates through glibc malloc, which
+#     gives each of RocksDB's busy threads its own arena (up to 8 per core); freed memory stays in
+#     them as anonymous memory. Two arenas hold the store's anonymous growth to what it uses.
+#   OOMPolicy=continue - systemd's default (stop) ends the WHOLE unit when the kernel kills inside
+#     it, so a store killed at the cap took the node down and its sync with it. With continue the
+#     node lives, respawns its store (DKG's Oxigraph supervisor) and its durable sync resumes from
+#     its checkpoints. A killed node still restarts (Restart=on-failure).
+blackbox_dkg_memory_cap_lines() {
+    local malloc_arenas=2
+    [ -n "${BLACKBOX_DKG_MEMORY_HIGH_MB:-}" ] && [ -n "${BLACKBOX_DKG_MEMORY_MAX_MB:-}" ] || return 0
+    printf 'MemoryHigh=%sM\nMemoryMax=%sM\nOOMPolicy=continue\nEnvironment=MALLOC_ARENA_MAX=%s\n' \
+        "$BLACKBOX_DKG_MEMORY_HIGH_MB" "$BLACKBOX_DKG_MEMORY_MAX_MB" "$malloc_arenas"
+}
+
+blackbox_store_port_tool() {
+    printf '%s\n' "${BLACKBOX_PLUGIN_DIR:-$REPO_DIR/plugins/blackbox}/sync/store_port/port.py"
+}
+
 prepare_blackbox_dkg_process_environment() {
     local helper="$(blackbox_helper blackbox-dkg-runtime-fingerprint.py)"
     local heap_mb
@@ -260,6 +555,14 @@ prepare_blackbox_dkg_process_environment() {
     else
         warn "Could not size the node's sync slots for this machine; using the node's defaults."
     fi
+    # The node's memory cap below 8 GB (sync/process_limits.memory_cap, BB-PENDING-980c58): the
+    # systemd unit carries it, so the store's growth in a first sync is held inside Blackbox's cgroup.
+    local cap=""
+    BLACKBOX_DKG_MEMORY_HIGH_MB="" BLACKBOX_DKG_MEMORY_MAX_MB=""
+    if cap="$("$VENV_DIR/bin/python" "$helper" memory-cap)" && [[ "$cap" =~ ^[1-9][0-9]*\ [1-9][0-9]*$ ]]; then
+        BLACKBOX_DKG_MEMORY_HIGH_MB="${cap%% *}"
+        BLACKBOX_DKG_MEMORY_MAX_MB="${cap##* }"
+    fi
     # Record them so Blackbox's own node restarts (blackbox sync, the dashboard)
     # relaunch with the same limits (sync/process_limits.py). Not fatal: without
     # the record those restarts use the same defaults computed again.
@@ -267,12 +570,24 @@ prepare_blackbox_dkg_process_environment() {
         "$BLACKBOX_DKG_STORE_QUEUE_LIMIT" >/dev/null; then
         warn "Could not record the DKG node limits; Blackbox restarts will recompute them."
     fi
-    ok "DKG safety limits: V8 heap ${heap_mb}MB; $BLACKBOX_DKG_SYNC_GLOBAL_MAX_INFLIGHT syncs at once"
+    # The node's store listens only on a port from one list (sync/store_port/port.py). This puts the
+    # part that moves it into the node's home and names it in the options every start of the node
+    # gets; the port moves when the node next starts with them, never before. The same file lets
+    # Blackbox's Blazegraph scripts (blackbox-blazegraph*.mjs) reach a listed port.
+    if ! BLACKBOX_DKG_NODE_OPTIONS="$("$VENV_DIR/bin/python" -I "$(blackbox_store_port_tool)" prepare \
+        "$BLACKBOX_DKG_HOME" "$BLACKBOX_DKG_NODE_OPTIONS")"; then
+        warn "Could not prepare the DKG node's store port."
+        return 1
+    fi
+    export BLACKBOX_STORE_PORT_PRELOAD="$BLACKBOX_DKG_HOME/blackbox-store-port.cjs"
+    ok "DKG safety limits: V8 heap ${heap_mb}MB; $BLACKBOX_DKG_SYNC_GLOBAL_MAX_INFLIGHT syncs at once${BLACKBOX_DKG_MEMORY_MAX_MB:+; memory capped at ${BLACKBOX_DKG_MEMORY_MAX_MB}MB}"
 }
 
 blackbox_dkg() {
-    local node_bin_dir accept_store_reset=0
-    node_bin_dir="$(dirname "$(command -v node)")"
+    local node_bin_dir="" node_program accept_store_reset=0
+    # Node.js's folder only when found by an absolute path (BB-LINUX-057: `dirname ""` is ".").
+    node_program="$(command -v node 2>/dev/null || true)"
+    case "$node_program" in /*) node_bin_dir="$(dirname "$node_program")" ;; esac
     if [ "$BLACKBOX_DKG_ACCEPT_STORE_RESET" = true ] ||
         [ -f "$BLACKBOX_DKG_STORE_RESET_MARKER" ]; then
         accept_store_reset=1
@@ -281,7 +596,7 @@ blackbox_dkg() {
     # adapter, so Blazegraph and managed Oxigraph receive identical protection.
     # DKG_SYNC_TOTAL_TIMEOUT_MS and DKG_SWM_RECOVERY_TIMEOUT_MS have no effect: the
     # node reads neither (DKG 10.0.25 has its sync limits built in).
-    PATH="$node_bin_dir:$PATH" \
+    PATH="${node_bin_dir:+$node_bin_dir:}$BLACKBOX_DKG_OXIGRAPH_PATH_DIR:$PATH" \
     DKG_HOME="$BLACKBOX_DKG_HOME" \
     DKG_ACCEPT_STORE_RESET="$accept_store_reset" \
     DKG_STORE_QUEUE_LIMIT="$BLACKBOX_DKG_STORE_QUEUE_LIMIT" \
@@ -629,14 +944,21 @@ explain_dkg_not_ready() {
 # progress, not a bigger number. Up to BLACKBOX_DKG_RUNTIME_WAIT_SECONDS it waits as before; past
 # that it keeps waiting only while the node is ALIVE under the same pid and its daemon.log keeps
 # advancing (a line within BLACKBOX_DKG_STALL_SECONDS), never past BLACKBOX_DKG_LOAD_CEILING_SECONDS.
-# A node that died, or was restarted by its service (a crash loop), fails at once — with its
-# cause (explain_dkg_not_ready). An update is NOT committed while the node is still loading: the
+# A node restarted by its service is waited through (said) and only BLACKBOX_DKG_RESTART_LIMIT
+# restarts without an answer are a crash loop; a node with no live process fails once
+# BLACKBOX_DKG_RUNTIME_WAIT_SECONDS have passed (a restart has a moment with no pid, so "gone"
+# alone is never failed at once: BB-LINUX-070). Either way with its cause (explain_dkg_not_ready). An update is NOT committed while the node is still loading: the
 # install is kept only once the new build is proven running; reopening the existing store is
 # local work, not the network sync "no sync wait" is about, and Network Shield keeps its last
 # lists meanwhile (keep_verified).
 BLACKBOX_DKG_STALL_SECONDS="${BLACKBOX_DKG_STALL_SECONDS:-180}"
 BLACKBOX_DKG_LOAD_CEILING_SECONDS="${BLACKBOX_DKG_LOAD_CEILING_SECONDS:-1800}"
 BLACKBOX_DKG_WAIT_SLICE_SECONDS="${BLACKBOX_DKG_WAIT_SLICE_SECONDS:-15}"
+# How many times the node may be started again (a new pid) during one wait before it is a crash
+# loop. WHY not the first change (BB-LINUX-070, Linux round: 2 of 6 root re-installs rolled back):
+# a re-install's own restart, or one service restart while the node reopens a big store, changes the
+# pid once and the node then answers; the wait keys on the node's own answer, within the same ceilings.
+BLACKBOX_DKG_RESTART_LIMIT="${BLACKBOX_DKG_RESTART_LIMIT:-3}"
 
 # The pid in the node's daemon.pid when that process is alive, else nothing.
 blackbox_dkg_live_pid() {
@@ -653,7 +975,7 @@ blackbox_dkg_log_size() {
 }
 wait_for_blackbox_dkg_runtime() {
     local verifier="$(blackbox_helper blackbox-dkg-runtime-fingerprint.py)"
-    local expected_commit started now pid first_pid="" size last_size progress why=""
+    local expected_commit started now pid last_pid="" restarts=0 size last_size progress why=""
     if ! expected_commit="$("$VENV_DIR/bin/python" "$verifier" commit \
         "$BLACKBOX_DKG_CLI_DIR")"; then
         BLACKBOX_INSTALL_INCOMPLETE=true
@@ -669,10 +991,15 @@ wait_for_blackbox_dkg_runtime() {
         pid="$(blackbox_dkg_live_pid)"
         size="$(blackbox_dkg_log_size)"
         [ "$size" != "$last_size" ] && { progress="$now"; last_size="$size"; }
-        if [ -n "$pid" ] && [ -z "$first_pid" ]; then
-            first_pid="$pid"
-        elif [ -n "$first_pid" ] && [ "$pid" != "$first_pid" ]; then
-            why="the node stopped${pid:+ and its service started it again (pid $first_pid → $pid)}"
+        if [ -n "$pid" ]; then
+            if [ -n "$last_pid" ] && [ "$pid" != "$last_pid" ]; then
+                restarts=$((restarts + 1)); progress="$now"
+                step "  … the node was restarted (pid $last_pid → $pid); waiting for it to answer"
+                if [ "$restarts" -ge "${BLACKBOX_DKG_RESTART_LIMIT:-3}" ]; then
+                    why="the node was restarted $restarts times without answering (a crash loop)"
+                fi
+            fi
+            last_pid="$pid"
         fi
         if [ -z "$why" ] && [ $((now - started)) -ge "$BLACKBOX_DKG_RUNTIME_WAIT_SECONDS" ]; then
             if [ -z "$pid" ]; then
@@ -728,8 +1055,12 @@ migrate_legacy_blackbox_dkg_home() {
     fi
 
     if [ ! -e "$BLACKBOX_DKG_HOME" ]; then
-        mkdir -p "$(dirname "$BLACKBOX_DKG_HOME")"
-        mv "$legacy_home" "$BLACKBOX_DKG_HOME"
+        if ! move_node_folder "$legacy_home" "$BLACKBOX_DKG_HOME"; then
+            BLACKBOX_INSTALL_INCOMPLETE=true
+            BLACKBOX_THREAT_GRAPH_INCOMPLETE=true
+            warn "The Blackbox DKG at $legacy_home could not be moved to $BLACKBOX_DKG_HOME; it is whole where it was, with its keys."
+            return 1
+        fi
         ok "Migrated the Blackbox DKG identity and graph state into this checkout"
     else
         warn "Deprecated DKG state remains at $legacy_home (stopped); current state is $BLACKBOX_DKG_HOME."
@@ -1096,6 +1427,10 @@ PYEOF
         return 1
     fi
 
+    if [ "$BLACKBOX_DKG_STORE_PORT" = listed ] && [ "$existing_backend" = blazegraph ] &&
+        [ "$(store_port_state)" = ordinary ]; then
+        BLACKBOX_DKG_STORE_PORT=9999
+    fi
     step "Provisioning Blazegraph through the DKG Docker provisioner ..."
     if ! provisioned="$(node "$helper" "$BLACKBOX_DKG_CLI_DIR" "$namespace" "$BLACKBOX_DKG_STORE_PORT")"; then
         if [ "$BLACKBOX_DKG_STORE_BACKEND" = "auto" ] &&
@@ -1157,6 +1492,39 @@ reset_fresh_managed_blazegraph() {
         return 1
     fi
     ok "Fresh Blackbox store is empty and ready for the new DKG identity"
+}
+
+# BB-020: a node set up from nothing has not said yet what it still has to fetch, and until it does
+# a package the graph has no row for yet would read clean. Mark its graph's first load "loading"
+# through the plugin's own record (ruleset.live.first_load: never over "loaded" proven on this same
+# node — a reinstall that wiped the node starts a first load again — and expires unwatched).
+# A failure is said and the install goes on: the dashboard's sync meter writes the same record.
+mark_fresh_first_load() {
+    [ "$BLACKBOX_DKG_FRESH_STATE" = true ] || return 0
+    if BLACKBOX_HOME="$BLACKBOX_HOME" "$VENV_DIR/bin/python" - "${BLACKBOX_PLUGIN_DIR:-$REPO_DIR}" "$BLACKBOX_CONTEXT_GRAPH_ID" "$BLACKBOX_DKG_HOME" <<'PYEOF'
+import importlib, importlib.util, os, sys
+checkout, graph, dkg_home = sys.argv[1], sys.argv[2], sys.argv[3]
+if os.path.isfile(os.path.join(checkout, "plugin.yaml")):
+    # The plugin folder itself (setup-only mode): loaded under a private name, as Hermes' own
+    # ``plugins`` package would shadow ours.
+    spec = importlib.util.spec_from_file_location(
+        "_installed_blackbox", os.path.join(checkout, "__init__.py"), submodule_search_locations=[checkout])
+    package = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = package
+    spec.loader.exec_module(package)
+    first_load = importlib.import_module("_installed_blackbox.ruleset.live.first_load")
+    store = importlib.import_module("_installed_blackbox.kernel.store")
+else:
+    sys.path.insert(0, checkout)
+    from plugins.blackbox.kernel import store
+    from plugins.blackbox.ruleset.live import first_load
+sys.exit(0 if first_load.mark_fresh(graph, node=store.node_identity(dkg_home)) == first_load.LOADING else 1)
+PYEOF
+    then
+        ok "The threat graph's first download is marked as loading: unlisted packages wait until it completes"
+    else
+        warn "Could not mark the threat graph's first download as loading; the dashboard marks it once it reads the node."
+    fi
 }
 
 ensure_blackbox_dkg_config() {
@@ -1249,7 +1617,22 @@ if not isinstance(priorities, dict):
     priorities = {}
 priorities.update({context_graph_id: 100, "agents": -100, "ontology": -100})
 data["syncContextGraphPriorities"] = priorities
-data.setdefault("autoUpdate", {"enabled": False})
+# Auto-update off: it would replace the DKG release this installer checked by its sha512 with
+# whatever the registry serves next. The node reads every entry but `enabled: false` as on, and
+# nothing says who wrote one. So one found on is turned off ONCE, and said; the mark records that
+# Blackbox did it. Found on again beside the mark, somebody turned it on since: their choice, kept.
+auto_update_mark = home / ".blackbox-auto-update-off"
+auto_update = data.get("autoUpdate")
+auto_update_settings = auto_update if isinstance(auto_update, dict) else {}
+auto_update_on = auto_update is not None and auto_update_settings.get("enabled") is not False
+if auto_update_on and auto_update_mark.exists():
+    print(f"The DKG node's auto-update stays on, as it was set in {cfg_path}.", file=sys.stderr)
+else:
+    data["autoUpdate"] = {**auto_update_settings, "enabled": False}
+    if auto_update_on:
+        print("The DKG node's auto-update is now off: Blackbox installs one DKG release and checks it. "
+              f"To keep auto-update on, set autoUpdate.enabled to true in {cfg_path}; "
+              "the installer will not turn it off again.", file=sys.stderr)
 data["chain"] = {
     "type": "evm",
     "rpcUrl": "https://mainnet.base.org",
@@ -1286,6 +1669,8 @@ rendered = json.dumps(data, indent=2) + "\n"
 changed = rendered != original
 if changed:
     cfg_path.write_text(rendered, encoding="utf-8")
+if not auto_update_mark.exists():
+    auto_update_mark.write_text("Blackbox turned this node's auto-update off.\n", encoding="utf-8")
 
 token_path = home / "auth.token"
 if not token_path.exists():
@@ -1326,9 +1711,6 @@ Usage: blackbox-install.sh [OPTIONS]
 Options:
   --skip-dkg     Skip local DKG node setup; exits incomplete
   --store MODE   Store backend: auto, blazegraph, or oxigraph (default: auto; fallback asks first)
-  --system-protection     macOS: install the system protection helper (DNS Shield + Threat
-                          Firewall) at the end without asking (needs your admin password)
-  --no-system-protection  macOS: do not install or offer it (the dashboard offers it later)
   --remove-system-protection [--undo-hardening]
                           Only remove the helper: DNS and the firewall go back exactly as they
                           were; posture hardening stays unless --undo-hardening
@@ -1347,12 +1729,13 @@ Environment overrides:
   BLACKBOX_LLM_MODEL, BLACKBOX_LLM_KEY_SOURCE=hermes|new, BLACKBOX_LLM_API_KEY,
   BLACKBOX_HERMES_SETUP=reuse|always|never, BLACKBOX_AUTO_DASHBOARD=0|1,
   BLACKBOX_SYNC_MODE=background|wait,
-  BLACKBOX_SYSTEM_PROTECTION=ask|yes|no, BLACKBOX_HELPER_PATH + BLACKBOX_HELPER_SHA256
-  (a local helper binary and its checksum), BLACKBOX_HELPER_RELEASE_URL,
+  BLACKBOX_HELPER_PATH + BLACKBOX_HELPER_SHA256 (a system protection helper you built, and its
+  checksum), BLACKBOX_HELPER_RELEASE_URL,
   BLACKBOX_BLAZEGRAPH_HEAP=4g (the Blazegraph store's Java heap cap, e.g. 2g or 3072m;
   at least 1g; used when the store's container is made)
 
-Installs Blackbox in audit mode. Hermes model/API setup reuses existing keys by
+The install includes a small root helper (DNS Shield, the Threat Firewall), so it asks for your
+administrator password once. Installs Blackbox in audit mode. Hermes model/API setup reuses existing keys by
 default and never opens the setup wizard unless BLACKBOX_HERMES_SETUP=always.
 Threat-graph sync does not require a Nous subscription or model key. The LLM
 reviewer can reuse existing config, use BLACKBOX_LLM_* env values, or prompt on
@@ -1371,8 +1754,8 @@ BLACKBOX_UNDO_HARDENING=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --skip-dkg) SKIP_DKG=true; shift ;;
-        --system-protection) BLACKBOX_SYSTEM_PROTECTION=yes; shift ;;
-        --no-system-protection) BLACKBOX_SYSTEM_PROTECTION=no; shift ;;
+        --system-protection) BLACKBOX_SYSTEM_PROTECTION=yes; shift ;;     # also where it is not required
+        --no-system-protection) BLACKBOX_SYSTEM_PROTECTION=no; shift ;;   # tests only: an install without it is not a whole one
         --remove-system-protection) BLACKBOX_REMOVE_SYSTEM_PROTECTION=true; shift ;;
         --undo-hardening) BLACKBOX_UNDO_HARDENING=true; shift ;;
         --store)
@@ -1412,6 +1795,19 @@ move_broken_blackbox_repo_aside() {
     step "Preserved it at $backup"
 }
 
+# The commits made in the checkout $1, one per line: on a local branch or HEAD, and not fetched. Fetched is: on a
+# remote branch now, below any tip a remote branch ever had (its reflog: a deeper fetch made those commits whole
+# history, no longer shallow boundaries) or below $2 (the tip before this run's fetch), or a shallow boundary
+# itself (listed in .git/shallow).
+commits_made_here() {
+    local shallow="$1/.git/shallow" fetched
+    fetched="$(blackbox_git -C "$1" for-each-ref --format='%(refname)' refs/remotes 2>/dev/null |
+        while IFS= read -r ref; do blackbox_git -C "$1" reflog show --format=%H "$ref" -- 2>/dev/null || true; done)"
+    # shellcheck disable=SC2086 # one commit name per word
+    blackbox_git -C "$1" rev-list HEAD --branches --not --remotes ${2:-} $fetched 2>/dev/null |
+        if [ -f "$shallow" ]; then grep -vxF -f "$shallow" || true; else cat; fi
+}
+
 # Whether the checkout's HEAD is already part of origin/$REPO_BRANCH's history — then moving
 # to the new tip loses nothing. A depth-1 clone holds none of that history, so a bounded
 # stretch more is fetched to check (never the whole repository); an answer it cannot give is
@@ -1419,10 +1815,10 @@ move_broken_blackbox_repo_aside() {
 BLACKBOX_HISTORY_CHECK_DEPTH=200
 blackbox_head_in_branch() {
     local remote="refs/remotes/origin/$REPO_BRANCH"
-    git -C "$REPO_DIR" merge-base --is-ancestor HEAD "$remote" 2>/dev/null && return 0
-    [ "$(git -C "$REPO_DIR" rev-parse --is-shallow-repository 2>/dev/null)" = true ] || return 1
-    git -C "$REPO_DIR" fetch -q --deepen="$BLACKBOX_HISTORY_CHECK_DEPTH" origin "$REPO_BRANCH" 2>/dev/null || return 1
-    git -C "$REPO_DIR" merge-base --is-ancestor HEAD "$remote" 2>/dev/null
+    blackbox_git -C "$REPO_DIR" merge-base --is-ancestor HEAD "$remote" 2>/dev/null && return 0
+    [ "$(blackbox_git -C "$REPO_DIR" rev-parse --is-shallow-repository 2>/dev/null)" = true ] || return 1
+    blackbox_git -C "$REPO_DIR" fetch -q --deepen="$BLACKBOX_HISTORY_CHECK_DEPTH" origin "$REPO_BRANCH" 2>/dev/null || return 1
+    blackbox_git -C "$REPO_DIR" merge-base --is-ancestor HEAD "$remote" 2>/dev/null
 }
 
 # ── Only what this machine needs: a partial clone with a sparse checkout ────
@@ -1458,8 +1854,8 @@ checkout_layout_patterns() {
     python="$(checkout_layout_python)" || return 1
     folder="$repo/.git/blackbox-checkout-layout"
     mkdir -p "$folder"
-    if git -C "$repo" show "$rev:$BLACKBOX_CHECKOUT_LAYOUT_FILE" >"$folder/checkout_layout.py" 2>/dev/null &&
-        git -C "$repo" show "$rev:$BLACKBOX_OS_LAYOUT_FILE" >"$folder/os_layout.py" 2>/dev/null; then
+    if blackbox_git -C "$repo" show "$rev:$BLACKBOX_CHECKOUT_LAYOUT_FILE" >"$folder/checkout_layout.py" 2>/dev/null &&
+        blackbox_git -C "$repo" show "$rev:$BLACKBOX_OS_LAYOUT_FILE" >"$folder/os_layout.py" 2>/dev/null; then
         # --repo/--rev: the commit's npm workspaces decide which left-out folders the TUI and the
         # dashboard build from (KI-653). A commit whose layout predates them takes the short form.
         "$python" -I "$folder/checkout_layout.py" "$folder/os_layout.py" ${BLACKBOX_CHECKOUT_OS:+"$BLACKBOX_CHECKOUT_OS"} \
@@ -1481,13 +1877,13 @@ apply_checkout_layout() {
     patterns="$(checkout_layout_patterns "$repo" "$rev")" && [ -n "$patterns" ] || return 1
     mkdir -p "$repo/.git/info"
     printf '%s\n' "$patterns" >"$repo/.git/info/sparse-checkout"
-    git -C "$repo" config core.sparseCheckout true
-    git -C "$repo" config core.sparseCheckoutCone false
+    blackbox_git -C "$repo" config core.sparseCheckout true
+    blackbox_git -C "$repo" config core.sparseCheckoutCone false
     # An index exists once anything is checked out: re-apply the set to it (`reapply` is git
     # 2.27+; read-tree does the same on older ones). A fresh --no-checkout clone has none yet:
     # its first checkout applies the set.
     if [ -f "$repo/.git/index" ]; then
-        git -C "$repo" sparse-checkout reapply 2>/dev/null || git -C "$repo" read-tree -mu HEAD
+        blackbox_git -C "$repo" sparse-checkout reapply 2>/dev/null || blackbox_git -C "$repo" read-tree -mu HEAD
     fi
 }
 
@@ -1496,13 +1892,13 @@ apply_checkout_layout() {
 # narrowed after Hermes's setup (narrow_checkout_after_setup).
 clone_this_machines_checkout() {
     local url="$1" branch="$2" dir="$3"
-    git clone --depth 1 --filter=blob:none --no-checkout --branch "$branch" "$url" "$dir"
+    blackbox_git clone --depth 1 --filter=blob:none --no-checkout --branch "$branch" "$url" "$dir"
     if apply_checkout_layout "$dir" HEAD; then
         BLACKBOX_CHECKOUT_NARROWED=true
     else
         step "No Python 3.8+ on this machine yet: downloading the whole checkout; it is narrowed to this machine's files after Hermes's setup."
     fi
-    git -C "$dir" checkout -q "$branch"
+    blackbox_git -C "$dir" checkout -q "$branch"
 }
 
 # After Hermes's setup (its Python exists now): narrow a checkout this installer cloned whole —
@@ -1516,7 +1912,57 @@ narrow_checkout_after_setup() {
 }
 
 checkout_file_count() {
-    git -C "$1" ls-files -t 2>/dev/null | grep -vc '^S ' || true
+    blackbox_git -C "$1" ls-files -t 2>/dev/null | grep -vc '^S ' || true
+}
+
+# git for the installer's own checkout, with nothing the checkout's settings can make it RUN.
+# WHY (review of the update-origin fix): .git/config and .git/hooks are the person's to write, an
+# agent's too, and the update ran git status / checkout / fetch in them as the person — a planted
+# core.fsmonitor command or .git/hooks/post-checkout ran before the tree was installed. Every git the
+# update runs goes through here: hooks off, fsmonitor off, the ssh, upload-pack, credential and
+# ask-pass programs pinned, the "ext::" transport refused. Settings that can not be switched off from
+# the command line (a filter driver, an include) are refused before any git runs
+# (blackbox_repo_config_is_plain): a known-safe list in front, never alone (LES-238).
+blackbox_git() {
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=ssh \
+        -c remote.origin.uploadpack=git-upload-pack -c remote.origin.receivepack=git-receive-pack \
+        -c credential.helper= -c core.askPass= -c protocol.ext.allow=never "$@"
+}
+
+# The keys the installer's checkout may hold in its own settings files (.git/config and, when
+# present, .git/config.worktree): what `git clone`, the installer's sparse checkout and its fetch
+# rules write, and the person's name. Anything else — a filter driver, an include, an alias, a
+# hook or fsmonitor setting — stops the update before git runs there.
+BLACKBOX_REPO_CONFIG_SAFE='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|sparsecheckout|sparsecheckoutcone)|remote\.origin\.(url|fetch|promisor|partialclonefilter|tagopt)|branch\.[A-Za-z0-9._/-]+\.(remote|merge)|extensions\.(partialclone|objectformat|worktreeconfig)|user\.(name|email)|gc\.auto)$'
+
+# Prints the keys of the checkout *dir*'s own settings files that are not on the safe list; returns
+# 1 when there are any (or a file can not be read), 0 when every key is known safe.
+blackbox_repo_config_is_plain() {
+    local dir="$1" file keys unsafe=""
+    # A commondir file sends git to ANOTHER folder's settings, which this check would never read
+    # (review): the installer's checkout never has one.
+    if [ -e "$dir/.git/commondir" ] || [ -L "$dir/.git/commondir" ]; then
+        printf '%s\n' "$dir/.git/commondir"
+        return 1
+    fi
+    for file in "$dir/.git/config" "$dir/.git/config.worktree"; do
+        [ -e "$file" ] || continue
+        if [ -L "$file" ] || ! keys="$(git config --file "$file" --no-includes --name-only --list 2>/dev/null)"; then
+            printf '%s\n' "$file"
+            return 1
+        fi
+        unsafe="$unsafe$(printf '%s\n' "$keys" | tr '[:upper:]' '[:lower:]' | grep -Ev "$BLACKBOX_REPO_CONFIG_SAFE" | grep -v '^$' || true)"
+    done
+    [ -z "$unsafe" ] && return 0
+    printf '%s\n' "$unsafe" | sort -u
+    return 1
+}
+
+# A repository URL in the one form two spellings of the same repository share: no trailing "/" or
+# ".git" (https://github.com/o/r.git and https://github.com/o/r/ are the same repository).
+blackbox_same_repo_url() {
+    local url="${1%/}"
+    printf '%s\n' "${url%.git}"
 }
 
 resolve_repo() {
@@ -1541,22 +1987,76 @@ resolve_repo() {
     fi
     if blackbox_repo_is_valid "$REPO_DIR"; then
         step "Updating existing clone at $REPO_DIR"
+        local unsafe_keys
+        if ! unsafe_keys="$(blackbox_repo_config_is_plain "$REPO_DIR")"; then
+            err "This checkout's git settings hold something that would run during the update; nothing was updated:"
+            printf '    %s\n' $unsafe_keys >&2
+            step "Remove those settings from $REPO_DIR/.git/config (or move the checkout aside), then run the installer again."
+            return 1
+        fi
+        # An update installs only from the repository this installer names (REPO_URL), never from
+        # whatever the checkout's own config says. WHY (security finding, LOOP-002 cycle 40):
+        # remote.origin.url lives in .git/config, a file the person's processes (an agent among
+        # them) can write; fetching "origin" then moved the install, and the helper release
+        # manifest root installs from, to another repository's tip with no warning. A different
+        # origin is put back to REPO_URL and said; to install from another repository, name it
+        # with BLACKBOX_REPO_URL.
+        # Checked twice (review): the stored value must be ONE line equal to REPO_URL (fetch uses the
+        # first of several, `config --get` reads the last), and the URL git will really fetch from
+        # (`ls-remote --get-url`, after url.<base>.insteadOf rewrites and included config files) must
+        # equal it too. A rewrite can not be undone by resetting origin, so it refuses the update.
+        local origin_url origin_count fetch_url changed
+        origin_url="$(blackbox_git -C "$REPO_DIR" config --get-all remote.origin.url 2>/dev/null)" || origin_url=""
+        origin_count="$(printf '%s' "$origin_url" | grep -c .)" || origin_count=0
+        # An origin other than REPO_URL is not reset: it can be the person's fork, and a fork's work is not ours
+        # to move. Nothing in the checkout changes; the person says which repository they mean.
+        if [ "$origin_count" != 1 ] || [ "$(blackbox_same_repo_url "$origin_url")" != "$(blackbox_same_repo_url "$REPO_URL")" ]; then
+            err "Nothing was updated: this checkout's origin is ${origin_url:-not set}, not $REPO_URL, the repository this installer installs from."
+            step "To update it from there, run this, then the installer again:"
+            printf '    %s\n' "git -C $(printf '%q' "$REPO_DIR") config --replace-all remote.origin.url $(printf '%q' "$REPO_URL")" >&2
+            step "To install from your own repository instead, set BLACKBOX_REPO_URL to it."
+            return 1
+        fi
+        if changed="$(blackbox_git -C "$REPO_DIR" status --porcelain --untracked-files=no 2>&1)" && [ -z "$changed" ]; then :; else
+            err "Nothing was updated: $REPO_DIR has changes that are not committed:"
+            printf '%s\n' "$changed" | head -n 10 >&2
+            step "Commit or put them aside, then run the installer again."
+            return 1
+        fi
+        fetch_url="$(blackbox_git -C "$REPO_DIR" ls-remote --get-url origin 2>/dev/null)" || fetch_url=""
+        if [ "$(blackbox_same_repo_url "$fetch_url")" != "$(blackbox_same_repo_url "$REPO_URL")" ]; then
+            err "A git setting makes this checkout fetch from ${fetch_url:-an unknown place}, not $REPO_URL (a url.*.insteadOf rule or an included config file): nothing was updated."
+            step "Remove that setting (blackbox_git -C $REPO_DIR config --show-origin --get-regexp 'url\..*' shows where it is), then run the installer again."
+            return 1
+        fi
         # The clone is single-branch and shallow: its fetch rule names only the
         # branch it was cloned from, so a DIFFERENT branch would land only in
         # FETCH_HEAD and could be neither checked out nor tracked (KI-287).
         # Adding the branch to the rule (once) makes it a normal remote branch.
         local branch_rule="+refs/heads/$REPO_BRANCH:refs/remotes/origin/$REPO_BRANCH"
-        if ! git -C "$REPO_DIR" config --get-all remote.origin.fetch | grep -qxF -- "$branch_rule"; then
-            git -C "$REPO_DIR" remote set-branches --add origin "$REPO_BRANCH"
+        if ! blackbox_git -C "$REPO_DIR" config --get-all remote.origin.fetch | grep -qxF -- "$branch_rule"; then
+            blackbox_git -C "$REPO_DIR" remote set-branches --add origin "$REPO_BRANCH"
         fi
         # What this install last fetched: when HEAD still equals it, the install
         # holds no commits of its own (KI-294).
         local fetched_before=""
-        if git -C "$REPO_DIR" rev-parse -q --verify "refs/remotes/origin/$REPO_BRANCH" >/dev/null 2>&1; then
-            fetched_before="$(git -C "$REPO_DIR" rev-parse "refs/remotes/origin/$REPO_BRANCH")"
+        if blackbox_git -C "$REPO_DIR" rev-parse -q --verify "refs/remotes/origin/$REPO_BRANCH" >/dev/null 2>&1; then
+            fetched_before="$(blackbox_git -C "$REPO_DIR" rev-parse "refs/remotes/origin/$REPO_BRANCH")"
         fi
-        if ! git -C "$REPO_DIR" fetch --depth 1 origin "$REPO_BRANCH"; then
+        if ! blackbox_git -C "$REPO_DIR" fetch --depth 1 origin "$REPO_BRANCH"; then
             err "Could not fetch $REPO_BRANCH from $REPO_URL."
+            return 1
+        fi
+        # Commits made here (on any local branch, on no remote branch) stop the update before the checkout is
+        # narrowed or switched. WHY not by reachable history: an install is a depth-1 clone, so its commit is no
+        # ancestor the new tip shows, however far behind; a commit that was FETCHED is a shallow boundary
+        # (.git/shallow), one made here is not.
+        local own_work=""
+        own_work="$(commits_made_here "$REPO_DIR" "$fetched_before")"
+        if [ -n "$own_work" ]; then
+            err "Nothing was updated: $REPO_DIR holds commits that are not on that branch, or on any branch of $REPO_URL:"
+            blackbox_git -C "$REPO_DIR" log --oneline --no-walk=sorted $own_work 2>/dev/null | head -n 5 >&2
+            step "Push them, or move them to a branch of your own elsewhere, then run the installer again."
             return 1
         fi
         BLACKBOX_CHECKOUT_MANAGED=true
@@ -1566,7 +2066,7 @@ resolve_repo() {
         if apply_checkout_layout "$REPO_DIR" "refs/remotes/origin/$REPO_BRANCH"; then
             BLACKBOX_CHECKOUT_NARROWED=true
         fi
-        if ! git -C "$REPO_DIR" checkout "$REPO_BRANCH"; then
+        if ! blackbox_git -C "$REPO_DIR" checkout "$REPO_BRANCH"; then
             err "Could not switch $REPO_DIR to $REPO_BRANCH (git's reason is above)."
             return 1
         fi
@@ -1580,15 +2080,15 @@ resolve_repo() {
         # (the checkout was moved outside the installer): that is still no work of its own, but
         # a depth-1 clone cannot show it (KI-417) — blackbox_head_in_branch fetches a bounded
         # stretch of history to check.
-        if { [ -n "$fetched_before" ] && [ "$(git -C "$REPO_DIR" rev-parse HEAD)" = "$fetched_before" ]; } ||
+        if { [ -n "$fetched_before" ] && [ "$(blackbox_git -C "$REPO_DIR" rev-parse HEAD)" = "$fetched_before" ]; } ||
             blackbox_head_in_branch; then
-            if ! git -C "$REPO_DIR" reset -q --keep "refs/remotes/origin/$REPO_BRANCH"; then
+            if ! blackbox_git -C "$REPO_DIR" reset -q --keep "refs/remotes/origin/$REPO_BRANCH"; then
                 err "Could not update $REPO_DIR to origin/$REPO_BRANCH: it has uncommitted changes (git's reason is above)."
                 return 1
             fi
-        elif ! git -C "$REPO_DIR" pull --ff-only origin "$REPO_BRANCH"; then
+        elif ! blackbox_git -C "$REPO_DIR" pull --ff-only origin "$REPO_BRANCH"; then
             err "Could not fast-forward $REPO_DIR to origin/$REPO_BRANCH: it holds commits that are not on that branch (git's reason is above):"
-            git -C "$REPO_DIR" log --oneline -3 "refs/remotes/origin/$REPO_BRANCH..HEAD" >&2
+            blackbox_git -C "$REPO_DIR" log --oneline -3 "refs/remotes/origin/$REPO_BRANCH..HEAD" >&2
             return 1
         fi
     else
@@ -2130,21 +2630,144 @@ inside_app_bundle() {
     return 1
 }
 
-# Earlier runs of this installer linked ~/.local/bin/hermes to a Hermes Python environment.
-# Hermes 0.21.7+ publishes its own launcher there and will not replace a link that points
-# outside its checkout ("launcher publication failed"), so every re-run stopped in Hermes's
-# setup. Such a link (into some venv/bin/hermes) is removed before that setup runs; any other
-# file there is left alone.
-release_old_hermes_link() {
-    local link="$HOME/.local/bin/hermes" target
-    [ -L "$link" ] || return 0
-    target="$(readlink "$link")"
-    case "$target" in
-        */venv/bin/hermes)
-            rm -f "$link"
-            step "Removed the hermes link an earlier Blackbox install made ($target); Hermes publishes its own."
-            ;;
+# ── The hermes and hermes-acp commands already in ~/.local/bin (KI-714) ──────────────────────
+# Hermes's setup publishes both and skips a file it does not recognise as this checkout's; with one
+# skipped it fails as "launcher publication failed", which names neither the file nor the way out.
+# So both are judged here first, by READING them (hermes-acp is a server: running it could hang):
+#   absent | kept   nothing to do: Hermes's setup writes or rewrites it
+#   old             this checkout's own, in a form Hermes does not take
+#   dead            exactly a launcher (launcher_read) or a link, and what it runs is gone
+#   away            the same, but what it runs may be on a drive or network that is not connected
+#   live            anything else, also when it can not be read for certain
+# away and live are never touched.
+# old and dead are set aside (set_old_launchers_aside) and come back on rollback; away and live stop
+# the install in the pre-flight (preflight_other_launchers).
+BLACKBOX_HERMES_COMMANDS="hermes hermes-acp"
+
+# Whether Hermes's setup replaces launcher $1 (running $2, loading checkout $3) with the one of the
+# checkout $4: the forms its own _owns_launcher knows (hermes_cli/_launchers.py).
+hermes_replaces_launcher() {
+    local program="$2" loaded="$3" root="$4"
+    [ "$loaded" != "$root" ] || return 0
+    if [ -L "$1" ]; then   # Hermes follows every link on the way, also to a place that is gone
+        while [ "${program#"$root"/}" != "$program" ]; do
+            [ ! -L "$program" ] || return 1
+            program="$(dirname "$program")"
+        done
+        [ "$program" = "$root" ]
+        return
+    fi
+    case "${program#"$root"/}" in
+        hermes|run_agent.py|venv/bin/python|venv/bin/python3|venv/bin/hermes|.hermes/bin/hermes|.hermes/bin/hermes-acp) return 0 ;;
     esac
+    return 1
+}
+
+# An earlier run of this installer linked hermes into Hermes's environment store (KI-400). Such a
+# link is ours when the environment is the one Hermes keeps for the checkout $3, or when it answers
+# as installed there. A link that only fails to answer says nothing about whose it is.
+old_blackbox_hermes_link() {
+    local link="$1" program="$2" root="$3" store key dir
+    [ -L "$link" ] || return 1
+    store="$(real_path_of "$HERMES_HOME")/installs"
+    case "$program" in
+        "$store"/*/venv/bin/hermes) ;;
+        *) return 1 ;;
+    esac
+    key="${program#"$store"/}"
+    [ "${key%%/*}" != "$(hermes_path_key "$root")" ] || return 0
+    dir="$(hermes_install_dir "$link")"
+    [ -n "$dir" ] && [ "$(real_path_of "$dir")" = "$root" ]
+}
+
+# The places the system connects drives and network folders at when something asks for them, and the
+# file that names the others.
+BLACKBOX_FSTAB=/etc/fstab
+
+# Whether $1 may only be out of reach: on a drive or network folder that is not connected now. True
+# for the places drives appear in, for a mount point /etc/fstab names that nothing is mounted on, and
+# when the last folder that does exist is closed to us. A folder missing on a disk that is here is gone,
+# also when its parent is empty now: that is what a deleted checkout most often leaves.
+path_may_be_disconnected() {
+    local path="$1" hops="${2:-0}" rest="" target point
+    case "$path" in /Volumes/*|/mnt/*|/media/*|/run/media/*|/net/*|/Network/*|/misc/*|/run/user/*) return 0 ;; esac
+    [ "$hops" -lt 40 ] || return 0
+    while read -r _ point _; do
+        case "$point" in /?*) ;; *) continue ;; esac
+        [ "${path#"$point"/}" != "$path" ] || continue
+        [ "$(df -P "$point" 2>/dev/null | awk 'NR == 2 { print $NF }')" = "$point" ] || return 0
+    done < <(grep -v '^[[:space:]]*#' "$BLACKBOX_FSTAB" 2>/dev/null || true)
+    while [ ! -e "$path" ]; do
+        if [ -L "$path" ]; then   # a link on the way that leads nowhere now: judged where it leads
+            target="$(readlink "$path")"
+            [ "${target#/}" != "$target" ] || target="$(dirname "$path")/$target"
+            path_may_be_disconnected "$target$rest" "$((hops + 1))"
+            return
+        fi
+        rest="/$(basename "$path")$rest"
+        path="$(dirname "$path")"
+    done
+    ! { [ -d "$path" ] && [ -r "$path" ] && [ -x "$path" ]; }
+}
+
+# What the command file $1 is: absent | kept | old | dead | away | live (see above).
+launcher_state() {
+    local path="$1" root program real loaded gone=""
+    install_path_exists "$path" || { echo absent; return 0; }
+    root="$(real_path_of "$BLACKBOX_INSTALL_ROOT")"
+    program="$(launcher_program "$path")"
+    real="$(real_path_of "${program:-/}")"
+    loaded="$(launcher_loaded_checkout "$path")"
+    if hermes_replaces_launcher "$path" "$program" "$loaded" "$root"; then
+        echo kept
+    elif [ -n "$loaded" ] && [ "$(real_path_of "$loaded")" = "$root" ]; then
+        echo old
+    elif [ -z "$program" ]; then
+        echo live
+    elif [ "$program" = "$BLACKBOX_USER_BIN_DIR/hermes" ] && [ "$path" != "$program" ]; then
+        echo old   # only forwards to the hermes command, which is judged itself
+    elif [ "${real#"$root"/}" != "$real" ] ||
+        old_blackbox_hermes_link "$path" "$program" "$root"; then
+        echo old
+    else
+        [ -e "$program" ] || gone="$program"
+        [ -n "$gone" ] || [ -z "$loaded" ] || [ -e "$loaded" ] || gone="$loaded"
+        if [ -z "$gone" ]; then
+            echo live
+        elif path_may_be_disconnected "$gone"; then
+            echo away
+        else
+            echo dead
+        fi
+    fi
+}
+
+# Moves the old and dead launchers out of Hermes's way, just before its setup publishes its own.
+# Kept beside the original, never deleted; rollback_launchers puts them back when the install fails.
+set_old_launchers_aside() {
+    local name path aside state program
+    for name in $BLACKBOX_HERMES_COMMANDS; do
+        path="$BLACKBOX_USER_BIN_DIR/$name"
+        state="$(launcher_state "$path")"
+        [ "$state" = old ] || [ "$state" = dead ] || continue
+        program="$(launcher_program "$path")"
+        aside="$(free_name_beside "$path" .before-blackbox)"
+        # Noted before the move: an install stopped in between still knows where the file went, and
+        # the rollback's sweep of new files in this folder never takes the person's own for one.
+        printf '%s\t%s\n' "$path" "$aside" >>"$INSTALL_RECORD_DIR/launchers-aside"
+        basename "$aside" >>"$INSTALL_RECORD_DIR/user-bin-before"
+        # The command published in its place is this install's: `blackbox uninstall` takes it.
+        printf 'host\t%s\n' "$path" >>"$INSTALL_RECORD_DIR/made"
+        if ! mv "$path" "$aside"; then
+            err "Could not move $path out of the way (the reason is above)."
+            exit 1
+        fi
+        if [ "$state" = dead ]; then
+            step "Set aside $path: what it runs is gone (${program:-unknown}). It is kept as $aside."
+        else
+            step "Set aside $path: an earlier install made it, and Hermes publishes its own now. It is kept as $aside."
+        fi
+    done
 }
 
 link_hermes() {
@@ -2481,6 +3104,51 @@ fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");
     ok "Published DKG npm package ready (${installed_version:-installed})"
 }
 
+# `dkg_mistakes_this_linux_for_musl [LIB_DIR]` succeeds on a glibc Linux the DKG node takes for a
+# musl one (BB-LINUX-052). WHY: the node (DKG 10.1.2, dist/daemon/oxigraph-binary.js isMuslLinux)
+# decides "musl" from a loader file alone, /lib/ld-musl-x86_64.so.1 or /lib/ld-musl-aarch64.so.1,
+# and Debian's and Ubuntu's musl-tools (on any Rust developer's machine) puts one there beside
+# glibc's. The node then refuses its own pinned glibc Oxigraph and wants an `oxigraph` on PATH,
+# so the managed store never starts and the install rolls back. The same file probe as the
+# node's, and the C library the system really runs from linux_libc (KI-670).
+dkg_mistakes_this_linux_for_musl() {
+    local libdir="${1:-/lib}"
+    [ "$(linux_libc "$libdir")" = glibc ] || return 1
+    [ -e "$libdir/ld-musl-x86_64.so.1" ] || [ -e "$libdir/ld-musl-aarch64.so.1" ]
+}
+
+# `provide_dkg_oxigraph_on_path [LIB_DIR]`: on a Linux the node mistakes for musl, puts the node's
+# OWN pinned Oxigraph as `oxigraph` in BLACKBOX_DKG_OXIGRAPH_PATH_DIR, the folder every start of
+# Blackbox's node puts on its PATH — the node's documented answer for a musl host ("Install
+# `oxigraph` on PATH"). The binary is fetched and checked by the node's own resolveOxigraphBinary
+# against the sha256 the DKG package pins (handed its own asset, which skips only the musl guess),
+# so no second download or checksum lives here. Elsewhere the folder is removed: an `oxigraph` on
+# PATH is used only by a musl node. Returns 1 (and says why) when it could not be provided.
+provide_dkg_oxigraph_on_path() {
+    local libdir="${1:-/lib}" dir="$BLACKBOX_DKG_OXIGRAPH_PATH_DIR" module binary
+    if [ "$(uname -s)" != Linux ] || ! dkg_mistakes_this_linux_for_musl "$libdir"; then
+        rm -rf "$dir"
+        return 0
+    fi
+    step "This glibc Linux has musl's loader (musl-tools); giving the DKG node its pinned Oxigraph on PATH ..."
+    module="$BLACKBOX_DKG_CLI_DIR/node_modules/@origintrail-official/dkg/dist/daemon/oxigraph-binary.js"
+    mkdir -p "$dir"
+    if ! binary="$(node --input-type=module -e '
+const { pathToFileURL } = await import("node:url");
+const oxigraph = await import(pathToFileURL(process.argv[1]).href);
+const found = await oxigraph.resolveOxigraphBinary({ cacheDir: process.argv[2], asset: oxigraph.resolveOxigraphAsset() });
+console.log(found.path);' "$module" "$dir" 2>&1)"; then
+        warn "Could not fetch the DKG node's pinned Oxigraph: ${binary##*$'\n'}"
+        return 1
+    fi
+    ln -sfn "$(basename "$binary")" "$dir/oxigraph"
+    if ! "$dir/oxigraph" --version >/dev/null 2>&1; then
+        warn "The DKG node's pinned Oxigraph does not run on this Linux ($dir/oxigraph)."
+        return 1
+    fi
+    ok "DKG node's Oxigraph on its PATH: $dir/oxigraph"
+}
+
 install_dkg() {
     heading "Setting up the OriginTrail DKG node"
     if [ "$SKIP_DKG" = true ]; then
@@ -2543,6 +3211,13 @@ install_dkg() {
         err "Installation stopped before creating a DKG identity against stale graph state."
         exit 1
     fi
+    if [ "$BLACKBOX_DKG_SELECTED_STORE_BACKEND" = oxigraph-server ] && ! provide_dkg_oxigraph_on_path; then
+        BLACKBOX_INSTALL_INCOMPLETE=true
+        BLACKBOX_THREAT_GRAPH_INCOMPLETE=true
+        warn "The DKG node cannot start its Oxigraph store on this machine; the threat graph is not set up."
+        dkg_manual_hint
+        return 0
+    fi
     if [ "$BLACKBOX_DKG_ALREADY_RUNNING" = true ]; then
         ensure_blackbox_dkg_config
         if ! prepare_blackbox_dkg_runtime_fingerprint; then
@@ -2593,6 +3268,7 @@ install_dkg() {
             dkg_manual_hint
             return 0
         fi
+        mark_fresh_first_load
         DKG_READY=true
     else
         BLACKBOX_INSTALL_INCOMPLETE=true
@@ -2635,7 +3311,7 @@ dkg_manual_hint() {
     echo "      export BLACKBOX_DKG_STORE_URL=\"$BLACKBOX_DKG_STORE_URL\""
     echo "      export BLACKBOX_DKG_DAEMON_URL=\"$BLACKBOX_DKG_DAEMON_URL\""
     echo "      # create config.json/auth.token as in scripts/blackbox-install.sh, then:"
-    echo "      NODE_OPTIONS=\"$BLACKBOX_DKG_NODE_OPTIONS\" DKG_HOME=\"\$BLACKBOX_DKG_HOME\" DKG_SYNC_GLOBAL_MAX_INFLIGHT=\"$BLACKBOX_DKG_SYNC_GLOBAL_MAX_INFLIGHT\" DKG_STORE_QUEUE_LIMIT=\"$BLACKBOX_DKG_STORE_QUEUE_LIMIT\" DKG_EXACT_BATCH_STREAM_ENABLED=\"$BLACKBOX_DKG_EXACT_BATCH_STREAM_ENABLED\" DKG_VM_RECOVERY_PREFETCH_ENABLED=\"$BLACKBOX_DKG_VM_RECOVERY_PREFETCH_ENABLED\" \"\$BLACKBOX_DKG_BIN\" start"
+    echo "      NODE_OPTIONS=$(printf '%q' "$BLACKBOX_DKG_NODE_OPTIONS") DKG_HOME=\"\$BLACKBOX_DKG_HOME\" DKG_SYNC_GLOBAL_MAX_INFLIGHT=\"$BLACKBOX_DKG_SYNC_GLOBAL_MAX_INFLIGHT\" DKG_STORE_QUEUE_LIMIT=\"$BLACKBOX_DKG_STORE_QUEUE_LIMIT\" DKG_EXACT_BATCH_STREAM_ENABLED=\"$BLACKBOX_DKG_EXACT_BATCH_STREAM_ENABLED\" DKG_VM_RECOVERY_PREFETCH_ENABLED=\"$BLACKBOX_DKG_VM_RECOVERY_PREFETCH_ENABLED\" \"\$BLACKBOX_DKG_BIN\" start"
     echo "      # then re-run:  blackbox sync --wait --require-rules"
 }
 
@@ -3112,6 +3788,9 @@ BLACKBOX_DASHBOARD_ANSWER_WAIT_SECONDS="${BLACKBOX_DASHBOARD_ANSWER_WAIT_SECONDS
 # Set by start_dashboard when the service must restart the dashboard (new code, or not
 # answering); register_dashboard_service does it once the unit itself is current.
 BLACKBOX_DASHBOARD_RESTART_PENDING=false
+# Set by start_dashboard when it left the dashboard to the systemd unit register_dashboard_service
+# writes (BB-LINUX-093): a unit that then fails to start falls back to the installer's one copy.
+BLACKBOX_DASHBOARD_UNIT_OWNS=false
 
 # Prints who runs the dashboard: systemd | systemd-user | launchd, or nothing (no service:
 # the installer launches it). A LaunchAgent counts only while loaded — one registered "for
@@ -3242,6 +3921,20 @@ start_dashboard() {
         return 0
     fi
 
+    # Linux with a systemd manager that answers: register_dashboard_service writes the unit and starts
+    # it right after this, so the dashboard runs ONLY as that unit (BB-LINUX-093). A copy launched here
+    # held the port, the unit crash-looped on address-in-use, each unit process was dumpable while it
+    # lived, and environment.d never reached the dashboard that served.
+    if [ "$(uname -s)" = Linux ] && linux_dashboard_unit_possible; then
+        step "The dashboard will run under its systemd service; it is started through it below."
+        BLACKBOX_DASHBOARD_RESTART_PENDING=true
+        BLACKBOX_DASHBOARD_UNIT_OWNS=true
+        if [ -n "$revision" ]; then
+            mkdir -p "$(dirname "$revision_file")" && printf '%s\n' "$revision" > "$revision_file"
+        fi
+        return 0
+    fi
+
     step "Launching: blackbox dashboard"
     run_detached "$log_file" "$HERMES_BIN" blackbox dashboard
     sleep 2
@@ -3312,9 +4005,9 @@ protection_summary() {
     fi
     case "$BLACKBOX_SYSTEM_PROTECTION_STATE" in
         installed) echo "    Root system-protection helper:           installed" ;;
-        kept) echo "    Root system-protection helper:           the one you had (its upgrade did not finish)" ;;
-        failed) echo "    Root system-protection helper:           not installed (it failed — the dashboard's Network Shield offers it again)" ;;
-        *) echo "    Root system-protection helper:           not installed (the dashboard's Network Shield offers it)" ;;
+        kept) echo "    Root system-protection helper:           the one you had (this update did not replace it: run the installer again)" ;;
+        missing) echo "    Root system-protection helper:           not installed (this update could not add it: run the installer again)" ;;
+        *) echo "    Root system-protection helper:           not installed" ;;
     esac
     echo "    Kernel sandbox for agents:               available — choose agents in the dashboard's File Shield"
     case "$BLACKBOX_SYSTEM_PROTECTION_STATE" in
@@ -3334,9 +4027,8 @@ linux_protection_summary() {
     else
         case "$BLACKBOX_SYSTEM_PROTECTION_STATE" in
             installed|kept) helper="installed, but systemd does not show it running (journalctl -u blackbox-netd)" ;;
-            failed) helper="not installed (it failed — the dashboard's Network Shield offers it again)" ;;
-            unavailable) helper="no published helper for this machine in this release yet" ;;
-            *) helper="not installed (the dashboard's Network Shield offers it)" ;;
+            missing) helper="not installed (this update could not add it: run the installer again)" ;;
+            *) helper="not installed" ;;
         esac
         network="needs the helper above"
     fi
@@ -3352,7 +4044,7 @@ BLACKBOX_SANDBOX_LAUNCHER="${BLACKBOX_SANDBOX_LAUNCHER:-/usr/local/libexec/black
 linux_sandbox_summary() {
     local probe why
     if [ ! -x "$BLACKBOX_SANDBOX_LAUNCHER" ]; then
-        echo "comes with the system protection helper (not installed)"
+        echo "not installed — your agents run with Blackbox's hooks only (the sandbox comes with the system protection helper)"
         return 0
     fi
     probe="$("$BLACKBOX_SANDBOX_LAUNCHER" probe 2>/dev/null)"
@@ -3470,21 +4162,30 @@ BLACKBOX_MIN_FREE_GB_FRESH=20
 BLACKBOX_MIN_FREE_GB_UPGRADE=2
 # The memory Blackbox's DKG node and its graph store need together during a sync, beside
 # everything else the person runs (BB-LINUX-036: on a 6 GB machine with no swap the kernel's
-# out-of-memory killer stopped the node mid-sync — store 2-2.7 GB + node 1.7 GB). Below it the
-# install goes on with a warning: the node restarts by itself and agents keep working. WHY the
-# test is 7 GiB for "8 GB": the kernel keeps part of an 8 GB machine's memory for itself.
+# out-of-memory killer stopped the node mid-sync — store 2-2.7 GB + node 1.7 GB). Between the floor
+# below and this, the install goes on with a warning: the node restarts by itself and agents keep
+# working. WHY the test is 7 GiB for "8 GB": the kernel keeps part of an 8 GB machine's memory for itself.
 BLACKBOX_RECOMMENDED_MEMORY_GB=8
 BLACKBOX_MEMORY_WARN_BELOW_KB=$((7 * 1024 * 1024))
+# The floor below which the node is not set up at all (BB-011, the founder's 4 GB minimum of
+# 2026-12-03). Measured during the first sync: store 2-2.9 GB + node 0.9-1.7 GB (a 4 GB machine kept
+# 12 MB free; an 8 GB one used 3.8 GB). On 2 GB they never fit: 21-81 out-of-memory kills per machine
+# in 14 h, the machine starved (missed heartbeats), and every install or update rolled back when its
+# final check found the node down (BBD-015). WHY 3.5 GiB for "4 GB": what a 4 GB machine reports.
+BLACKBOX_MINIMUM_MEMORY_GB=4
+BLACKBOX_MEMORY_REFUSE_BELOW_KB=$((7 * 1024 * 1024 / 2))
 BLACKBOX_PREFLIGHT_NETWORK_SECONDS=20
 BLACKBOX_NPM_REGISTRY_PING="https://registry.npmjs.org/-/ping"
 
 preflight_install() {
     heading "Checking this machine can take the whole install"
     preflight_one_checkout
+    preflight_other_launchers
     preflight_disk
     preflight_memory
     preflight_network
     preflight_store_choice
+    preflight_system_protection   # last: it downloads
     ok "Pre-flight passed; installing"
 }
 
@@ -3501,6 +4202,42 @@ preflight_one_checkout() {
     err "Blackbox is already installed from $BLACKBOX_INSTALLED_CHECKOUT; this run would install a second copy at $BLACKBOX_INSTALL_ROOT."
     step "To install into it again, run: $BLACKBOX_INSTALLED_CHECKOUT/scripts/blackbox-install.sh (or the one-line installer without BLACKBOX_INSTALL_DIR)."
     step "To install somewhere else, remove the existing install first: blackbox uninstall"
+    exit 1
+}
+
+# A hermes or hermes-acp command that works and belongs to something else is never taken over, and
+# Hermes's setup can not finish while it is there: the install stops HERE, before anything is cloned
+# or changed, with the file, what it belongs to and the next step (KI-714). Both names are judged
+# before either is touched. Setup-only mode publishes no hermes command.
+preflight_other_launchers() {
+    [ "$BLACKBOX_SETUP_ONLY" != true ] || return 0
+    local name path state owner quoted moves=""
+    for name in $BLACKBOX_HERMES_COMMANDS; do
+        path="$BLACKBOX_USER_BIN_DIR/$name"
+        state="$(launcher_state "$path")"
+        [ "$state" = live ] || [ "$state" = away ] || continue
+        [ -n "$moves" ] || err "Blackbox can not be installed yet: a command it needs in $BLACKBOX_USER_BIN_DIR is already taken."
+        quoted="$(printf '%q' "$path")"
+        owner="$(launcher_owner "$path")"
+        if [ "$state" = away ]; then
+            err "$path is already there. It runs $(launcher_program "$path"), which is not there now; it may be on a drive or a network folder that is not connected."
+            step "If it is, connect it and run this installer again."
+        elif [ -z "$owner" ]; then
+            err "$path is already there, and Blackbox could not tell what it belongs to."
+        elif [ -f "$owner/plugins/blackbox/plugin.yaml" ]; then
+            err "$path already belongs to the Agent Blackbox checkout at $owner."
+            step "To repair or update that install, run: $(printf '%q' "$owner/scripts/blackbox-install.sh")"
+        elif [ -d "$owner" ]; then
+            err "$path already belongs to the Hermes at $owner."
+            [ "$name" != hermes ] ||
+                step "To put Blackbox into that Hermes instead, run: $quoted plugins install blackbox --yes-deps --enable && $quoted blackbox setup"
+        else
+            err "$path already belongs to something else: it runs $owner."
+        fi
+        moves="${moves:+$moves && }mv $quoted $(printf '%q' "$(free_name_beside "$path" .old)")"
+    done
+    [ -n "$moves" ] || return 0
+    step "To install Blackbox with its own Hermes, move it out of the way, then run this installer again: $moves"
     exit 1
 }
 
@@ -3533,10 +4270,73 @@ machine_memory_kb() {
     fi
 }
 
-preflight_memory() {
+# `memory_below_recommended`: true when this machine reports less than the recommended memory
+# (BLACKBOX_MEMORY_WARN_BELOW_KB, 7 GiB); false when it is at or above it, or can not be read.
+memory_below_recommended() {
     local memory_kb
     memory_kb="$(machine_memory_kb)"
+    case "$memory_kb" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$memory_kb" -lt "$BLACKBOX_MEMORY_WARN_BELOW_KB" ]
+}
+
+# `preflight_memory [node-set-up-anyway]`: the 4 GB floor (BB-011). Runs once per install, before
+# anything changes: main calls it with node-set-up-anyway BEFORE an install into (or a move onto) an
+# existing Hermes, whose setup sets the node up whatever --skip-dkg says (BBD-015: that path used to
+# install or update the plugin, and move the node, before the floor was checked); otherwise
+# preflight_install calls it. Below the floor a FRESH install is refused; a machine that already
+# has the node (an update, `hermes blackbox setup`) is updated WITHOUT touching the node, as
+# --skip-dkg would (DEC-127, supersedes DEC-125): a security product left on old protection is
+# worse than a node that keeps failing; it is told plainly that the node can not run here and how
+# to stop it or remove Blackbox.
+BLACKBOX_MEMORY_CHECKED=false
+
+# Prints the folder of the threat-graph node already installed on this machine; fails when there is
+# none. Two places: this run's own ($BLACKBOX_DKG_HOME: the checkout's .dkg, or $BLACKBOX_HOME/node/.dkg
+# when `hermes blackbox setup` runs this script), and the one `hermes blackbox setup` keeps
+# ($BLACKBOX_HOME/node/.dkg). WHY both: the one-line installer handing over to an existing Hermes checks
+# the floor from the checkout's folder, which is empty there; looking only in it refused a machine that
+# had the node as if it were a fresh install (review finding, against DEC-127).
+installed_node_home() {
+    local home
+    for home in "${BLACKBOX_DKG_HOME:-}" "${BLACKBOX_HOME:+$BLACKBOX_HOME/node/.dkg}"; do
+        [ -n "$home" ] && [ -f "$home/config.json" ] && { printf '%s\n' "$home"; return 0; }
+    done
+    return 1
+}
+
+preflight_memory() {
+    local node_set_up_anyway=false memory_kb node_here=false node_home=""
+    if [ "${1:-}" = node-set-up-anyway ] || [ "$BLACKBOX_SETUP_ONLY" = true ]; then
+        node_set_up_anyway=true
+    fi
+    [ "${BLACKBOX_MEMORY_CHECKED:-false}" = true ] && return 0
+    BLACKBOX_MEMORY_CHECKED=true
+    memory_kb="$(machine_memory_kb)"
     case "$memory_kb" in ''|*[!0-9]*) return 0 ;; esac
+    if node_home="$(installed_node_home)"; then
+        node_here=true
+    fi
+    if [ "$memory_kb" -lt "$BLACKBOX_MEMORY_REFUSE_BELOW_KB" ] && [ "$node_here" = true ]; then
+        SKIP_DKG=true
+        warn "Memory: this machine has $(((memory_kb + 524288) / 1024 / 1024)) GB; Blackbox's threat-graph node needs at least $BLACKBOX_MINIMUM_MEMORY_GB GB. The node already installed here can not run in this memory: the system stops it again and again."
+        step "Blackbox and its protections are updated now; the node ($node_home) is left as it is."
+        if [ "$(uname -s)" = Darwin ]; then
+            step "To stop the node: launchctl bootout gui/$(id -u)/$BLACKBOX_DKG_LAUNCHD_LABEL — or remove Blackbox: blackbox uninstall. With $BLACKBOX_MINIMUM_MEMORY_GB GB or more it runs again."
+        else
+            step "To stop the node: systemctl disable --now blackbox-dkg (with --user if it runs in your session) — or remove Blackbox: blackbox uninstall. With $BLACKBOX_MINIMUM_MEMORY_GB GB or more it runs again."
+        fi
+        return 0
+    fi
+    if [ "$memory_kb" -lt "$BLACKBOX_MEMORY_REFUSE_BELOW_KB" ] && { [ "$SKIP_DKG" != true ] || [ "$node_set_up_anyway" = true ]; }; then
+        err "Memory: this machine has $(((memory_kb + 524288) / 1024 / 1024)) GB; Blackbox's threat-graph node needs at least $BLACKBOX_MINIMUM_MEMORY_GB GB."
+        step "With less, the system stops the node again and again while it downloads the threat graph, and the machine slows down for everything else. Nothing was changed."
+        if [ "$node_set_up_anyway" = true ]; then
+            step "Run the installer on a machine with $BLACKBOX_MINIMUM_MEMORY_GB GB or more."
+        else
+            step "Run the installer on a machine with $BLACKBOX_MINIMUM_MEMORY_GB GB or more, or install without the threat graph: add --skip-dkg."
+        fi
+        exit 1
+    fi
     if [ "$memory_kb" -lt "$BLACKBOX_MEMORY_WARN_BELOW_KB" ]; then
         warn "Memory: this machine has $(((memory_kb + 524288) / 1024 / 1024)) GB; Blackbox's threat-graph node needs about $BLACKBOX_RECOMMENDED_MEMORY_GB GB with everything else you run."
         step "The install goes on. With less, the system may stop the node during a sync; it restarts by itself and your agents keep working. More memory or swap avoids it."
@@ -3573,15 +4373,26 @@ preflight_network() {
     ok "Network: npm registry reachable"
 }
 
-# Decide the DKG store now. An existing node keeps its store, an explicit choice is kept,
-# and setup-only mode keeps its own rule (Oxigraph whenever Docker is absent). Otherwise
-# Blazegraph when Docker works; when it does not, Oxigraph (confirm_oxigraph_fallback asks
-# a person at a terminal, defaulting to yes, and chooses it on its own with no terminal).
+# Decide the DKG store now. An existing node keeps its store, an explicit choice is kept.
+# Below the recommended memory (7 GiB reported) a new node gets the Oxigraph store even when
+# Docker works (DEC-126, BB-LINUX-036): Oxigraph runs as the node's child, inside the memory cap
+# and the kill count of the node's service (DEC-124, LES-229), while Blazegraph's container sits
+# outside both with a fixed 4g heap (Linux round L8, 6 GB: java 2.0-2.7 GB beside a 1.7 GB node,
+# and the kernel killed the node). Setup-only mode keeps its own rule (Oxigraph whenever Docker is
+# absent). Otherwise Blazegraph when Docker works; when it does not, Oxigraph
+# (confirm_oxigraph_fallback asks a person at a terminal, defaulting to yes, and chooses it on its
+# own with no terminal).
 preflight_store_choice() {
     [ "$SKIP_DKG" = true ] && return 0
     [ "$BLACKBOX_DKG_STORE_URL_EXPLICIT" = true ] && return 0
     [ "$BLACKBOX_DKG_STORE_BACKEND" = "oxigraph" ] && return 0
     [ -f "$BLACKBOX_DKG_HOME/config.json" ] && return 0
+    if [ "$BLACKBOX_DKG_STORE_BACKEND" = "auto" ] && memory_below_recommended; then
+        BLACKBOX_DKG_STORE_BACKEND="oxigraph"
+        BLACKBOX_DOCKER_REQUIRED=false
+        ok "Store: DKG-managed Oxigraph — under $BLACKBOX_RECOMMENDED_MEMORY_GB GB it runs inside the node's memory cap (to choose Blazegraph: --store blazegraph)"
+        return 0
+    fi
     [ "$BLACKBOX_SETUP_ONLY" = true ] && [ "$BLACKBOX_DKG_STORE_BACKEND" = "auto" ] &&
         ! blackbox_docker_available && return 0
     if require_docker_for_blazegraph; then
@@ -3698,8 +4509,8 @@ INSTALL_RECORD_COMMITTED=false
 BLACKBOX_OPENED_DOCKER_DESKTOP=false   # set when this run opened Docker Desktop (rollback closes it)
 # The user's command folder: Hermes's setup can add tools there (uv, launchers) besides hermes.
 BLACKBOX_USER_BIN_DIR="$HOME/.local/bin"
-BLACKBOX_LAUNCHD_LABELS="ai.umanitek.blackbox-dkg ai.umanitek.blackbox-dashboard"
-BLACKBOX_SERVICE_NAMES="blackbox-dkg blackbox-dashboard blackbox-curator blackbox-curate-watch blackbox-lab-tunnel blackbox-console"
+BLACKBOX_LAUNCHD_LABELS="ai.umanitek.blackbox-dkg ai.umanitek.blackbox-dashboard ai.umanitek.blackbox-read-front"
+BLACKBOX_SERVICE_NAMES="blackbox-dkg blackbox-dashboard blackbox-read-front blackbox-curator blackbox-curate-watch blackbox-lab-tunnel blackbox-console"
 BLACKBOX_STORE_CONTAINER_PREFIX="dkg-blazegraph-"
 # Top-level folders no rollback may ever remove, whatever a variable expanded to.
 # no-tmp: ok — a list of folders the rollback refuses to delete, not scratch space
@@ -3750,10 +4561,11 @@ install_rewritten_files() {
         printf '%s\n' "$HOME/$name"
     done
     printf '%s\n' "$HERMES_HOME/config.yaml" "$HERMES_HOME/.env" "$HERMES_HOME/plugins/blackbox" \
-        "$BLACKBOX_DKG_HOME/config.json" \
+        "$BLACKBOX_DKG_HOME/config.json" "$BLACKBOX_DKG_HOME/.blackbox-auto-update-off" \
         "$BLACKBOX_DKG_CLI_DIR/package.json" "$BLACKBOX_DKG_CLI_DIR/package-lock.json" \
         "$BLACKBOX_HOME/bin/Blackbox" "$BLACKBOX_HOME/bin/Blackbox Node" \
-        "$BLACKBOX_HOME/notifier"   # write_service_launcher; install_native_notifier (its Blackbox.app)
+        "$BLACKBOX_HOME/notifier" \
+        "$BLACKBOX_HOME/store-read-front.json" "$BLACKBOX_HOME/store-read-front.expected"   # write_service_launcher; install_native_notifier (its Blackbox.app); register_read_front_service
     for label in $BLACKBOX_LAUNCHD_LABELS; do
         printf '%s\n' "$HOME/Library/LaunchAgents/$label.plist"
     done
@@ -3764,6 +4576,14 @@ install_rewritten_files() {
 
 install_path_exists() {
     [ -e "$1" ] || [ -L "$1" ]
+}
+
+# Whether $1 was there before this run: it exists, and this run's own lock did not make it. WHY: the
+# lock is taken first (FIX-0570) inside $BLACKBOX_HOME, so on a clean machine it makes ~/.hermes, which
+# then read as the person's and was never listed for uninstall (BB-LINUX-108: 2.5 GB stayed).
+install_existed_before() {
+    install_path_exists "$1" || return 1
+    ! printf '%s' "${INSTALL_LOCK_MADE_FOLDERS:-}" | grep -qxF -- "$1"
 }
 
 # Whether rollback may delete PATH: absolute, at least two levels deep, never $HOME or a
@@ -3786,9 +4606,9 @@ install_path_removable() {
 # folder too (~/.local when even that is missing), so rollback leaves no empty folders behind.
 install_record_note() {
     local path="$1" kind="$2" copy top
-    if ! install_path_exists "$path"; then
+    if ! install_existed_before "$path"; then
         top="$path"
-        while ! install_path_exists "$(dirname "$top")" && install_path_removable "$(dirname "$top")"; do
+        while ! install_existed_before "$(dirname "$top")" && install_path_removable "$(dirname "$top")"; do
             top="$(dirname "$top")"
         done
         printf '%s\n' "$top" >>"$INSTALL_RECORD_DIR/absent"
@@ -3806,27 +4626,6 @@ install_record_note() {
 BLACKBOX_NPM_STEP_SECONDS="${BLACKBOX_NPM_STEP_SECONDS:-600}"
 BLACKBOX_NPM_NETWORK_FLAGS="--fetch-timeout=60000 --fetch-retries=2 --fetch-retry-maxtimeout=30000"
 
-# Run a command, giving up after SECONDS (macOS has no timeout(1)). Returns its exit code,
-# or non-zero when it had to be stopped (and then says so on stderr: "blackbox: stopped after …").
-run_with_timeout() {
-    local seconds="$1" pid watcher rc
-    shift
-    "$@" &
-    pid=$!
-    # The watcher takes its sleep down with it when it is stopped: a sleep left behind would keep a
-    # caller's $(…) or pipe open for the whole limit after the command had already finished.
-    ( trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
-      sleep "$seconds" >/dev/null 2>&1 & sleeper=$!
-      wait "$sleeper"
-      kill "$pid" 2>/dev/null && echo "blackbox: stopped after ${seconds}s: $1" >&2 ) >/dev/null &
-    watcher=$!
-    wait "$pid"
-    rc=$?
-    kill "$watcher" 2>/dev/null
-    wait "$watcher" 2>/dev/null
-    return "$rc"
-}
-
 # A half-started Docker Desktop can leave `docker info` hanging; ten seconds is an answer.
 BLACKBOX_DOCKER_PROBE_SECONDS=10
 docker_answers() {
@@ -3834,11 +4633,17 @@ docker_answers() {
         run_with_timeout "$BLACKBOX_DOCKER_PROBE_SECONDS" docker info >/dev/null 2>&1
 }
 
-# Names of Docker containers and volumes that look like a DKG store, one per line.
+# Names of Docker containers and volumes that look like a DKG store, one per line. Fails, printing
+# nothing, unless Docker answered BOTH listings: a list missing the volumes would let a rollback take
+# an existing store's volume for this run's (review 2026-12-18).
 blackbox_store_docker_objects() {
-    docker_answers || return 0
-    docker ps -a --format '{{.Names}}' 2>/dev/null | grep "^$BLACKBOX_STORE_CONTAINER_PREFIX" | sed 's/^/container /'
-    docker volume ls --format '{{.Name}}' 2>/dev/null | grep "^$BLACKBOX_STORE_CONTAINER_PREFIX" | sed 's/^/volume /'
+    local containers volumes
+    docker_answers || return 1
+    containers="$(docker ps -a --format '{{.Names}}' 2>/dev/null)" || return 1
+    volumes="$(docker volume ls --format '{{.Name}}' 2>/dev/null)" || return 1
+    printf '%s\n' "$containers" | grep "^$BLACKBOX_STORE_CONTAINER_PREFIX" | sed 's/^/container /'
+    printf '%s\n' "$volumes" | grep "^$BLACKBOX_STORE_CONTAINER_PREFIX" | sed 's/^/volume /'
+    return 0
 }
 
 # ── One install at a time (FIX-0570) ──────────────────────────────────────────────────────────
@@ -3847,8 +4652,18 @@ blackbox_store_docker_objects() {
 # (mkdir; macOS has no flock) holding the owner's pid; a lock whose owner is gone (a crash, a
 # kill -9) is taken over. Taken before anything changes, so a refused run changes nothing.
 INSTALL_LOCK_DIR="$BLACKBOX_HOME/.install.lock"
+# The folders above the lock this run made, deepest first, one per line: taken back when the lock
+# is released if they are still empty, so a run refused by its pre-flight ("Nothing was changed")
+# leaves no ~/.hermes/blackbox behind (BB-027, live round 6). A finished install's are not empty.
+INSTALL_LOCK_MADE_FOLDERS=""
 
 take_install_lock() {
+    local missing
+    missing="$(dirname "$INSTALL_LOCK_DIR")"
+    while [ ! -e "$missing" ] && [ "$missing" != / ] && [ "$missing" != . ]; do
+        INSTALL_LOCK_MADE_FOLDERS="${INSTALL_LOCK_MADE_FOLDERS:-}$missing"$'\n'
+        missing="$(dirname "$missing")"
+    done
     mkdir -p "$(dirname "$INSTALL_LOCK_DIR")" 2>/dev/null || true
     local holder
     if ! mkdir "$INSTALL_LOCK_DIR" 2>/dev/null; then
@@ -3865,7 +4680,14 @@ take_install_lock() {
 }
 
 release_install_lock() {
-    [ "$(head -n 1 "$INSTALL_LOCK_DIR/pid" 2>/dev/null || true)" = "$$" ] && rm -rf "$INSTALL_LOCK_DIR"
+    [ "$(head -n 1 "$INSTALL_LOCK_DIR/pid" 2>/dev/null || true)" = "$$" ] || return 0
+    rm -rf "$INSTALL_LOCK_DIR"
+    local folder
+    while IFS= read -r folder; do   # deepest first; the first one in use ends it (all above are in use)
+        [ -n "$folder" ] || continue
+        rmdir "$folder" 2>/dev/null || break
+    done <<<"${INSTALL_LOCK_MADE_FOLDERS:-}"
+    INSTALL_LOCK_MADE_FOLDERS=""
     return 0
 }
 
@@ -3879,7 +4701,13 @@ install_record_begin() {
     while IFS= read -r path; do install_record_note "$path" created; done < <(install_created_paths)
     while IFS= read -r path; do install_record_note "$path" rewritten; done < <(install_rewritten_files)
     system_packages_absent >"$INSTALL_RECORD_DIR/packages-absent"
-    blackbox_store_docker_objects >"$INSTALL_RECORD_DIR/docker-before" || true
+    # WHY only when Docker answers both listings: a run that then opens Docker Desktop itself, or a
+    # listing that failed, would take the store that was always there for its own, and a rollback
+    # would delete it with its data volume. No file: a rollback removes nothing from Docker.
+    local docker_before
+    if docker_before="$(blackbox_store_docker_objects)"; then
+        printf '%s\n' "$docker_before" >"$INSTALL_RECORD_DIR/docker-before"
+    fi
     if [ -d "$BLACKBOX_USER_BIN_DIR" ]; then
         ls -A "$BLACKBOX_USER_BIN_DIR" >"$INSTALL_RECORD_DIR/user-bin-before"
     fi
@@ -3888,7 +4716,9 @@ install_record_begin() {
     # and a package cache, 1.9 GB, stayed while the rollback said nothing was left). `blackbox
     # setup` says which entries were the person's before it or its Hermes wrote there (FIX-PENDING-8460a7:
     # Hermes's start-up skeleton and the engine-link record stayed); a direct run lists the home.
-    if [ -d "$HERMES_HOME" ] && [ -n "${BLACKBOX_AGENT_HOME_BEFORE+given}" ]; then
+    if ! install_existed_before "$HERMES_HOME"; then
+        :   # made by this run (its lock): in the absent list, it goes whole
+    elif [ -d "$HERMES_HOME" ] && [ -n "${BLACKBOX_AGENT_HOME_BEFORE+given}" ]; then
         printf '%s\n' "$BLACKBOX_AGENT_HOME_BEFORE" | grep -v '^$' >"$INSTALL_RECORD_DIR/hermes-home-before" || true
     elif [ -d "$HERMES_HOME" ]; then
         ls -A "$HERMES_HOME" >"$INSTALL_RECORD_DIR/hermes-home-before"
@@ -3960,10 +4790,10 @@ install_manifest_begin() {
     mkdir -p "$INSTALL_RECORD_DIR/startup"
     : >"$INSTALL_RECORD_DIR/made"
     while IFS= read -r path; do
-        install_path_exists "$path" && continue
+        install_existed_before "$path" && continue
         printf 'host\t%s\n' "$path" >>"$INSTALL_RECORD_DIR/made"
         parent="$(dirname "$path")"
-        while [ "$parent" != "$HOME" ] && [ "$parent" != "/" ] && ! install_path_exists "$parent"; do
+        while [ "$parent" != "$HOME" ] && [ "$parent" != "/" ] && ! install_existed_before "$parent"; do
             printf 'host-dir\t%s\n' "$parent" >>"$INSTALL_RECORD_DIR/made"
             parent="$(dirname "$parent")"
         done
@@ -4007,6 +4837,27 @@ install_manifest_write() {
         fi
         grep -qxF "$kind	$path" "$folder/manifest.tsv" || printf '%s\t%s\n' "$kind" "$path" >>"$folder/manifest.tsv"
     done <"$INSTALL_RECORD_DIR/made"
+    # Inside a ~/.hermes that was there before (the person's: install_record_begin listed it), each entry this
+    # run added: a host removal takes Hermes's machinery it put there and names the rest (BB-LINUX-108).
+    # Only for a host this installer set up (its checkout is in the list): in `blackbox setup`, or on a host
+    # that was there before, what the person's own Hermes makes is theirs.
+    if [ -f "$INSTALL_RECORD_DIR/hermes-home-before" ] && [ -d "$HERMES_HOME" ] && [ "${BLACKBOX_SETUP_ONLY:-false}" != true ] &&
+        grep -qxF "host	$BLACKBOX_INSTALL_ROOT" "$folder/manifest.tsv"; then
+        for path in "$HERMES_HOME"/* "$HERMES_HOME"/.[!.]*; do
+            install_path_exists "$path" && [ "$path" != "$BLACKBOX_HOME" ] || continue   # Blackbox's own home: purge's
+            grep -qxF -- "$(basename "$path")" "$INSTALL_RECORD_DIR/hermes-home-before" && continue
+            grep -qxF "hermes-part	$path" "$folder/manifest.tsv" || printf 'hermes-part\t%s\n' "$path" >>"$folder/manifest.tsv"
+        done
+    fi
+    # The commands moved aside, uninstall puts them back: every one that is there, so one from an earlier
+    # install whose list is gone (an uninstall that kept Hermes) is known again.
+    for path in $BLACKBOX_HERMES_COMMANDS; do
+        for before in "$BLACKBOX_USER_BIN_DIR/$path".before-blackbox*; do
+            install_path_exists "$before" || continue
+            key="$(printf 'set-aside\t%s\t%s' "$BLACKBOX_USER_BIN_DIR/$path" "$before")"
+            grep -qxF -- "$key" "$folder/manifest.tsv" || printf '%s\n' "$key" >>"$folder/manifest.tsv"
+        done
+    done
     while IFS= read -r path; do
         [ -f "$path" ] || continue
         key="$(printf '%s' "$path" | cksum | cut -d' ' -f1)"
@@ -4036,6 +4887,9 @@ install_record_started_pid() {
 
 install_record_commit() {
     install_manifest_write || true   # the uninstall's list; a failure here never undoes a good install
+    if [ "${BLACKBOX_CHECKOUT_MANAGED:-false}" = true ] && [ -d "$BLACKBOX_INSTALL_ROOT/.git" ]; then
+        : >"$BLACKBOX_INSTALL_ROOT/$BLACKBOX_CHECKOUT_MARK" 2>/dev/null || true   # this checkout is the installer's
+    fi
     INSTALL_RECORD_COMMITTED=true
     trap - EXIT INT TERM
     trap release_install_lock EXIT   # the rest of the run (dashboard, next steps) still holds the lock
@@ -4052,6 +4906,7 @@ install_record_on_exit() {
         rollback_install
         rm -rf "$INSTALL_RECORD_DIR"
     fi
+    forget_helper_download
     release_install_lock
     exit "$code"
 }
@@ -4062,8 +4917,10 @@ rollback_install() {
     rollback_system_protection   # first: the helper puts DNS and the firewall back before anything stops
     rollback_stop_started
     rollback_services
+    move_blazegraph back || warn "Could not bring back the Blazegraph container; the node's next start settles it."
     rollback_docker_store
     rollback_docker_desktop
+    rollback_launchers   # before rollback_files: a set-aside command goes back over the new one
     rollback_files
     rollback_repo_head
     rollback_checkout_layout
@@ -4087,14 +4944,19 @@ rollback_install() {
 rollback_leftovers() {
     local path copy before
     while IFS= read -r path; do
-        [ -n "$path" ] && install_path_removable "$path" && install_path_exists "$path" && printf '%s\n' "$path"
+        [ -n "$path" ] && install_path_removable "$path" && rollback_left "$path" && printf '%s\n' "$path"
     done <"$INSTALL_RECORD_DIR/absent"
     while IFS="$(printf '\t')" read -r path copy; do
         if [ -n "$path" ] && install_path_removable "$path" && ! diff -rq "$copy" "$path" >/dev/null 2>&1; then
             printf '%s (not restored)\n' "$path"
         fi
     done <"$INSTALL_RECORD_DIR/saved"
-    rollback_new_in_hermes_home
+    rollback_new_in_hermes_home | while IFS= read -r path; do
+        rollback_left "$path" && printf '%s\n' "$path"
+    done
+    while IFS="$(printf '\t')" read -r path copy; do
+        install_path_exists "$copy" && printf '%s (not restored; kept as %s)\n' "$path" "$copy"
+    done < <(cat "$INSTALL_RECORD_DIR/launchers-aside" 2>/dev/null)
     if [ -e "$INSTALL_RECORD_DIR/helper-was-absent" ] && install_path_exists "$BLACKBOX_HELPER_DAEMON"; then
         printf '%s (the system protection helper)\n' "$BLACKBOX_HELPER_DAEMON"
     fi
@@ -4115,8 +4977,13 @@ rollback_leftovers() {
 # the firewall from its own saved state); one that was there before is left as it is.
 rollback_system_protection() {
     [ -e "$INSTALL_RECORD_DIR/helper-was-absent" ] && install_path_exists "$BLACKBOX_HELPER_DAEMON" || return 0
-    sudo_with_tty "$BLACKBOX_HELPER_PROGRAM" uninstall >/dev/null 2>&1 ||
-        warn "Could not remove the system protection helper; remove it with: sudo '$BLACKBOX_HELPER_PROGRAM' uninstall"
+    step "Taking the system protection helper away again ($BLACKBOX_ADMIN_PROMPT)."
+    if sudo_with_tty "$BLACKBOX_HELPER_PROGRAM" uninstall >/dev/null 2>&1; then
+        rm -f "$BLACKBOX_HELPER_KEY_DIR/plan.key"   # this run's: there was no helper before it
+        rmdir "$BLACKBOX_HELPER_KEY_DIR" 2>/dev/null
+    else
+        warn "Could not remove the system protection helper (it changes nothing without Blackbox, and the next install takes it over); remove it with: sudo $(printf '%q' "$BLACKBOX_HELPER_PROGRAM") uninstall"
+    fi
     forget_sudo
     return 0
 }
@@ -4169,6 +5036,7 @@ rollback_services() {
 # Remove the Docker store containers and volumes this run created (never one that existed).
 rollback_docker_store() {
     local kind name
+    [ -f "$INSTALL_RECORD_DIR/docker-before" ] || return 0   # not known what was there before: nothing is removed
     docker_answers || return 0
     blackbox_store_docker_objects | while read -r kind name; do
         grep -qxF -- "$kind $name" "$INSTALL_RECORD_DIR/docker-before" && continue
@@ -4207,6 +5075,18 @@ rollback_put_back() {
     return 0
 }
 
+# The commands set_old_launchers_aside moved go back under their own names.
+rollback_launchers() {
+    local path aside
+    [ -f "$INSTALL_RECORD_DIR/launchers-aside" ] || return 0
+    while IFS="$(printf '\t')" read -r path aside; do
+        install_path_exists "$aside" || continue
+        rm -f "$path"   # first: `mv` onto a link to a folder would move INTO that folder
+        mv "$aside" "$path" || warn "Could not put $path back; it is kept as $aside."
+    done <"$INSTALL_RECORD_DIR/launchers-aside"
+    return 0
+}
+
 rollback_files() {
     local path copy
     while IFS="$(printf '\t')" read -r path copy; do
@@ -4224,13 +5104,47 @@ rollback_files() {
     fi
     sort -r "$INSTALL_RECORD_DIR/absent" | while IFS= read -r path; do
         if install_path_removable "$path"; then
-            rm -rf "$path"
+            rollback_remove "$path"
         fi
     done
     rollback_new_in_hermes_home | while IFS= read -r path; do
-        install_path_removable "$path" && rm -rf "$path"
+        install_path_removable "$path" && rollback_remove "$path"
     done
     return 0
+}
+
+# Removes $1 whole, except the install lock when it lies inside: the lock is held until this run ends, and
+# release_install_lock then takes it and the folders it made (on a clean machine ~/.hermes and
+# ~/.hermes/blackbox: they were not there before, so they go; BB-LINUX-108's rollback side).
+rollback_remove() {
+    local entry
+    case "$INSTALL_LOCK_DIR/" in
+        "$1"/*) ;;
+        *) rm -rf "$1"; return 0 ;;
+    esac
+    [ "$1" != "$INSTALL_LOCK_DIR" ] || return 0
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        install_path_exists "$entry" && rollback_remove "$entry"
+    done
+    rmdir "$1" 2>/dev/null || true   # empty: no lock is held in it
+    return 0
+}
+
+# Whether $1 is still here after the rollback: a folder on the way to the lock counts only when it holds
+# more than the way to the lock (release_install_lock takes that right after).
+rollback_left() {
+    local entry
+    install_path_exists "$1" || return 1
+    case "$INSTALL_LOCK_DIR/" in
+        "$1"/*) ;;
+        *) return 0 ;;
+    esac
+    while IFS= read -r entry; do
+        case "$INSTALL_LOCK_DIR/" in "$entry"/*) continue ;; esac   # a folder on the way, or the lock
+        case "$entry" in "$INSTALL_LOCK_DIR"/*) continue ;; esac   # inside the lock (its pid)
+        return 0
+    done < <(find "$1" -mindepth 1 2>/dev/null)
+    return 1
 }
 
 # The entries of an agent home that existed before this attempt and that the attempt added.
@@ -4246,8 +5160,8 @@ rollback_repo_head() {
     local before
     [ -s "$INSTALL_RECORD_DIR/repo-head" ] && [ -d "$BLACKBOX_INSTALL_ROOT/.git" ] || return 0
     before="$(cat "$INSTALL_RECORD_DIR/repo-head")"
-    [ "$(git -C "$BLACKBOX_INSTALL_ROOT" rev-parse -q --verify HEAD 2>/dev/null)" = "$before" ] && return 0
-    git -C "$BLACKBOX_INSTALL_ROOT" reset -q --keep "$before" 2>/dev/null ||
+    [ "$(blackbox_git -C "$BLACKBOX_INSTALL_ROOT" rev-parse -q --verify HEAD 2>/dev/null)" = "$before" ] && return 0
+    blackbox_git -C "$BLACKBOX_INSTALL_ROOT" reset -q --keep "$before" 2>/dev/null ||
         warn "Could not move $BLACKBOX_INSTALL_ROOT back to ${before:0:12}."
     return 0
 }
@@ -4259,12 +5173,12 @@ rollback_checkout_layout() {
     if [ -f "$INSTALL_RECORD_DIR/sparse-before" ]; then
         cmp -s "$INSTALL_RECORD_DIR/sparse-before" "$repo/.git/info/sparse-checkout" && return 0
         cp "$INSTALL_RECORD_DIR/sparse-before" "$repo/.git/info/sparse-checkout"
-        git -C "$repo" sparse-checkout reapply >/dev/null 2>&1 || git -C "$repo" read-tree -mu HEAD >/dev/null 2>&1 ||
+        blackbox_git -C "$repo" sparse-checkout reapply >/dev/null 2>&1 || blackbox_git -C "$repo" read-tree -mu HEAD >/dev/null 2>&1 ||
             warn "Could not give $repo back the files it had."
     elif [ -e "$INSTALL_RECORD_DIR/sparse-was-off" ] &&
-        [ "$(git -C "$repo" config --bool core.sparseCheckout 2>/dev/null)" = true ]; then
-        git -C "$repo" sparse-checkout disable >/dev/null 2>&1 ||
-            { git -C "$repo" config core.sparseCheckout false && git -C "$repo" read-tree -mu HEAD >/dev/null 2>&1; } ||
+        [ "$(blackbox_git -C "$repo" config --bool core.sparseCheckout 2>/dev/null)" = true ]; then
+        blackbox_git -C "$repo" sparse-checkout disable >/dev/null 2>&1 ||
+            { blackbox_git -C "$repo" config core.sparseCheckout false && blackbox_git -C "$repo" read-tree -mu HEAD >/dev/null 2>&1; } ||
             warn "Could not give $repo back the files it had."
     fi
     return 0
@@ -4315,16 +5229,65 @@ xml_escape() {
     printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
 
+# Every value the installer writes into a systemd unit must be plain: ASCII letters, digits and
+# _ . / + : @ , = -. Prints the first value that is not and returns 1; returns 0 when all are.
+# No space (review): Environment= and the Exec lines split on spaces, so a folder named
+# "x LD_PRELOAD=/tmp/e.so" added its own variable. The letters are spelled out, not ranges: in a
+# UTF-8 locale an older bash's [A-Z] also matched accented letters.
+# WHY refuse, never escape (G5.4): a unit file reads a "%" as a specifier, a "$" in an Exec line as a
+# variable, quotes and backslashes as syntax, and a newline starts a NEW directive — a home or
+# install path holding one (made by anything that can create a folder there) would put its own
+# ExecStartPre= into a unit root runs at boot. Each directive escapes differently; a path that needs
+# escaping is not one the installer made, so it stops instead.
+blackbox_unit_values_plain() {
+    local value
+    for value in "$@"; do
+        case "$value" in
+            *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./+:@,=-]*) printf '%s\n' "$value"; return 1 ;;
+        esac
+    done
+    return 0
+}
+
 register_boot_service() {
     heading "Registering the DKG node to start on boot"
-    # No node to start (--skip-dkg, or its install failed): a boot service would
-    # only fail at every login (launchd exit 78) or restart-loop under systemd.
+    # The node was not set up this run (--skip-dkg, or DEC-127's run below the memory floor on a
+    # machine that already has its node, which promises "the node is left as it is"): its boot
+    # service is left exactly as it is too.
+    # WHY (BB-LINUX-057, Linux live round 7): the unit was rewritten anyway on a machine whose
+    # Node.js was not on PATH, and the node then exited 127 every 10 s.
+    if [ "${SKIP_DKG:-false}" = true ]; then
+        step "The DKG node was not set up in this run, so its boot service is left as it is."
+        local skipped_reason
+        # A machine with no boot services is still said to have none (the summary and the
+        # dashboard's step read BLACKBOX_BOOT_SERVICES), as on a run that sets the node up.
+        if [ "$(uname -s)" = Linux ] && skipped_reason="$(linux_services_unavailable)"; then
+            warn "No boot services on this Linux: $skipped_reason."
+            BLACKBOX_BOOT_SERVICES=none
+        fi
+        return 0
+    fi
+    # No node to start (its install failed): a boot service would only fail at every login
+    # (launchd exit 78) or restart-loop under systemd.
     if [ ! -x "$BLACKBOX_DKG_BIN" ]; then
         warn "No DKG node at $BLACKBOX_DKG_BIN — not registering a boot service."
         return 0
     fi
-    local node_bin_dir
-    node_bin_dir="$(through_engine_link "$(dirname "$(command -v node)")")"
+    # Node.js must be found by an absolute path, or no unit is written (checked in each OS branch,
+    # after the "no boot services" answer). WHY (BB-LINUX-057, a private security record of
+    # 2026-12-12): with no node on PATH, `dirname ""` is ".", the unit's PATH began with ".", and
+    # systemd ran a file named node from the unit's working folder (the person's home) — any file
+    # put there ran as the node's service.
+    local node_program node_bin_dir=""
+    node_program="$(command -v node 2>/dev/null || true)"
+    case "$node_program" in
+        /*) node_bin_dir="$(through_engine_link "$(dirname "$node_program")")" ;;
+    esac
+    case "$node_bin_dir" in
+        /*) ;;
+        *) node_bin_dir="" ;;
+    esac
+    local no_node="Node.js was not found on PATH by an absolute path, so the DKG node's boot service was not written (it would not start). Install Node.js and run the installer again."
     secure_dkg_token_perms
     # One profile, written once (KI-541, E2E full5 2026-11-22): the node's sync switches in its
     # config.json are written by the plugin's own profile code — the same code every later sync
@@ -4340,8 +5303,19 @@ register_boot_service() {
                 warn "No boot services on this Linux: $reason."
                 warn "Blackbox's DKG node and dashboard will NOT start at boot, or restart if they stop."
                 step "After a restart, start them yourself:"
-                echo "    DKG_HOME=\"$BLACKBOX_DKG_HOME\" \"$BLACKBOX_DKG_BIN\" start && blackbox dashboard"
+                printf '    NODE_OPTIONS=%q DKG_HOME=%q %q start && blackbox dashboard\n' "$BLACKBOX_DKG_NODE_OPTIONS" "$BLACKBOX_DKG_HOME" "$BLACKBOX_DKG_BIN"
                 BLACKBOX_BOOT_SERVICES=none
+                return 0
+            fi
+            [ -n "$node_bin_dir" ] || { warn "$no_node"; return 0; }
+            # NODE_OPTIONS holds spaces between its options and is written quoted
+            # (Environment="NODE_OPTIONS=…"), where a space is no syntax: it is checked without them.
+            local unplain
+            if ! unplain="$(blackbox_unit_values_plain "$node_bin_dir" "$BLACKBOX_DKG_OXIGRAPH_PATH_DIR" "$BLACKBOX_SERVICE_SYSTEM_PATH" \
+                    "$BLACKBOX_DKG_HOME" "$BLACKBOX_DKG_BIN" "${BLACKBOX_DKG_NODE_OPTIONS// /}" "$BLACKBOX_DKG_STORE_QUEUE_LIMIT" \
+                    "$BLACKBOX_DKG_EXACT_BATCH_STREAM_ENABLED" "$BLACKBOX_DKG_VM_RECOVERY_PREFETCH_ENABLED" \
+                    "${BLACKBOX_DKG_MEMORY_HIGH_MB:-}" "${BLACKBOX_DKG_MEMORY_MAX_MB:-}")"; then
+                warn "The DKG node's boot service was not written: a value it needs holds a character a systemd unit would read as syntax ($(printf '%q' "$unplain")). Install from a folder whose path is ASCII letters, digits and - _ . / only (no space)."
                 return 0
             fi
             local unit=/etc/systemd/system/blackbox-dkg.service
@@ -4356,7 +5330,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-Environment=PATH=$node_bin_dir:$BLACKBOX_SERVICE_SYSTEM_PATH
+Environment=PATH=$node_bin_dir:$BLACKBOX_DKG_OXIGRAPH_PATH_DIR:$BLACKBOX_SERVICE_SYSTEM_PATH
 Environment=DKG_HOME=$BLACKBOX_DKG_HOME
 # Connection-time sync stays ON: the meta sync on connect is what delivers
 # context-graph authority to subscribers — with it off, community-graph
@@ -4377,16 +5351,19 @@ Environment=DKG_VM_RECOVERY_PREFETCH_ENABLED=$BLACKBOX_DKG_VM_RECOVERY_PREFETCH_
 # omits the verified graph and Blackbox reads it as "not subscribed".
 Environment="NODE_OPTIONS=$BLACKBOX_DKG_NODE_OPTIONS"
 Environment=DKG_STORE_QUEUE_LIMIT=$BLACKBOX_DKG_STORE_QUEUE_LIMIT
+$(blackbox_dkg_memory_cap_lines)
 # NOT niced (Linux round L7, BB-LINUX-PENDING-88f30f): the node runs the DKG-managed Oxigraph store
 # as its child, and the hook's verified-graph lookup asks that store with a 2 s limit - a lower
 # priority would make a busy machine's lookups "could not tell". The sync work is lowered instead
 # (dashboard/network_sync.py). Under that load the start-pre's \`dkg stop\` overran systemd's 90 s
 # and the node restart-looped ("start-pre operation timed out", L7): while it is down no lookup answers.
+# UMask=0077 (G19.3): a file this service makes without an explicit mode is its user's alone, as on macOS (Umask 63).
+UMask=0077
 TimeoutStartSec=300
 # Clear any orphaned daemon before starting: DKG CLI commands auto-spawn a
 # detached daemon when none is running; that orphan holds daemon.pid and
 # would crash-loop this unit forever ("Daemon already running", KI-045).
-ExecStartPre=-/bin/sh -c 'PATH=$node_bin_dir:$BLACKBOX_SERVICE_SYSTEM_PATH DKG_HOME=$BLACKBOX_DKG_HOME $BLACKBOX_DKG_BIN stop >/dev/null 2>&1; sleep 2'
+ExecStartPre=-/bin/sh -c 'PATH=$node_bin_dir:$BLACKBOX_DKG_OXIGRAPH_PATH_DIR:$BLACKBOX_SERVICE_SYSTEM_PATH DKG_HOME=$BLACKBOX_DKG_HOME $BLACKBOX_DKG_BIN stop >/dev/null 2>&1; sleep 2'
 ExecStart=$BLACKBOX_DKG_BIN start --foreground
 ExecStop=$BLACKBOX_DKG_BIN stop
 TimeoutStopSec=30
@@ -4410,6 +5387,9 @@ UNIT
             fi
             ;;
         Darwin)
+            [ -n "$node_bin_dir" ] || { warn "$no_node"; return 0; }
+            # Every Blackbox LaunchAgent runs with Umask 63 (0o077): a file its program makes is the
+            # person's alone unless the program sets the mode itself (the audit log, the store, keys).
             local plist="$HOME/Library/LaunchAgents/$BLACKBOX_DKG_LAUNCHD_LABEL.plist"
             local written="$plist.new.$$"
             mkdir -p "$HOME/Library/LaunchAgents"
@@ -4431,6 +5411,7 @@ UNIT
     <key>DKG_STORE_QUEUE_LIMIT</key><string>$(xml_escape "$BLACKBOX_DKG_STORE_QUEUE_LIMIT")</string>
   </dict>
   <key>RunAtLoad</key><true/>
+  <key>Umask</key><integer>63</integer>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardErrorPath</key><string>$(xml_escape "$(blackbox_dkg_launchd_error_log)")</string>
 </dict></plist>
@@ -4463,6 +5444,69 @@ PLIST
             ;;
     esac
     hand_dkg_node_to_service
+}
+
+# Where the node's store is (sync/store_port): `listed` (on a listed port), `ordinary` (not yet), or
+# `other` (a store the person runs, on another port).
+store_port_state() {
+    local code=0
+    "$VENV_DIR/bin/python" -I "$(blackbox_store_port_tool)" check "$BLACKBOX_DKG_HOME" || code=$?
+    case "$code" in 0) echo listed ;; 3) echo other ;; *) echo ordinary ;; esac
+}
+
+# A Blazegraph container published again on a listed port (blackbox-blazegraph-move.mjs): `move`
+# (the node stopped), `back` (undo it: a later step failed) or `done` (the install is kept: the old
+# container is removed). Its data volume is never removed, and a run cut short is settled by the
+# node's next start. Nothing to do = nothing happens.
+move_blazegraph() {
+    [ -f "$BLACKBOX_DKG_HOME/blackbox-store-port.cjs" ] || return 0
+    # The run's own record folder names the run: `back` undoes only a move this run made.
+    BLACKBOX_STORE_MOVE_RUN="${INSTALL_RECORD_DIR:-}" node "$(blackbox_helper blackbox-blazegraph-move.mjs)" "$1" "$BLACKBOX_DKG_HOME" \
+        "$BLACKBOX_DKG_CLI_DIR" "${BLACKBOX_DKG_STORE_NAMESPACE:-}"
+}
+
+# The node's store is on its listed port before the install is done. WHY a step of its own: on Linux
+# a rewritten unit does not restart a running node, so after an update the old process would keep
+# the old port until the next reboot. The runtime fingerprint is recorded again, as the port is in
+# the node's config; without that the next update restarts the node for nothing.
+confirm_dkg_store_port() {
+    [ "${DKG_READY:-false}" = true ] || return 0
+    local problem=""
+    case "$(store_port_state)" in
+        other)
+            warn "The DKG node uses a store you run yourself, and Blackbox cannot close its port: web pages and other programs on this computer may be able to change the threat rules in it."
+            step "\`blackbox status\` says what to do."
+            return 0
+            ;;
+        ordinary)
+            step "Moving the DKG node's store to its listed port (one restart, nothing is downloaded again) ..."
+            if [ "$BLACKBOX_DKG_SELECTED_STORE_BACKEND" = blazegraph ]; then
+                blackbox_dkg_control stop || true
+                # It says why it could not, and has put everything back; one more try for a passing cause.
+                move_blazegraph move || move_blazegraph move || true
+                blackbox_dkg_control start || true
+            else
+                blackbox_dkg_control restart || true
+            fi
+            if ! wait_for_blackbox_dkg_runtime; then
+                blackbox_dkg_control stop || true
+                move_blazegraph back || true
+                blackbox_dkg_control start || true
+                problem="The DKG node did not answer after its store moved. Run the installer again."
+            fi
+            if [ "$(store_port_state)" != listed ]; then
+                problem="The DKG node's store is STILL on its old port, where web pages may be able to change the threat rules in it. \`blackbox status\` says what to do."
+            fi
+            if [ -n "$problem" ]; then
+                BLACKBOX_INSTALL_INCOMPLETE=true
+                BLACKBOX_THREAT_GRAPH_INCOMPLETE=true
+                warn "$problem"
+                return 0
+            fi
+            ;;
+    esac
+    prepare_blackbox_dkg_runtime_fingerprint && record_blackbox_dkg_runtime_fingerprint || return 0
+    ok "The DKG node's store is on its listed port"
 }
 
 # Boot persistence for the DASHBOARD (KI-296). The dashboard is what keeps a
@@ -4505,6 +5549,28 @@ write_service_launcher() {
     printf '%s\n' "$launcher"
 }
 
+# The dashboard service's PATH: the person's tools, Node.js's folder only when found by an absolute
+# path, then the system's. WHY (BB-LINUX-057): with no node on PATH `dirname ""` is ".", and a "."
+# entry runs a program of that name from the service's working folder (the person's home).
+blackbox_dashboard_service_path() {
+    local node_program node_bin_dir=""
+    node_program="$(command -v node 2>/dev/null || true)"
+    case "$node_program" in
+        /*) node_bin_dir="$(through_engine_link "$(dirname "$node_program")")" ;;
+    esac
+    case "$node_bin_dir" in /*) ;; *) node_bin_dir="" ;; esac
+    printf '%s\n' "$HOME/.local/bin:${node_bin_dir:+$node_bin_dir:}$BLACKBOX_SERVICE_SYSTEM_PATH"
+}
+
+# True when register_dashboard_service will write and start the Linux dashboard unit: the SAME
+# conditions it checks (a hermes to run, a systemd manager that answers, values a unit reads as
+# plain). Only then does start_dashboard leave the dashboard to the unit (BB-LINUX-093, review).
+linux_dashboard_unit_possible() {
+    [ -n "${HERMES_BIN:-}" ] && [ -x "$HERMES_BIN" ] || return 1
+    ! linux_services_unavailable >/dev/null || return 1
+    blackbox_unit_values_plain "$HOME" "$HERMES_HOME" "$(blackbox_pycache)" "$(blackbox_dashboard_service_path)" "$HERMES_BIN" >/dev/null
+}
+
 register_dashboard_service() {
     case "$BLACKBOX_AUTO_DASHBOARD" in
         0|false|never|no) return 0 ;;
@@ -4513,17 +5579,27 @@ register_dashboard_service() {
         warn "hermes not found — the dashboard will NOT restart after a reboot; start it with: blackbox dashboard"
         return 0
     fi
-    local node_bin_dir
-    node_bin_dir="$(through_engine_link "$(dirname "$(command -v node)")")"
+    local dashboard_path
+    dashboard_path="$(blackbox_dashboard_service_path)"
     case "$(uname -s)" in
         Linux)
             linux_services_unavailable >/dev/null && return 0   # register_boot_service already said so
+            local unplain
+            if ! unplain="$(blackbox_unit_values_plain "$HOME" "$HERMES_HOME" "$(blackbox_pycache)" "$dashboard_path" "$HERMES_BIN")"; then
+                warn "The dashboard's boot service was not written: a value it needs holds a character a systemd unit would read as syntax ($(printf '%q' "$unplain")); start it with: blackbox dashboard"
+                return 0
+            fi
             local unit=/etc/systemd/system/blackbox-dashboard.service before="" start_action=start
             local -a systemctl_cmd=(systemctl)
+            # UMask=0077 (G19.3) only where the dashboard runs as the person: a system unit runs it as
+            # root, writing files in the person's Blackbox home that the person's hooks must read,
+            # and those would come out root's alone (review of the UMask change).
+            local private_umask=""
             if [ ! -w /etc/systemd/system ] && [ "$(id -u)" != 0 ]; then
                 unit="$HOME/.config/systemd/user/blackbox-dashboard.service"
                 systemctl_cmd+=(--user)
                 mkdir -p "$(dirname "$unit")"
+                private_umask="UMask=0077"
             fi
             [ -f "$unit" ] && before="$(cat "$unit")"
             cat > "$unit" <<DASHUNIT
@@ -4537,8 +5613,9 @@ Type=simple
 Environment=HOME=$HOME
 Environment=HERMES_HOME=$HERMES_HOME
 Environment=PYTHONPYCACHEPREFIX=$(blackbox_pycache)
-Environment=PATH=$HOME/.local/bin:$node_bin_dir:$BLACKBOX_SERVICE_SYSTEM_PATH
+Environment=PATH=$dashboard_path
 ExecStart=$HERMES_BIN blackbox dashboard
+$private_umask
 # always, not on-failure: a SIGTERM (kill's default) is a clean exit for systemd, and Linux round
 # L1's agent stopped the dashboard that way for good. `systemctl --user stop` still stops it.
 Restart=always
@@ -4561,9 +5638,23 @@ DASHUNIT
                     ok "systemd service registered (blackbox-dashboard) — protection stays current after reboots"
                 else
                     ok "systemd user service registered (blackbox-dashboard)"
+                    # WHY here too (live round 4): without the node (--skip-dkg) nothing else asked, and
+                    # the dashboard (SSH access, a freeze, the organisation's line) stopped at logout.
+                    ensure_user_lingering
                 fi
             else
                 warn "could not enable blackbox-dashboard; enable manually: ${systemctl_cmd[*]} enable --now blackbox-dashboard"
+                if [ "$BLACKBOX_DASHBOARD_UNIT_OWNS" = true ]; then
+                    # The installer left the dashboard to this unit (start_dashboard): with the unit not
+                    # running, ONE copy of its own keeps the install working (review of BB-LINUX-093).
+                    warn "The dashboard runs outside its service until the service starts: blackbox dashboard was launched once."
+                    # Stopped first (review): a start that failed by timing out can still bring the unit
+                    # up later (Restart=always), beside this copy on the same port. It stays enabled:
+                    # the next boot runs the dashboard as the unit.
+                    "${systemctl_cmd[@]}" stop blackbox-dashboard >/dev/null 2>&1 || true
+                    mkdir -p "$HERMES_HOME/logs"
+                    run_detached "$HERMES_HOME/logs/blackbox-dashboard-install.log" "$HERMES_BIN" blackbox dashboard
+                fi
             fi
             ;;
         Darwin)
@@ -4579,11 +5670,12 @@ DASHUNIT
     <string>$(xml_escape "$(write_service_launcher "Blackbox" "$HERMES_BIN" "$HOME/.local/bin/hermes")")</string><string>blackbox</string><string>dashboard</string>
   </array>
   <key>EnvironmentVariables</key><dict>
-    <key>PATH</key><string>$(xml_escape "$HOME/.local/bin:$node_bin_dir:$BLACKBOX_SERVICE_SYSTEM_PATH")</string>
+    <key>PATH</key><string>$(xml_escape "$dashboard_path")</string>
     <key>HERMES_HOME</key><string>$HERMES_HOME</string>
     <key>PYTHONPYCACHEPREFIX</key><string>$(xml_escape "$(blackbox_pycache)")</string>
   </dict>
   <key>RunAtLoad</key><true/>
+  <key>Umask</key><integer>63</integer>
   <key>KeepAlive</key><true/>
 </dict></plist>
 DASHPLIST
@@ -4614,6 +5706,213 @@ DASHPLIST
             fi
             ;;
     esac
+}
+
+# The store read front (DEC-140, BB-040): a query-only relay every Blackbox reader asks instead of
+# the node's store, whose port the agent sandbox then closes. macOS: a LaunchAgent beside the node,
+# run as the same user (so readers prove it with the node's token: no node_uid). The front is put
+# IN SERVICE (read_front.enable writes its record and install mark) only once it answers and proves
+# it serves this node — once in service there is no fallback to the store, so a front that never
+# came up must leave readers asking the store as before (fail-open). Linux (BB-040's Linux part): a
+# systemd unit beside the node's own, system or user as the node's is, run as the node's user; a
+# system unit's front runs as another user than the person's readers, so its record names that
+# user (node_uid: readers that can not read the token prove the front by the port's owner, DEC-147).
+# Windows registers its own; this step changes nothing there.
+BLACKBOX_READ_FRONT_LAUNCHD_LABEL=ai.umanitek.blackbox-read-front
+BLACKBOX_READ_FRONT_UNIT=blackbox-read-front
+BLACKBOX_READ_FRONT_PORT="${BLACKBOX_READ_FRONT_PORT:-7980}"
+BLACKBOX_READ_FRONT_PROOF_WAIT_SECONDS="${BLACKBOX_READ_FRONT_PROOF_WAIT_SECONDS:-30}"
+register_read_front_service() {
+    local os
+    os="$(uname -s 2>/dev/null)"
+    [ "$os" = Darwin ] || [ "$os" = Linux ] || return 0
+    local python="${VENV_DIR:-}/bin/python" plugin_dir="${BLACKBOX_PLUGIN_DIR:-$REPO_DIR/plugins/blackbox}" root
+    local label="$BLACKBOX_READ_FRONT_LAUNCHD_LABEL" port="$BLACKBOX_READ_FRONT_PORT" plist written
+    local node_uid="" check="launchctl print gui/$(id -u)/$BLACKBOX_READ_FRONT_LAUNCHD_LABEL"
+    if [ ! -x "$python" ] || [ ! -f "$plugin_dir/sync/read_front/__main__.py" ]; then
+        warn "store read front not registered (no Blackbox Python or plugin here); lookups keep asking the node's store"
+        return 0
+    fi
+    root="$(cd "$plugin_dir/../.." && pwd)"   # the folder that holds plugins/blackbox: `-m plugins.blackbox…` runs from it
+    # WHY -P (BB-045): without it the working folder comes first on the import path, so a json.py or
+    # a package folder made in the root shadows the standard library inside the front. With it the
+    # root's code comes only through the venv's editable install, by the names the install mapped.
+    if [ "$os" = Linux ]; then
+        node_uid="$(register_read_front_unit "$python" "$root" "$port")" || return 0
+        check="systemctl --user status $BLACKBOX_READ_FRONT_UNIT"
+        [ -z "$node_uid" ] || check="systemctl status $BLACKBOX_READ_FRONT_UNIT"
+    else
+        plist="$HOME/Library/LaunchAgents/$label.plist"
+        written="$plist.new.$$"
+        mkdir -p "$HOME/Library/LaunchAgents"
+        cat > "$written" <<FRONTPLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key><array>
+    <string>$(xml_escape "$python")</string><string>-P</string><string>-m</string><string>plugins.blackbox.sync.read_front</string><string>$port</string>
+  </array>
+  <key>WorkingDirectory</key><string>$(xml_escape "$root")</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>HERMES_HOME</key><string>$(xml_escape "$HERMES_HOME")</string>
+    <key>BLACKBOX_HOME</key><string>$(xml_escape "$BLACKBOX_HOME")</string>
+    <key>BLACKBOX_DKG_HOME</key><string>$(xml_escape "$BLACKBOX_DKG_HOME")</string>
+    <key>PYTHONPYCACHEPREFIX</key><string>$(xml_escape "$(blackbox_pycache)")</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>Umask</key><integer>63</integer>
+  <key>KeepAlive</key><true/>
+</dict></plist>
+FRONTPLIST
+        # An unchanged definition launchd already holds is left alone (as the node's, KI-533); a new or
+        # changed one is (re)loaded through blackbox_launchd_reload, which waits for the old job to go.
+        if [ -f "$plist" ] && cmp -s "$written" "$plist" && launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
+            rm -f "$written"
+        else
+            mv -f "$written" "$plist"
+            if ! blackbox_launchd_reload "$label" >/dev/null 2>&1; then
+                warn "could not load the store read front's LaunchAgent; lookups keep asking the node's store (load it: launchctl bootstrap gui/$(id -u) $plist)"
+                return 0
+            fi
+        fi
+    fi
+    if (cd "$root" && HERMES_HOME="$HERMES_HOME" BLACKBOX_HOME="$BLACKBOX_HOME" BLACKBOX_DKG_HOME="$BLACKBOX_DKG_HOME" \
+        "$python" -P - "$port" "$BLACKBOX_DKG_HOME" "$BLACKBOX_READ_FRONT_PROOF_WAIT_SECONDS" "$node_uid" <<'PYEOF'
+import os
+import stat
+import sys
+import time
+
+from plugins.blackbox.kernel import constants, store
+from plugins.blackbox.sync import read_front
+
+port, dkg_home, wait = int(sys.argv[1]), sys.argv[2], float(sys.argv[3])
+node_uid = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
+deadline = time.monotonic() + wait
+why = store.prove_front(port, dkg_home)
+while why and time.monotonic() < deadline:   # launchd starts it in the background: give it its first seconds
+    time.sleep(1)
+    why = store.prove_front(port, dkg_home)
+if why:
+    print(why, file=sys.stderr)
+    sys.exit(1)
+read_front.enable(port, node_uid)
+if os.geteuid() == 0:
+    # A root install wrote the record and mark root-owned, owner-only: the person's readers must read
+    # them, so they go to the Blackbox home's owner. Through a descriptor opened without following a
+    # link, and never a file with a second hard link: the folder is the person's (and an agent's) to
+    # write, and a path swapped between a check and a root chown would hand them any file (review).
+    home = constants.blackbox_home()
+    owner = os.stat(home)
+    for name in (store.READ_FRONT_RECORD, store.FRONT_EXPECTED_MARK):
+        # The front IS in service by now: a file changed under the step (an agent deleted the mark,
+        # or put a link there) is said on its own, never read as "the front was not proven".
+        try:
+            descriptor = os.open(home / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as exc:
+            print(f"the read front's {name} could not be handed to the person ({exc.strerror}); "
+                  "re-run the installer", file=sys.stderr)
+            continue
+        try:
+            found = os.fstat(descriptor)
+            if stat.S_ISREG(found.st_mode) and found.st_nlink == 1 and found.st_uid == 0:
+                os.fchown(descriptor, owner.st_uid, owner.st_gid)
+        finally:
+            os.close(descriptor)
+PYEOF
+    ); then
+        # What this machine enforces is said, never more (BB-LINUX-072, LES-166): on macOS the sandbox
+        # profile closes the store's ports itself; on Linux that is the root helper's per-agent rule,
+        # which switches on once a front is in service — so it is claimed only while the helper is
+        # installed and running, asked of systemd now.
+        if [ "$os" != Linux ]; then
+            ok "store read front registered and in service on port $port — sandboxed agents can no longer reach the node's store"
+        elif [ -n "${BLACKBOX_HELPER_RECEIPT:-}" ] && [ -f "$BLACKBOX_HELPER_RECEIPT" ] && systemctl is-active --quiet blackbox-netd 2>/dev/null; then
+            ok "store read front registered and in service on port $port — the system protection helper refuses the node's store to sandboxed agents once its plan names the store's ports"
+        else
+            ok "store read front registered and in service on port $port"
+            warn "sandboxed agents can still reach the node's store: refusing it is the system protection helper's, which is not running here"
+        fi
+    elif [ -f "$BLACKBOX_HOME/store-read-front.json" ]; then
+        # An earlier install put a front in service. It stays in service: once a front is, readers
+        # never fall back to the store (DEC-140), and launchd keeps restarting it (KeepAlive).
+        # Taking the record out here would send readers back to the store the sandbox closes.
+        warn "store read front not proven after this update; it stays in service and lookups show the read-front alarm until it answers (check: $check)"
+    else
+        warn "store read front registered but not proven yet; lookups keep asking the node's store (check: $check)"
+    fi
+}
+
+# Linux (BB-040): writes and starts the front's systemd unit beside the node's — a system unit when
+# the node's is one (as the node's user: its User= line, root when it names none), else a user unit
+# — and prints the user id the front runs as for its record (nothing for a user unit: the front
+# then runs as the person, whose readers prove it by the token). Returns 1, having said why, when
+# there is nothing to register beside or the unit can not be started; readers then keep asking the
+# store. An unchanged unit that is running is left alone (as the node's, KI-533).
+# WHY the hardening only in a system unit: in a per-user service, systemd's namespacing (PrivateTmp,
+# ProtectSystem, ProtectHome) "requires unprivileged user namespaces support" (systemd.exec(5)),
+# which AppArmor refuses on Ubuntu 23.10+ unless a profile allows it — the unit could fail to
+# start at all; NoNewPrivileges needs no namespace.
+register_read_front_unit() {
+    local python="$1" root="$2" port="$3" unit_dir user uid="" hardening
+    local name="$BLACKBOX_READ_FRONT_UNIT" written
+    local -a ctl
+    if [ -f "$BLACKBOX_SYSTEMD_DIR/blackbox-dkg.service" ]; then
+        unit_dir="$BLACKBOX_SYSTEMD_DIR"; ctl=(systemctl)
+        user="$(sed -n 's/^User=//p' "$unit_dir/blackbox-dkg.service" | tail -n 1)"
+        uid="$(id -u "${user:-root}" 2>/dev/null)" || { warn "store read front not registered: the node's user ${user:-root} is unknown here" >&2; return 1; }
+        if [ ! -w "$unit_dir" ]; then
+            warn "store read front not registered: the node's service is a system one, so its front needs the installer run as root" >&2
+            return 1
+        fi
+        hardening="NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077"
+    elif [ -f "$HOME/.config/systemd/user/blackbox-dkg.service" ]; then
+        unit_dir="$HOME/.config/systemd/user"; ctl=(systemctl --user)
+        hardening="NoNewPrivileges=yes
+UMask=0077"
+    else
+        warn "store read front not registered: the node has no boot service here; lookups keep asking the node's store" >&2
+        return 1
+    fi
+    written="$unit_dir/$name.service.new.$$"
+    cat > "$written" <<FRONTUNIT
+[Unit]
+Description=Agent Blackbox store read front (a query-only relay to the node's store)
+After=blackbox-dkg.service
+
+[Service]
+Type=simple
+${user:+User=$user}
+WorkingDirectory=$root
+Environment="HERMES_HOME=$HERMES_HOME"
+Environment="BLACKBOX_HOME=$BLACKBOX_HOME"
+Environment="BLACKBOX_DKG_HOME=$BLACKBOX_DKG_HOME"
+Environment="PYTHONPYCACHEPREFIX=$(blackbox_pycache)"
+ExecStart="$python" -P -m plugins.blackbox.sync.read_front $port
+$hardening
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target default.target
+FRONTUNIT
+    if [ -f "$unit_dir/$name.service" ] && cmp -s "$written" "$unit_dir/$name.service" \
+            && "${ctl[@]}" is-active --quiet "$name" 2>/dev/null; then
+        rm -f "$written"
+    else
+        mv -f "$written" "$unit_dir/$name.service"
+        if ! { "${ctl[@]}" daemon-reload && "${ctl[@]}" enable "$name" && "${ctl[@]}" restart "$name"; } >/dev/null 2>&1; then
+            warn "could not start the store read front's service; lookups keep asking the node's store (check: ${ctl[*]} status $name)" >&2
+            return 1
+        fi
+    fi
+    printf '%s\n' "$uid"
 }
 
 # KI-032: any local process that can read the DKG auth token can bypass every
@@ -4889,6 +6188,7 @@ Wants=network-online.target
 Type=simple
 Environment=AUTOSSH_GATETIME=0
 ExecStart=$autossh -M 0 -N $forward
+UMask=0077
 Restart=always
 RestartSec=30
 
@@ -4980,18 +6280,22 @@ CONSOLE_UNIT
 existing_foreign_hermes() {
     [ "${BLACKBOX_USE_EXISTING_HERMES:-1}" = 0 ] && return 1
     local hermes="" dir=""
-    if [ -x "$HOME/.local/bin/hermes" ]; then
-        hermes="$HOME/.local/bin/hermes"
-    else
-        hermes="$(command -v hermes 2>/dev/null || true)"
-    fi
-    [ -n "$hermes" ] || return 1
-    dir="$("$hermes" --version 2>/dev/null | sed -n 's/^Install directory: *//p' | head -n 1)"
-    # Hermes did not say where it is installed: we cannot tell whose it is, so nothing is decided
-    # on a guess and the standalone install runs as before (LES-011).
-    [ -n "$dir" ] && [ -d "$dir" ] || return 1
-    [ -f "$dir/plugins/blackbox/plugin.yaml" ] && return 1   # an Agent Blackbox checkout: ours
-    printf '%s\n' "$hermes"
+    # The first hermes that says where it is installed decides. One that does not answer is passed
+    # over when its checkout is gone, so it does not hide the working Hermes further along PATH
+    # (KI-714). Asked first of each, whatever state it is in: does it lead to a Blackbox checkout that
+    # is still here? That Blackbox is ours and is repaired (installed_blackbox_checkout), not handed over.
+    while IFS= read -r hermes; do
+        ! launcher_blackbox_checkout "$hermes" >/dev/null || return 1
+        [ -x "$hermes" ] || continue
+        dir="$(hermes_install_dir "$hermes")"
+        [ -n "$dir" ] && [ -d "$dir" ] || continue
+        [ -f "$dir/plugins/blackbox/plugin.yaml" ] && return 1   # an Agent Blackbox checkout: ours
+        printf '%s\n' "$hermes"
+        return 0
+    done < <(printf '%s\n' "$HOME/.local/bin/hermes"; type -ap hermes 2>/dev/null || true)
+    # None said where it is installed: we cannot tell whose it is, so nothing is decided on a guess
+    # and the standalone install runs (LES-011).
+    return 1
 }
 
 # Installs Blackbox into the Hermes that is already here and hands over to its setup; never returns.
@@ -5000,7 +6304,7 @@ existing_foreign_hermes() {
 install_into_existing_hermes() {
     local hermes="$1" then="${2:-exec}"
     local version
-    version="$("$hermes" --version 2>/dev/null | head -n 1)"
+    version="$("$hermes" --version 2>/dev/null </dev/null | sed -n 1p || true)"   # sed reads it all: head would break the pipe
     heading "Using your Hermes"
     ok "Found ${version:-Hermes} ($hermes)"
     step "Blackbox installs into this Hermes as a plugin; no second Hermes is installed and your hermes command is not changed."
@@ -5041,11 +6345,16 @@ install_into_existing_hermes() {
 hermes_install_key() {
     local resolved
     resolved="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
+    hermes_path_key "$resolved"
+}
+
+# The same key for the path $1 as written: for a checkout that may not exist.
+hermes_path_key() {
     # LC_ALL=C: macOS's shasum is a Perl script that panics on a locale it cannot set.
     if command -v sha256sum >/dev/null 2>&1; then
-        printf '%s' "$resolved" | sha256sum | cut -c1-16
+        printf '%s' "$1" | sha256sum | cut -c1-16
     else
-        printf '%s' "$resolved" | LC_ALL=C shasum -a 256 | cut -c1-16
+        printf '%s' "$1" | LC_ALL=C shasum -a 256 | cut -c1-16
     fi
 }
 
@@ -5114,6 +6423,8 @@ retire_services_pointing_into() {
         if grep -qF "$folder/" "$unit" 2>/dev/null && [ -w "$BLACKBOX_SYSTEMD_DIR" ]; then
             systemctl disable --now "$name" >/dev/null 2>&1 || true
             rm -f "$unit"
+        elif grep -qF "$folder/" "$unit" 2>/dev/null; then   # root's: this account can not take it away
+            warn "The system service $name still starts Blackbox from $folder, which is not used any more. Remove it with: sudo systemctl disable --now $name && sudo rm $(printf '%q' "$unit")"
         fi
     done
     systemctl --user daemon-reload >/dev/null 2>&1 || true
@@ -5121,17 +6432,85 @@ retire_services_pointing_into() {
     return 0
 }
 
+# Takes the checkout $1 out of use: moved aside under a name of its own, never deleted — it can hold
+# the person's own files, committed or not, ignored by git or not. They are told where it is, how big
+# it is and how to delete it.
+retire_checkout() {
+    local repo="$1" kept size=""
+    kept="$(free_name_beside "$repo" .before-blackbox-moved)"
+    if ! mv "$repo" "$kept"; then
+        warn "The folder Blackbox ran from stays at $repo: it could not be moved aside (the reason is above)."
+        return 0
+    fi
+    # Said at once: nothing that can fail comes before it.
+    ok "The folder Blackbox ran from is kept: $kept"
+    step "Look through it for files of your own. When you no longer need it: rm -rf $(printf '%q' "$kept")"
+    if [ -d "$kept/.dkg" ]; then
+        warn "It also holds a DKG node's folder, with that node's KEYS, in $kept/.dkg. Blackbox's node is at $HERMES_HOME/blackbox/node/.dkg. Delete the old one only when Blackbox works and you are sure you do not need those keys."
+    fi
+    size="$(du -sh "$kept" 2>/dev/null | awk '{ print $1 }' || true)"
+    [ -z "$size" ] || step "Its size: $size"
+}
+
+# Where the path $1 (or its nearest folder that exists) is mounted: two paths with one answer are on one disk.
+disk_of() {
+    local path="$1"
+    while [ ! -e "$path" ]; do path="$(dirname "$path")"; done
+    df -P "$path" 2>/dev/null | awk 'NR == 2 { print $1, $NF }'
+}
+
+# Whether $2 holds everything of $1 but sockets: each file with the same bytes, each link as the same link.
+node_copy_is_whole() {
+    local from="$1" to="$2" path
+    [ -d "$to" ] || return 1
+    while IFS= read -r path; do
+        if [ -L "$from/$path" ]; then
+            [ -L "$to/$path" ] && [ "$(readlink "$from/$path")" = "$(readlink "$to/$path")" ] || return 1
+        elif [ -d "$from/$path" ]; then
+            [ -d "$to/$path" ] && [ ! -L "$to/$path" ] || return 1
+        elif [ -f "$from/$path" ]; then
+            [ -f "$to/$path" ] && [ ! -L "$to/$path" ] && cmp -s "$from/$path" "$to/$path" || return 1
+        fi
+    done < <(cd "$from" && find . ! -type s)
+}
+
+# Moves the node's folder $1 (its identity, keys and graph) to $2, where nothing is yet. On one disk that is
+# one step, done or not done. Across disks it is a copy that can stop half-way, so it is made beside the
+# place, compared, and only then given its name; $1 stays where it is until the person deletes it. Fails with
+# $1 untouched and nothing at $2.
+move_node_folder() {
+    local from="$1" to="$2" incoming="$2.incoming" disk
+    mkdir -p "$(dirname "$to")" || return 1
+    disk="$(disk_of "$from")"
+    if [ -n "$disk" ] && [ "$disk" = "$(disk_of "$(dirname "$to")")" ]; then
+        mv "$from" "$to"
+        return
+    fi
+    rm -rf "${incoming:?}"   # a copy an earlier run did not finish
+    step "Copying the DKG node's folder to another disk; the old one is kept ..."
+    cp -pR "$from" "$incoming" 2>/dev/null || true
+    # A socket is no part of the node's state: a running node made it and makes it again. BSD cp skips one,
+    # GNU cp copies it, and a dead node.sock left in the moved folder is what the node then finds.
+    find "$incoming" -type s -exec rm -f {} + 2>/dev/null || true
+    if node_copy_is_whole "$from" "$incoming" && mv "$incoming" "$to"; then
+        return 0
+    fi
+    rm -rf "${incoming:?}"
+    return 1
+}
+
 # Blackbox was installed first (with its own Hermes) and the user then installed Hermes Desktop:
 # two Hermes programs now share one ~/.hermes, the `hermes` command runs ours and the app runs
 # Hermes Desktop's (found 2026-11-03). Blackbox moves onto that Hermes, so there is one Hermes again:
 # the node (its identity, keys and synced graph) moves to where `hermes blackbox setup` keeps it,
 # the hermes command runs that Hermes, Blackbox is installed into it and set up, and only then is
-# the Hermes this installer put here retired (its checkout and its environment record). Never returns.
+# the Hermes this installer put here retired (its checkout moved aside, its environment record removed).
+# Never returns.
 move_onto_existing_hermes() {
     local other="$1" ours="$2"
     local node_home="$HERMES_HOME/blackbox/node/.dkg" launcher="$HOME/.local/bin/hermes" pid="" waited=0
     heading "Moving Blackbox onto your Hermes"
-    ok "Found $("$other" --version 2>/dev/null | head -n 1) ($other) beside the Hermes Blackbox installed ($ours)"
+    ok "Found $("$other" --version 2>/dev/null </dev/null | sed -n 1p || true) ($other) beside the Hermes Blackbox installed ($ours)"
     step "Blackbox moves into that Hermes and the Hermes it installed is retired; your node, its graph and keys move with it."
     stop_blackbox_dashboard
     blackbox_dkg_control stop >/dev/null 2>&1 || true
@@ -5145,10 +6524,15 @@ move_onto_existing_hermes() {
         exit 1
     fi
     if [ -d "$ours/.dkg" ] && [ ! -e "$node_home" ]; then
-        mkdir -p "$(dirname "$node_home")"
-        mv "$ours/.dkg" "$node_home"
-        ok "Moved Blackbox's DKG node to $node_home"
+        if ! move_node_folder "$ours/.dkg" "$node_home"; then
+            err "Blackbox's DKG node could not be moved to $node_home. It is whole, with its keys, at $ours/.dkg."
+            step "Make room on that disk (the reason is above), then run this installer again."
+            exit 1
+        fi
+        ok "Blackbox's DKG node is now at $node_home"
     fi
+    # Noted before the hermes command changes: a run stopped from here on still knows this folder is ours.
+    mkdir -p "$(dirname "$(blackbox_moving_from_file)")" && printf '%s\n' "$ours" >"$(blackbox_moving_from_file)"
     retire_services_pointing_into "$ours"
     # The copy `blackbox attach` placed is Blackbox's own; Hermes's plugin install wants the folder free.
     if [ -d "$HERMES_HOME/plugins/blackbox" ] &&
@@ -5168,27 +6552,43 @@ move_onto_existing_hermes() {
     fi
     local key=""
     key="$(hermes_install_key "$ours" 2>/dev/null || true)"
-    rm -rf "$ours"
+    retire_checkout "$ours"
+    rm -f "$(blackbox_moving_from_file)"
     [ -n "$key" ] && rm -rf "$HERMES_HOME/installs/$key"
-    ok "Retired the Hermes Blackbox installed ($ours); there is one Hermes again, with Blackbox in it."
+    ok "Done: there is one Hermes again, with Blackbox in it."
     exit 0
 }
 
-# ── System protection: the root helper (blackbox-netd), opt-in (2026-11-21) ──────────────────
-# DNS Shield and the Threat Firewall (and cutting connections, SSH lockdown, Lock remote access)
-# need a small root helper. It is offered at the END of the install, after everything else is
-# committed: declining — or any failure here — leaves nothing of it on the machine, and the
-# dashboard's Network Shield switch offers the install again later. On macOS it is a LaunchDaemon;
-# on Linux a systemd unit (helper/src/platform/linux/install.rs), installed with one `sudo` that is
-# forgotten again at once (`sudo -k`: an agent started from this terminal later must not inherit it).
+# ── System protection: the root helper (blackbox-netd), a part of Blackbox (DEC-230) ─────────
+# DNS Shield and the Threat Firewall (and cutting connections, SSH lockdown, Lock remote access, the
+# Linux agent sandbox) need a small root helper. There is no question: one line, then the password.
+#   A NEW install has the helper or is not made. It is downloaded and checked in a private temporary
+#   folder before anything on the machine changes (preflight_system_protection), and installed first
+#   (install_required_helper): whoever is asked for the password is still at the screen, and a "no"
+#   undoes nothing but the helper itself. A later failure takes it away again (rollback).
+#   An UPDATE never removes or weakens: when the helper can not be downloaded, or the password is not
+#   given, the one that was there keeps running, the update goes on, and it says what was not updated.
+# On macOS it is a LaunchDaemon; on Linux a systemd unit (helper/src/platform/linux/install.rs),
+# installed with one `sudo` that is forgotten again at once (`sudo -k`: an agent started from this
+# terminal later must not inherit it).
 #
 # The binary is the prebuilt one for this Mac's architecture from the release, checked against
 # the SHA-256 committed in this checkout (plugins/blackbox/helper/release-manifest.txt — the
 # trust anchor is the repository, not the download server), then installed by the helper's own
 # `install` subcommand, which checks it again on a root-only copy before it starts anything.
 # Tests (and a locally built helper) pass BLACKBOX_HELPER_PATH + BLACKBOX_HELPER_SHA256 instead.
-BLACKBOX_SYSTEM_PROTECTION="${BLACKBOX_SYSTEM_PROTECTION:-ask}"   # ask | yes | no
-BLACKBOX_SYSTEM_PROTECTION_PROMPT_SECONDS="${BLACKBOX_SYSTEM_PROTECTION_PROMPT_SECONDS:-60}"
+BLACKBOX_SYSTEM_PROTECTION="${BLACKBOX_SYSTEM_PROTECTION:-}"   # yes | no; "no" (--no-system-protection) is for tests only
+# THE switch per system: where a new install must have the helper. A system taken out of this list
+# installs without it and says so (--system-protection still installs one there).
+BLACKBOX_HELPER_SYSTEMS="macos linux"   # each needs its files in the values below (a test holds that)
+# The helper this installer's release carries: the lines of plugins/blackbox/helper/release-manifest.txt
+# (a test keeps them equal). WHY here too: a first install has no checkout yet when the helper must be
+# checked, and this script already is what the person trusts; nothing else is fetched to learn them.
+BLACKBOX_HELPER_RELEASE="version 0.2.0
+6e5a2364d82c3a69548f655ea918e399cd80de3336c21af98bfeaf1c9fbed7dc  blackbox-netd-darwin-arm64
+faf1f26fdd36461812beef4f1f94083c0f89f14da5bd320fdede71fc24b6e765  blackbox-netd-darwin-x86_64
+652e9043b36eaaeb1b13496b0c1d3c89fae9fab02850a036c6fecde600b98bfa  blackbox-netd-linux-arm64
+37f718541fbd5c336a23d0de106e141ac5249b933b209cffa60f63702289e40d  blackbox-netd-linux-x86_64"
 BLACKBOX_HELPER_PATH="${BLACKBOX_HELPER_PATH:-}"
 BLACKBOX_HELPER_SHA256="${BLACKBOX_HELPER_SHA256:-}"
 # Where the helper lives, per OS (the plugin's kernel/system_helper/platform/<os>.py names the same):
@@ -5203,17 +6603,24 @@ case "$(uname -s 2>/dev/null)" in
         BLACKBOX_HELPER_PROGRAM="/usr/local/libexec/blackbox/blackbox-netd"
         BLACKBOX_HELPER_DAEMON="/etc/systemd/system/blackbox-netd.service"
         BLACKBOX_HELPER_RECEIPT="/var/lib/blackbox/netd-installed"
-        BLACKBOX_HELPER_KEY_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/blackbox/helper"
-        BLACKBOX_ADMIN_PROMPT="sudo asks for your password once" ;;
+        # ONE fixed place, whatever XDG_CONFIG_HOME says (BB-LINUX-094: a key written under the value of
+        # the moment was not found once the person moved it, and every agent lost its network).
+        BLACKBOX_HELPER_KEY_DIR="$HOME/.config/blackbox/helper"
+        BLACKBOX_ADMIN_PROMPT="your password is asked here in the terminal, for sudo" ;;
     *)
         BLACKBOX_HELPER_HOME="/Library/Application Support/Blackbox/netd"
         BLACKBOX_HELPER_PROGRAM="$BLACKBOX_HELPER_HOME/blackbox-netd"
         BLACKBOX_HELPER_DAEMON="/Library/LaunchDaemons/ai.umanitek.blackbox.netd.plist"
         BLACKBOX_HELPER_RECEIPT="/Library/Application Support/Blackbox/netd-installed"
         BLACKBOX_HELPER_KEY_DIR="$HOME/Library/Application Support/Blackbox/helper"
-        BLACKBOX_ADMIN_PROMPT="macOS asks for your admin password" ;;
+        BLACKBOX_ADMIN_PROMPT="Your Mac's password is asked here in the terminal" ;;
 esac
-BLACKBOX_SYSTEM_PROTECTION_STATE=""   # installed | kept | declined | failed | unavailable | unsupported (for next_steps)
+# pending (checked, to be installed) | installed | kept (an update left the one that was there) |
+# missing (an update could not add one) | off (not part of this install) | skipped (left out for a test)
+BLACKBOX_SYSTEM_PROTECTION_STATE=""
+BLACKBOX_HELPER_FOLDER=""   # the private folder with the checked download, and its SHA-256
+BLACKBOX_HELPER_CHECKED_SHA=""
+BLACKBOX_NEW_INSTALL=""     # true | false, decided once, before anything changes
 
 helper_manifest_file() {
     local candidate
@@ -5255,49 +6662,247 @@ helper_installed_sha() {
     awk '$1 == "sha256" { print tolower($2); exit }' "$BLACKBOX_HELPER_RECEIPT" 2>/dev/null || true
 }
 
-# The SHA-256 of the helper this install carries: the local binary's, else the manifest's for this Mac.
+# The manifest lines of the helper this run installs: those of the checkout or plugin it installs
+# FROM when that is already here (a clone, `hermes blackbox setup`, or after the download), else this
+# script's own. Fails for another repository or branch that is not downloaded yet: its helper is not
+# ours to name, so it is read from its own checkout (install_required_helper, after resolve_repo).
+helper_release_values() {
+    local file="" root=""
+    if [ "$BLACKBOX_SETUP_ONLY" = true ]; then
+        root="${BLACKBOX_PLUGIN_DIR:-}"
+    elif [ -n "$REPO_DIR" ]; then
+        root="$REPO_DIR/plugins/blackbox"
+    elif install_uses_local_checkout; then
+        root="$BLACKBOX_INSTALL_ROOT/plugins/blackbox"
+    fi
+    file="$root/helper/release-manifest.txt"
+    if [ -n "$root" ] && [ -f "$file" ]; then
+        cat "$file"
+    elif [ "$REPO_URL $REPO_BRANCH" = "https://github.com/umanitek/agent-blackbox.git main" ]; then
+        printf '%s\n' "$BLACKBOX_HELPER_RELEASE"
+    else
+        return 1
+    fi
+}
+
+# The SHA-256 of the helper this install carries: the local binary's, else the manifest's for this machine.
 helper_expected_sha() {
-    local manifest asset
+    local values asset
     if [ -n "$BLACKBOX_HELPER_PATH" ]; then
         printf '%s\n' "$BLACKBOX_HELPER_SHA256" | tr '[:upper:]' '[:lower:]'
         return 0
     fi
-    manifest="$(helper_manifest_file)" && asset="$(helper_asset_name)" && helper_manifest_sha256 "$manifest" "$asset"
+    values="$(helper_release_values)" && asset="$(helper_asset_name)" && helper_manifest_sha256 /dev/stdin "$asset" <<<"$values"
     return 0
 }
 
-# Answers yes (0) or no (1) for system protection: the flag / env first, else a prompt on a real
-# terminal (no terminal, or no answer in time: no — a root install never happens unattended).
-want_system_protection() {
-    local answer=""
-    case "$(printf '%s' "$BLACKBOX_SYSTEM_PROTECTION" | tr '[:upper:]' '[:lower:]')" in
-        yes|y|1|true|on) return 0 ;;
-        no|n|0|false|off) return 1 ;;
-    esac
-    if ! { exec 9<>/dev/tty; } 2>/dev/null; then
-        return 1
-    fi
-    step "Turn on system protection? DNS Shield blocks known-bad domains for the whole machine and the"
-    step "Threat Firewall blocks known-bad addresses. A small helper runs as root to do it, so $BLACKBOX_ADMIN_PROMPT."
-    step "Skip it now and the dashboard's Network Shield offers it later."
-    printf "Turn on system protection? DNS Shield + Threat Firewall (needs your admin password) [Y/n] (no in %ss) " \
-        "$BLACKBOX_SYSTEM_PROTECTION_PROMPT_SECONDS" >&9
-    if ! IFS= read -r -t "$BLACKBOX_SYSTEM_PROTECTION_PROMPT_SECONDS" answer <&9; then
-        printf '\n' >&9
-        exec 9>&-
-        return 1
-    fi
-    printf '\n' >&9
+# Whether a person's terminal is here to type the admin password into (/dev/tty opens).
+blackbox_terminal_here() {
+    { exec 9<>/dev/tty; } 2>/dev/null || return 1
     exec 9>&-
-    case "$answer" in
-        n|N|no|NO|No) return 1 ;;
-        *) return 0 ;;
+}
+
+# Whether the helper is left out on purpose, for a test (BLACKBOX_SYSTEM_PROTECTION=no, --no-system-protection).
+helper_skipped_for_tests() {
+    case "$(printf '%s' "$BLACKBOX_SYSTEM_PROTECTION" | tr '[:upper:]' '[:lower:]')" in
+        no|n|0|false|off) return 0 ;;
     esac
+    return 1
+}
+
+# Leaves the mark the dashboard reads when the helper was left out on purpose (and takes it away when not).
+note_system_protection_skipped() {
+    local mark="$BLACKBOX_HOME/system-protection-skipped"
+    if [ "$BLACKBOX_SYSTEM_PROTECTION_STATE" = skipped ]; then
+        mkdir -p "$BLACKBOX_HOME" && : >"$mark"
+    else
+        rm -f "$mark"
+    fi
+}
+
+# The version of the helper installed here (its receipt's "version" line; nothing when it predates it).
+helper_installed_version() {
+    awk '$1 == "version" { print $2; exit }' "$BLACKBOX_HELPER_RECEIPT" 2>/dev/null || true
+}
+
+# Whether version $1 is older than version $2 (dotted numbers; a part that is not a number counts as 0).
+version_older() {
+    awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, "."); m = split(b, y, "."); if (m > n) n = m;
+        for (i = 1; i <= n; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } exit 1 }'
+}
+
+# Whether this install is to have the helper: on the systems of BLACKBOX_HELPER_SYSTEMS, or asked for
+# by name. Not when the caller ships its own engine (hermes_is_engine_runtime): that app installs the
+# helper itself, through its own screen.
+helper_wanted() {
+    case "$(printf '%s' "$BLACKBOX_SYSTEM_PROTECTION" | tr '[:upper:]' '[:lower:]')" in
+        no|n|0|false|off) return 1 ;;
+        yes|y|1|true|on) return 0 ;;
+    esac
+    [ "$BLACKBOX_SETUP_ONLY" != true ] || ! hermes_is_engine_runtime || return 1
+    case " $BLACKBOX_HELPER_SYSTEMS " in *" $OS "*) return 0 ;; esac
+    return 1
+}
+
+# Whether Blackbox was on this machine before this run: then it is an update, which never fails for
+# the helper's sake.
+blackbox_was_installed() {
+    [ -n "${BLACKBOX_INSTALLED_CHECKOUT:-}" ] || [ -f "$BLACKBOX_HOME/install-manifest/manifest.tsv" ] ||
+        [ -f "$BLACKBOX_HELPER_DAEMON" ] || blackbox_has_dkg_state
+}
+
+# Prints why the helper can not be installed here at all (nothing: it can), changing nothing and
+# asking nothing: no systemd, or no way to act as the administrator.
+helper_obstacle() {
+    local reason
+    if [ "$OS" = linux ] && reason="$(systemd_unavailable)"; then
+        printf 'it runs as a systemd service, and %s\n' "$reason"
+        return 0
+    fi
+    [ "$(id -u)" != 0 ] || return 0
+    if ! command -v "$(system_sudo)" >/dev/null 2>&1; then
+        echo "sudo is not installed, so this account can not act as the administrator"
+    elif "$(system_sudo)" -n true >/dev/null 2>&1; then
+        return 0   # a machine set up without a password
+    elif [ "$OS" = macos ] && ! id -Gn | tr ' ' '\n' | grep -qx admin; then
+        echo "this account is not an administrator of this Mac"
+    elif ! blackbox_terminal_here; then
+        echo "nobody is at a terminal to type the administrator password"
+    fi
+}
+
+# What to do about the reason $1, as one line.
+helper_advice() {
+    case "$1" in
+        *systemd*) echo "Blackbox needs a Linux that runs systemd. In WSL2, set [boot] systemd=true in /etc/wsl.conf, restart WSL and run this again." ;;
+        *"not an administrator"*) echo "Run this again from an administrator's account, or ask an administrator of this Mac to make yours one." ;;
+        *terminal*)
+            if [ "$BLACKBOX_SETUP_ONLY" = true ]; then
+                echo "Open a terminal and run: hermes blackbox setup"
+            else
+                echo "Open a terminal, run the same command there, and type your password when it asks."
+            fi ;;
+        *sudo*) echo "Install sudo and give this account the right to use it, then run this again." ;;
+        *) echo "Run this again when the reason above is fixed." ;;
+    esac
+}
+
+# The helper can not be had, for the reason $1: a new install stops here, with nothing done; an update
+# goes on with what the machine has and says so.
+helper_unavailable() {
+    BLACKBOX_SYSTEM_PROTECTION_STATE=missing
+    [ ! -f "$BLACKBOX_HELPER_DAEMON" ] || BLACKBOX_SYSTEM_PROTECTION_STATE=kept
+    if [ "$BLACKBOX_NEW_INSTALL" = true ]; then
+        err "Blackbox was not installed: its system protection helper is a required part, and $1."
+        step "$(helper_advice "$1")"
+        exit 1
+    fi
+    if [ "$BLACKBOX_SYSTEM_PROTECTION_STATE" = kept ]; then
+        warn "The system protection helper was not updated: $1. The one you had is still installed and running."
+    else
+        warn "The system protection helper was not added: $1. Everything you had stays as it is."
+    fi
+    step "$(helper_advice "$1")"
+}
+
+# Whether the helper this release names needs no install: the installed one is it, or is newer (kept unless
+# BLACKBOX_HELPER_ALLOW_DOWNGRADE=1). Says so and sets the state when it needs none. Asked in the pre-flight,
+# and again once a checkout of its own names the helper: off umanitek main that is the first time the
+# release's version is known (BB-LINUX-109: an older helper was downloaded and handed over, and the person
+# was told "no password").
+helper_already_in_place() {
+    local expected installed carried
+    expected="$(helper_expected_sha)"
+    if [ -f "$BLACKBOX_HELPER_DAEMON" ] && [ -n "$expected" ] && [ "$expected" = "$(helper_installed_sha)" ]; then
+        BLACKBOX_SYSTEM_PROTECTION_STATE=installed
+        ok "The system protection helper is installed and up to date."
+        return 0
+    fi
+    installed="$(helper_installed_version)"
+    carried="$(helper_release_values 2>/dev/null | helper_manifest_version /dev/stdin || true)"
+    if [ -f "$BLACKBOX_HELPER_DAEMON" ] && [ -n "$installed" ] && [ -n "$carried" ] && version_older "$carried" "$installed" &&
+        [ "${BLACKBOX_HELPER_ALLOW_DOWNGRADE:-}" != 1 ]; then
+        BLACKBOX_SYSTEM_PROTECTION_STATE=installed
+        ok "Kept the newer system protection helper ($installed is installed; this Blackbox carries $carried, which is older)."
+        step "To put the older one in its place on purpose, run this again with BLACKBOX_HELPER_ALLOW_DOWNGRADE=1."
+        return 0
+    fi
+    return 1
+}
+
+# Before anything on the machine changes: is this a new install, can the helper be installed here, and
+# is its download the one this release names? Leaves the checked file in BLACKBOX_HELPER_FOLDER.
+preflight_system_protection() {
+    local reason
+    BLACKBOX_NEW_INSTALL=true
+    ! blackbox_was_installed || BLACKBOX_NEW_INSTALL=false
+    if helper_skipped_for_tests; then
+        BLACKBOX_SYSTEM_PROTECTION_STATE=skipped
+        [ ! -f "$BLACKBOX_HELPER_DAEMON" ] || BLACKBOX_SYSTEM_PROTECTION_STATE=installed
+        warn "SYSTEM PROTECTION IS SKIPPED (BLACKBOX_SYSTEM_PROTECTION=no, for tests only): DNS Shield and the Threat Firewall are not installed, and this is not a whole Blackbox."
+        return 0
+    fi
+    if ! helper_wanted; then
+        BLACKBOX_SYSTEM_PROTECTION_STATE=off
+        [ ! -f "$BLACKBOX_HELPER_DAEMON" ] || BLACKBOX_SYSTEM_PROTECTION_STATE=installed
+        return 0
+    fi
+    helper_already_in_place && return 0
+    reason="$(helper_obstacle)"
+    if [ -n "$reason" ]; then
+        helper_unavailable "$reason"
+        return 0
+    fi
+    BLACKBOX_SYSTEM_PROTECTION_STATE=pending
+    [ -n "$BLACKBOX_HELPER_PATH" ] || helper_release_values >/dev/null || return 0   # another source: its own checkout names it
+    download_helper || helper_unavailable "it could not be downloaded and checked (the reason is above)"
+}
+
+# Downloads and checks the helper into a new private folder (BLACKBOX_HELPER_FOLDER).
+download_helper() {
+    BLACKBOX_HELPER_FOLDER="$(mktemp -d "${TMPDIR:-/tmp}/blackbox-helper.XXXXXX")" || return 1
+    chmod 700 "$BLACKBOX_HELPER_FOLDER"
+    if ! BLACKBOX_HELPER_CHECKED_SHA="$(fetch_helper_binary "$BLACKBOX_HELPER_FOLDER")"; then
+        forget_helper_download
+        return 1
+    fi
+}
+
+forget_helper_download() {
+    [ -z "$BLACKBOX_HELPER_FOLDER" ] || rm -rf "${BLACKBOX_HELPER_FOLDER:?}"
+    BLACKBOX_HELPER_FOLDER="" BLACKBOX_HELPER_CHECKED_SHA=""
+}
+
+# Installs the checked helper: called right after the pre-flight, and again once the checkout is here
+# for a repository or branch of its own (nothing to do when the first call did it). A checkout of THIS
+# release that names another helper than the one just installed (it was published in between) is not a
+# reason to stop: the installed one is checked and runs, and the next update brings the other.
+install_required_helper() {
+    local mode=""
+    [ "$BLACKBOX_SYSTEM_PROTECTION_STATE" = pending ] || return 0
+    if [ -z "$BLACKBOX_HELPER_FOLDER" ]; then
+        [ -n "${REPO_DIR:-}" ] || return 0
+        heading "System protection"
+        helper_already_in_place && return 0   # the checkout is the first to name this release's helper
+        download_helper || { helper_unavailable "it could not be downloaded and checked (the reason is above)"; return 0; }
+    else
+        heading "System protection"
+    fi
+    [ ! -f "$BLACKBOX_HELPER_DAEMON" ] || mode=upgrade
+    if install_system_protection "$mode"; then
+        BLACKBOX_SYSTEM_PROTECTION_STATE=installed
+    else
+        if [ "$(id -u)" = 0 ]; then
+            helper_unavailable "it was not installed (the reason is above)"
+        else
+            helper_unavailable "it was not installed (no password, or the reason above)"
+        fi
+    fi
 }
 
 # Puts the verified helper binary at "$1" (a private temporary folder); prints its SHA-256.
 fetch_helper_binary() {
-    local folder="$1" manifest asset version expected url
+    local folder="$1" values asset version expected url
     if [ -n "$BLACKBOX_HELPER_PATH" ]; then
         [ -f "$BLACKBOX_HELPER_PATH" ] && [ ! -L "$BLACKBOX_HELPER_PATH" ] || {
             err "BLACKBOX_HELPER_PATH is not a regular file: $BLACKBOX_HELPER_PATH" >&2; return 1; }
@@ -5306,11 +6911,11 @@ fetch_helper_binary() {
         cp "$BLACKBOX_HELPER_PATH" "$folder/blackbox-netd"
         expected="$(printf '%s' "$BLACKBOX_HELPER_SHA256" | tr '[:upper:]' '[:lower:]')"
     else
-        manifest="$(helper_manifest_file)" || { err "This checkout has no helper release manifest." >&2; return 1; }
+        values="$(helper_release_values)" || { err "This checkout has no helper release manifest." >&2; return 1; }
         asset="$(helper_asset_name)" || { err "No system protection helper for $(uname -m)." >&2; return 1; }
-        version="$(helper_manifest_version "$manifest")"
-        expected="$(helper_manifest_sha256 "$manifest" "$asset")"
-        [ -n "$version" ] && [ -n "$expected" ] || { err "The helper release manifest names no $asset." >&2; return 1; }
+        version="$(helper_manifest_version /dev/stdin <<<"$values")"
+        expected="$(helper_manifest_sha256 /dev/stdin "$asset" <<<"$values")"
+        [ -n "$version" ] && [ -n "$expected" ] || { err "This Blackbox release carries no system protection helper for $(uname -s) $(uname -m)." >&2; return 1; }
         url="${BLACKBOX_HELPER_RELEASE_URL:-${REPO_URL%.git}/releases/download/blackbox-helper-v$version}/$asset"
         step "Downloading the system protection helper ($asset, v$version)" >&2
         if ! curl -fsSL --proto '=https' --tlsv1.2 --max-time 120 -o "$folder/blackbox-netd" "$url"; then
@@ -5340,6 +6945,10 @@ system_sudo() {
 # sudo with the terminal for its password prompt (under `curl | bash` stdin is the pipe); with no
 # terminal, only an already-cached sudo works (-n never hangs waiting for a password).
 sudo_with_tty() {
+    if [ "$(id -u)" = 0 ]; then   # already the administrator (BLACKBOX_ALLOW_ROOT; a container may have no sudo)
+        "$@"
+        return
+    fi
     if { exec 9<>/dev/tty; } 2>/dev/null; then
         exec 9>&-
         # shellcheck disable=SC2024 # the redirect is meant to be the person's own terminal
@@ -5376,25 +6985,36 @@ fi
 ROOT
 }
 
-# `install_system_protection [upgrade]` — with "upgrade", a helper is already installed: a failure
+# `install_system_protection [upgrade]` installs the file preflight_system_protection checked — with "upgrade", a helper is already installed: a failure
 # leaves it in place (the helper's own install puts it back and starts it again), never removes it.
+# A key an earlier install wrote under a moved XDG_CONFIG_HOME goes to the one fixed place
+# (BB-LINUX-094), unless a key is already there. The root helper keeps its own copy: only the
+# person's copy moves.
+move_helper_key_to_its_place() {
+    local legacy="${XDG_CONFIG_HOME:-}/blackbox/helper"
+    case "${XDG_CONFIG_HOME:-}" in /*) ;; *) return 0 ;; esac
+    [ "$legacy" != "$BLACKBOX_HELPER_KEY_DIR" ] && [ -f "$legacy/plan.key" ] && [ ! -e "$BLACKBOX_HELPER_KEY_DIR/plan.key" ] || return 0
+    mkdir -p "$BLACKBOX_HELPER_KEY_DIR" && chmod 700 "$BLACKBOX_HELPER_KEY_DIR" &&
+        mv "$legacy/plan.key" "$BLACKBOX_HELPER_KEY_DIR/plan.key" &&
+        step "Moved the system protection key to $BLACKBOX_HELPER_KEY_DIR"
+}
+
 install_system_protection() {
-    local mode="${1:-}" folder sha owner
-    folder="$(mktemp -d "${TMPDIR:-/tmp}/blackbox-helper.XXXXXX")" || return 1
-    chmod 700 "$folder"
-    if ! sha="$(fetch_helper_binary "$folder")"; then
-        rm -rf "$folder"
-        return 1
-    fi
+    local mode="${1:-}" folder="$BLACKBOX_HELPER_FOLDER" sha="$BLACKBOX_HELPER_CHECKED_SHA" owner
+    [ "$(uname -s)" = Linux ] && move_helper_key_to_its_place
     owner="$(id -u)"
-    step "Installing the system protection helper ($BLACKBOX_ADMIN_PROMPT)"
+    if [ "$(id -u)" = 0 ]; then
+        step "Installing Blackbox's system protection helper."
+    else
+        step "Installing Blackbox's system protection helper. $BLACKBOX_ADMIN_PROMPT."
+    fi
     # Root never runs the file in this (the person's) folder: it copies it to a root-only place,
     # checks that copy's checksum itself and runs the copy (helper_as_root_script); the helper's own
     # `install` then checks it once more before anything on the machine changes.
     if sudo_with_tty /bin/sh -c "$(helper_as_root_script)" blackbox-netd "$folder/blackbox-netd" "$sha" install \
-        --key-for "$BLACKBOX_HELPER_KEY_DIR" --owner "$owner"; then
+        --key-for "$BLACKBOX_HELPER_KEY_DIR" --owner "$owner" ${BLACKBOX_HELPER_ALLOW_DOWNGRADE:+--allow-downgrade}; then
         forget_sudo
-        rm -rf "$folder"
+        forget_helper_download
         ok "System protection is installed. Turn on DNS Shield and the Threat Firewall in the dashboard's Network Shield."
         return 0
     fi
@@ -5404,7 +7024,7 @@ install_system_protection() {
         sudo_with_tty /bin/sh -c "$(helper_as_root_script)" blackbox-netd "$folder/blackbox-netd" "$sha" uninstall >/dev/null 2>&1 || true
     fi
     forget_sudo
-    rm -rf "$folder"
+    forget_helper_download
     return 1
 }
 
@@ -5471,85 +7091,13 @@ report_notification_permission() {
     esac
 }
 
-offer_system_protection() {
-    if [ "$OS" != "macos" ] && [ "$OS" != "linux" ]; then
-        BLACKBOX_SYSTEM_PROTECTION_STATE="unsupported"
-        return 0
-    fi
-    heading "System protection (optional)"
-    if [ -f "$BLACKBOX_HELPER_DAEMON" ]; then
-        upgrade_system_protection
-        sandbox_default_after_helper
-        return 0
-    fi
-    if ! want_system_protection; then
-        step "Skipped. The dashboard's Network Shield offers system protection whenever you want it."
-        BLACKBOX_SYSTEM_PROTECTION_STATE="declined"
-        return 0
-    fi
-    if ! helper_release_exists; then
-        step "This Blackbox release carries no published system protection helper for $(uname -s) $(uname -m) yet."
-        step "Blackbox itself is installed and working; a locally built helper installs with BLACKBOX_HELPER_PATH + BLACKBOX_HELPER_SHA256."
-        BLACKBOX_SYSTEM_PROTECTION_STATE="unavailable"
-        return 0
-    fi
-    if install_system_protection; then
-        BLACKBOX_SYSTEM_PROTECTION_STATE="installed"
-    else
-        warn "System protection was not installed (Blackbox itself is installed and working)."
-        warn "Try again later from the dashboard's Network Shield, or rerun with --system-protection."
-        BLACKBOX_SYSTEM_PROTECTION_STATE="failed"
-    fi
-    sandbox_default_after_helper
-    return 0
-}
-
-# KI-671 (Linux round L2): on Linux the agent sandbox's launcher comes WITH the system protection
-# helper, but the attach step — which applies "every agent starts inside the sandbox" — runs before
-# this one, found no launcher and picked nothing, so a fresh install left every agent hooks-only.
-# Once the helper is in, `blackbox attach` applies the default again (it only ever adds agents the
-# person has not taken out). macOS's sandbox needs no helper: nothing to do there.
-sandbox_default_after_helper() {
+# BB-LINUX-046: on Linux the agent sandbox's launcher comes only with the helper, so an install that
+# ends without one (a system it is not shipped for, or an update that could not add it) leaves every agent with Blackbox's hooks only. Say so in those words: "system protection
+# was not installed" alone reads as a missing extra, not as agents running without their sandbox.
+linux_hooks_only_notice() {
     [ "$OS" = linux ] || return 0
-    case "$BLACKBOX_SYSTEM_PROTECTION_STATE" in installed|kept) ;; *) return 0 ;; esac
-    step "Starting your agents inside Blackbox's sandbox, now that its launcher is installed ..."
-    if "$HERMES_BIN" blackbox attach "$HERMES_HOME"; then
-        ok "Your agents start inside Blackbox's sandbox (turn it off per agent in the dashboard's File Shield)"
-    else
-        warn "Could not switch the sandbox on for your agents (non-fatal). Run: blackbox attach"
-    fi
-}
-
-# True when there is a helper to install: a local one named by BLACKBOX_HELPER_PATH, or a release
-# asset for this machine with its SHA-256 in the manifest committed in this checkout.
-helper_release_exists() {
-    local manifest asset
-    [ -n "$BLACKBOX_HELPER_PATH" ] && return 0
-    manifest="$(helper_manifest_file)" && asset="$(helper_asset_name)" && [ -n "$(helper_manifest_sha256 "$manifest" "$asset")" ]
-}
-
-# A helper is installed: keep it when it is the one this install carries (or the person said no
-# this time), else upgrade it in place. The person chose system protection when it was installed,
-# so an upgrade asks only for the admin password.
-upgrade_system_protection() {
-    local expected installed
-    expected="$(helper_expected_sha)"
-    installed="$(helper_installed_sha)"
-    BLACKBOX_SYSTEM_PROTECTION_STATE="installed"
-    case "$(printf '%s' "$BLACKBOX_SYSTEM_PROTECTION" | tr '[:upper:]' '[:lower:]')" in
-        no|n|0|false|off) ok "The system protection helper is installed (left as it is)."; return 0 ;;
-    esac
-    if [ -z "$expected" ] || [ "$expected" = "$installed" ]; then
-        ok "The system protection helper is installed and up to date."
-        return 0
-    fi
-    step "This Blackbox carries a newer system protection helper; upgrading it ($BLACKBOX_ADMIN_PROMPT)."
-    if install_system_protection upgrade; then
-        ok "The system protection helper is upgraded."
-    else
-        warn "The system protection helper could not be upgraded; the one you had is still installed and running."
-        BLACKBOX_SYSTEM_PROTECTION_STATE="kept"
-    fi
+    case "$BLACKBOX_SYSTEM_PROTECTION_STATE" in installed|kept) return 0 ;; esac
+    warn "Your agents run with Blackbox's hooks only, without the agent sandbox: its launcher comes with the system protection helper."
 }
 
 # --remove-system-protection [--undo-hardening]: the helper puts the Mac's DNS and firewall back
@@ -5557,11 +7105,16 @@ upgrade_system_protection() {
 # applied (macOS firewall on, guest off, …) stays unless --undo-hardening is given.
 remove_system_protection() {
     local helper="$BLACKBOX_HELPER_PROGRAM"
-    if [ ! -f "$BLACKBOX_HELPER_DAEMON" ] && [ ! -e "$helper" ]; then
+    # The helper lives in a folder only root may enter (netd/ is 0700): the person can not see it, so
+    # "missing" is judged only where the person CAN look; otherwise its uninstall runs through sudo and
+    # says so itself if it is gone (BB-070: an installed helper was called damaged and never removed).
+    local hidden=false
+    [ -d "$BLACKBOX_HELPER_HOME" ] && [ ! -x "$BLACKBOX_HELPER_HOME" ] && hidden=true
+    if [ ! -f "$BLACKBOX_HELPER_DAEMON" ] && [ "$hidden" = false ] && [ ! -e "$helper" ]; then
         ok "The system protection helper is not installed."
         return 0
     fi
-    if [ ! -x "$helper" ]; then
+    if [ "$hidden" = false ] && [ ! -x "$helper" ]; then
         err "The helper's files are damaged ($helper missing); remove $BLACKBOX_HELPER_DAEMON by hand."
         return 1
     fi
@@ -5578,6 +7131,25 @@ remove_system_protection() {
     return 1
 }
 
+# Tells the person about the folder choose_install_root left alone; $1 says where Blackbox goes instead.
+say_what_is_left_alone() {
+    [ -n "$BLACKBOX_LEFT_ALONE" ] || return 0
+    step "There is already a folder at $BLACKBOX_LEFT_ALONE, and this installer did not put it there: it is left as it is."
+    step "$1"
+    BLACKBOX_LEFT_ALONE=""
+}
+
+# The Blackbox checkout a move onto another Hermes was leaving when it stopped ("" = none): the one that move
+# noted, or the one this run would install into when it is ours.
+checkout_of_a_stopped_move() {
+    local dir
+    for dir in "$(head -n 1 "$(blackbox_moving_from_file)" 2>/dev/null || true)" "$BLACKBOX_INSTALL_ROOT"; do
+        [ -n "$dir" ] && is_blackbox_checkout "$dir" && installer_made_checkout "$dir" || continue
+        printf '%s\n' "$dir"
+        return 0
+    done
+}
+
 main() {
     banner
     heading "Checking your system"
@@ -5588,18 +7160,28 @@ main() {
         local existing_hermes=""
         local ours_dir=""
         if existing_hermes="$(existing_foreign_hermes)"; then
+            say_what_is_left_alone "Blackbox goes into your Hermes at $existing_hermes instead."
+            preflight_memory node-set-up-anyway   # before the plugin is installed or the node moved (BBD-015)
+            preflight_system_protection           # the same; the setup it hands over to installs it
+            forget_helper_download
             # A move that stopped half-way (the hermes command already runs the other Hermes, our
             # checkout is still here) finishes as a move, so our checkout is retired after setup.
-            if [ -f "$BLACKBOX_INSTALL_ROOT/plugins/blackbox/plugin.yaml" ]; then
-                move_onto_existing_hermes "$existing_hermes" "$BLACKBOX_INSTALL_ROOT"
+            ours_dir="$(checkout_of_a_stopped_move)"
+            if [ -n "$ours_dir" ]; then
+                move_onto_existing_hermes "$existing_hermes" "$ours_dir"
             fi
             install_into_existing_hermes "$existing_hermes"
-        elif existing_hermes="$(other_hermes_in_home)" && ours_dir="$(our_installed_hermes_dir)"; then
+        elif existing_hermes="$(other_hermes_in_home)" && ours_dir="$BLACKBOX_INSTALLED_CHECKOUT" && [ -n "$ours_dir" ]; then   # with proof
+            preflight_memory node-set-up-anyway
+            preflight_system_protection
+            forget_helper_download
             move_onto_existing_hermes "$existing_hermes" "$ours_dir"
         fi
+        say_what_is_left_alone "Blackbox goes to $BLACKBOX_INSTALL_ROOT instead."
     fi
     install_record_begin
     preflight_install
+    install_required_helper   # first: the person is still here for the password, and a "no" has nothing to undo
     if [ "$BLACKBOX_SETUP_ONLY" = true ]; then
         ensure_node
         use_running_hermes
@@ -5609,8 +7191,9 @@ main() {
         ensure_node
 
         resolve_repo
+        install_required_helper   # a repository or branch of its own names its own helper
         drop_stale_hermes_install_record
-        release_old_hermes_link
+        set_old_launchers_aside
         install_python_env
         narrow_checkout_after_setup
         link_hermes
@@ -5629,19 +7212,23 @@ main() {
     # behind the service, and the handover below then met a second copy it could not stop. With
     # the service registered and holding the node, every restart goes through it.
     register_boot_service
+    confirm_dkg_store_port
+    register_read_front_service
     start_dashboard
     register_dashboard_service
     register_curator_service
     register_curate_watch
     register_lab_tunnel
     register_key_console
-    # Inside the all-or-nothing install (KI-629): each is optional and never fails the install by
-    # itself, but a later failure takes the helper and the notifier this run added away again,
-    # and the manifest names both for `blackbox uninstall`.
-    offer_system_protection
+    # Inside the all-or-nothing install (KI-629): the notifier is optional and never fails the install
+    # by itself, but a later failure takes it and the helper this run added away again, and the
+    # manifest names both for `blackbox uninstall`.
+    linux_hooks_only_notice
+    note_system_protection_skipped
     install_native_notifier
     verify_install
     install_record_commit
+    move_blazegraph done || true
     next_steps
     offer_model_connect
 }

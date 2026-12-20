@@ -114,7 +114,7 @@ def _remove_helper_key(report: list[str]) -> None:
 @yaml_files.edits_config
 def _remove_from_agents(plan: UninstallPlan, report: list[str]) -> list[Path]:
     """Detach every agent; returns the Hermes homes where Hermes itself installed the plugin."""
-    from ..attach import detach_all, detach_hermes, is_managed_blackbox_chat_profile   # attach's public entry
+    from ..attach import detach_all, detach_hermes, forget_update_record, is_managed_blackbox_chat_profile   # attach's public entry
     detach_all(hermes=True, openclaw=True, remove_files=False, dry_run=False)
     hermes_installed: list[Path] = []
     for home in plan.hermes_homes:
@@ -129,6 +129,7 @@ def _remove_from_agents(plan: UninstallPlan, report: list[str]) -> list[Path]:
             del entries["blackbox"]
             if not entries:   # Blackbox's entry was the only one: no empty ``entries: {}`` is left behind
                 del plugins["entries"]
+        changed = forget_update_record(data) or changed   # else a later Hermes update turns Blackbox back on
         # Only a Hermes Blackbox's installer set up bundles Blackbox (its checkout is Blackbox's own);
         # a Hermes the person had before is never given a "disabled" entry.
         if config.is_file() and plan.manifest.has_host and bundled_in_hermes() and _disable_bundled(data):

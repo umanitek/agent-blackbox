@@ -213,6 +213,31 @@ def take_no_python_finding(python_now: str = "") -> dict[str, Any] | None:
             "confirmed": False, "source": "custom", "fields": {"last": when}}
 
 
-__all__ = ["COMMANDS_KEY", "HOOK_CHANGED_ID", "NO_PYTHON_FILE", "NO_PYTHON_ID", "TITLE", "changed", "finding",
+
+#: The finding for an interpreter that runs the hooks whose binary no longer hashes as recorded.
+INTERPRETER_CHANGED_ID = "self-protection:hook-interpreter-changed"
+
+
+def take_interpreter_changed_finding() -> dict[str, Any] | None:
+    """The HIGH finding when a recorded interpreter's binary changed (``runner_record.changed``), once per
+    change (the hashes seen are kept beside the hook baseline); None otherwise. Its events stay unbelieved
+    until the person re-trusts it with their own Protect (review of 7caff01659)."""
+    from ...kernel.agent_hosts import runner_record   # late: the kernel reader, only on a look
+    changed = runner_record.changed()
+    seen_path = _folder() / "interpreter-changes-seen"
+    now = ",".join(sorted(f"{path}={runner_record.digest(path)}" for path in changed))
+    seen = seen_path.read_text(encoding="utf-8-sig").strip() if seen_path.exists() else ""
+    if not changed or now == seen:
+        return None
+    seen_path.parent.mkdir(parents=True, exist_ok=True)
+    seen_path.write_text(now, encoding="utf-8")
+    return {"identifier": INTERPRETER_CHANGED_ID, "category": "self-protection", "severity": "high",
+            "title": "The program that runs the agents' hooks changed", "tool_name": "",
+            "evidence": f"{', '.join(changed)[:200]} is not the binary Blackbox recorded: the hook events it sends are "
+                        "not believed until you protect the agent again yourself (Protect on the dashboard)."[:400],
+            "confirmed": False, "source": "custom", "fields": {"interpreters": changed}}
+
+
+__all__ = ["COMMANDS_KEY", "HOOK_CHANGED_ID", "INTERPRETER_CHANGED_ID", "NO_PYTHON_FILE", "NO_PYTHON_ID", "TITLE", "changed", "finding",
            "fingerprint", "known", "no_python_mark", "own_paths", "quarantine", "remember", "safe",
-           "take_no_python_finding"]
+           "take_interpreter_changed_finding", "take_no_python_finding"]

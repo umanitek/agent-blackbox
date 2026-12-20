@@ -77,3 +77,16 @@ def test_rebuild_refuses_a_store_that_is_not_damaged(dkg_home, monkeypatch):
     with pytest.raises(RuntimeError, match="not damaged"):
         store_repair.rebuild(cfg)
     assert (dkg_home / store_repair.STORE_FOLDER).exists() and restarted == []
+
+
+def test_a_rebuilt_store_has_its_verified_assets_fingerprinted_afresh(dkg_home, monkeypatch, tmp_path):
+    """Review G1 (2026-12-12): the rebuilt copy is a new download, so the fingerprints saved from the old
+    one are forgotten (``ruleset.live.asset_integrity``) — never compared with the new content."""
+    from plugins.blackbox.ruleset.live import asset_integrity
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
+    (tmp_path / "bb").mkdir()
+    (dkg_home / "daemon.log").write_text(OPENED + CORRUPT, encoding="utf-8")
+    cfg, restarted = _node(monkeypatch, dkg_home)
+    assert asset_integrity.reset_at() == 0.0
+    store_repair.rebuild(cfg)
+    assert restarted and asset_integrity.reset_at() > 0.0

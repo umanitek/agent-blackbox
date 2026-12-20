@@ -3,7 +3,8 @@
 The Hermes Desktop page shows every dashboard panel by forwarding an allowlisted set of the running
 dashboard's own routes. These tests run a small fake dashboard on loopback and check: reads are
 forwarded with the dashboard's Host and no Origin; a change carries the dashboard's change token,
-fetched from /api/session and fetched again when the dashboard restarts (403); a route outside
+read from Blackbox's own token file (``kernel.session_token``, never ``/api/session``, which gives it only
+to a paired browser) and read again when the dashboard restarts (403); a route outside
 the allowlist or a ``..`` path is refused without reaching the dashboard; and a dashboard that is
 not running is a calm 503 ``dashboardDown`` answer.
 """
@@ -17,10 +18,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from plugins.blackbox.desktop.dashboard_link import DashboardLink
+from plugins.blackbox.kernel import session_token
 
 
 class _FakeDashboard:
-    """A loopback dashboard that records each request and enforces a change token like the real one."""
+    """A loopback dashboard that records each request and enforces a change token like the real one,
+    writing it where the real one does (``kernel.session_token``)."""
+
+    @property
+    def token(self) -> str:
+        return self._token
+
+    @token.setter
+    def token(self, value: str) -> None:   # a (re)started dashboard writes its new token
+        self._token = value
+        session_token.write(value)
 
     def __init__(self) -> None:
         self.requests: list[dict] = []

@@ -127,16 +127,14 @@ def injection_scan_text(args: Any) -> str:
     parts: list[str] = []
     keys: list[str] = []
 
-    def walk(value: Any) -> None:
+    waiting = [args]   # a list and not recursion: arguments may be nested deeper than Python can call
+    while waiting:
+        value = waiting.pop()
         if isinstance(value, str):
             parts.append(value)
         elif isinstance(value, dict):
             keys.extend(key for key in value if isinstance(key, str))
-            for item in value.values():
-                walk(item)
+            waiting.extend(reversed(value.values()))
         elif isinstance(value, (list, tuple)):
-            for item in value:
-                walk(item)
-
-    walk(args)
+            waiting.extend(reversed(value))
     return "\n".join(parts + keys)

@@ -42,12 +42,17 @@ Pure and deterministic; reads no files.
 from __future__ import annotations
 
 import re
+from itertools import islice
 
 from .paths.shell_scripts import MAX_DECODED_CHARS, _INTERPRETERS, _decode_bytes, _resolved, _unescape
-from .command_line import valued_commands
+from .command_line import quoted, valued_commands
 from .command_line.lexer import unresolved
 from .paths.shell_words import _SEPARATORS, _words
+from ..kernel.linear_search import AnyOf, Chain
 
+#: The most ``$(`` that nothing closes (each is read to the end of the command): past it the command, which no shell
+#: would run either, is refused as one that was not read.
+MAX_UNCLOSED = 64
 #: The most string literals of one piece of inline code read as commands.
 MAX_LITERALS = 64
 #: The longest literal read (longer ones are data, not a command).
@@ -56,7 +61,7 @@ MAX_LITERAL_CHARS = 4096
 MAX_HIDDEN = 128
 
 #: A quoted string in code: single, double or backtick quotes, escapes respected.
-_LITERAL = re.compile(r"""(['"`])((?:\\.|(?!\1)[^\\]){1,""" + str(MAX_LITERAL_CHARS) + r"""}?)\1""", re.DOTALL)
+_ONE_LITERAL = re.compile(r"""(['"`])((?:\\.|(?!\1)[^\\]){1,""" + str(MAX_LITERAL_CHARS) + r"""}?)\1""", re.DOTALL)
 #: A decode of a literal written in code (Python, JS, Ruby, Perl): the call, then its literal.
 _CODE_DECODE = re.compile(
     r"""(?P<call>fromhex|unhexlify|a2b_hex|b16decode|b64decode|b32decode|urlsafe_b64decode|decodebytes|atob|decode64|unpack1?|Buffer\.from)"""
@@ -92,9 +97,9 @@ def _quoted(text: str) -> str:
 
 def _substitutions(command: str) -> list[tuple[int, int, str]]:
     """``(start, end, inner)`` for each ``$(…)`` (parentheses balanced, quotes respected) and each
-    backtick pair in *command*, outermost first."""
+    backtick pair in *command*, outermost first. Raises ValueError past :data:`MAX_UNCLOSED`."""
     found: list[tuple[int, int, str]] = []
-    index, length = 0, len(command)
+    index, length, unclosed = 0, len(command), 0
     while index < length and len(found) < MAX_HIDDEN:
         if command.startswith("$(", index) and not command.startswith("$((", index):
             depth, position, quote = 1, index + 2, ""
@@ -109,6 +114,9 @@ def _substitutions(command: str) -> list[tuple[int, int, str]]:
                 elif char == ")":
                     depth -= 1
                 position += 1
+            unclosed += depth > 0
+            if unclosed > MAX_UNCLOSED:
+                raise ValueError("too many substitutions that nothing closes")
             if depth == 0:
                 found.append((index, position, command[index + 2:position - 1]))
                 index = position
@@ -200,7 +208,7 @@ def _argv_commands(code: str) -> list[str]:
         items = ([match.group("first")] if "first" in match.re.groupindex else []) + match.group("items").split(",")
         words = []
         for item in items:
-            literal = _LITERAL.fullmatch(item.strip())
+            literal = _ONE_LITERAL.fullmatch(item.strip())
             words.append(_quoted(_unescape(literal.group(2)) or literal.group(2)) if literal else "_")
         if words and words[0] != "_":
             out.append(" ".join(words))
@@ -221,10 +229,7 @@ def code_commands(code: str, interpreter: str = "", argv: tuple[str, ...] = ()) 
             out.append(value)
     resolved = _resolved(interpreter, code, argv)
     for text in (code, resolved) if resolved != code else (code,):
-        for index, match in enumerate(_LITERAL.finditer(text)):
-            if index >= MAX_LITERALS:
-                break
-            literal = match.group(2)
+        for literal in islice(quoted.literals(text, MAX_LITERAL_CHARS), MAX_LITERALS):
             if literal.strip():
                 out.append(_unescape(literal) or literal)
     return out + _argv_commands(resolved)
@@ -255,15 +260,16 @@ def program_index(words: list[str]) -> int:
     return index
 
 
-def _wrapped(words: list[str], index: int) -> str:
-    """The command a wrapper at *index* runs (``env A=1 cat x`` → ``cat x``), "" when none."""
+def _after_options(words: list[str], index: int) -> int:
+    """Where the command the wrapper at *index* runs starts (past its options and values), -1 when a separator comes
+    first."""
     name = words[index].rsplit("/", 1)[-1].lower()
     takes_value = _WRAPPERS[name]
     position, value_first = index + 1, name in _TAKES_VALUE_FIRST
     while position < len(words):
         word = words[position]
         if word in _SEPARATORS:
-            return ""
+            return -1
         if word.startswith("-"):
             position += 2 if word in takes_value else 1
             continue
@@ -274,8 +280,32 @@ def _wrapped(words: list[str], index: int) -> str:
             value_first, position = False, position + 1
             continue
         break
-    end = next((at for at in range(position, len(words)) if words[at] in _SEPARATORS), len(words))
-    return " ".join(_quoted(word) if re.search(r"\s", word) else word for word in words[position:end])
+    return position
+
+
+def _wrapped(words: list[str], index: int) -> tuple[list[str], int]:
+    """What a chain of wrappers starting at *index* hands on (``sudo env A=1 cat x`` → ``cat x``, ``env A=1 cat x``
+    stays in the line itself), and where that simple command ends: the command it runs in the end, and each later
+    wrapper of the chain with its own options in front of that command (``sudo cat x``: a check reads which program
+    ran it). WHY not each wrapper with all that follows it: ``sudo sudo … cmd`` then handed on as many commands as it
+    had words, each read again in full; here the same wrapper and options are handed on once."""
+    chain, position = [], _after_options(words, index)
+    while 0 <= position < len(words) and words[position].rsplit("/", 1)[-1].lower() in _WRAPPERS:
+        following = _after_options(words, position)
+        if following < 0:   # a wrapper with no command after it: it is the command run (``arch doas ;``)
+            break
+        chain.append((position, following))
+        position = following
+    end = next((at for at in range(max(position, index), len(words)) if words[at] in _SEPARATORS), len(words))
+    if position < 0:
+        return [""], end
+    runs = words[position:end]
+    handed = [_joined(runs), *(_joined(words[start:options] + runs) for start, options in chain)]
+    return list(dict.fromkeys(handed)), end
+
+
+def _joined(words: list[str]) -> str:
+    return " ".join(_quoted(word) if re.search(r"\s", word) else word for word in words)
 
 
 def hidden_commands(command: str) -> list[str]:
@@ -286,16 +316,24 @@ def hidden_commands(command: str) -> list[str]:
     found: list[str] = _shell_decodes(command)
     words = _words(command)
     found.extend(valued_commands.valued_commands(words))
+    command_end = 0                  # the end of the simple command whose first wrapper chain was read
+    read_to: dict[str, int] = {}     # interpreter -> the end of the command its options were last read in
     for index, word in enumerate(words):
         name = word.rsplit("/", 1)[-1].lower()
         if name in _INTERPRETERS:
             options = _INTERPRETERS[name]
-            end = next((at for at in range(index + 1, len(words)) if words[at] in _SEPARATORS), len(words))
+            if index < read_to.get(name, 0):   # the same interpreter earlier in this command: its options are read
+                continue
+            read_to[name] = end = next((at for at in range(index + 1, len(words)) if words[at] in _SEPARATORS), len(words))
             for position in range(index + 1, end - 1):
                 if words[position] in options:
                     found.extend(code_commands(words[position + 1], name, tuple(words[position + 2:end])))
-        elif name in _WRAPPERS:
-            found.append(_wrapped(words, index))
+        elif name in _WRAPPERS and index >= command_end:
+            # WHY the first chain of a simple command only: what it hands on holds every later wrapper word of that
+            # command, and each is read when that is read (``with_nested_commands``), one level down; handed on here
+            # too, a command of n such words came to n texts of its length.
+            handed, command_end = _wrapped(words, index)
+            found.extend(handed)
     seen = {command}
     out = []
     for each in found:
@@ -308,8 +346,9 @@ def hidden_commands(command: str) -> list[str]:
 
 #: A decode or a run-time spelling whose input is NOT a literal on the line (a variable, a file,
 #: another command's output): what it produces cannot be known from the line.
-_DYNAMIC_DECODE = re.compile(r"\b(?:base64|base32)\s+(?:-d|--decode|-D)\b|\bxxd\s+-r|\bopenssl\s+(?:enc|base64)\b[^|;&]*\s-d\b|\brev\b|"
-                             r"\b(?:fromhex|unhexlify|b64decode|b32decode|atob|decode64)\s*\(\s*[A-Za-z_$]|\bchr\s*\(|String\.fromCharCode")
+_DYNAMIC_DECODE = AnyOf(Chain(r"\bopenssl\s+(?:enc|base64)\b", r"[^|;&]", r"\s-d\b"),
+                        r"\b(?:base64|base32)\s+(?:-d|--decode|-D)\b|\bxxd\s+-r|\brev\b|"
+                        r"\b(?:fromhex|unhexlify|b64decode|b32decode|atob|decode64)\s*\(\s*[A-Za-z_$]|\bchr\s*\(|String\.fromCharCode")
 
 
 #: A variable the shell rewrites at run time — trimmed (``${HOME%/*}``), replaced, sliced, made

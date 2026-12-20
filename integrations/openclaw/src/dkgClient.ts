@@ -10,6 +10,7 @@
  *   url   ← opts.url | $BLACKBOX_DKG_DAEMON_URL | $BLACKBOX_DKG_URL | http://127.0.0.1:9320
  *   token ← opts.token | $BLACKBOX_DKG_API_TOKEN | $BLACKBOX_DKG_AUTH_TOKEN | <Blackbox DKG home>/auth.token
  */
+import { localFetch } from "./localHttp.js";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -128,7 +129,7 @@ export class DkgClient {
     try {
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (this.token) headers.authorization = `Bearer ${this.token}`;
-      const res = await fetch(`${this.url}${path}`, {
+      const res = await localFetch(`${this.url}${path}`, {   // never through a proxy (localHttp.ts)
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),

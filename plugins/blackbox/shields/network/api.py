@@ -16,10 +16,16 @@ Reads (``GET``):
   ``blocks``       the latest refused names
   ``ssh``          Remote Login, open SSH sessions, the watched login files, the latest watch events
   ``remote-access`` who is in this machine and how: live sessions, failed logins, the remote-access
-                   services, remote-control apps and tunnels, the lock and blocked addresses
+                   services, remote-control apps and tunnels, the lock and blocked addresses, and
+                   ``auto_block`` {in_force, because}: whether failed logins are being blocked now
   ``address``      ``?ip=``: the name DNS Shield saw that address looked up as, ``country`` /
                    ``network`` "unknown" (:mod:`.monitor.resolved`; memory only, no outside lookups)
   ``system-plan`` · ``exposure`` · ``posture``  the system watch (:mod:`.system_api`)
+  ``ssh-access`` · ``freeze``  SSH access: level, approved entries, keys, sessions in and out, the
+                   freeze (:mod:`.ssh_access.api`; answers with the shield off too)
+  ``incident-report``  ``?hours=24``: the machine's own full diagnostic report (:mod:`.incident.api`;
+                   answers with the shield off too)
+  ``lists``        each public list: its names, or why it has none, and a refused download beside its copy
 
 Writes (``POST``, the dashboard's token):
   ``enforcer-report``  the helper's report (running state, counters, refused names, watch events)
@@ -28,6 +34,11 @@ Writes (``POST``, the dashboard's token):
                    the address is listed, keeps it and words the notice
   ``end-session`` · ``block-address`` · ``unblock-address`` · ``remote-settings``  remote access
   ``system-report`` · ``posture-fix`` · ``posture-refresh`` · ``tamper-guard``  the system watch
+  ``ssh-settings`` · ``ssh-key-approve`` · ``ssh-key-unapprove`` · ``ssh-key-remove`` ·
+  ``freeze`` · ``unfreeze``  SSH access (:mod:`.ssh_access.api`)
+  ``incident-collection``  the helper's root-only part of an incident report (:mod:`.incident.api`)
+  ``list-accept-size``  ``{"list": <id>}``: take that list's next download without the halving check, once
+                   (a list that really shrank; waits for the person: fewer names is less protection)
 
 The live reads run only while the shield is on (409 otherwise: the shield is opt-in, and off it
 watches nothing). The helper's own endpoints answer off too, with an all-off plan.
@@ -37,15 +48,18 @@ from __future__ import annotations
 
 import ipaddress
 import time
+from dataclasses import asdict
 from typing import Any, Callable, Mapping
 
 from .. import extensions
 from ..shield_api import ShieldApi, ShieldApiError, ShieldContext
 from . import helper, mode as mode_module, monitor, system, system_api
+from .incident import api as incident_api
+from .ssh_access import api as ssh_api
 from .. import helper_link
 from .addresses import public_only
 from .monitor import remote_access, resolved, watch
-from .protect import connection_state, enforcement, enforcer_status, remote_lock, weakening
+from .protect import blocklists, connection_state, enforcement, enforcer_status, remote_lock, weakening
 from .respond import sessions, system_alerts
 
 OFF = "Switch Network Shield on to see this machine's network."
@@ -59,6 +73,14 @@ def require_on() -> Any:
     if not current.enabled:
         raise ShieldApiError(409, OFF)
     return current
+
+
+def require_remote_on() -> None:
+    """A 409 unless the remote part is in force (:func:`remote_lock.in_force`): the remote-access
+    page reads and writes exactly while the helper applies what it shows, so a block in force can
+    always be seen and lifted, also with the shield off at SSH access strict (BB-018)."""
+    if not remote_lock.in_force(mode_module.current()):
+        raise ShieldApiError(409, OFF)
 
 
 def malicious_ips(context: ShieldContext) -> frozenset[str]:
@@ -202,23 +224,40 @@ def address(_context: ShieldContext, params: Mapping[str, str]) -> dict[str, Any
 
 
 def remote(_context: ShieldContext, _params: Mapping[str, str]) -> dict[str, Any]:
-    require_on()
-    return {**remote_access.view(), **remote_lock.settings()}
+    require_remote_on()
+    return {**remote_access.view(), **remote_lock.settings(), "auto_block": remote_lock.auto_block()}
+
+
+def public_lists(_context: Any = None, _params: Any = None) -> list[dict[str, Any]]:
+    """Each public list with how it stands (``blocklists.state``)."""
+    return [{"id": pack.id, "name": pack.name, **asdict(blocklists.state(pack))} for pack in mode_module.list_packs()
+            if pack.status == "supported"]
+
+
+def accept_list_size(_context: Any, body: Mapping[str, Any]) -> list[dict[str, Any]]:
+    pack = next((pack for pack in mode_module.list_packs() if pack.id == body.get("list") and pack.status == "supported"), None)
+    if pack is None:
+        raise ShieldApiError(404, "No public list of that name.")
+    blocklists.accept_smaller(pack)
+    blocklists.domains(pack)   # now, so the page shows the outcome
+    return public_lists()
 
 
 def _remote_write(action: Callable[[Mapping[str, Any]], Any]) -> Callable[[ShieldContext, Mapping[str, Any]], Any]:
     def write(_context: ShieldContext, body: Mapping[str, Any]) -> Any:
-        require_on()
+        require_remote_on()
         return action(body)
     return write
 
 
 API = ShieldApi(
     reads={"overview": overview, "connections": connections, "system": system_status, "enforcement": enforcement_plan,
-           "blocks": blocks, "ssh": ssh, "remote-access": remote, "address": address, **system_api.READS},
+           "blocks": blocks, "ssh": ssh, "remote-access": remote, "address": address, **system_api.READS,
+           "lists": public_lists, **ssh_api.READS, **incident_api.READS},
     writes={"enforcer-report": enforcer_report, "observed-connection": observed_connection,
             "end-session": _remote_write(sessions.end_session), "block-address": _remote_write(sessions.block_address),
             "unblock-address": _remote_write(sessions.unblock_address),
-            "remote-settings": _remote_write(sessions.remote_settings), **system_api.WRITES},
-    weakening=weakening.JUDGES,   # the writes that turn protection down wait for the person
+            "remote-settings": _remote_write(sessions.remote_settings), **system_api.WRITES, **ssh_api.WRITES,
+            "list-accept-size": accept_list_size, **incident_api.WRITES},
+    weakening={**weakening.JUDGES, **ssh_api.JUDGES},   # the writes that turn protection down wait for the person
 )

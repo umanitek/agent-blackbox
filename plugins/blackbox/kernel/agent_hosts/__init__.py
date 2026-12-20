@@ -52,6 +52,10 @@ USER_BIN_DIRS = (".npm-global/bin", ".local/bin", ".bun/bin", ".claude/local", "
 #: Blackbox installs), and shown in the instance tree beside the coding agents
 #: (``agent_hooks.hermes_sessions``). Not in :data:`HOSTS`: nothing here installs or sweeps it.
 HERMES_ID = "hermes"
+#: Written in every placeholder the Linux sandbox makes for an agent's missing hook file (an empty
+#: "no hooks" form, so an agent in the sandbox can not create the file: security finding, HIGH). The
+#: hook installer replaces such a file as its own, and never reads it as Blackbox's hook installed.
+PLACEHOLDER_MARK = "Blackbox placeholder (no hooks)"
 HERMES_NAME = "Hermes agent"
 
 
@@ -243,7 +247,8 @@ HOSTS: tuple[Host, ...] = (
           "beforeSubmitPrompt": "prompt", "stop": "turn_end", "sessionStart": "session_start", "sessionEnd": "stop",
           "subagentStart": "subagent_start", "subagentStop": "subagent_stop"},
          signs=(".cursor", "/Applications/Cursor.app"), commands=("cursor-agent",), extra={"version": 1},
-         programs=("cursor-agent", "Cursor"), project_files=(".cursor/hooks.json",)),
+         programs=("cursor-agent", "Cursor"), project_files=(".cursor/hooks.json",),
+         hook_timeout=HookTimeout("timeout")),   # its own default is not documented, and it runs a call that got no answer
     Host("gemini-cli", "Gemini CLI", "nested", ".gemini/settings.json",
          {"SessionStart": "session_start", "BeforeAgent": "prompt", "BeforeTool": "pre_tool",
           "AfterTool": "post_tool", "AfterAgent": "turn_end", "SessionEnd": "stop", "Notification": "attention"},
@@ -270,12 +275,13 @@ HOSTS: tuple[Host, ...] = (
          programs=("windsurf", "Windsurf")),
     # Devin CLI / Devin Local (2026-11-22, docs.devin.ai/cli/extensibility/hooks): Claude-shaped
     # hooks under the "hooks" key of its own user config. It ALSO reads Claude Code's files by
-    # default, so the runner drops a Claude-config event that arrives from a Devin session once
-    # Devin's own hooks are installed (``runner.shadowed``).
+    # default, so a Claude-config event that arrives from a Devin session is judged as Devin's and, once
+    # Devin's own hooks are installed, recorded only by them (``observe.hook_program``).
     Host("devin", "Devin", "nested", ".config/devin/config.json",
          {"SessionStart": "session_start", "UserPromptSubmit": "prompt", "PreToolUse": "pre_tool",
           "PostToolUse": "post_tool", "Stop": "turn_end", "SessionEnd": "stop"},
-         signs=(".config/devin",), commands=("devin",), programs=("devin",), project_files=(".devin/hooks.v1.json",)),
+         signs=(".config/devin",), commands=("devin",), programs=("devin",), project_files=(".devin/hooks.v1.json",),
+         hook_timeout=HookTimeout("timeout")),   # as Cursor's
     # Cline (re-read 2026-11-22 against the CLI/SDK 3.0.75 itself): the hook SCRIPTS still run —
     # the SDK searches ~/Documents/Cline/Hooks and <its home>/hooks (resolveHooksConfigSearchPaths)
     # — and its payload names the instance (agent_id, parent_agent_id). The CLI, SDK and Kanban
@@ -314,11 +320,31 @@ BY_ID = {host.id: host for host in HOSTS}
 
 from . import other_homes  # an agent's other config homes
 from . import hook_switches  # last: it reads HOSTS: the one list of hooks-off switch files (LES-137)
+from . import installs  # the installed code that calls the hooks (LES-137)
+from . import runner_record  # the interpreters that run the hooks, their hashes and install folders
+from . import hermes_catalog  # the saved catalogue that decides whether Hermes loads Blackbox
+from . import agent_installs  # each agent's install as Blackbox recorded it (BB-074)
 
 
 def host(agent_id: str) -> Optional[Host]:
     return BY_ID.get(agent_id)
 
 
-__all__ = ["BY_ID", "DECISION_TOO_LATE", "EVENTS", "HERMES_ID", "HERMES_NAME", "HOOK_WAIT_FLOOR_SECONDS", "HOOK_WAIT_SECONDS", "HOSTS", "PROTECTION_HOOKS", "PROTECTION_SANDBOXED", "PROTECTION_SHELLS",
-           "TOOL_KINDS", "USER_BIN_DIRS", "HookTimeout", "Host", "hook_switches", "host", "other_homes", "product_name"]
+def hook_callers(home: Path, hermes_root: Path) -> tuple[str, ...]:
+    """The installed code that calls the hooks (:mod:`.installs`), with every catalogued agent's npm package."""
+    return installs.hook_callers(home, hermes_root, _PACKAGES, _COMMANDS) + agent_installs.places()   # + what attach recorded (BB-074)
+
+
+def is_agents_program(path: str, home: Path, agent: str) -> bool:
+    """*path* is *agent*'s own installed program (:func:`.installs.is_agents_program`); False for an unknown agent."""
+    one = BY_ID.get(agent)
+    return one is not None and (installs.is_agents_program(path, home, agent, one.programs, one.packages)
+                                or agent_installs.believes(path, agent))   # its install as recorded (BB-074: a Node tarball)
+
+
+_PACKAGES = tuple(package for one in HOSTS for package in one.packages)
+_COMMANDS = tuple(program for one in HOSTS for program in one.programs if program.islower())
+
+
+__all__ = ["BY_ID", "DECISION_TOO_LATE", "EVENTS", "HERMES_ID", "HERMES_NAME", "HOOK_WAIT_FLOOR_SECONDS", "HOOK_WAIT_SECONDS", "HOSTS", "PLACEHOLDER_MARK", "PROTECTION_HOOKS", "PROTECTION_SANDBOXED", "PROTECTION_SHELLS", "TOOL_KINDS", "USER_BIN_DIRS",
+           "HookTimeout", "Host", "agent_installs", "hermes_catalog", "hook_callers", "hook_switches", "host", "installs", "is_agents_program", "other_homes", "product_name", "runner_record"]

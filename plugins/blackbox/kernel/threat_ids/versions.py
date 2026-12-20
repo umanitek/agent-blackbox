@@ -24,19 +24,34 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+from ..whole_numbers import whole_number
+
 #: The ecosystems whose ranges are judged here; every other one is matched by exact version.
 RANGE_ECOSYSTEMS = frozenset({"npm"})
 _EXACT = re.compile(r"=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 _PART = r"(?:\d+|[xX*])"
 _PARTIAL = re.compile(rf"v?(?P<major>{_PART})(?:\.(?P<minor>{_PART})(?:\.(?P<patch>{_PART})(?:-(?P<pre>[0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?)?)?")
-_COMPARATOR = re.compile(r"\s*(?P<op><=|>=|<|>|=|~|\^)?\s*(?P<version>[^\s<>=~^]\S*)")
+#: Possessive, and never started inside a run of spaces: a version never starts with one, so giving them back finds
+#: nothing, and a start one space later fails as the one before it did; tried from each, a run was read again each time.
+_COMPARATOR = re.compile(r"(?<!\s)\s*+(?P<op><=|>=|<|>|=|~|\^)?\s*+(?P<version>[^\s<>=~^]\S*+)")
 #: (release, pre-release): a release sorts above its pre-releases; "" = a release.
 Version = tuple[tuple[int, int, int], str]
-_INF = (10**9, 0, 0)
+#: The largest number one part of a version is read as. A longer one IS this number: it sorts above every
+#: part a listed version can have (npm refuses a part past 2^53), so a range that names one still admits
+#: every listed version under it — the protective reading, never "no range here".
+MAX_PART = 10**18
+_INF = (MAX_PART + 1, 0, 0)
+
+
+def _number(digits: str) -> int:
+    return whole_number(digits, MAX_PART) or 0
 
 
 def _key(release: tuple[int, int, int], pre: str = "") -> tuple:
-    return (release, 0 if pre else 1, tuple(int(p) if p.isdigit() else p for p in pre.split(".")) if pre else ())
+    """*release* and *pre* as a sort key. A pre-release part is a number or a word, and a number sorts
+    below every word (semver §11): each is paired with which it is, so any two can be compared."""
+    parts = tuple((0, _number(p), "") if p.isdecimal() else (1, 0, p) for p in pre.split(".")) if pre else ()
+    return (release, 0 if pre else 1, parts)
 
 
 def parse(version: str) -> Optional[Version]:
@@ -45,7 +60,7 @@ def parse(version: str) -> Optional[Version]:
     if not _EXACT.fullmatch(text):
         return None
     match = _PARTIAL.fullmatch(text.lstrip("="))
-    return ((int(match["major"]), int(match["minor"]), int(match["patch"])), match["pre"] or "")
+    return ((_number(match["major"]), _number(match["minor"]), _number(match["patch"])), match["pre"] or "")
 
 
 def _parts(text: str) -> Optional[tuple[list[int], str]]:
@@ -56,7 +71,7 @@ def _parts(text: str) -> Optional[tuple[list[int], str]]:
     for name in ("major", "minor", "patch"):
         if match[name] is None or match[name] in "xX*":
             break
-        parts.append(int(match[name]))
+        parts.append(_number(match[name]))
     return parts, match["pre"] or ""
 
 

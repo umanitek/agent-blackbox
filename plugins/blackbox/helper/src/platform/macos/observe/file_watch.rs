@@ -25,9 +25,9 @@ extern "C" {
 }
 
 /// One change: the absolute *path* and what happened (*kind*: created, removed, renamed, modified
-/// or changed from FSEvents; `denied` from the sandbox's log, [`super::sandbox_denials`]). *program*
+/// or changed from FSEvents; `denied` and `sandbox_refusal` from the sandbox's log, [`super::sandbox_denials`]). *program*
 /// is the program the log names for a denial ("" from FSEvents, which can not say).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Change {
     pub path: String,
     pub kind: &'static str,
@@ -35,6 +35,12 @@ pub struct Change {
     /// The refused process's pid as the log names it (0 from FSEvents): the plugin finds the agent
     /// instance it belongs to by its ancestry while it may still run (KI-598).
     pub pid: u32,
+    /// A `sandbox_refusal`'s kind label (`blackbox:<kind>`: internet, keychain, …); "" otherwise.
+    pub refused: String,
+    /// A `sandbox_refusal`'s network address (`host:port`) when it named one instead of a path.
+    pub host: String,
+    /// A `sandbox_refusal_held` event's count: how many refusals of its label the stream held back.
+    pub count: u64,
 }
 
 /// What a set of FSEvents flags says happened (the most telling first).
@@ -67,7 +73,7 @@ extern "C" fn bb_fs_event(path: *const c_char, flags: u32, context: *mut c_void)
     let context = unsafe { &*(context as *const Context) };
     let path = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
     if let Ok(sender) = context.sender.lock() {
-        let _ = sender.send(Change { path, kind: kind_of(flags), program: String::new(), pid: 0 });
+        let _ = sender.send(Change { path, kind: kind_of(flags), ..Change::default() });
     }
 }
 

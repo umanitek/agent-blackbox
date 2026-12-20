@@ -16,7 +16,7 @@ from typing import Any
 import time
 from . import attach, audit, community, ruleset, shields, sync
 from .approvals import add_terminal_parsers
-from .kernel import health
+from .kernel import agent_hosts, health, system_helper
 from .kernel.config import load_blackbox_config, reads_graph_directly
 from .kernel.dkg_client import DkgClient, DkgError
 from .attach import add_attach_parsers
@@ -91,12 +91,20 @@ def _add_attach_parsers(sub) -> None:
 
 def _cmd_attach(args: argparse.Namespace) -> int:
     """``blackbox attach`` (the installer runs it on install and upgrade), then File Shield's agent
-    sandbox default: every agent found here picked unless the person took it out (gated off until
+    sandbox default and its profiles rendered again — every agent found here picked unless the person took it out (gated off until
     the system-level VM test passes — ``shields`` ``sandbox.defaults``)."""
     code = attach.cmd_attach(args)
+    try:
+        agent_hosts.agent_installs.record(agent_hosts.HOSTS)   # the person-run moment each agent's install is recorded (BB-074)
+    except OSError:
+        logger.warning("blackbox attach: the agents' installs could not be recorded", exc_info=True)
     added = shields.apply_sandbox_default()
     if added:
         print(f"  agent sandbox: {', '.join(added)} will start inside Blackbox's sandbox (turn off per agent in Settings)")
+    try:
+        shields.sync_sandbox()   # the profiles rendered again from the settings as they are now (BB-074 round)
+    except Exception:   # health: allow BLE001 -- attach reports its own result; the dashboard renders them on its next look
+        logger.warning("blackbox attach: the agent sandbox profiles could not be rendered again", exc_info=True)
     _print_coding_agents(only_unseen=True)
     return code
 
@@ -185,11 +193,19 @@ def _cmd_status(args: argparse.Namespace) -> int:
         # KI-023: an empty ruleset is a LOUD state, never a quiet day.
         print("  !! UNPROTECTED:    threat ruleset is EMPTY — detection has no rules.")
         print("                     Run 'hermes blackbox sync --wait' to load the threat graph.")
-    print(f"  findings logged:   {audit.count_findings()}")
-    print(f"  dashboard:         http://127.0.0.1:{cfg.dashboard_port}")
+    _print_this_machine(cfg)
     _print_attached_targets()
     _print_coding_agents()
     return 0
+
+
+def _print_this_machine(cfg: Any) -> None:
+    """The system protection helper (where installs carry it), the findings logged and the dashboard's address."""
+    helper = system_helper.status_text()
+    if helper:
+        print(f"  system protection: {helper}")
+    print(f"  findings logged:   {audit.count_findings()}")
+    print(f"  dashboard:         http://127.0.0.1:{cfg.dashboard_port}")
 
 
 def _verified_lookups_text(rs: Any) -> str:
@@ -199,10 +215,16 @@ def _verified_lookups_text(rs: Any) -> str:
         return "not live yet (no verified scope — compiled rules only)"
     state = ruleset.live.HEALTH.read()
     where = f"live against {scope.store_url} ({len(scope.assertion_graphs)} verified assets)"
+    if not state.degraded and ruleset.live.first_load.still_loading(getattr(rs, "context_graph_id", "")):
+        return f"NOT live yet — {ruleset.live.first_load.STATUS_TEXT}"   # BB-020
     if not state.degraded:
         return where
-    answering = ("answering from the LOCAL INDEX" if scope.fallback == "index"
-                 else "verified checks PAUSED: packages are not being checked against the threat graph")
+    if state.store_answers:   # BB-095: the store answers; only some assets are not believed
+        answering = "verified checks still run and flag what they match, but clear no package until this ends"
+    elif scope.fallback == "index":
+        answering = "answering from the LOCAL INDEX"
+    else:
+        answering = "verified checks PAUSED: packages are not being checked against the threat graph"
     return f"{where} — DEGRADED: {state.problem()} — {answering}"
 
 
@@ -226,12 +248,13 @@ def _print_health(cfg: Any, rs: Any, client: DkgClient, reachable: bool) -> None
         except Exception as exc:  # pragma: no cover - status must never crash on the node
             logger.debug("blackbox status: community read skipped: %s", exc)
     retries = community.share_retry_stats()
+    lookups = ruleset.live.HEALTH.read()
     items = health.operator_health(health.gather(cfg, rs, reachable, read, audit.blocked_counts_by_identifier(), time.time(),
                                                  pending_shares=retries.pending, shares_given_up=retries.given_up,
                                                  sharing_consent_problem=community.consent.why_not(),
-                                                 verified_lookup_problem=ruleset.live.HEALTH.read().problem(),
+                                                 verified_lookup_problem=lookups.problem(), verified_lookup_store_answers=lookups.store_answers,
                                                  node_starting=not reachable and sync.node_starting(cfg),
-                                                 store_damage="" if reachable else sync.store_damage(cfg),
+                                                 store_damage="" if reachable else sync.store_damage(cfg), store_open=sync.store_open(cfg),
                                                  graph_sync_problem=sync.unfinished_reason(cfg)))
     items += status_health_items(time.time())   # a curator node's own alarms: self-test suspension, halted quorum
     if cfg.context_graph_id:   # who curates, who is trusted, what is confirmed (the dashboard's trust panel shows the same)
@@ -239,6 +262,20 @@ def _print_health(cfg: Any, rs: Any, client: DkgClient, reachable: bool) -> None
             print(line)
     for line in health.render_lines(items):
         print(line)
+    _print_shield_warnings()
+
+
+def _print_shield_warnings() -> None:
+    """Each warning an engaged shield's card shows (a list that blocks nothing, a protection not applied): said here
+    too, so a terminal never reads a shield as working when its card does not."""
+    try:
+        cards = shields.statuses()
+    except Exception as exc:  # health: allow BLE001 -- status never crashes on a shield; the dashboard still shows it
+        logger.debug("blackbox status: shield cards skipped: %s", exc)
+        return
+    for card in (card for card in cards if card.mode.enabled):
+        for row in (row for section in card.sections for row in section.rows if row.state == "warn"):
+            print(f"  !! {shields.shield_name(card.shield_id)}: {row.text}" + (f" — {row.sub}" if row.sub else ""))
 
 
 def _print_attached_targets() -> None:

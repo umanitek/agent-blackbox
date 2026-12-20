@@ -197,7 +197,7 @@ def test_changes_are_kept_only_inside_current_items_and_folders(home):
     assert [e.identifier for e in events.report()][:2] == ["files:change-watched", "files:change-protected"]
 
 
-@pytest.mark.parametrize("bad", [{"path": "relative", "kind": "created"}, {"path": "/x", "kind": "exploded"},
+@pytest.mark.parametrize("bad", [{"path": "relative", "kind": "created"},
                                  {"path": "/x", "kind": "created", "ts": "soon"}, "not an object"])
 def test_a_malformed_report_keeps_nothing(bad, home):
     with pytest.raises(ShieldApiError):

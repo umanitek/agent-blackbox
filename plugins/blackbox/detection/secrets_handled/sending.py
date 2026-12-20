@@ -29,25 +29,27 @@ import re
 from urllib.parse import unquote_plus
 
 # Commands that SEND data off-box — a secret value alongside one of these is
-# exfiltration (critical/block), not routine handling. curl's data flags may be
+# exfiltration (critical/block), not routine handling. Space before a command is read within
+# its line: the line end before it is a start of its own. curl's data flags may be
 # combined with others (-sd, -sSd); -X/--request with a writing method sends a body.
 _EGRESS_RE = re.compile(
     r"\b(?:nc|ncat|netcat|telnet|sendmail|socat|scp|sftp)\b"
     r"|\b(?:curl|wget)\b[\s\S]{0,300}(?:\s-[A-Za-z]*[dFT]\b|--data|--json|--form|--upload-file"
     r"|--post-(?:data|file)|--body-(?:data|file)|(?:\s-X\s*|--request[\s=]+|--method[\s=]+)['\"]?(?:POST|PUT|PATCH)\b)"
     r"|\|\s*(?:nc|ncat|curl|wget|mail|mailx|mutt|ssh)\b"
-    r"|(?:^|[|;&(`\n]|\$\()\s*ssh\s+(?:-\S+\s+)*[\w.@-]+\s+\S",
+    r"|(?:^|[|;&(`\n]|\$\()[^\S\n]*ssh\s+(?:-\S+\s+)*[\w.@-]+\s+\S",
     re.IGNORECASE | re.MULTILINE,
 )
 # A program that moves data off the machine, standing where a command starts (line start,
 # after | ; & ( ` $( or a wrapper like sudo / env / xargs), with or without its path.
 _NETWORK_COMMAND_RE = re.compile(
-    r"(?:^|[|;&(`\n]|\$\(|\b(?:sudo|env|xargs|nohup|time|exec|command)\s)\s*(?:[\w./-]*/)?"
+    r"(?:^|[|;&(`\n]|\$\(|\b(?:sudo|env|xargs|nohup|time|exec|command)\s)[^\S\n]*(?:[\w./-]*/)?"
     r"(?:curl|wget|https?|xh|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|rsync|ftp|tftp|lftp|sendmail|mail|mailx"
-    r"|mutt|swaks|aws|gsutil|gcloud|az|rclone|s3cmd|gh|openssl)(?=\s|$)"
-    r"|\bgit\s+(?:-\S+\s+)*push\b",
+    r"|mutt|swaks|aws|gsutil|gcloud|az|rclone|s3cmd|gh|openssl)(?=\s|$)",
     re.IGNORECASE | re.MULTILINE,
 )
+#: ``git`` with its options, and ``push`` when that is what follows: the options are read once, whatever follows.
+_GIT_RE = re.compile(r"\bgit\s+(?:-\S+\s+)*(?P<push>push\b)?", re.IGNORECASE)
 #: Tools whose arguments leave the machine by themselves: every MCP tool (a remote server
 #: may sit behind it), the browser (it types into and submits web pages), messaging.
 _SENDING_TOOL_RE = re.compile(
@@ -97,4 +99,5 @@ def reaches_network(tool_name: str, text: str) -> bool:
     whose arguments leave the machine by themselves (see module doc). The test applied to
     WALLET secrets, which have no right destination."""
     return bool(_SENDING_TOOL_RE.search(tool_name or "")) or bool(text) and (
-        looks_like_egress(text) or bool(_NETWORK_COMMAND_RE.search(text)) or looks_like_script_send(text))
+        looks_like_egress(text) or bool(_NETWORK_COMMAND_RE.search(text))
+        or any(found["push"] for found in _GIT_RE.finditer(text)) or looks_like_script_send(text))

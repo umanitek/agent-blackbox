@@ -132,8 +132,16 @@ pub fn owners(proc: &Path, wanted: &HashSet<u64>, mut budget: usize) -> Owners {
     found
 }
 
+/// Every TCP socket, IPv4 and IPv6, as the kernel lists them (no owners looked up; None when
+/// netlink refused either table — a caller then can not tell, never "no sockets").
+pub fn tcp_sockets() -> Option<Vec<DiagSocket>> {
+    let mut found = dump(sock_diag::AF_INET, sock_diag::IPPROTO_TCP)?;
+    found.extend(dump(sock_diag::AF_INET6, sock_diag::IPPROTO_TCP)?);
+    Some(found)
+}
+
 /// One dump of the kernel's table for *family* and *protocol*; None when netlink refused.
-fn dump(family: u8, protocol: u8) -> Option<Vec<DiagSocket>> {
+pub(crate) fn dump(family: u8, protocol: u8) -> Option<Vec<DiagSocket>> {
     // SAFETY: a plain socket call; the descriptor is closed below on every path.
     let fd = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_SOCK_DIAG) };
     if fd < 0 {

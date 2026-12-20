@@ -159,7 +159,7 @@ def test_old_publication_refuses_unsafe_or_changed_state_without_writes(publicat
         outside.mkdir(parents=True)
         row[invalid] = str(outside / Path(row[invalid]).name)
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
-    with pytest.raises(ValueError, match="paths escape|metadata changed"):
+    with pytest.raises(ValueError, match="paths escape|metadata changed|records were changed after that"):
         plugins_transaction.recover_plugin_publication(project, row, journal)
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
     assert journal.exists()

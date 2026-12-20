@@ -42,24 +42,25 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from ....detection import blackbox_key_patterns
-from ....kernel import addons, agent_hosts, constants, persistence_places, protected_defaults, shell_path
+from ....detection import blackbox_key_patterns, install_root_places
+from ....kernel import addons, agent_hosts, config, constants, persistence_places, protected_defaults, shell_path
 from ....kernel.bounded_files import atomic_write
 from ...contract import ShieldMode
 from ...shield_api import RunningAgent
 from .. import mode as mode_module
 from ..protect import is_folder
-from . import addon_places, brokered, defaults, layout, own_places, packages, permissions, platform, profiles
+from . import addon_places, brokered, defaults, layout, own_places, packages, permissions, platform, profiles, terminal_grants
 from .hermes import HERMES_CODE_LAUNCHER, HERMES_LAUNCHER_ENV, HERMES_SHELLS, HermesCover, enter_hermes_process, sync_shells
-from .layout import CLI_AGENTS, agent_profile, canary_path, chosen, hermes_shell_dir, home, launcher_dir, profile_path, write_if_changed
+from .layout import CLI_AGENTS, agent_profile, canary_path, chosen, hermes_shell_dir, home, launcher_dir, profile_path, started_dir, write_if_changed
 from .places import Places, build, canonical
 from .status import HOOKS_ONLY, NOT_INSTALLED_NOTE, SANDBOXED, SHELLS_ONLY, offer, protection, status
 
-__all__ = ["CLI_AGENTS", "HELPER_REPORTS_REFUSALS", "HERMES_CODE_LAUNCHER", "HERMES_LAUNCHER_ENV", "HERMES_SHELLS", "HOOKS_ONLY",
-           "NOT_INSTALLED_NOTE", "SANDBOXED", "SHELLS_ONLY", "HermesCover", "Places", "act_on", "brokered",
-           "canary_path", "chosen", "enter_hermes_process", "enter_hermes_session", "hermes_shell_dir", "home",
-           "launcher_dir", "network_rules", "offer", "on_refusal", "open_app", "policy", "profile_path", "protection", "proven",
-           "remove_placeholders", "restorations", "run_closes", "run_hides_socket", "self_protected_files", "status", "sync", "unavailable"]
+__all__ = ["CLI_AGENTS", "HELPER_REPORTS_REFUSALS", "HERMES_CODE_LAUNCHER", "HERMES_LAUNCHER_ENV", "HERMES_SHELLS",
+           "HOOKS_ONLY", "NOT_INSTALLED_NOTE", "SANDBOXED", "SHELLS_ONLY", "HermesCover", "Places", "act_on",
+           "brokered", "canary_path", "chosen", "egress_rules", "enter_hermes_process", "enter_hermes_session",
+           "hermes_shell_dir", "home", "launcher_dir", "network_rules", "offer", "on_refusal", "open_app", "policy",
+           "profile_path", "protection", "proven", "remove_placeholders", "restorations", "run_closes",
+           "run_hides_socket", "self_protected_files", "started_dir", "status", "sync", "unavailable"]
 
 
 def unavailable() -> Optional[str]:
@@ -85,7 +86,8 @@ def _restorations_path() -> Path:
 
 def policy(mode: ShieldMode) -> Places:
     """The policy for *mode*: the person's items, Blackbox's keys, own and add-on places, the OS's startup places."""
-    own = (str(constants.blackbox_home()), str(_PLUGIN), *addon_places.of(_PLUGIN.parent))
+    own = (str(constants.blackbox_home()), *config.node_homes(), str(_PLUGIN), *install_root_places(),
+           *addon_places.of(_PLUGIN.parent), *persistence_places.hermes_plugins.folders())   # Hermes runs them outside the sandbox
     hooks, settings = own_places.hook_configs(), own_places.settings_files()   # Blackbox's settings live in Hermes' config (P0)
     startup = persistence_places.shell_startup_files(str(Path.home())) + hooks + settings   # the hook judgement reads the same list
     # Every folder above every hook place, not only the one holding it (security finding
@@ -96,10 +98,15 @@ def policy(mode: ShieldMode) -> Places:
     secrets = [os.path.expanduser(place) for place in protected_defaults.sandbox_closed_secrets()]   # in every profile (D-3)
     globbed = [place for place in secrets if any(mark in place for mark in "*?[")]
     items = [*mode_module.protected(mode), *(place for place in secrets if place not in globbed)]
-    return build(items, [*blackbox_key_patterns(), *globbed], own, str(canary_path()), is_folder=is_folder,
+    stores = [os.path.expanduser(place) for place in protected_defaults.sandbox_closed_stores()]   # macOS's private app stores
+    secret_files = frozenset(secrets)   # a secret is a FILE even before it exists (a name with no extension read as a folder)
+    return build(items, [*blackbox_key_patterns(), *globbed], own, str(canary_path()),
+                 is_folder=lambda item: item not in secret_files and is_folder(item),
                  startup_files=startup, keep_in_place=holders,
-                 no_write_globs=[addons.manifest_pattern(str(_PLUGIN.parent)), *own_places.settings_globs()],
-                 startup=platform.startup_places(str(Path.home())))
+                 no_write_globs=[addons.manifest_pattern(str(_PLUGIN.parent)), *own_places.settings_globs(),
+                                 *persistence_places.hermes_plugins.globs()],
+                 startup=platform.startup_places(str(Path.home())),
+                 closed_stores=stores, closed_names=protected_defaults.sandbox_closed_store_names())
 
 
 def self_protected_files(mode: ShieldMode) -> tuple[str, ...]:
@@ -173,6 +180,7 @@ def sync(mode: Optional[ShieldMode] = None) -> dict[str, Any]:
         rules = policy(mode)
         settings = permissions.current()
         write_if_changed(profile_path(), profiles.render_signed(rules, permissions.allowances(settings)), 0o644)
+        permissions.egress_ports.release(chosen(mode))   # ports of agents no longer sandboxed (BB-048)
         profiles.sync(rules, chosen(mode), settings)   # each agent's own permissions on top (sandbox permissions)
         write_if_changed(canary_path(), CANARY_TEXT, 0o644)
         platform.prepare(rules, str(Path.home()), home())   # Linux: placeholders for missing startup places (F1)
@@ -205,6 +213,19 @@ def network_rules() -> list[dict[str, Any]]:
     """The per-agent network rules the root helper enforces for sandboxed agents (Linux), for the
     watch plan (``profiles.network_rules``)."""
     return profiles.network_rules()
+
+
+def egress_rules(mode: ShieldMode) -> list[dict[str, Any]]:
+    """Each sandboxed agent's internet rules for the helper's proxy on its own port (DEC-142,
+    DEC-157), for the watch plan's ``egress``: ``{"digest": <agent>, "port": N, "allow": []}`` (an
+    empty allow-list: every host but known-bad ones). Every sandboxed agent is listed while the
+    ``internet`` permission can be enforced here, whatever its setting: a project rule may block it
+    where the agent's own rule allows it, and the port must then answer with this agent's rules.
+    [] where the permission is not controllable (another system limits the network its own way)."""
+    if not permissions.BY_ID["internet"].controllable:
+        return []
+    ports = ((agent, permissions.egress_ports.port_for(agent)) for agent in chosen(mode))
+    return [{"digest": agent, "port": port, "allow": []} for agent, port in ports if port]
 
 
 def act_on(request: permissions.PermissionRequest) -> None:

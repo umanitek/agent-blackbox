@@ -1,6 +1,6 @@
 """A script fed to its interpreter on stdin, or run from a copy, is judged by its text like a script file.
 
-Private security finding ``2026-11-23-round-7-hooks-only-bypasses-remain-stdin`` (security round 7,
+Private security finding (2026-11-23, security round 7,
 High; core 96b24d43b1, REAL Codex 0.171.0, Cline 3.0.75 and Claude Code 2.1.330 on hooks only, one
 command per session, all ALLOWED by the hook):
 

@@ -23,10 +23,12 @@ waits for approval. Empty until the sandbox default picks the agents found here 
 gated off until the system-level VM test passes); an agent the person took out (``sandbox_declined``)
 is never picked again.
 
-An item is stored in ONE canonical spelling (LES-105): written from the home folder (``~/…``)
+An item is ADDED in ONE canonical spelling (LES-105): written from the home folder (``~/…``)
 when it is inside it, absolute otherwise, with ``..`` folded away and an existing link resolved —
-so ``$HOME/Docs/../Taxes`` and ``~/Taxes`` are the same item and cannot be added twice or removed
-by a different spelling. The whole disk, the home folder itself, the folders that hold every
+so ``$HOME/Docs/../Taxes`` and ``~/Taxes`` are the same item and cannot be added twice. From then on
+its stored text is never rewritten (``setting_lists.saved``): the place it protects is read from that
+text each time (:class:`StoredItem`), and an item that protects nothing right now stays on the list,
+shown with its problem. The whole disk, the home folder itself, the folders that hold every
 user (``/Users``) and the operating system's own folders (``/etc``, ``/usr``, ``/System``… and
 anything inside them) are refused, judged on the resolved path: protecting them would stop every
 agent from working at all.
@@ -34,6 +36,8 @@ agent from working at all.
 Usage::
 
     mode = current()
+    with one_resolution():   # a change judged and applied here names the same places throughout
+        ...
     protected(mode)        # ("~/Documents/Taxes",)
     watch_paths(mode)      # absolute paths the system protection helper watches in real time
 """
@@ -41,12 +45,14 @@ Usage::
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Iterator, Mapping, Optional
 
 from ..contract import SettingField, SettingOption, ShieldMode
-from ..setting_lists import kept, strict
+from ..setting_lists import EVERY_CHOICE, ListRule, StoredLists, asked_wrongly, full, kept, saved, saved_lists
 
 SHIELD_ID = "file-shield"
 OPT_PROTECTED = "protected"
@@ -88,10 +94,43 @@ def _home() -> str:
     return os.path.realpath(os.path.expanduser("~"))
 
 
+#: What each path resolved to, for the duration of :func:`one_resolution` (None outside it).
+_RESOLVED: ContextVar[Optional[dict[str, Optional[str]]]] = ContextVar("blackbox_resolved_items", default=None)
+
+
+@contextmanager
+def one_resolution() -> Iterator[None]:
+    """Within this block (and the threads it hands work to) :func:`canonical_item` resolves each path
+    ONCE and keeps that answer, so a path means one place from the first check to the last write. The
+    approval gate holds one block around judging and applying a request: what is written is what was
+    judged. A block inside another joins the outer one."""
+    if _RESOLVED.get() is not None:
+        yield
+        return
+    token = _RESOLVED.set({})
+    try:
+        yield
+    finally:
+        _RESOLVED.reset(token)
+
+
 def canonical_item(value: Any) -> Optional[str]:
     """*value* as ONE spelling of a protected item (see the module doc); None when it is not a path
-    from the home folder or the root, or names a place too broad to protect."""
+    from the home folder or the root, or names a place too broad to protect. Resolved once per
+    :func:`one_resolution` block."""
     text = str(value or "").strip()
+    kept_answers = _RESOLVED.get()
+    if kept_answers is None:
+        return _resolve_item(text)
+    if text not in kept_answers:
+        item = kept_answers[text] = _resolve_item(text)
+        if item is not None:
+            kept_answers.setdefault(item, item)   # the answer is canonical itself: never followed again
+    return kept_answers[text]
+
+
+def _resolve_item(text: str) -> Optional[str]:
+    """:func:`canonical_item` of the trimmed *text*, read from the disk now."""
     if not text or len(text) > MAX_ITEM_CHARS or "\x00" in text or "\n" in text:
         return None
     for variable in ("${HOME}", "$HOME"):
@@ -106,6 +145,30 @@ def canonical_item(value: Any) -> Optional[str]:
     if any(real == root or real.startswith(root + "/") for root in _SYSTEM_ROOTS) and not real.startswith(home + "/"):
         return None   # the system's own folders, however spelled (a home under /var/… stays the person's)
     return "~" + real[len(home):] if real.startswith(home + "/") else real
+
+
+class StoredItem(str):
+    """One entry of the protected list, by the text it is listed by; *place*: the canonical item it
+    protects now, None when its text names nothing that can be protected at the moment."""
+
+    place: Optional[str]
+
+    def __new__(cls, text: str) -> StoredItem:
+        item = super().__new__(cls, text)
+        item.place = canonical_item(text)
+        return item
+
+
+def listed_text(raw: Any) -> Optional[str]:
+    """The text a stored entry is listed by: trimmed, ``$HOME`` written as ``~``, nothing resolved. None
+    for an entry that is no path at all (it is never in force, and every save keeps it)."""
+    text = str(raw or "").strip()
+    for variable in ("${HOME}", "$HOME"):
+        if text.startswith(variable):
+            text = "~" + text[len(variable):]
+    if len(text) > MAX_ITEM_CHARS or "\x00" in text or "\n" in text or not (not text or text.startswith(("~/", "/"))):
+        return None
+    return text
 
 
 def normalise_folder(value: Any) -> Optional[str]:
@@ -128,8 +191,9 @@ def build(enabled: bool = False, protected: tuple[str, ...] = (), folders: Optio
 
 
 def protected(mode: ShieldMode) -> tuple[str, ...]:
-    """The items *mode* protects, as stored (``~/…`` or absolute) — empty while the shield is off."""
-    return tuple(mode.options.get(OPT_PROTECTED, ())) if mode.enabled else ()
+    """The places *mode* protects now (``~/…`` or absolute) — empty while the shield is off."""
+    places = (item.place if isinstance(item, StoredItem) else item for item in mode.options.get(OPT_PROTECTED, ()))
+    return tuple(dict.fromkeys(place for place in places if place)) if mode.enabled else ()
 
 
 def folders(mode: ShieldMode) -> tuple[str, ...]:
@@ -171,35 +235,36 @@ def _max_agents() -> int:
     return len(BY_ID) + 1
 
 
-def _items(raw: Any) -> Optional[tuple[str, ...]]:
-    return strict(raw, canonical_item, MAX_PROTECTED)
+def _section(entry: Mapping[str, Any]) -> Mapping[str, Any]:
+    """File Shield's section of the ``blackbox`` config entry, as written ({} when absent)."""
+    shields = entry.get("shields")
+    section = shields.get(SHIELD_ID) if isinstance(shields, Mapping) else None
+    return section if isinstance(section, Mapping) else {}
 
 
-def _folders(raw: Any) -> Optional[tuple[str, ...]]:
-    return strict(raw, normalise_folder, MAX_FOLDERS)
-
-
-def _sandboxed(raw: Any) -> Optional[tuple[str, ...]]:
-    """Agent ids the sandbox can start (:func:`_agent_id`); None for anything else."""
-    return strict(raw, _agent_id, _max_agents())
+def _not_in_force(items: tuple[StoredItem, ...], stored: Any, where: str) -> tuple[str, ...]:
+    """A sentence per listed item that protects nothing now, by its position (never its text)."""
+    idle = {str(item) for item in items if item.place is None}
+    return tuple(f"{where}[{index}] can not be protected as it is now: it stays on the list, not in force"
+                 for index, raw in enumerate(stored if idle and isinstance(stored, list) else ()) if listed_text(raw) in idle)
 
 
 def from_entry(entry: Mapping[str, Any]) -> ShieldMode:
     """The mode as the ``blackbox`` config entry states it (defaults when absent), each stored list
     read entry by entry (``setting_lists.kept``): a bad entry is dropped alone and named in the
-    mode's ``problems``, every good one stays in force."""
-    shields = entry.get("shields")
-    section = shields.get(SHIELD_ID) if isinstance(shields, Mapping) else None
-    section = section if isinstance(section, Mapping) else {}
+    mode's ``problems``, every good one stays in force. The protected items are listed as stored, each
+    with the place it protects (:class:`StoredItem`)."""
+    section = _section(entry)
     where = f"shields.{SHIELD_ID}."
-    items = kept(section.get(OPT_PROTECTED) or [], canonical_item, MAX_PROTECTED, where + OPT_PROTECTED)
+    listed = kept(section.get(OPT_PROTECTED) or [], listed_text, MAX_PROTECTED, where + OPT_PROTECTED)
+    items = tuple(StoredItem(text) for text in listed.values)
     chosen = (kept(section[OPT_FOLDERS], normalise_folder, MAX_FOLDERS, where + OPT_FOLDERS)
               if section.get(OPT_FOLDERS) is not None else None)
     agents = kept(section.get(OPT_SANDBOXED) or [], _agent_id, _max_agents(), where + OPT_SANDBOXED)
     declined = kept(section.get(OPT_DECLINED) or [], _agent_id, _max_agents(), where + OPT_DECLINED)
-    mode = build(enabled=section.get("enabled") is True, protected=items.values,
+    mode = build(enabled=section.get("enabled") is True, protected=items,
                  folders=chosen.values if chosen else None, sandboxed=agents.values, declined=declined.values)
-    problems = items.problems + (chosen.problems if chosen else ()) + agents.problems + declined.problems
+    problems = listed.problems + _not_in_force(items, section.get(OPT_PROTECTED), where + OPT_PROTECTED) + (chosen.problems if chosen else ()) + agents.problems + declined.problems
     return replace(mode, problems=problems) if problems else mode
 
 
@@ -209,17 +274,30 @@ def current() -> ShieldMode:
     return from_entry(shield_entry())
 
 
+#: Why a list is refused, per option.
+_REFUSED = {
+    OPT_PROTECTED: (f"protected must be a list of up to {MAX_PROTECTED} files or folders, "
+                    "each written from ~/ or / — not the whole disk or your whole home folder"),
+    OPT_FOLDERS: (f"folders must be a list of up to {MAX_FOLDERS} folders inside your "
+                  "home folder, each written from ~/ (for example ~/Downloads)"),
+    OPT_SANDBOXED: "sandboxed must list coding agents Blackbox knows (for example claude-code)",
+}
+
+
 def validate(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any], list[str]]:
     """``("file-shield", section, errors)`` for ``payload["shields"]["file-shield"]``.
 
     Anything invalid is refused with a sentence and nothing is stored. A section that changes
-    anything is written COMPLETE (a field the payload leaves out keeps its current value)."""
+    anything is written COMPLETE: a field the payload leaves out, and every entry of a list that the
+    payload does not take off it, is written as it is stored (``setting_lists.saved_lists``)."""
     shields = payload.get("shields")
     raw = shields.get(SHIELD_ID) if isinstance(shields, Mapping) else None
     if raw is None or raw == {}:
         return SHIELD_ID, {}, []
     if not isinstance(raw, Mapping):
         return SHIELD_ID, {}, [f"shields.{SHIELD_ID} must be an object"]
+    lists = stored_lists()
+    stored = lists.stored
     updates: dict[str, Any] = {}
     errors: list[str] = []
     if "enabled" in raw:
@@ -227,33 +305,29 @@ def validate(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any], list[str]
             updates["enabled"] = raw["enabled"]
         else:
             errors.append(f"shields.{SHIELD_ID}.enabled must be true or false")
-    if OPT_PROTECTED in raw:
-        chosen = _items(raw[OPT_PROTECTED])
+    now = current()
+    for key, chosen in saved_lists(raw, raw, stored, now.options, lists.rules).items():
         if chosen is None:
-            errors.append(f"shields.{SHIELD_ID}.protected must be a list of up to {MAX_PROTECTED} files or folders, "
-                          "each written from ~/ or / — not the whole disk or your whole home folder")
+            # Said as it is: an entry that is not valid, or a list with no room for what is new.
+            errors.append(f"shields.{SHIELD_ID}.{_REFUSED[key]}" if asked_wrongly(raw.get(key, []), stored.get(key), lists.rules[key])
+                          else full(f"shields.{SHIELD_ID}.{key}", lists.rules[key].limit, [entry for entry in lists.unreadable() if entry.option == key]))
         else:
-            updates[OPT_PROTECTED] = list(chosen)
-    if OPT_FOLDERS in raw:
-        chosen = _folders(raw[OPT_FOLDERS])
-        if chosen is None:
-            errors.append(f"shields.{SHIELD_ID}.folders must be a list of up to {MAX_FOLDERS} folders inside your "
-                          "home folder, each written from ~/ (for example ~/Downloads)")
-        else:
-            updates[OPT_FOLDERS] = list(chosen)
-    if OPT_SANDBOXED in raw:
-        chosen = _sandboxed(raw[OPT_SANDBOXED])
-        if chosen is None:
-            errors.append(f"shields.{SHIELD_ID}.sandboxed must list coding agents Blackbox knows (for example claude-code)")
-        else:
-            updates[OPT_SANDBOXED] = list(chosen)
+            updates[key] = chosen
     if errors or not updates:
         return SHIELD_ID, {}, errors
-    now = current()
-    section = {"enabled": now.enabled, OPT_PROTECTED: list(now.options.get(OPT_PROTECTED, ())),
-               OPT_FOLDERS: list(folders(now)), OPT_SANDBOXED: list(now.options.get(OPT_SANDBOXED, ())), **updates}
-    section[OPT_DECLINED] = declined_after(now, section[OPT_SANDBOXED])
+    section = {"enabled": now.enabled, OPT_PROTECTED: [str(item) for item in now.options.get(OPT_PROTECTED, ())],
+               OPT_FOLDERS: list(folders(now)), OPT_SANDBOXED: list(now.options.get(OPT_SANDBOXED, ())), **stored, **updates}
+    section[OPT_DECLINED] = saved(declined_after(now, section[OPT_SANDBOXED]), stored.get(OPT_DECLINED), _agent_id, _agent_id, EVERY_CHOICE)
     return SHIELD_ID, section, []
+
+
+def stored_lists() -> StoredLists:
+    """Each list option the person changes on Settings, as stored, with how it is stored."""
+    from ...kernel.config import shield_entry
+    return StoredLists(_section(shield_entry()), {
+        OPT_PROTECTED: ListRule(canonical_item, MAX_PROTECTED, name=listed_text, what="a file or folder written from ~/ or /"),
+        OPT_FOLDERS: ListRule(normalise_folder, MAX_FOLDERS, what="a folder inside your home folder, written from ~/"),
+        OPT_SANDBOXED: ListRule(_agent_id, EVERY_CHOICE, what="a coding agent Blackbox knows")})
 
 
 def declined_after(now: ShieldMode, sandboxed: list[str]) -> list[str]:

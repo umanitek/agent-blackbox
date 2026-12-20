@@ -13,6 +13,7 @@ import argparse
 
 from plugins.blackbox.community.report_cli import report_command, report_rights
 from plugins.blackbox.kernel.config import load_blackbox_config
+from tests.plugins._approvals import pair_confirmed
 
 
 def _parse(*argv: str) -> argparse.Namespace:
@@ -160,7 +161,7 @@ def test_the_dashboard_toggle_records_the_opt_in_and_other_saves_do_not(real_con
         # Turning sharing on is the person's consent: it waits for them (FIX-PENDING-de80ce).
         held = client.post("/api/settings", json={"report": True}, headers=token)
         assert held.status_code == gate.HELD_STATUS and real_consent.current() is None
-        approvals.STORE.pair(KEY.hex())
+        pair_confirmed(approvals.STORE, KEY)
         ticket = held.json()["approval"]
         proof = sign(KEY, answer_message("approve", Held(ticket["id"], ticket["route"], ticket["body_sha256"], (), 0)))
         assert client.post("/api/companion/approvals/answer", headers=token,

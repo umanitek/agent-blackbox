@@ -4,14 +4,22 @@
 only a request that already carries the dashboard's token can be held (an unauthenticated one is
 refused by the boundary and raises no dialog). For a gated route (``approvals.gated``):
 
+* invalid → refused here, **400** with its problems: the route never reads it again;
+* weakening in more words than the person can be shown whole → refused here, **413**: never asked in part;
 * not weakening → applied at once (strengthening is never delayed);
-* weakening, approved before with this exact body → applied, once;
+* weakening, approved before with this exact body and the same whole meaning (``Verdict.meaning``) → applied, once;
 * weakening otherwise → held, answered **428** ``{"ok": false, "approval": {...}, "errors": [why]}``.
   A paired companion app sees it, asks the person in a native dialog and answers with its key.
 
+The change is judged and applied inside one ``shields.one_resolution`` and one
+``attach.one_discovery`` block: every path and every agent in it is the same one to the judge, to the
+person and to the route that writes it.
+
 Routes (the POSTs behind the boundary's token):
 ``GET  /api/companion/approvals``           ``{"paired": bool, "confirm_here": bool, "waiting": [held …]}``
-``POST /api/companion/approvals/pair``      ``{"key": hex, "proof": hex?}`` — the companion app's key
+``POST /api/companion/approvals/pair``      ``{"key": hex, "proof": hex?}`` — the companion app's key; a
+                                          FIRST key is held (428, like a weakening change) until the
+                                          person confirms it, then the same POST pairs it
 ``POST /api/companion/approvals/answer``    ``{"id", "approve": bool, "proof": hex}`` — the app's native dialog
 ``GET  /api/approvals/{id}``              ``{"id", "state": "waiting" | "approved" | "gone"}`` — a page that held
                                           a change sends it again once approved (owner decision 7)
@@ -31,7 +39,7 @@ import json
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from ... import approvals
+from ... import approvals, attach, shields
 from ...approvals import Approvals
 
 #: The most of a gated request's body read (the dashboard's settings bodies are small).
@@ -47,6 +55,9 @@ def not_paired() -> str:
     return NOT_PAIRED
 
 
+#: Two different keys ask to be the first paired app: neither is confirmed (``Approvals.contested``).
+CONTESTED = ("Two different apps ask to pair: neither can be confirmed. Close the one you do not know; "
+             "its request expires, then confirm the other, checking its key fingerprint matches the app's.")
 ASK = "Waiting for your confirmation in your companion app (or confirm it with your password)."
 #: The page script (served at ``/approvals.js``; it lives with the dashboard's other static files).
 SCRIPT = Path(__file__).resolve().parents[1] / "static" / "approvals.js"
@@ -80,12 +91,25 @@ class Gate:
         except (UnicodeDecodeError, ValueError, RecursionError):
             await _json(send, 400, {"ok": False, "errors": ["a change to protection must be a JSON body in UTF-8"]})
             return
+        with shields.one_resolution(), attach.one_discovery():
+            await self._judged(scope, body, payload, send)
+
+    async def _judged(self, scope: Scope, body: bytes, payload: Any, send: Send) -> None:
+        """Refuse, hold or apply the change *payload* (its exact bytes: *body*)."""
         from starlette.concurrency import run_in_threadpool
-        reasons = await run_in_threadpool(lambda: approvals.reasons(route, payload, self.current()))
-        if not reasons or self.store.consume(route, body):
+        route = scope["path"]
+        verdict = await run_in_threadpool(lambda: approvals.judge(route, payload, self.current()))
+        if verdict.problems:   # checked once, here: the route could read the same body another way later
+            await _json(send, 400, {"ok": False, "errors": list(verdict.problems)})
+            return
+        reasons = list(verdict.reasons)
+        if not approvals.system_prompt.fits(reasons):
+            await _json(send, 413, {"ok": False, "errors": [approvals.system_prompt.TOO_LONG]})
+            return
+        if not reasons or self.store.consume(route, body, verdict.meaning):
             await self.app(scope, _replay(body, False), send)
             return
-        held = self.store.hold(route, body, reasons)
+        held = self.store.hold(route, body, reasons, verdict.meaning)
         message = ASK if self.store.paired() else not_paired()
         await _json(send, HELD_STATUS, {"ok": False, "approval": held.as_json(), "errors": [message, *reasons]})
 
@@ -128,7 +152,6 @@ def register(app: Any, _swr: Any = None, store: Approvals | None = None) -> None
     *store* defaults to ``approvals.STORE`` (the dashboard's one store; tests pass their own)."""
     from fastapi import Request
     from fastapi.responses import FileResponse, JSONResponse
-    from starlette.concurrency import run_in_threadpool
     from starlette.middleware import Middleware
 
     store = store if store is not None else approvals.STORE
@@ -148,31 +171,52 @@ def register(app: Any, _swr: Any = None, store: Approvals | None = None) -> None
     def approvals_script() -> Any:
         return FileResponse(str(SCRIPT), media_type="application/javascript", headers={"Cache-Control": "no-store"})
 
-    @app.post("/api/approvals/confirm")
-    async def approvals_confirm(request: Request) -> Any:
-        """The page's "Confirm with your password": the system prompt, once per held request."""
-        body = await _small_json(request)
-        held = next((item for item in store.waiting() if item.id == str(body.get("id") or "")), None)
-        if held is None or not store.mark_prompted(held.id):
-            return JSONResponse({"ok": False, "error": "nothing to confirm (unknown, expired or already asked)"}, status_code=409)
-        if not await run_in_threadpool(approvals.system_prompt.confirm, held.reasons):
-            return JSONResponse({"ok": False, "error": "not confirmed: protection stays on"}, status_code=403)
-        return JSONResponse({"ok": store.approve_confirmed(held.id)})
-
-    for more_routes in (_register_terminal, _register_state):   # blackbox approve's routes; a held change's state
+    for more_routes in (_register_confirm, _register_terminal, _register_state):   # the page's prompt; blackbox approve; a state
         more_routes(app, store)
 
     @app.post("/api/companion/approvals/pair")
     async def approvals_pair(request: Request) -> Any:
         body = await _small_json(request)
-        ok = store.pair(str(body.get("key") or ""), str(body.get("proof") or ""))
-        return JSONResponse({"ok": ok}, status_code=200 if ok else 403)
+        key, proof = str(body.get("key") or ""), str(body.get("proof") or "")
+        if store.pair(key, proof):
+            return JSONResponse({"ok": True})
+        held = None if proof else store.hold_pair(key)   # a first key waits for the person (M-A7)
+        if held is None:
+            return JSONResponse({"ok": False}, status_code=403)
+        return JSONResponse({"ok": False, "approval": held.as_json(), "errors": [not_paired(), *held.reasons]},
+                            status_code=HELD_STATUS)
 
     @app.post("/api/companion/approvals/answer")
     async def approvals_answer(request: Request) -> Any:
         body = await _small_json(request)
         ok = store.answer(str(body.get("id") or ""), body.get("approve") is True, str(body.get("proof") or ""))
         return JSONResponse({"ok": ok}, status_code=200 if ok else 403)
+
+
+def _register_confirm(app: Any, store: Approvals) -> None:
+    """``POST /api/approvals/confirm``: the page's "Confirm with your password" — the system prompt,
+    once per held request; a prompt that could not be shown gives the claim back (BB-025)."""
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+    from starlette.concurrency import run_in_threadpool
+
+    @app.post("/api/approvals/confirm")
+    async def approvals_confirm(request: Request) -> Any:
+        """The page's "Confirm with your password": the system prompt, once per held request."""
+        body = await _small_json(request)
+        held = next((item for item in store.waiting() if item.id == str(body.get("id") or "")), None)
+        if held is not None and store.contested(held.id):
+            return JSONResponse({"ok": False, "error": CONTESTED}, status_code=409)
+        if held is None or not store.mark_prompted(held.id):
+            return JSONResponse({"ok": False, "error": "nothing to confirm (unknown, expired or already asked)"}, status_code=409)
+        outcome = await run_in_threadpool(approvals.system_prompt.ask, held.reasons)
+        if outcome == approvals.system_prompt.NOT_SHOWN:   # no attempt was made: the claim goes back (BB-025)
+            store.release_prompt(held.id)
+            return JSONResponse({"ok": False, "error": "no password prompt can be shown on this machine: "
+                                 + approvals.terminal.HOW}, status_code=503)
+        if outcome != approvals.system_prompt.CONFIRMED:
+            return JSONResponse({"ok": False, "error": "not confirmed: protection stays on"}, status_code=403)
+        return JSONResponse({"ok": store.approve_confirmed(held.id)})
 
 
 def _register_state(app: Any, store: Approvals) -> None:
@@ -195,6 +239,8 @@ def _register_terminal(app: Any, store: Approvals) -> None:
     async def approvals_terminal_challenge(request: Request) -> Any:
         """``blackbox approve``'s first step: a one-time challenge for one held request (KI-659)."""
         body = await _small_json(request)
+        if store.contested(str(body.get("id") or "")):
+            return JSONResponse({"ok": False, "error": CONTESTED}, status_code=409)
         nonce = store.challenge(str(body.get("id") or ""))
         if nonce is None:
             return JSONResponse({"ok": False, "error": "nothing to confirm (unknown, expired or already asked)"}, status_code=409)

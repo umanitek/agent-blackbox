@@ -15,7 +15,7 @@ def test_stale_google_transitives_are_reported_missing(monkeypatch):
         "google-cloud-pubsub": "2.39.0",
         "google-api-python-client": "2.194.0",
         "google-auth": "2.55.0",
-        "google-auth-oauthlib": "1.3.1",
+        "google-auth-oauthlib": "1.5.0",
         "google-auth-httplib2": "0.3.1",
         "httplib2": "0.31.2",
         "pyasn1": "0.6.3",
@@ -34,7 +34,7 @@ def test_stale_google_transitives_are_reported_missing(monkeypatch):
 
 
 def test_installer_repairs_stale_transitives_through_pm(monkeypatch, capsys):
-    states = iter([["google-auth==2.55.1", "httplib2==0.32.0", "pyasn1==0.6.4"], []])
+    states = iter([["google-auth==2.55.1", "httplib2==0.32.0", "pyasn1==0.6.5"], []])
     monkeypatch.setattr(oauth, "_missing_required_packages", lambda: next(states))
     calls = []
     monkeypatch.setattr(pm, "sync_venv", lambda extras, **kwargs: calls.append((extras, kwargs)))

@@ -24,6 +24,8 @@ import shlex
 from dataclasses import dataclass
 from typing import Iterator, Optional
 
+from ...kernel import path_spelling
+
 #: The cheap gate: no manager word, no parse.
 _MANAGERS = re.compile(r"\b(?:npm|pnpm|yarn|bun|pip3?|uv|poetry|pipenv|cargo|bundle)\b")
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "(", ")"})
@@ -88,7 +90,7 @@ def _segments(command: str) -> Iterator[list[str]]:
 
 def _within(folder: str, target: str) -> str:
     """*target* (absolute, ``~``-relative or relative to *folder*) as an absolute path ("" = unknown)."""
-    target = os.path.expanduser(target)
+    target = path_spelling.home_expanded(target)
     if os.path.isabs(target):
         return os.path.normpath(target)
     return os.path.normpath(os.path.join(folder, target)) if folder else ""

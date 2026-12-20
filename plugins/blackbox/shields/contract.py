@@ -24,6 +24,7 @@ Usage::
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Protocol
@@ -33,7 +34,10 @@ from ..kernel.settings import ShieldSettings
 
 from .json_records import JsonValue, _plain, _record_json
 from .event_records import EventFact, SessionSummary, ShieldEvent, TimelineStep
+from .setting_lists import StoredLists
 from .shield_api import ShieldApi
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["EventFact", "JsonValue", "SessionSummary", "ShieldEvent", "TimelineStep"]
 
@@ -347,11 +351,23 @@ class Shield:
     describe_change: Optional[Callable[[str, list[str], bool], str]] = None
     #: ``alerts() -> [ShieldAlert]``, newest first: what the notifier may tell the person. None = none.
     alerts: Optional[Callable[[], list[ShieldAlert]]] = None
+    #: ``stored_lists() -> StoredLists``: its list options as stored, with how each is saved — Settings
+    #: lists each entry out of force with a Remove button, and approvals fold two spellings of one entry.
+    stored_lists: Optional[Callable[[], StoredLists]] = None
 
     @property
     def folder(self) -> Path:
         """The shield's own folder: everything it ships lives inside it."""
         return self.packs.parent
+
+    def lists(self) -> StoredLists:
+        """Its list options as stored (:attr:`stored_lists`); none when it has none or they can not be read
+        (nothing is then listed to remove, and approvals compare entries as written — they ask more, never less)."""
+        try:
+            return self.stored_lists() if self.stored_lists else StoredLists()
+        except Exception as exc:   # health: allow BLE001 -- one shield's unreadable config never takes the settings view down
+            logger.warning("blackbox: shield %s stored lists could not be read: %s", self.id, exc)
+            return StoredLists()
 
     def as_json(self) -> dict[str, JsonValue]:
         """The shield's descriptive fields (its callables do not serialise)."""

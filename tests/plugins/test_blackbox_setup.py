@@ -1,7 +1,7 @@
 """`blackbox setup` — the full install after a Hermes plugin-catalog install.
 
 The plugin carries byte-identical copies of the installer the curl one-liner runs
-(scripts/ stays where blackbox.umanitek.ai points) and runs them in setup-only mode
+(scripts/ stays where https://blackbox.umanitek.ai points) and runs them in setup-only mode
 in the Hermes it is installed in, with the DKG release pinned by checksum.
 """
 
@@ -19,7 +19,7 @@ setup = load_blackbox("setup")
 cli_mod = load_blackbox("cli")
 
 REPO = Path(__file__).resolve().parents[2]
-COPIES = ["blackbox-install.sh", "blackbox-install.ps1", "blackbox-blazegraph.mjs", "blackbox-dkg-runtime-fingerprint.py"]
+COPIES = ["blackbox-install.sh", "blackbox-install.ps1", "blackbox-blazegraph.mjs", "blackbox-blazegraph-move.mjs", "blackbox-dkg-runtime-fingerprint.py"]
 
 
 @pytest.mark.parametrize("name", COPIES)

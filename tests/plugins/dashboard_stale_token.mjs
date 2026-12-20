@@ -19,15 +19,17 @@ const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const pageErrors = [];
 page.on("pageerror", (err) => pageErrors.push(String(err)));
 let sessionReads = 0;
+const settingsPosts = [];
+// Every /api/session read before the first save answers the token of the dashboard before the restart (the
+// pairing card reads it too, as the page loads); after the save was refused, the page's next read is real.
 await page.route("**/api/session", (route) => {
   sessionReads += 1;
-  if (sessionReads === 1) {
+  if (settingsPosts.length === 0) {
     return route.fulfill({ status: 200, contentType: "application/json",
       body: JSON.stringify({ token: "token-of-the-dashboard-before-the-restart" }) });
   }
   return route.continue();
 });
-const settingsPosts = [];
 page.on("response", (response) => {
   if (response.request().method() === "POST" && response.url().endsWith("/api/settings")) settingsPosts.push(response.status());
 });

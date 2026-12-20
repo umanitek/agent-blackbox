@@ -46,6 +46,7 @@ impl Helper {
     pub(super) fn apply_saved_plan(&self) {
         if let Some(mut plan) = last_plan::load(Path::new(HOME)) {
             plan.remote.end.clear();
+            plan.ssh_access.remove.clear();   // a key removal is never done again by an old plan
             self.apply_plan(plan);
         }
     }
@@ -72,12 +73,34 @@ impl Helper {
         errors.extend(dns_error);
         errors.extend(filter_error);
         self.watching.store(plan.watch, Ordering::SeqCst);
+        if let Ok(mut access) = self.access.lock() {
+            access.take_plan(plan.ssh_access.clone(), plan.freeze.clone());
+            access.take_organisation(plan.organisation.clone());
+        }
+        if let Ok(mut incident) = self.incident.lock() {
+            incident.take(plan.incident.request.clone());
+        }
         if let Ok(mut state) = self.state.lock() {
             state.version = plan.version.clone();
             state.save();
         }
         *self.applied.lock().unwrap() = plan.version.clone();
         *self.last_error.lock().unwrap() = (!errors.is_empty()).then(|| errors.join("; "));
+    }
+
+    /// SSH access and the freeze, one cycle ([`super::access::cycle`]); the state saved when it changed.
+    pub(super) fn keep_access(&self) {
+        let (Ok(mut access), Ok(mut state)) = (self.access.lock(), self.state.lock()) else { return };
+        let before = serde_json::to_string(&*state).unwrap_or_default();
+        let events = access.events.len();
+        access.anchor = crate::ssh_access::organisation::Anchor::load(&crate::ssh_access::organisation::anchor_path());
+        super::access::cycle(&self.enforcer, &mut access, &mut state, now());
+        if serde_json::to_string(&*state).unwrap_or_default() != before {
+            state.save();
+        }
+        if access.events.len() > events {
+            self.wake.now();   // a freeze, a tamper, an unapproved login: the plugin hears now
+        }
     }
 
     pub(super) fn set_dns(&self, enabled: bool) -> Option<String> {
@@ -141,7 +164,7 @@ impl Helper {
             // The plan wants DNS Shield on and it is not: switching it on failed (a boot before the
             // resolver or the network answered), or the service's stop at shutdown put the system's
             // DNS back. An unchanged plan is never applied again, so this is where it is retried
-            // (security finding 2026-11-25-linux-dns-shield-is-silently-off-after-a, Linux round L5).
+            // (private security finding (2026-11-25), Linux round L5).
             let error = self.set_dns(true);
             if error.is_none() {
                 self.observer.record(json!({"kind": "dns-shield-restored", "ts": now()}));
@@ -171,7 +194,7 @@ impl Helper {
     /// reboot dropped the resolver drop-in, a network change or another program reset it), DNS is
     /// pointed at it again at once and the restoration recorded (`dns-shield-restored`, HIGH in the
     /// plugin). The servers saved when DNS Shield was switched on stay the ones put back later.
-    /// WHY (security finding 2026-11-25-linux-dns-shield-is-silently-off-after-a, Linux round L5,
+    /// WHY (private security finding (2026-11-25), Linux round L5,
     /// and the same on macOS, fix wave W12): only the SAVED state was trusted — after a reboot the
     /// machine used the router's DNS, listed domains resolved, and dns_active said true for minutes.
     fn keep_dns_in_effect(&self) {

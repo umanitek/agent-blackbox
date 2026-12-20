@@ -70,7 +70,10 @@ def test_the_hook_launcher_names_the_engines_python_through_the_link(linked_engi
     monkeypatch.setattr(judge_python, "judgement_pythons", lambda: [str(copy / "venv" / "bin" / "python3")])
     text = agent_hooks._python().read_text(encoding="utf-8")
     assert str(link / "venv" / "bin" / "python3") in text
-    assert str(copy) not in text
+    # The copy is named only as a resolved base interpreter the sender check believes (FIX-0935 review);
+    # a real environment's Python resolves out of the engine copy to its base interpreter.
+    believed = agent_hooks._believed_pythons()
+    assert str(copy) not in text.replace(" ".join(believed), "")
 
 
 def test_the_installers_services_name_node_through_the_link(linked_engine, tmp_path):

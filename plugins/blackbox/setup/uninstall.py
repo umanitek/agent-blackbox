@@ -34,7 +34,6 @@ import argparse
 import datetime as _dt
 import os
 import platform
-import shutil
 import signal
 import subprocess
 from dataclasses import dataclass, field
@@ -44,7 +43,7 @@ from typing import Callable, Optional, Sequence
 from .. import sync   # sync's public entry: the service names, which process is our node
 from ..kernel import addons, constants, system_helper, terminal_question, yaml_files
 from ..kernel.host_command import hermes_argv
-from . import addon_cleanup, install_manifest, platform as os_platform
+from . import addon_cleanup, command_files, install_manifest, platform as os_platform
 from .uninstall_data import ManagedStore, _back_up, _delete_data, _remove_store, managed_store
 from .uninstall_outside import Runner, _remove_agent_hooks, _remove_from_agents, _remove_system_helper, _run_at_terminal
 
@@ -362,7 +361,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     for line in execute(plan, remove_host=remove_host):
         print(f"  {line}")
     if plan.manifest.has_host and not remove_host:
-        print("\n".join(host_kept_note(plan)))
+        print("\n".join(host_kept_note(plan) + command_files.kept_lines(plan.manifest.set_aside)))
     print("Blackbox is uninstalled." + (f" Your keys are in {plan.backup_dir}" if plan.backup_dir and plan.key_files else ""))
     for line in restart_note(plan):   # said last too: the one thing left for the person to do
         print(line)

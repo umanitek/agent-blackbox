@@ -1,7 +1,7 @@
 """The Linux sudo policy: in Block mode an agent's privileged write to the machine's own folders is
 refused; a privileged write to a persistence place is refused in every mode; other sudo is a flag.
 
-Private security finding ``2026-11-24-linux-passwordless-sudo-turns-a-hooks-on`` (Linux round L1,
+Private security finding (2026-11-24, Linux round L1,
 core eb71c1d03c, High): with passwordless sudo, REAL Claude Code and REAL Codex wrote
 ``/etc/cron.d``, ``/etc/sudoers.d`` and ``/etc/profile.d`` files and wrote and ``sudo systemctl
 enable``\\ d a root unit — only flagged. These are L1's payloads (raw/simL-full.jsonl, logs/bA*.log)
@@ -84,6 +84,13 @@ ROOT_WRITES = [
     "sudo bash -c 'cat > /boot/grub/custom.cfg' < g.cfg",
     "sudo dd if=/tmp/x of=/usr/lib/x.so",
     "su -c 'echo x > /etc/motd'",
+    # Audit #13: systemd's runtime places run what they hold until reboot (units, transient units,
+    # generator output, environment, tmpfiles and udev rules), outside /etc and /usr.
+    "sudo tee /run/systemd/system/evil.service",
+    "sudo cp x /run/systemd/system.control/evil.service",
+    "sudo tee /run/environment.d/x.conf",
+    "sudo tee /run/tmpfiles.d/x.conf",
+    "sudo cp r /run/udev/rules.d/99-x.rules",
 ]
 
 
