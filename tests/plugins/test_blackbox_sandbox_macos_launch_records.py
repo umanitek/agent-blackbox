@@ -19,6 +19,9 @@ from plugins.blackbox.shields.files.sandbox.platform.macos import launchers, pro
 
 REAL = pytest.mark.skipif(sys.platform != "darwin" or not os.access(macos_profile.SANDBOX_EXEC, os.X_OK),
                           reason="a real Seatbelt sandbox needs macOS")
+#: The digest tests need no Seatbelt, but the macOS launcher's digest step and its profile layout (``<agent>.sb``):
+#: on Linux the sync writes ``<agent>.policy`` and runs another launcher (BB-115).
+MAC = pytest.mark.skipif(sys.platform != "darwin", reason="the macOS launcher's digest step and profile layout are macOS's")
 PAST_GRACE = (launchers.STARTED_GRACE_MINUTES + 5) * 60
 
 
@@ -98,6 +101,7 @@ def signed(tmp_path, monkeypatch):
     return sandbox
 
 
+@MAC
 def test_the_launchers_digest_is_the_one_verified_digest_recomputes_for_every_profile_form(signed):
     """DEC-PENDING-de4b5b / L2 drift guard: one formula, render_signed's. The launcher works the agent out of the path
     the way digests_for names it: the agent's own file, its allow-once and per-run copies, its project profiles, and
@@ -116,6 +120,7 @@ def test_the_launchers_digest_is_the_one_verified_digest_recomputes_for_every_pr
         assert expected and _launcher_digest(path) == expected, path
 
 
+@MAC
 def test_a_profile_changed_after_blackbox_wrote_it_records_a_digest_no_profile_has(signed):
     """L2: the record is computed from the text the launch runs, never read from the marker line it carries."""
     from plugins.blackbox.shields.files.sandbox import profiles

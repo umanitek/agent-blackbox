@@ -84,8 +84,36 @@ def test_a_real_loopback_connection_is_held_by_this_process():
             sock.close()
 
 
-@linux_only
-def test_the_lookup_stays_fast_with_many_sockets_open():
+#: How many times faster than the scan it replaced the lookup must be. Measured with 800 sockets open: about 4x on
+#: the Ubuntu 24.04 droplet (7 ms vs 29 ms), however loaded; a lookup that fell back to listing every socket is about
+#: 1x. WHY a ratio, measured on the same machine in the same run, and not milliseconds: a shared CI runner measured
+#: 5.31 ms against the old 5 ms limit with the code unchanged since 1.9.0 (BB-LINUX-124), while a slower lookup that
+#: is still the right kind of lookup is no regression.
+FASTER_THAN_THE_SCAN = 2.0
+#: The ceiling a single lookup may never pass, whatever the machine (a lookup that hangs or loops).
+CEILING_MS = 50.0
+#: Rounds and calls per round; each measure is the median of its rounds, and the rounds interleave the two ways so the
+#: runner's noise falls on both.
+ROUNDS, CALLS = 7, 5
+
+
+def _per_call_ms(lookup, calls: int) -> float:
+    started = time.perf_counter()
+    for _ in range(calls):
+        assert lookup() is True
+    return (time.perf_counter() - started) * 1000 / calls
+
+
+def _scan(sender_port: int, dashboard_port: int) -> bool:
+    """The scan the kernel lookup replaced: every TCP socket of the machine (psutil), then this process's."""
+    import psutil
+    return any(each.laddr and each.laddr.port == sender_port and each.raddr and each.raddr.port == dashboard_port
+               and each.pid == os.getpid() for each in psutil.net_connections(kind="tcp"))
+
+
+def _lookup_against_the_scan(lookup) -> tuple[float, float]:
+    """(median ms per lookup, median ms per scan) with 800 sockets of this process open."""
+    import statistics
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
     server.listen(512)
@@ -94,15 +122,31 @@ def test_the_lookup_stays_fast_with_many_sockets_open():
         for _ in range(400):
             clients.append(socket.create_connection(server.getsockname()))
             accepted.append(server.accept()[0])
-        sender_port = clients[-1].getsockname()[1]
-        started = time.perf_counter()
-        for _ in range(20):
-            assert linux.holds_connection(os.getpid(), sender_port, server.getsockname()[1]) is True
-        each_ms = (time.perf_counter() - started) * 1000 / 20
-        assert each_ms < 5, f"{each_ms:.2f} ms per lookup with 800 sockets open"
+        ports = (clients[-1].getsockname()[1], server.getsockname()[1])
+        fast, slow = [], []
+        for _ in range(ROUNDS):
+            fast.append(_per_call_ms(lambda: lookup(*ports), CALLS))
+            slow.append(_per_call_ms(lambda: _scan(*ports), 2))
+        return statistics.median(fast), statistics.median(slow)
     finally:
         for sock in clients + accepted + [server]:
             sock.close()
+
+
+@linux_only
+def test_the_lookup_stays_fast_with_many_sockets_open():
+    """BB-058's kernel lookup stays the cheap one with 800 sockets open: several times faster than the scan of every
+    socket it replaced, on the same machine in the same run (see FASTER_THAN_THE_SCAN), and under a ceiling."""
+    fast, slow = _lookup_against_the_scan(lambda sender, dashboard: linux.holds_connection(os.getpid(), sender, dashboard))
+    assert fast < CEILING_MS, f"{fast:.2f} ms per lookup with 800 sockets open"
+    assert slow / fast >= FASTER_THAN_THE_SCAN, f"the lookup ({fast:.2f} ms) is not {FASTER_THAN_THE_SCAN}x faster than the scan ({slow:.2f} ms)"
+
+
+@linux_only
+def test_a_lookup_that_scans_every_socket_is_caught():
+    """The bound is not too loose: a "lookup" that lists every socket, as the code did before BB-058, fails it."""
+    fast, slow = _lookup_against_the_scan(_scan)
+    assert slow / fast < FASTER_THAN_THE_SCAN, (fast, slow)
 
 
 CGROUP = "_cgroup"   # where the built tables keep their /sys/fs/cgroup (inside the built /proc: not a pid)
