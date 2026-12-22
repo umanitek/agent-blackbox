@@ -16,8 +16,10 @@ It is switched on in Settings (or from a companion app), like Trader Shield and 
   when `~/Documents/Taxes` is protected); code that opens it; an MCP tool's path. Every spelling is
   judged as the real place it names: `~`, `$HOME`, `..` and links all resolve first.
 * **Every mode.** Audit mode too. It is your own explicit rule, like Blackbox's self-protection.
-* **Prompts.** A prompt that names a protected item is flagged (the prompt itself is never kept).
-  The tool call it leads to is what is refused.
+* **Prompts.** A prompt that names a protected item is flagged. The tool call it leads to is what is
+  refused. The finding does not carry the prompt, and the prompt is never in a community report.
+  Separately, when Blackbox flags something in a Hermes session, it keeps the conversation around
+  it (up to 12 messages, with known secrets removed) in its logs on this machine.
 * **Shown to you.** Every refusal is a local finding (`files:file-hit`, `files:folder-hit`) on the
   File Shield page, in the dashboard and in any companion app. These findings never leave your
   machine and never carry a file's contents.
