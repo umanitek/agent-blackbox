@@ -38,6 +38,44 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-21
+
+A fixes release for 1.9.0. Its focus is everyday agent work inside the sandbox: what used to be a
+plain refusal is now a question you answer once, and the agent is told how to go on. It also closes
+gaps found while testing 1.9.0 on real macOS and Linux machines.
+
+### Added
+
+- **Questions instead of refusals.** When the sandbox stops something an agent needs for ordinary
+  work, the agent is told how to go on and you are asked on the Security page. Your answer can cover
+  that one request, every agent of that type, or every agent; no answer within two minutes is a no.
+  Too many questions from one agent end in a single summary.
+- **Commands as an administrator.** When a sandboxed agent wants `sudo`, Blackbox asks you first,
+  one command at a time, and shows the command and the folder it runs in. It runs through your
+  system's own password dialog (on Linux, polkit), never a program the agent could change. You can
+  set this to ask (the default) or block; it is never allowed without asking.
+- **Keychain items (macOS).** An agent's keychain request goes through Blackbox one item at a time,
+  in three modes you choose. An agent's own sign-in items are served without a question; the
+  question names whose item it is.
+- **Is the agent really sandboxed?** At the start of each agent session the dashboard asks the
+  operating system whether the agent really runs inside Blackbox's sandbox, on macOS and Linux.
+- **Shell startup files.** Agents may edit your shell's own start files (each edit is recorded
+  with what it wrote), while any start file that is a link, and the files of editors and other
+  tools, stay closed.
+
+### Fixed
+
+- **OpenClaw** reaches Blackbox again for its verdicts.
+- **Agent launchers come first** in every kind of zsh, including login shells without a terminal,
+  and Blackbox keeps its PATH block in place while you work.
+- **Upgrades** restart the dashboard and the threat-graph reader, so they run the code just
+  installed, and the installer checks it.
+- **Installing from a clone** on a machine without Node installs Node instead of stopping without
+  a reason.
+- **Linux:** the sandbox check, the administrator commands and the process observer hold on more
+  machine layouts, and one failed catch-up no longer stops the observer.
+- Checks of long shell commands keep their time in step with the command's length.
+
 ## [1.9.0] - 2026-12-19
 
 This release is about what an AI agent may reach on your machine: more commands are read the way
@@ -1497,7 +1535,8 @@ The first version in the Hermes plugin catalog (commit `7d697683`, added by Herm
 in NousResearch/hermes-agent#140529). Its `plugin.yaml` said 1.0.0 while Blackbox's own code and
 dashboard reported 1.1.0; 1.1.0 is therefore skipped, so no two different builds share a number.
 
-[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.9.0...main
+[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.9.1...main
+[1.9.1]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.9.0...blackbox-v1.9.1
 [1.9.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.8.0...blackbox-v1.9.0
 [1.8.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.3...blackbox-v1.8.0
 [1.7.3]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.2...blackbox-v1.7.3

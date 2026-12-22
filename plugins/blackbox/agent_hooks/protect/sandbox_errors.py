@@ -359,16 +359,26 @@ def counted(found: list[Refusal]) -> list[str]:
     return list(dict.fromkeys(each.identity for each in found if each.kind not in (STARTUP, UNSEEN_SIGNAL)))
 
 
-def note(found: list[Refusal]) -> str:
+#: What the agent is told to do next when the person is asked (DEC-257: refused, asked, allowed, retried).
+RETRY_WORDS = {
+    sandbox_run.RETRY_NOW: " Blackbox is asking the person to allow it; once they do, run the same command again.",
+    sandbox_run.RETRY_RESTART: (" Blackbox is asking the person to allow it; once they do, it takes effect in this agent's next "
+                                "session: start a new session and run it again."),
+}
+
+
+def note(found: list[Refusal], agent: str = "", folder: str = "") -> str:
     """One line per refusal, "Blackbox's sandbox refused this (<what>): <why>." — "" for none, and
-    nothing for what Blackbox's own stand-in already said."""
-    return " ".join(f"Blackbox's sandbox refused this ({each.line()})." for each in found if each.kind != OWN)
+    nothing for what Blackbox's own stand-in already said. When the person is asked about it (*agent* in *folder*,
+    ``sandbox_run.retry_route``), the line says how to go on once they allow it."""
+    return " ".join(f"Blackbox's sandbox refused this ({each.line()})." + RETRY_WORDS.get(sandbox_run.retry_route(each.kind, agent, folder), "")
+                    for each in found if each.kind != OWN)
 
 
-def reason(found: list[Refusal]) -> str:
+def reason(found: list[Refusal], agent: str = "", folder: str = "") -> str:
     """Why the call is recorded as refused, for its timeline: the note, or what Blackbox's own
     stand-in said (``Blackbox's sandbox refused this (crontab)``)."""
-    return note(found) or " ".join(f"Blackbox's sandbox refused this ({each.name})." for each in found if each.kind == OWN)
+    return note(found, agent, folder) or " ".join(f"Blackbox's sandbox refused this ({each.name})." for each in found if each.kind == OWN)
 
 
 def emit(found: list[Refusal], agent: str, instance: str, folder: str, pid: int = 0) -> None:

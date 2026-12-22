@@ -14,6 +14,8 @@ whole, and the person's watch rules.
   → ``{ok, stopped}``. The person's Stop (``kernel.protection_stop``, FIX-0617): ``true`` turns every
   check and the agent sandbox off, so the approval gate holds it until the person confirms
   (``approvals.weakening`` judges this route); ``false`` (Start) applies at once.
+* ``GET /api/protection/running-code`` → ``{version, loaded, on_disk, current}``: whether this dashboard runs the
+  Blackbox code installed now (``kernel.code_identity``, BB-112); the installer checks it after an upgrade.
 * ``GET /protection`` and ``/protection.js`` — the page.
 
 Taking a rule off, or moving a blocking rule back to watch, is saved through ``POST /api/settings``
@@ -42,6 +44,11 @@ def register(app: Any, swr: Cache) -> None:
 
     # Taking a blocking watch rule off waits for the person, like any change that turns protection down.
     approvals.SECTION_JUDGES[watch.SECTION] = watch.weakening
+
+    @app.get("/api/protection/running-code")
+    def running_code() -> Any:
+        from ...kernel import code_identity
+        return JSONResponse(asdict(code_identity.running()), headers=NO_CACHE)
 
     @app.get("/api/protection")
     def protection_view() -> Any:

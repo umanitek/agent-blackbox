@@ -167,14 +167,16 @@ def test_a_system_node_the_installer_can_not_write_beside_registers_nothing(setu
     assert "needs the installer run as root" in result.stdout + result.stderr and _record(setup) == {}
 
 
-def test_an_unchanged_running_unit_is_left_alone(setup):
+def test_an_unchanged_running_unit_is_not_reloaded_but_restarted_for_the_new_code(setup):
+    """BB-112: the unit's definition is unchanged, so it is not reloaded or re-enabled; the front is restarted all the
+    same, since it keeps the code it imported and this run may have written new code."""
     _node(setup, "system")
     port = _free_port()
     _proven(setup, port)
     setup["calls"].unlink()
     _proven(setup, port, active=0)
     calls = setup["calls"].read_text(encoding="utf-8")
-    assert f"restart {UNIT}" not in calls and "daemon-reload" not in calls, calls
+    assert f"restart {UNIT}" in calls and "daemon-reload" not in calls and "enable" not in calls, calls
 
 
 def test_the_front_starts_without_running_code_planted_in_its_working_folder(setup):

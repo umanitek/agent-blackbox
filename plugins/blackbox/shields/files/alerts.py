@@ -118,10 +118,54 @@ def _hit_alerts() -> list[dict[str, Any]]:
     return rows
 
 
+#: What each kind of damage to the PATH block means for the person ({name}: the file).
+_RESTORED_WORDS = {
+    "link": "{name} is now a link, so File Shield did not put Blackbox's agent sandbox back through it: an agent started "
+            "from a new terminal may start outside the sandbox. Make {name} an ordinary file again.",
+    "unreadable": "{name} is not an ordinary file, so File Shield could not check Blackbox's agent sandbox in it: an agent "
+                  "started from a new terminal may start outside the sandbox.",
+    "after": "A line added after Blackbox's agent sandbox in {name} could undo it. File Shield moved the sandbox back to "
+             "the end of the file.",
+}
+_RESTORED = "Something removed Blackbox's agent sandbox from your shell settings. File Shield put it back."
+
+
 def _restore_alerts() -> list[dict[str, Any]]:
-    return [_alert(f"path-restored:{float(row.get('ts') or 0):.6f}", "path-restored", float(row.get("ts") or 0), "high",
-                   "", "", "Something removed Blackbox's agent sandbox from your shell settings. File Shield put it back.")
-            for row in sandbox.restorations()]
+    rows = []
+    for row in sandbox.restorations():
+        ts, files = float(row.get("ts") or 0), [str(each) for each in row.get("files") or []]
+        name = "~/" + os.path.basename(files[0]) if files else "a shell settings file"
+        words = _RESTORED_WORDS.get(str(row.get("kind") or ""), _RESTORED).format(name=name)
+        lines = [str(line) for line in row.get("lines") or []]
+        severity = str(row.get("severity") or "high")
+        rows.append(_alert(f"path-restored:{ts:.6f}", "path-restored", ts, severity if severity in ("high", "medium") else "high",
+                           "", "", words, detail=words + (" The lines: " + " | ".join(lines) if lines else "")))
+    return rows
+
+
+def _outside_alerts() -> list[dict[str, Any]]:
+    """An agent session the OS did not show inside Blackbox's sandbox (DEC-265's session-start check)."""
+    rows = []
+    for row in sandbox.session_check.records():
+        ts, agent, out = float(row.get("ts") or 0), str(row.get("agent") or ""), row.get("answer") == "not-sandboxed"
+        who = _agent_name(agent)
+        text = (f"{who} started outside Blackbox's sandbox. Start it again from a new terminal window." if out else
+                f"Blackbox could not confirm that {who} started inside its sandbox. Start it again from a new terminal window.")
+        rows.append(_alert(f"agent-outside-sandbox:{ts:.6f}:{agent}", "agent-outside-sandbox", ts, "high" if out else "medium",
+                           "", agent, text))
+    return rows
+
+
+def _line_alerts() -> list[dict[str, Any]]:
+    """Lines added to a shell start file (DEC-261: open to agents and installers): what was written, and why one is suspicious."""
+    rows = []
+    for row in sandbox.lines_added():
+        ts, name = float(row.get("ts") or 0), "~/" + os.path.basename(str(row.get("file") or ""))
+        lines, why = [str(line) for line in row.get("lines") or []], [str(each) for each in row.get("suspicious") or []]
+        text = f"Lines were added to {name}" + (f": one {why[0]}." if why else ".")
+        rows.append(_alert(f"shell-lines:{ts:.6f}:{name}", "shell-lines", ts, "high" if why else "info", "", "", text,
+                           detail=text + " The lines: " + " | ".join(lines)))
+    return rows
 
 
 def _package_alerts() -> list[dict[str, Any]]:
@@ -169,5 +213,5 @@ def shield_alerts() -> list[ShieldAlert]:
 def alerts(limit: int = MAX_ALERTS) -> list[dict[str, Any]]:
     """The shield's latest alerts (changes inside protected items, refusals, a restored PATH block,
     a watched folder's new and known-bad files), newest first."""
-    merged = _change_alerts() + _hit_alerts() + _restore_alerts() + _watched_alerts() + _package_alerts() + _request_alerts() + _grant_alerts()
+    merged = _change_alerts() + _hit_alerts() + _restore_alerts() + _line_alerts() + _outside_alerts() + _watched_alerts() + _package_alerts() + _request_alerts() + _grant_alerts()
     return sorted(merged, key=lambda alert: -alert["ts"])[:max(0, limit)]

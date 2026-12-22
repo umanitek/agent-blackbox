@@ -6,7 +6,9 @@ every one of Apple's own sandboxed services alike, and for a refused connection 
 (``remote:*:*``), never the address dialled. Each Blackbox rule now carries ``(with message
 "blackbox:<kind>")``, which Seatbelt writes on the line below the deny (probed on macOS 27.2.1): the
 helper can tell its agents' refusals from the system's and say what was refused (internet,
-clipboard, a protected place …), live. The canary's no-report rule stays silent (KI-600).
+clipboard, a protected place …), live. The canary's no-report rule stays silent (KI-600), and so does the
+keychain's change segment while the keychain is open (``ipc.QUIET_SEGMENTS``: asked for by every keychain client,
+harmless refused); with the keychain blocked it is named ``keychain`` (BB-049).
 
 The kind is a LABEL, never evidence: any program may sandbox itself with a profile carrying the same
 text, and the kernel then writes the same line (the review of 8e01139343). What ties a line to a
@@ -30,6 +32,7 @@ from plugins.blackbox.shields.files.sandbox.permissions import Allowances
 from plugins.blackbox.shields.files.sandbox.places import build
 from plugins.blackbox.shields.files.sandbox.platform.macos import launchers, profile as macos_profile
 from plugins.blackbox.shields.files.sandbox.platform.macos.egress_profile import INTERNET
+from plugins.blackbox.shields.files.sandbox.platform.macos.ipc import QUIET_SEGMENTS
 from plugins.blackbox.shields.files.sandbox.platform.macos.sbpl import REFUSAL_TAG, tagged
 from tests.waiting import wait_until
 
@@ -55,7 +58,17 @@ def test_every_deny_of_a_full_profile_names_its_kind(tmp_path):
     denies = [rule for rule in _rules(macos_profile.render(places, "", EVERYTHING)) if rule.startswith("(deny")]
     untagged = [rule for rule in denies if f'(with message "{REFUSAL_TAG}' not in rule and "(with no-report)" not in rule]
     assert denies and not untagged, untagged
-    assert sum("(with no-report)" in rule for rule in denies) == 1, "only the canary is silent"
+    silent = [rule for rule in denies if "(with no-report)" in rule]
+    assert len(silent) == 1 and str(tmp_path / "canary") in silent[0], f"with everything refused only the canary is silent: {silent}"
+
+
+def test_with_the_keychain_open_only_the_canary_and_the_reviewed_quiet_segments_are_silent(tmp_path):
+    places = build([], [], [], str(tmp_path / "canary"))
+    denies = [rule for rule in _rules(macos_profile.render(places, "", Allowances())) if rule.startswith("(deny")]
+    silent = [rule for rule in denies if "(with no-report)" in rule]
+    quiet = [rule for rule in silent if all(f'"{name}"' in rule for name in QUIET_SEGMENTS)]
+    canary = [rule for rule in silent if str(tmp_path / "canary") in rule]
+    assert len(silent) == 2 and len(quiet) == len(canary) == 1, silent
 
 
 def test_a_rule_that_says_how_it_is_reported_is_left_as_is():

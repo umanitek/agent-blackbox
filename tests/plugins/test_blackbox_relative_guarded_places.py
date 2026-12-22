@@ -19,6 +19,14 @@ from plugins.blackbox import guard
 from plugins.blackbox.detection import hook_switches as detector
 from plugins.blackbox.kernel import agent_hosts
 from plugins.blackbox.kernel.agent_hosts import hook_switches
+from tests.plugins._shell_startup import protect_shell_startup
+
+
+@pytest.fixture(autouse=True)
+def _shell_startup_protected(monkeypatch):
+    """The person protects shell startup files (DEC-261: open by default), so each way of writing one must refuse."""
+    protect_shell_startup(monkeypatch)
+
 
 SWITCH_OFF = '{"disableAllHooks": true}'
 CODEX_OFF = "[features]\ncodex_hooks = false\n"

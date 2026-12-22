@@ -310,3 +310,32 @@ def test_a_program_an_agents_global_install_put_on_the_path_names_the_agent(home
     assert alerts["cowsay"]["severity"] == "critical" and alerts["cowsay"]["agent"] == "claude-code"
     assert "written by Claude Code in s4-own" in alerts["cowsay"]["text"]
     assert alerts["jq"]["severity"] == "info" and "agent" not in alerts["jq"]
+
+
+# -- DEC-261: shell startup files are open to agents by default ------------------------------------------------------
+# The hook recorded the agent's edit with what it wrote, as information (or high for a suspicious line) under the
+# person's ``shell-startup`` permission; the watch's later sighting of the changed file is graded the same, still
+# naming the writer, never critical for an edit the person's setting allowed.
+
+def _shell_edit(home, severity: str, now: float) -> list[dict]:
+    row = _call(home, "claude-code", "s9-open", "terminal", {"command": "echo 'eval \"$(brew shellenv)\"' >> ~/.zprofile"},
+                now - 2, "toolu_open")
+    row["findings"] = [{"matched": "shell-startup", "severity": severity, "fields": {"allowed_by_permission": "shell-startup"}}]
+    return [row, _end("claude-code", "s9-open", now + 1, "toolu_open")]
+
+
+@pytest.mark.parametrize("severity", ["info", "high"])
+def test_an_agents_shell_startup_edit_the_persons_setting_allowed_is_graded_as_the_hook_recorded_it(home, severity):
+    now = time.time()
+    event = _event("shell-startup", f"{home}/.zprofile", now + 1, kind="persistence-changed", written=now)
+    [alert] = startup_items.startup_alerts([event], _shell_edit(home, severity, now))
+    assert alert["severity"] == severity and "written by Claude Code in s9-open" in alert["text"]
+
+
+def test_an_agents_shell_startup_edit_without_the_persons_allow_is_still_critical(home):
+    now = time.time()
+    rows = _shell_edit(home, "info", now)
+    rows[0]["findings"] = []
+    event = _event("shell-startup", f"{home}/.zprofile", now + 1, kind="persistence-changed", written=now)
+    [alert] = startup_items.startup_alerts([event], rows)
+    assert alert["severity"] == "critical"

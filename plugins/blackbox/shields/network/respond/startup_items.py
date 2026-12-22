@@ -22,7 +22,10 @@ file, seen under another spelling (a home reached through a link), with the same
 event. Then:
 
 * written by an AI agent → **critical**, naming the agent and its project — an agent leaving
-  something that runs outside its sandbox, or later as the person, is the attack;
+  something that runs outside its sandbox, or later as the person, is the attack; except a shell
+  startup file the person's ``shell-startup`` permission let the agent edit (DEC-261: installers
+  need it): graded as the hook recorded that edit (information, or high for a
+  suspicious line), still naming the writer;
 * otherwise → by what it is: a launchd job or login item judged by its program's signature
   (``monitor.exposure.judge``), a new program on the PATH or a shell startup change
   **informational** (``brew`` and app installers write these all day), an OpenSSH login file, a cron
@@ -92,6 +95,8 @@ class Writer:
     agent: str
     session: str
     project: str
+    #: The severity the hook recorded for a shell startup edit the person's permission allowed ("" for none).
+    allowed_as: str = ""
 
     @property
     def name(self) -> str:
@@ -186,14 +191,34 @@ def writer_of(event: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> Op
         start = float(row.get("ts") or 0)
         if start - SLACK_SECONDS <= written <= end + SLACK_SECONDS:
             project = os.path.basename(str(row.get("workspace") or "").rstrip("/"))
-            return Writer(str(row.get("framework") or ""), str(_detail(row).get("session_id") or ""), project)
+            return Writer(str(row.get("framework") or ""), str(_detail(row).get("session_id") or ""), project,
+                          _allowed_shell_edit(row, rows))
     return None
+
+
+#: The finding and the permission of an agent's shell startup edit (``detection.SHELL_STARTUP``).
+SHELL_STARTUP = "shell-startup"
+_ALLOWED_GRADES = ("info", "high")
+
+
+def _allowed_shell_edit(row: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str:
+    """The severity the hook recorded for the call *row*'s shell startup edit when the person's ``shell-startup``
+    permission allowed it ("" otherwise): read from its own record or another record of the same call."""
+    call_id = str(_detail(row).get("tool_call_id") or "")
+    records = [row, *(other for other in rows if call_id and other is not row and _detail(other).get("tool_call_id") == call_id)]
+    for record in records:
+        for finding in record.get("findings") or ():
+            fields = finding.get("fields") if isinstance(finding, Mapping) else None
+            if isinstance(fields, Mapping) and finding.get("matched") == SHELL_STARTUP \
+                    and fields.get("allowed_by_permission") == SHELL_STARTUP and finding.get("severity") in _ALLOWED_GRADES:
+                return str(finding["severity"])
+    return ""
 
 
 def grade(event: Mapping[str, Any], writer: Optional[Writer]) -> str:
     """The alert's severity (see the module doc)."""
     if writer is not None and event.get("kind") != "persistence-removed":
-        return "critical"
+        return writer.allowed_as if writer.allowed_as and event.get("item_kind") == SHELL_STARTUP else "critical"
     item_kind = str(event.get("item_kind") or "")
     if item_kind == "backup-exclusion":   # an agent may be preparing a loss: high, but a build cache's own name
         label = str(event.get("label") or "")

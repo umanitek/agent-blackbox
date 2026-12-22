@@ -926,23 +926,23 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-867 Python files, 133,167 lines, counted from the code on 2026-12-20 (`scripts/blackbox-readme-inventory.py`).
+883 Python files, 136,534 lines, counted from the code on 2026-12-21 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 198 | 27,425 | `████████████████████` |
-| `kernel/` | 125 | 16,122 | `████████████` |
-| `curate/` | 88 | 14,850 | `███████████` |
-| `detection/` | 89 | 14,581 | `███████████` |
-| `agent_hooks/` | 56 | 11,331 | `████████` |
-| `community/` | 72 | 10,805 | `████████` |
-| `ruleset/` | 44 | 8,134 | `██████` |
-| `dashboard/` | 48 | 7,729 | `██████` |
-| `sync/` | 31 | 4,969 | `████` |
+| `shields/` | 208 | 29,940 | `████████████████████` |
+| `kernel/` | 130 | 16,669 | `███████████` |
+| `curate/` | 88 | 14,850 | `██████████` |
+| `detection/` | 89 | 14,608 | `██████████` |
+| `agent_hooks/` | 57 | 11,498 | `████████` |
+| `community/` | 72 | 10,805 | `███████` |
+| `ruleset/` | 44 | 8,134 | `█████` |
+| `dashboard/` | 48 | 7,794 | `█████` |
+| `sync/` | 31 | 4,972 | `███` |
 | `setup/` | 20 | 2,810 | `██` |
-| `guard/` | 19 | 2,668 | `██` |
+| `guard/` | 19 | 2,711 | `██` |
 | `attach/` | 13 | 2,375 | `██` |
-| `audit/` | 12 | 2,095 | `██` |
+| `audit/` | 12 | 2,095 | `█` |
 | `notify/` | 12 | 1,614 | `█` |
 | `approvals/` | 8 | 1,272 | `█` |
 | `desktop/` | 4 | 884 | `█` |
@@ -960,7 +960,7 @@ plugins/blackbox/
 Click a module to open its file list.
 
 <details>
-<summary><b><code>guard/</code></b> · 19 files · 2,668 lines · The hooks. Every tool call and model request passes here first.</summary>
+<summary><b><code>guard/</code></b> · 19 files · 2,711 lines · The hooks. Every tool call and model request passes here first.</summary>
 
 | File | What it does |
 |---|---|
@@ -987,7 +987,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>detection/</code></b> · 89 files · 14,581 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
+<summary><b><code>detection/</code></b> · 89 files · 14,608 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
 
 | File | What it does |
 |---|---|
@@ -1136,7 +1136,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 198 files · 27,425 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 208 files · 29,940 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1159,8 +1159,10 @@ Click a module to open its file list.
 | `files/sandbox/__init__.py` | File Shield, Layer 2: AI agents run inside an operating-system sandbox built from the person's |
 | `files/sandbox/addon_places.py` | The add-on places the agent sandbox keeps closed to writes, as it keeps the plugin's own |
 | `files/sandbox/brokered/__init__.py` | Brokered actions: what a sandboxed agent may ask Blackbox to do OUTSIDE the sandbox, each under |
+| `files/sandbox/brokered/admin.py` | ``admin``: one command a sandboxed agent wants to run as an administrator (its ``sudo``; sandbox permission |
 | `files/sandbox/brokered/applescript.py` | ``applescript``: one AppleScript a sandboxed agent asks Blackbox to run outside the sandbox |
 | `files/sandbox/brokered/asking.py` | Who asked a broker, and the sandbox permission's answer for them — shared by every brokered |
+| `files/sandbox/brokered/keychain_items.py` | ``keychain``: a sandboxed agent's ``security`` command, run by Blackbox OUTSIDE the sandbox, one keychain item at a |
 | `files/sandbox/brokered/open_apps.py` | ``open-app``: a sandboxed agent's ``open -a App file …`` or ``open <folder>`` (sandbox permission |
 | `files/sandbox/brokered/open_links.py` | ``open-link``: a sandboxed agent's ``open https://…`` (sandbox permission ``open-links``; a |
 | `files/sandbox/brokered/stop.py` | Stopping a program for a sandboxed agent (sandbox permission ``stop-processes``, ask by default) |
@@ -1173,6 +1175,7 @@ Click a module to open its file list.
 | `files/sandbox/packages/jobs.py` | The brew runs Blackbox makes for sandboxed agents: a fixed argv, a clean environment, bounded output |
 | `files/sandbox/packages/managers.py` | Global installs for sandboxed agents: ``npm i -g`` |
 | `files/sandbox/packages/request.py` | What a sandboxed agent may ask Blackbox to install with Homebrew: one validated request |
+| `files/sandbox/path_guard.py` | Blackbox's PATH block in the person's shell startup files: put there, kept there, and every putting-back recorded |
 | `files/sandbox/permissions/__init__.py` | Sandbox permissions: named abilities the person unlocks or locks for AI agents inside Blackbox's |
 | `files/sandbox/permissions/answers.py` | The person's answer to a permission request (``permission-requests`` / ``permission-answer``) |
 | `files/sandbox/permissions/api.py` | The sandbox permissions' endpoints, merged into File Shield's (``/api/shields/file-shield/api/<name>``) |
@@ -1186,6 +1189,7 @@ Click a module to open its file list.
 | `files/sandbox/places.py` | What an agent sandbox refuses, worked out once for every operating system (no OS calls here) |
 | `files/sandbox/platform/__init__.py` | The operating-system seam of the agent sandbox: one module per OS (per-OS structure, Amos |
 | `files/sandbox/platform/linux/__init__.py` | Layer 2 on Linux: the agent sandbox is ``blackbox-sandbox`` (the helper crate's second program |
+| `files/sandbox/platform/linux/admin/__init__.py` | One command a sandboxed agent asked to run as an administrator, run on Linux through the system's own ``pkexec`` |
 | `files/sandbox/platform/linux/agent_placeholders.py` | The "no hooks" form of every closed file an agent or Hermes reads (security finding, HIGH |
 | `files/sandbox/platform/linux/apps.py` | GUI editors (Cursor, Windsurf) relaunched inside the sandbox on Linux. An Electron |
 | `files/sandbox/platform/linux/browser_roots.py` | Browser profile roots that appear while their browser is not installed, reported (Linux) |
@@ -1198,6 +1202,7 @@ Click a module to open its file list.
 | `files/sandbox/platform/linux/probe.py` | What this machine lets the agent sandbox do, from ``blackbox-sandbox probe`` (its JSON: the |
 | `files/sandbox/platform/linux/processes.py` | What a process is, and stopping one, for the ``stop-processes`` broker (outside the sandbox), read |
 | `files/sandbox/platform/linux/profile.py` | The Linux policy text for one:class:`~...places.Places` policy: the line-oriented file |
+| `files/sandbox/platform/linux/sandboxed/__init__.py` | Whether an agent's process really runs inside Blackbox's Linux sandbox (``blackbox-sandbox``), asked by the dashboard |
 | `files/sandbox/platform/linux/session_placeholders.py` | Placeholders for the desktop session's start files (round 8 2c058e, the tester's drift test): each |
 | `files/sandbox/platform/linux/shims.py` | The shims first on the sandboxed PATH on Linux: ``brew`` (Linuxbrew) and the package managers — |
 | `files/sandbox/platform/linux/sysfs_identity.py` | The machine's hardware serial numbers and lasting ids, hidden from every Linux agent |
@@ -1208,8 +1213,10 @@ Click a module to open its file list.
 | `files/sandbox/platform/macos/credentials/__init__.py` | Credential-store refusals of the macOS agent sandbox (entry) |
 | `files/sandbox/platform/macos/credentials/browser_profiles.py` | Browsers' own profiles closed to an agent's WRITES in the macOS agent sandbox; reads stay open (the PM's |
 | `files/sandbox/platform/macos/credentials/browser_stores.py` | Browsers' credential stores closed to an agent's reads AND writes in the macOS sandbox |
+| `files/sandbox/platform/macos/credentials/keychain_closed.py` | The keychain refused to a sandboxed agent while the ``keychain`` permission is blocked (moved from |
 | `files/sandbox/platform/macos/credentials/keychain_creation.py` | No NEW keychain is made in the person's keychains folder from inside the agent sandbox |
 | `files/sandbox/platform/macos/credentials/keychain_settings.py` | The keychain's search list and default keychain stay closed to writes from inside the agent sandbox |
+| `files/sandbox/platform/macos/credentials/keychain_tool.py` | Running ``/usr/bin/security`` FOR a sandboxed agent, outside the sandbox (sandbox permissions ``keychain`` and |
 | `files/sandbox/platform/macos/devices/__init__.py` | Device refusals of the macOS agent sandbox (entry): what an agent may not do to the machine's devices |
 | `files/sandbox/platform/macos/devices/hid.py` | No synthetic or captured keyboard and mouse input from inside the agent sandbox |
 | `files/sandbox/platform/macos/devices/mounts.py` | The opt-in per-agent switch "may not mount disk images or network shares" |
@@ -1218,6 +1225,7 @@ Click a module to open its file list.
 | `files/sandbox/platform/macos/git_hooks.py` | A repository's git hooks folders, closed to every write in each macOS agent sandbox |
 | `files/sandbox/platform/macos/home/__init__.py` | Strict home on macOS: the opt-in per-agent switch that |
 | `files/sandbox/platform/macos/home/places.py` | Strict home's place lists and its profile lines (see the package doc). Every list is relative to |
+| `files/sandbox/platform/macos/home/shell_startup.py` | The person's shell startup files left open to an agent where ``shell-startup`` allows it |
 | `files/sandbox/platform/macos/ipc/__init__.py` | Inter-process channels the macOS agent sandbox closes (entry) |
 | `files/sandbox/platform/macos/ipc/posix.py` | Named POSIX shared memory and semaphores: a sandboxed agent reaches only the families its own tools make |
 | `files/sandbox/platform/macos/launch/__init__.py` | The macOS launcher's start-time add-ons: shell the launcher runs, after the profile text is made |
@@ -1236,7 +1244,7 @@ Click a module to open its file list.
 | `files/sandbox/platform/macos/session_servers.py` | The servers that run what they are sent in the person's own session, closed in each macOS agent |
 | `files/sandbox/platform/macos/settings/__init__.py` | System and app settings of security relevance an agent can change, refused in the macOS agent sandbox |
 | `files/sandbox/platform/macos/settings/backup.py` | No file is excluded from Time Machine from inside the STRICT agent sandbox |
-| `files/sandbox/platform/macos/shims.py` | The ``open`` and ``osascript`` stand-ins first on the sandboxed PATH; the ``brew`` shim |
+| `files/sandbox/platform/macos/shims.py` | The ``open``, ``osascript``, ``security`` and ``sudo`` stand-ins first on the sandboxed PATH; the ``brew`` shim |
 | `files/sandbox/platform/macos/strict.py` | The STRICT agent sandbox on macOS: deny by default, with an allow-list |
 | `files/sandbox/platform/macos/tools.py` | The sandbox's own tools, first on the SANDBOXED PATH only: a setuid-free ``ps``, a stand-in that |
 | `files/sandbox/platform/macos/vendor_daemons/__init__.py` | Other vendors' root helpers, refused to every macOS agent sandbox. Entry of the |
@@ -1244,8 +1252,10 @@ Click a module to open its file list.
 | `files/sandbox/platform/peer_process.py` | Which process holds the client end of a loopback connection to Blackbox (every OS psutil reads) |
 | `files/sandbox/platform/posix_scripts.py` | The POSIX shell text every Unix port of the agent sandbox shares (macOS and Linux): the |
 | `files/sandbox/platform/root_owned.py` | Whether a path is out of a sandboxed agent's reach because ROOT holds it (shared by the POSIX ports) |
+| `files/sandbox/platform/sandbox_check.py` | Whether a process really runs inside an agent sandbox, as every OS answers it — the ONE answer type the session-start |
 | `files/sandbox/platform/unsupported.py` | An operating system without an agent sandbox yet: nothing is sandboxed, and the shield says so |
 | `files/sandbox/profiles.py` | One Seatbelt profile per sandboxed agent, and one per project that has its own rules: the shared |
+| `files/sandbox/session_check.py` | Is an agent that just started a session really inside Blackbox's sandbox? Asked by the dashboard, outside every |
 | `files/sandbox/status.py` | What the agent sandbox's card and a companion app show: whether agents can be sandboxed here |
 | `files/sandbox/terminal_grants.py` | The terminal's privacy grants an agent inherits, said once per agent |
 | `files/status.py` | File Shield's dashboard card: what it protects, whether agents were refused, and whether the |
@@ -1422,7 +1432,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sync/</code></b> · 31 files · 4,969 lines · Runs the local DKG node and catches up the verified graph.</summary>
+<summary><b><code>sync/</code></b> · 31 files · 4,972 lines · Runs the local DKG node and catches up the verified graph.</summary>
 
 | File | What it does |
 |---|---|
@@ -1481,7 +1491,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>dashboard/</code></b> · 48 files · 7,729 lines · The loopback web UI and its API.</summary>
+<summary><b><code>dashboard/</code></b> · 48 files · 7,794 lines · The loopback web UI and its API.</summary>
 
 | File | What it does |
 |---|---|
@@ -1688,18 +1698,20 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 125 files · 16,122 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 130 files · 16,669 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
 | `__init__.py` | Kernel — shared infrastructure owned by no feature |
 | `action_context/__init__.py` | The working folder and the agent of the action being judged: ambient, scoped values (Context Object) |
 | `addons/__init__.py` | Add-ons beside the plugin, and the places they ask the guard to protect from agents |
+| `admin_programs/__init__.py` | Which programs Blackbox never runs as an administrator for an agent — ONE list every layer reads (security review |
 | `agent_hosts/__init__.py` | The coding agents Blackbox can protect through their own hooks — one record each (data, not code) |
 | `agent_hosts/agent_installs.py` | Each agent's install as Blackbox RECORDED it: what "the agent's own program" means for a hook event |
 | `agent_hosts/hermes_catalog.py` | Hermes' saved plugin catalogue: the file that says which plugins Hermes may not load |
 | `agent_hosts/hook_switches.py` | Every file an agent reads a hooks-off switch from — the ONE list every layer reads |
 | `agent_hosts/installs.py` | The installed code that CALLS Blackbox's hooks — THE one list every layer guards |
+| `agent_hosts/keychain_items.py` | Each coding agent's OWN keychain items: the service names it keeps its sign-in under — the ONE definition the |
 | `agent_hosts/other_homes.py` | The config homes of a coding agent OTHER than its default one — the one list both the hook |
 | `agent_hosts/runner_record.py` | The hook runner's record: which interpreters run every agent's hooks, their binaries' hashes, and the |
 | `bounded_files/__init__.py` | Reading a small settings file safely on the hot path — one bounded reader |
@@ -1710,6 +1722,7 @@ Click a module to open its file list.
 | `bounded_files/probe_stamp.py` | One shared "last probe" time across every Blackbox process on this machine |
 | `browser_boundary/__init__.py` | The browser boundary two web apps share |
 | `canonical_json/__init__.py` | One text per JSON-like value, for a digest: the same value always gives the same text, whatever the |
+| `code_identity/__init__.py` | Which Blackbox code a running process loaded, and whether the code on disk is still that code |
 | `code_signing/__init__.py` | Whether a program's code signature is REAL — verified, not just displayed (read-only) |
 | `code_signing/platform/__init__.py` | The operating-system seam of:mod:`kernel.code_signing`: the commands that ask the system who |
 | `code_signing/platform/macos.py` | macOS: who signed a program, asked of ``codesign`` and Gatekeeper's ``spctl`` (see |
@@ -1768,6 +1781,7 @@ Click a module to open its file list.
 | `persistence_places/package_settings.py` | Build tools' and package managers' settings the person's next build or install obeys |
 | `persistence_places/run_later.py` | The settings files the person's tools run code from later, and what DEC-080 decided for each group |
 | `persistence_places/schedules.py` | The commands that leave a job in a persistence place without naming its file — the half of |
+| `persistence_places/shell_lines.py` | Which lines written into a shell startup file deserve a second look |
 | `persistence_places/tool_start.py` | The person's tool start files: Vim, Neovim and Emacs run theirs as code each |
 | `persistence_places/xdg_homes.py` | The person's moved config and data folders: systemd's user |
 | `process_guard/__init__.py` | Blackbox's own long-running processes kept out of reach of other programs of the same user |
@@ -1785,6 +1799,7 @@ Click a module to open its file list.
 | `session_token/__init__.py` | The dashboard's change token, where Blackbox's OWN programs read it — never through the dashboard |
 | `settings.py` | Read/write the user-tunable Blackbox detection policy |
 | `shell_path/__init__.py` | A folder Blackbox puts FIRST on the person's PATH, through one marked block in their shell |
+| `shell_path/start_files.py` | The shells' own start files in a home, by their literal paths: the ONE list every OS's sandbox profile opens while |
 | `signing/__init__.py` | Signing — the one envelope every signed Blackbox statement uses |
 | `signing/authority.py` | The two trust authorities — who may say what, and in which graph |
 | `signing/envelope.py` | Signed statements — the one envelope every signed Blackbox statement uses |
@@ -1821,7 +1836,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>agent_hooks/</code></b> · 56 files · 11,331 lines</summary>
+<summary><b><code>agent_hooks/</code></b> · 57 files · 11,498 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -1850,6 +1865,7 @@ Click a module to open its file list.
 | `observe/platform/macos.py` | macOS: the process list and one process's environment (read-only) |
 | `observe/platform/unsupported.py` | An operating system without a port yet: no process can be read, so nothing is observed |
 | `observe/sender.py` | Whether a hook event reaching the dashboard was sent by Blackbox's hook runner, run by that agent |
+| `observe/session_start.py` | An agent session's start, told to whoever listens (the PATH-block guard, the sandbox check), and the refusal of a |
 | `owners.py` | Which agent instance owns something: a recorded finding, or a running process |
 | `permission_risks.py` | Which settings and command-line flags make a coding agent act WITHOUT asking its person |
 | `process_facts.py` | What a running process IS: its program, who signed it (verified) and whether it runs sandboxed |

@@ -37,6 +37,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from typing import Any, Optional
 
 from ...kernel import protected_defaults
 from ...kernel.bounded_files import read_small_text
@@ -57,6 +58,7 @@ class Asker:
     read: bool = True
     automated: str = ""   # the automation flag or injection variable its process tree runs with ("" = none)
     scope: str = ""       # the AI agent's sandbox scope it runs in (Linux), "" when none
+    cwd: str = ""         # the asking process's own working folder ("" when not known): what it may name files under
 
     @property
     def browser(self) -> bool:
@@ -209,7 +211,46 @@ def who_asks(client_port: int, server_port: int) -> Asker:
     automated = automation_of([pid, responsible, *(chain or {})], commands)
     scope, scope_read = agent_scope_of([pid, responsible])
     return Asker(pid, platform.process_path(pid), signer_of(pid), agent, read=chain is not None and scope_read,
-                 automated=automated, scope=scope)
+                 automated=automated, scope=scope, cwd=platform.process_cwd(pid))
+
+
+def session_process(sender: Any, agent: str) -> tuple[int, Optional[float]]:
+    """The *agent* process a session-start hook belongs to, and when it started (``(0, None)`` when no process holds
+    *sender*'s connection). Found while the hook's request is still open, through the process holding the connection's
+    client end (the hook) and its parents (``observe.agent_of``); the hook itself only when no parent is that agent.
+
+    WHY the agent and not the hook (security review K8, re-review M): the OS is asked later, on the recorder thread,
+    when the short-lived hook may have exited (COULD_NOT_TELL, which Block mode refuses); the agent process is inside
+    the same sandbox (the launcher execs it in place) and lives for the whole session."""
+    hook = platform.connection_owner(int(sender.sender_port), int(sender.dashboard_port)) \
+        if sender is not None and sender.sender_port and sender.dashboard_port else None
+    if not hook:
+        return 0, None
+    chain = observe.ancestry(int(hook))
+    if chain is None:   # an OS that cannot read one process's parents: the whole list
+        chain = observe.read_table()
+    pid = (observe.agent_of(chain, int(hook), agent) if agent else 0) or int(hook)
+    return pid, _create_time(pid)
+
+
+def _create_time(pid: int) -> Optional[float]:
+    """*pid*'s start time as psutil gives it, or None when it is gone or unreadable: the ONE definition
+    (``shields.files.sandbox.platform.sandbox_check.process_started``, security review L1; a test holds the two equal),
+    restated here because this package may not import the shields."""
+    try:
+        import psutil
+        return psutil.Process(pid).create_time()
+    except Exception:   # health: allow BLE001 -- gone or unreadable: could not tell
+        return None
+
+
+def launch_folder(pid: int, agent: str) -> str:
+    """The working folder of the *agent* process that *pid* belongs to (``observe.agent_of``: the nearest ancestor that is
+    that agent): where the agent was started, "" when no such process is found. A broker judges a request there, never
+    in a folder the request names (security review B2)."""
+    chain = observe.ancestry(pid) or {}
+    top = observe.agent_of(chain, pid, agent) if agent else 0
+    return platform.process_cwd(top) if top else ""
 
 
 def agent_scope_of(pids: list[int]) -> tuple[str, bool]:
@@ -226,4 +267,4 @@ def agent_scope_of(pids: list[int]) -> tuple[str, bool]:
     return "", True
 
 
-__all__ = ["AUTOMATION_FLAGS", "AUTOMATION_VARIABLES", "INJECTION_VARIABLES", "PROFILE_FLAGS", "Asker", "agent_scope_of", "automation_of", "signer_of", "who_asks"]
+__all__ = ["AUTOMATION_FLAGS", "AUTOMATION_VARIABLES", "INJECTION_VARIABLES", "PROFILE_FLAGS", "Asker", "agent_scope_of", "automation_of", "launch_folder", "session_process", "signer_of", "who_asks"]

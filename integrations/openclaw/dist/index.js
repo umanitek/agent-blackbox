@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:fe48057186a8931615d1980838bff83bf0c5999236561e7f0af78087ad2ff8d8 */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:c06b2e75d89f26aa6ff596f488d73308f99e4e44073f48fa6f8eb6eb860625ca */
 
 // src/consent.ts
 import { readFileSync } from "node:fs";
@@ -1389,6 +1389,9 @@ var ReportSigner = class {
     this.environment = environment;
     this.graph = graph;
   }
+  privateKey;
+  environment;
+  graph;
   sign(statementType, payload) {
     return signEnvelope(this.privateKey, { statementType, environment: this.environment, graph: this.graph }, payload);
   }
@@ -3632,7 +3635,6 @@ function trimIfNeeded(path2) {
 var VERDICT_TIMEOUT_MS = 6500;
 var LATE = "late";
 var LATE_MESSAGE = "Blackbox could not check this action in time, so it was refused. The computer may be very busy, or the action takes long to read: try it again, or in smaller steps.";
-var REFUSED = 403;
 var NOT_RUNNING = "ECONNREFUSED";
 var NOT_READ = /* @__PURE__ */ new Set([400, 413]);
 var UNREAD = "unread";
@@ -3662,7 +3664,6 @@ function readVerdict(body) {
 var VerdictClient = class {
   baseUrl;
   fetchImpl;
-  token = "";
   timeoutMs;
   /** `fetchImpl` and `timeoutMs` are seams for tests; an empty `baseUrl` means "never ask". */
   constructor(baseUrl, fetchImpl, timeoutMs = VERDICT_TIMEOUT_MS) {
@@ -3696,51 +3697,28 @@ var VerdictClient = class {
     }
   }
   async askOnce(toolName, args, signal) {
-    for (const attempt of [1, 2]) {
-      if (!this.token) this.token = await this.fetchToken(signal);
-      if (!this.token) return null;
-      const response = await this.fetchImpl(`${this.baseUrl}/api/guard/verdict`, {
-        method: "POST",
-        signal,
-        headers: { "content-type": "application/json", accept: "application/json", "x-blackbox-token": this.token },
-        body: JSON.stringify({ tool_name: toolName, args })
-      });
-      if (response.status === REFUSED && attempt === 1) {
-        this.token = "";
-        continue;
-      }
-      if (NOT_READ.has(response.status)) return UNREAD;
-      const verdict = response.ok ? readVerdict(await response.json()) : null;
-      if (verdict) return verdict;
-      return this.afterFailure(signal);
-    }
-    return null;
+    const response = await this.fetchImpl(`${this.baseUrl}/api/guard/verdict`, {
+      method: "POST",
+      signal,
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ tool_name: toolName, args })
+    });
+    if (NOT_READ.has(response.status)) return UNREAD;
+    const verdict = response.ok ? readVerdict(await response.json()) : null;
+    if (verdict) return verdict;
+    return this.afterFailure(signal);
   }
   /** "judged" when the service judges a plain, harmless call now; "error-status" when it answers it with an error
    * status (broken for every call); throws, or "not-a-verdict", when that can not be told. */
   async plainCall(signal) {
-    for (const attempt of [1, 2]) {
-      if (!this.token) this.token = await this.fetchToken(signal);
-      const response = await this.fetchImpl(`${this.baseUrl}/api/guard/verdict`, {
-        method: "POST",
-        signal,
-        headers: { "content-type": "application/json", accept: "application/json", "x-blackbox-token": this.token },
-        body: JSON.stringify({ tool_name: "exec", args: { command: "ls" } })
-      });
-      if (response.status === REFUSED && attempt === 1) {
-        this.token = "";
-        continue;
-      }
-      if (!response.ok) return "error-status";
-      return readVerdict(await response.json()) !== null ? "judged" : "not-a-verdict";
-    }
-    return "error-status";
-  }
-  async fetchToken(signal) {
-    const response = await this.fetchImpl(`${this.baseUrl}/api/session`, { signal, headers: { accept: "application/json" } });
-    if (!response.ok) return "";
-    const body = await response.json();
-    return isRecord(body) && typeof body.token === "string" ? body.token : "";
+    const response = await this.fetchImpl(`${this.baseUrl}/api/guard/verdict`, {
+      method: "POST",
+      signal,
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ tool_name: "exec", args: { command: "ls" } })
+    });
+    if (!response.ok) return "error-status";
+    return readVerdict(await response.json()) !== null ? "judged" : "not-a-verdict";
   }
 };
 function notRunning(error) {

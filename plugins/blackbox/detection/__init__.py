@@ -39,7 +39,8 @@ from .finding import FIELD_WALLET_SECRET_SENT, KIND_FLAG_ONLY, MANAGER_ORDER, PE
 from .elevation import ELEVATION_ID, detect_elevation
 from .hook_switches import detect_hook_switch_off
 from .paths.guard_settings import MATCHED as GUARD_TAMPER
-from .persistence_writes import MATCHED as STARTUP_ITEM, SHELL_MATCHED as SHELL_STARTUP, detect_persistence_write
+from .persistence_writes import (CHANGE as SHELL_CHANGE, MATCHED as STARTUP_ITEM, SHELL_MATCHED as SHELL_STARTUP,
+                                 SUSPICIOUS as SHELL_SUSPICIOUS, detect_persistence_write)
 from .privileged_writes import MATCHED as ROOT_WRITE, detect_privileged_write
 from .paths.protected import PathTouch, mentions as protected_path_mentions, touches as protected_path_touches
 from .paths.guard_paths import awk_named_paths
@@ -70,7 +71,8 @@ ALWAYS_BLOCKED: tuple[AlwaysBlocked, ...] = (
                   "launchd jobs, login items, cron and at, systemd units, SSH login files, git's settings, Homebrew's folders, and "
                   "sudo writes that change how the system starts or logs in", "startup-items"),
     AlwaysBlocked(SHELL_STARTUP, "Your shell startup files",
-                  "~/.zshrc, ~/.bashrc and the other files a new terminal runs", "shell-startup"),
+                  "~/.zshrc, ~/.bashrc and the other files a new terminal runs: open to agents by default (installers need "
+                  "them), refused in every mode for an agent you set them to ask or block for", "shell-startup"),
     AlwaysBlocked(UNREAD_CALL, "Actions Blackbox could not read", "a command it could not read in full was not checked"),
     AlwaysBlocked(MANAGER_ORDER, "Orders from whoever manages this machine", "when an add-on carries them"),
 )
@@ -125,7 +127,9 @@ __all__ = [
     'PLAIN_LOOKUP',
     'ROOT_WRITE',
     'SENSITIVE_PATH_CATEGORIES',
+    'SHELL_CHANGE',
     'SHELL_STARTUP',
+    'SHELL_SUSPICIOUS',
     'SHELL_TOOLS',
     'SKILL_DANGER_SHAPES',
     'STARTUP_ITEM',

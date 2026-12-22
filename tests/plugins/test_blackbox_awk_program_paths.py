@@ -16,6 +16,13 @@ import pytest
 from plugins.blackbox.guard import hooks
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.shields.files import mode as files_mode, protect
+from tests.plugins._shell_startup import protect_shell_startup
+
+
+@pytest.fixture(autouse=True)
+def _shell_startup_protected(monkeypatch):
+    """The person protects shell startup files (DEC-261: open by default), so each way of writing one must refuse."""
+    protect_shell_startup(monkeypatch)
 
 
 @pytest.fixture

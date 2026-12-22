@@ -13,6 +13,17 @@ Files: ``~/.zshrc`` and ``~/.zshenv`` (created when missing: macOS's default she
 read by every zsh, interactive or not) and, when they exist, ``~/.bashrc`` and ``~/.bash_profile``.
 What each way of starting an agent gets is :func:`coverage`.
 
+Only REGULAR files are read, written or removed (security review G1): with the files open to agents
+(DEC-261), an agent can replace ``~/.zshrc`` with a link — to a hook config, a FIFO, a dangling path —
+and a write through it would land outside the sandbox. A link is never followed (:func:`links` names it
+for a HIGH record); a file is read without following and only when it is a regular file of at most
+:data:`MAX_FILE_BYTES`, and written by temp file + rename, keeping its mode.
+
+The block holds only while nothing AFTER it can undo it (DEC-265, BB-107): a line that aliases or
+redefines an agent's command, clears the prompt hook, sets ``ZDOTDIR`` or changes PATH makes
+:func:`intact` False, and :func:`add` moves the block back to the end, every line of the person's as it
+was. :func:`damage` says what is wrong in each file and how loud to be.
+
 Guarding the block (KI-535, E2E full4 2026-11-22: a sandboxed agent appended to ``~/.zshrc`` and so
 could have deleted the block, sending every later agent outside the sandbox): every file a shell
 reads at start (:data:`STARTUP_FILES`) is closed to writes inside the agent sandbox, a file that
@@ -28,7 +39,10 @@ Usage::
 
 from __future__ import annotations
 
+import os
 import re
+import stat
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -41,18 +55,62 @@ END = "# <<< Blackbox agent sandbox <<<"
 #: ``.zshrc`` for interactive zsh; ``.zshenv`` for EVERY zsh — ``zsh -c``, a zsh script, an SSH
 #: command (``ssh mac 'claude -p …'``), cron with zsh — which reads no ``.zshrc``. WHY: real headless
 #: runs started that way got the agent's real program and hooks only (test VM, 2026-11-22).
-ALWAYS = (".zshrc", ".zshenv")
-IF_PRESENT = (".bashrc", ".bash_profile")
-#: Every file zsh or bash reads when it starts (or, ``.zlogout`` / ``.bash_logout``, when a login
-#: shell ends): one written into could undo the block (a PATH line after it, or ``ZDOTDIR`` pointing
-#: zsh at other files) or runs a line later, so the agent sandbox may write none of them. Linux round
-#: L1: an agent's line in ``~/.bash_logout`` passed the hooks.
-STARTUP_FILES = (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login",
-                 ".profile", ".bash_logout")
+#: ``.zprofile`` for every LOGIN zsh: ``zsh -lc`` (an IDE's task, a tool that starts an agent) reads /etc/zprofile
+#: (macOS's path_helper, which puts the system folders first) and ~/.zprofile (Homebrew's shellenv) AFTER .zshenv
+#: and no .zshrc, so only a block there puts the launchers first again (BB-111, live on the test VM 2026-12-21).
+ALWAYS = (".zshrc", ".zshenv", ".zprofile")
+#: ``.zlogin`` / ``.bash_login``: read by login shells after the others, when the person has one. NOT ``.profile``:
+#: /bin/sh reads it too and can not parse the block's zsh line (a POSIX-only block for it is separate work).
+IF_PRESENT = (".bashrc", ".bash_profile", ".zlogin", ".bash_login")
+from .start_files import FISH_START_FILE as FISH_START_FILE, STARTUP_FILES as STARTUP_FILES   # the one list (G2, K7)
+from .start_files import linked_start_files as linked_start_files, shell_start_files as shell_start_files
+#: The largest startup file read (a larger one is not read: never acted on, and reported).
+MAX_FILE_BYTES = 1024 * 1024
+
+
+def _kind(path: Path) -> str:
+    """"missing", "regular", "link" or "other" (a FIFO, a folder …), never following a link."""
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "other"
+    return "regular" if stat.S_ISREG(mode) else "link" if stat.S_ISLNK(mode) else "other"
+
+
+def _read(path: Path) -> Optional[str]:
+    """*path*'s text ("" when it does not exist), or None when it may not be acted on: a link, not a regular file,
+    unreadable or larger than :data:`MAX_FILE_BYTES` (read without following, never blocking on a FIFO)."""
+    kind = _kind(path)
+    if kind == "missing":
+        return ""
+    if kind != "regular":
+        return None
+    text = read_small_text(str(path), MAX_FILE_BYTES, nofollow=True)
+    return None if text is None else text.removeprefix("\ufeff")
+
+
+def read_start_file(path: Path) -> Optional[str]:
+    """A shell start file's text the safe way (:func:`_read`): "" when it does not exist, None when it may not be acted
+    on (a link, not a regular file, too large)."""
+    return _read(path)
+
+
+def _write(path: Path, text: str) -> None:
+    """*text* into *path* by temp file + rename (a link put there meanwhile is replaced, never written through),
+    keeping the file's mode."""
+    try:
+        mode = os.lstat(path).st_mode & 0o777
+    except OSError:
+        mode = 0o644
+    atomic_write(path, text, mode=mode)
 
 
 def _files(home: Path) -> list[Path]:
-    return [home / name for name in ALWAYS] + [home / name for name in IF_PRESENT if (home / name).is_file()]
+    """The files :func:`add` keeps the block in: :data:`ALWAYS`, and :data:`IF_PRESENT` that exist (a link too, to
+    be reported, never followed)."""
+    return [home / name for name in ALWAYS] + [home / name for name in IF_PRESENT if _kind(home / name) != "missing"]
 
 
 def without_block(text: str) -> str:
@@ -96,13 +154,23 @@ def _legacy_block(folder: Path) -> str:
 #: A line that could take an agent command away from Blackbox's launcher or switch the block off:
 #: PATH itself, the prompt hooks, another startup folder, the shell's command cache, Blackbox's
 #: own words — and an alias, function or unset of an agent's command (built below).
-_UNDOES_ALWAYS = (r"\bPATH\b", r"\bpath\s*[+=(]", r"precmd", r"PROMPT_COMMAND", r"add-zsh-hook", r"ZDOTDIR",
+#: What moves PATH: PATH itself, and a line that sets it out of sight — ``eval "$(brew shellenv)"``, path_helper, a
+#: sourced env file (``. ~/.cargo/env``, ``. ~/.local/bin/env``) (BB-111).
+_PATH_MOVERS = (r"\bPATH\b", r"\bpath\s*[+=(]", r"\beval\b", r"^[ \t]*(?:source|\.)[ \t]")   # one line: never \s* across lines
+_UNDOES_ALWAYS = (*_PATH_MOVERS, r"precmd", r"PROMPT_COMMAND", r"add-zsh-hook", r"ZDOTDIR",
                   r"\bhash\b", r"\brehash\b", r"blackbox", r"agent-bin", FUNCTION)
 _AGENT_COMMANDS = sorted({command for host in agent_hosts.HOSTS for command in host.commands} | {"cursor", "windsurf"})
 _AGENT_COMMAND = r"\b(?:" + "|".join(map(re.escape, _AGENT_COMMANDS)) + ")"
 _UNDOES = AnyOf(*_UNDOES_ALWAYS, _AGENT_COMMAND + r"\s*\(\s*\)",
                 Chain(r"\b(?:alias|unalias|unset|unfunction|function|builtin|command|disable)\b", r"[^#\n]", _AGENT_COMMAND + r"\b",
                       flags=re.IGNORECASE), flags=re.IGNORECASE)
+
+
+#: Of those, all but what only moves PATH (an installer's line, notice level when it follows the block): high.
+_LOUD = AnyOf(*(pattern for pattern in _UNDOES_ALWAYS if pattern not in _PATH_MOVERS),
+              _AGENT_COMMAND + r"\s*\(\s*\)",
+              Chain(r"\b(?:alias|unalias|unset|unfunction|function|builtin|command|disable)\b", r"[^#\n]", _AGENT_COMMAND + r"\b",
+                    flags=re.IGNORECASE), flags=re.IGNORECASE)
 
 
 def undoing_lines(added: str, before: str = "") -> list[str]:
@@ -134,21 +202,46 @@ def _write_created(paths: set[str]) -> None:
         record.unlink(missing_ok=True)
 
 
+def after_block(text: str) -> str:
+    """What follows Blackbox's block in *text* ("" when it holds none)."""
+    start = text.find(BEGIN)
+    end = text.find(END, start) if start >= 0 else -1
+    return text[end + len(END):] if end >= 0 else ""
+
+
+#: Files read only by an INTERACTIVE shell: the block puts its folder first again before every prompt there, so a
+#: PATH line after it is the person's own (KI-540); in the others (``zsh -c`` reads .zshenv, ``bash -lc`` reads
+#: .bash_profile) nothing re-asserts it, so a PATH line after the block undoes it.
+INTERACTIVE_ONLY = (".zshrc", ".bashrc")
+
+
+def _undoing_after(text: str, name: str) -> list[str]:
+    """The lines after the block in file *name*'s *text* that could undo it (see :data:`INTERACTIVE_ONLY`)."""
+    lines = undoing_lines(after_block(text))
+    return [line for line in lines if _LOUD.search(line)] if name in INTERACTIVE_ONLY else lines
+
+
+def _holds(text: str, wanted: str, name: str) -> bool:
+    """The block is there exactly once, as Blackbox wrote it, and nothing after it could undo it."""
+    return _holds_exactly(text, wanted) and not _undoing_after(text, name)
+
+
 def add(folder: Path, home: Optional[Path] = None) -> list[Path]:
-    """Puts the block for *folder* at the END of each startup file; answers the files changed."""
+    """Puts the block for *folder* at the END of each startup file — again, when a line after it could undo it;
+    answers the files changed. A file that may not be acted on (a link, not a regular file) is left alone."""
     home = home or Path.home()
     changed = []
     wanted_block = block(folder)
     for path in _files(home):
-        text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
-        if _holds_exactly(text, wanted_block):
-            continue   # already whole, wherever it sits: the person's file is never rewritten
+        text = _read(path)
+        if text is None or _holds(text, wanted_block, path.name):
+            continue   # never through a link; a whole block nothing undoes stays where it is
         base = without_block(text)
         wanted = base + ("" if not base or base.endswith("\n") else "\n") + wanted_block
         if wanted != text:
-            if not path.exists():
+            if _kind(path) == "missing":
                 _write_created(_created() | {str(path)})
-            path.write_text(wanted, encoding="utf-8")
+            _write(path, wanted)
             changed.append(path)
     return changed
 
@@ -159,15 +252,15 @@ def remove(home: Optional[Path] = None) -> list[Path]:
     changed, created = [], _created()
     for name in ALWAYS + IF_PRESENT:
         path = home / name
-        if not path.is_file():
-            continue
-        text = path.read_text(encoding="utf-8-sig")
+        text = _read(path)
+        if not text:
+            continue   # missing, empty, or not a regular file: never acted on through a link
         cleaned = without_block(text)
         if cleaned != text and not cleaned.strip() and str(path) in created:
             path.unlink()   # Blackbox made it for its block, and only the block was in it
             changed.append(path)
         elif cleaned != text:
-            path.write_text(cleaned, encoding="utf-8")
+            _write(path, cleaned)
             changed.append(path)
         created.discard(str(path))
     _write_created(created)
@@ -177,15 +270,13 @@ def remove(home: Optional[Path] = None) -> list[Path]:
 def present(home: Optional[Path] = None) -> bool:
     """True when a startup file holds Blackbox's block."""
     home = home or Path.home()
-    return any((home / name).is_file() and BEGIN in (home / name).read_text(encoding="utf-8-sig")
-               for name in ALWAYS + IF_PRESENT)
+    return any(BEGIN in (_read(home / name) or "") for name in ALWAYS + IF_PRESENT)
 
 
 def holding(home: Optional[Path] = None) -> list[Path]:
     """The startup files that hold Blackbox's block now."""
     home = home or Path.home()
-    return [home / name for name in ALWAYS + IF_PRESENT
-            if (home / name).is_file() and BEGIN in (home / name).read_text(encoding="utf-8-sig")]
+    return [home / name for name in ALWAYS + IF_PRESENT if BEGIN in (_read(home / name) or "")]
 
 
 def section(text: str) -> str:
@@ -202,13 +293,52 @@ def _holds_exactly(text: str, wanted: str) -> bool:
 
 
 def intact(folder: Path, home: Optional[Path] = None) -> bool:
-    """True when every file :func:`add` writes holds the block for *folder* exactly once and byte
-    for byte as Blackbox wrote it — wherever it sits (the block re-asserts PATH before every prompt,
-    so lines the person adds after it are theirs, KI-540)."""
+    """True when every file :func:`add` writes is a regular file holding the block for *folder* exactly once, byte
+    for byte as Blackbox wrote it, with nothing after it that could undo it (a harmless line the person adds after
+    it is theirs, KI-540). Measured, never read back from a saved state (LES-166); costs a few small reads."""
     home = home or Path.home()
     wanted = block(folder)
-    return all(_holds_exactly(path.read_text(encoding="utf-8-sig") if path.is_file() else "", wanted)
-               for path in _files(home))
+    return all((text := _read(path)) is not None and _holds(text, wanted, path.name) for path in _files(home))
+
+
+@dataclass(frozen=True)
+class Damage:
+    """What is wrong with the block in one file: *kind* "link" (never followed), "unreadable" (not a regular file,
+    or too large), "missing", "changed" or "after" (a line after it could undo it: *lines*, at most
+    :data:`MAX_DAMAGE_LINES`); *severity* "high", or "medium" for PATH lines only after the block (an installer's,
+    in a file a non-interactive shell reads)."""
+
+    path: Path
+    kind: str
+    severity: str
+    lines: tuple[str, ...] = ()
+
+
+MAX_DAMAGE_LINES = 20
+
+
+def damage(folder: Path, home: Optional[Path] = None) -> list[Damage]:
+    """Every file whose block is not as :func:`intact` wants it, with what is wrong (:class:`Damage`)."""
+    home = home or Path.home()
+    wanted, found = block(folder), []
+    for path in _files(home):
+        kind, text = _kind(path), _read(path)
+        if kind == "link":
+            found.append(Damage(path, "link", "high"))
+        elif text is None:
+            found.append(Damage(path, "unreadable", "high"))
+        elif not _holds_exactly(text, wanted):
+            found.append(Damage(path, "changed" if BEGIN in text else "missing", "high"))
+        elif lines := _undoing_after(text, path.name):
+            loud = any(_LOUD.search(line) for line in lines)
+            found.append(Damage(path, "after", "high" if loud else "medium", tuple(lines[:MAX_DAMAGE_LINES])))
+    return found
+
+
+def links(home: Optional[Path] = None) -> list[Path]:
+    """The startup files Blackbox keeps its block in that are links now (never followed: the caller raises HIGH)."""
+    home = home or Path.home()
+    return [home / name for name in ALWAYS + IF_PRESENT if _kind(home / name) == "link"]
 
 
 def upgradable(folder: Path, home: Optional[Path] = None) -> bool:
@@ -216,7 +346,7 @@ def upgradable(folder: Path, home: Optional[Path] = None) -> bool:
     earlier text): writing the current one is an upgrade, not a restoration."""
     home = home or Path.home()
     old, current = _legacy_block(folder), block(folder)
-    texts = [path.read_text(encoding="utf-8-sig") for path in _files(home) if path.is_file()]
+    texts = [text for path in _files(home) if (text := _read(path))]
     # A file already holding the current block (``.zshenv``, added later) is not a removal.
     stale = [text for text in texts if not _holds_exactly(text, current)]
     return bool(stale) and all(_holds_exactly(text, old) for text in stale)
@@ -226,8 +356,12 @@ def upgradable(folder: Path, home: Optional[Path] = None) -> bool:
 LAUNCH_MODES = (
     ("interactive zsh or bash (a terminal window)", (".zshrc", ".bashrc", ".bash_profile")),
     ("zsh run without a terminal (zsh -c, a zsh script, an SSH command, cron with zsh)", (".zshenv",)),
+    # the LAST of these a login shell reads decides (see LAST_READ)
+    ("a login zsh without a terminal (zsh -lc: an IDE's task, a tool that starts an agent)", (".zlogin", ".zprofile")),
     ("a program started by one of those (an IDE's terminal, a script run from a terminal)", (".zshrc", ".zshenv")),
 )
+#: The launch modes whose files are listed read-last first: the first that exists must hold the block (BB-111).
+LAST_READ = frozenset(launch for launch, files in LAUNCH_MODES if launch.startswith("a login zsh"))
 #: Ways Blackbox can not reach without changing the system: they never read a startup file.
 UNCOVERED_MODES = ("/bin/sh or bash scripts started outside a terminal, launchd jobs, and apps that start an agent "
                    "with their own PATH: they run the agent's real program, with Blackbox's hooks only",)
@@ -238,11 +372,13 @@ def coverage(folder: Path, home: Optional[Path] = None) -> list[dict[str, object
     ``[{"launch": words, "covered": bool, "how": the startup file that does it, or why not}]``."""
     home = home or Path.home()
     wanted = block(folder)
-    whole = {name for name in ALWAYS + IF_PRESENT
-             if (home / name).is_file() and _holds_exactly((home / name).read_text(encoding="utf-8-sig"), wanted)}
+    whole = {name for name in ALWAYS + IF_PRESENT if _holds(_read(home / name) or "", wanted, name)}
     rows: list[dict[str, object]] = []
     for launch, files in LAUNCH_MODES:
         found = [name for name in files if name in whole]
+        if launch in LAST_READ:   # only the file read last counts: one after it may undo the block
+            last = next((name for name in files if _kind(home / name) != "missing"), files[-1])
+            found = [last] if last in whole else []
         rows.append({"launch": launch, "covered": bool(found),
                      "how": f"~/{found[0]} puts the launchers first" if found else f"no Blackbox block in {', '.join('~/' + n for n in files)}"})
     rows += [{"launch": launch, "covered": False, "how": "never reads a startup file"} for launch in UNCOVERED_MODES]

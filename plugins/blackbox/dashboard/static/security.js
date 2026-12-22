@@ -192,7 +192,7 @@
     getJSON: async (url) => { const view = await getJSON(url); drawAlwaysOn(view); return view; },
     post: (name, body) => post(FILE_SHIELD + name, body),
     hosts: { list: "sec-perms", restart: "sec-perm-restart", rules: "sec-perm-rules", never: "sec-never", note: "sec-perm-note",
-             scope: "sec-perm-scope" },
+             scope: "sec-perm-scope", asks: "sec-asks" },
   });
 
   $("sec-mode-audit").addEventListener("click", () => save({ mode: "audit" }, "sec-mode-note"));
@@ -206,4 +206,6 @@
   }).catch(() => {});
   loadSettings();
   card.read();
+  card.readAsks();
+  setInterval(() => card.readAsks(), 5000);   // an agent's question shows up while the page is open
 })();

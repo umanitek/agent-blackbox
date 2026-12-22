@@ -119,8 +119,26 @@ if [ -f "$once" ]; then
     if [ -n "$(find "$taken" -mmin -{ONCE_MINUTES} 2>/dev/null)" ]; then profile="$taken"; else rm -f "$taken"; fi
   fi
 fi
-digest=$(sed -n '2s/.*sha256:\\([0-9a-f]*\\).*/\\1/p' "$profile" 2>/dev/null)
-BLACKBOX_SANDBOX_PROFILE="$profile#$digest"; export BLACKBOX_SANDBOX_PROFILE
+{verified_digest(suffix)}BLACKBOX_SANDBOX_PROFILE="$profile#$digest"; export BLACKBOX_SANDBOX_PROFILE
+"""
+
+
+def verified_digest(suffix: str) -> str:
+    """The shell lines that set ``$digest`` to the digest of ``$profile`` by the ONE formula (``profiles.verified_digest``,
+    DEC-286; security re-review M): the text without its digest marker, after ``agent <id>`` and a newline for an
+    agent's profile (``profiles/<id><suffix>``, its project profiles in ``profiles/<id>/``, and their allow-once and
+    per-run copies), sha256, the first 16 hex. Empty when it does not match the marker line 2 carries (a profile changed
+    after Blackbox wrote it), or nothing can hash here: never a value read from the marker alone."""
+    return f"""case "$profile" in
+  */profiles/*/*) agent=$(basename "$(dirname "$profile")") ;;
+  */profiles/*) agent=$(basename "$profile"); agent="${{agent%%{RUN_INFIX}*}}"; agent="${{agent%{suffix}}}"; agent="${{agent%.once}}" ;;
+  *) agent= ;;
+esac
+marked=$(sed -n '2s/.* sha256:\\([0-9a-f]*\\)$/\\1/p' "$profile" 2>/dev/null)
+if command -v shasum >/dev/null 2>&1; then hash="shasum -a 256"; else hash=sha256sum; fi
+digest=$({{ if [ -n "$agent" ]; then printf 'agent %s\\n' "$agent"; fi
+  awk 'NR == 2 {{ sub(/ sha256:[0-9a-f]*$/, ""); sub(/[ \\t]+$/, "") }} {{ print }}' "$profile"; }} 2>/dev/null | $hash 2>/dev/null | cut -c1-16)
+if [ -z "$marked" ] || [ "$digest" != "$marked" ]; then digest=; fi
 """
 
 

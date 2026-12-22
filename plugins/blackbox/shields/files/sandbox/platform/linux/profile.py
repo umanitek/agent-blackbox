@@ -329,8 +329,8 @@ def render(places: Places, digest_line: str = "", allowances: Allowances = Allow
            runtime: str = "") -> str:
     """The policy for *places* with the permissions *allowances* lets through: the permission lines,
     then the never-list after its mark. *home* / *runtime* default to this person's."""
-    home = home or os.path.realpath(os.path.expanduser("~"))
-    runtime = runtime or runtime_dir()
+    home, runtime = home or os.path.realpath(os.path.expanduser("~")), runtime or runtime_dir()
+    places = closing.shell_startup_open(places, allowances.lifted, home)   # DEC-261: open when let through
     lines = [HEADER, f"# Blackbox agent sandbox — generated, do not edit. {digest_line}".rstrip()]
     lines += permission_lines(allowances, home, runtime)
     lines.append(NEVER_MARK)

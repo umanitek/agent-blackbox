@@ -24,6 +24,7 @@ Usage::
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -34,7 +35,7 @@ from .....kernel.config import load_blackbox_config
 from ....shield_api import ShieldContext
 from .. import platform
 from ..packages import job_read, jobs
-from . import applescript, stop
+from . import admin, applescript, keychain_items, stop
 from .asking import WAITING, Asking, Planned, decide
 from .open_apps import open_app
 from .open_links import open_link
@@ -51,17 +52,34 @@ def _answered_at_once(door: Callable[[ShieldContext, Mapping[str, Any]], Planned
 
 
 API_WRITES = {"open-link": _answered_at_once(open_link), "open-app": _answered_at_once(open_app),
-              "applescript": _answered_at_once(applescript.run)}
+              "applescript": _answered_at_once(applescript.run), "admin": _answered_at_once(admin.run),
+              # answered in the reply itself, never a job: a keychain value must not stay readable by a job id
+              "keychain": keychain_items.keychain}
 API_READS = {"action-job": job_read}
 
 
+#: The action a stand-in hands its words to (``brew-client.py … --action <name>``): its endpoint in :data:`API_WRITES`.
+_ACTION = re.compile(r"--action ([\w-]+)")
+
+
 def install_shims(tools: Path, dashboard_url: str = "") -> None:
-    """The brokered actions' stand-ins in the sandbox's tools folder (first on the sandboxed PATH only)."""
+    """The brokered actions' stand-ins in the sandbox's tools folder (first on the sandboxed PATH only).
+
+    Fail-safe (the 1.9.1 review, A1): a stand-in is written only when every action it hands its words to is an
+    endpoint here. Otherwise the program keeps what it did before its go-between existed
+    (``platform.unserved_standin``: ``sudo`` refuses and says why; ``security`` has no stand-in, and one left by an
+    earlier build is removed), so a go-between that is missing never refuses every call."""
     url = dashboard_url or f"http://127.0.0.1:{load_blackbox_config().dashboard_port}"
     for name, shim in platform.broker_shims(str(tools), engine_link.stable(sys.executable), url).items():
+        if any(action not in API_WRITES for action in _ACTION.findall(shim)):
+            shim = platform.unserved_standin(name)
         path = tools / name
-        if shim and tools.is_dir() and (read_small_text(str(path), 256 * 1024) != shim or not os.access(path, os.X_OK)):
+        if not shim:
+            if _ACTION.search(read_small_text(str(path), 256 * 1024) or ""):
+                path.unlink(missing_ok=True)
+            continue
+        if tools.is_dir() and (read_small_text(str(path), 256 * 1024) != shim or not os.access(path, os.X_OK)):
             atomic_write(path, shim, mode=0o755)
 
 
-__all__ = ["API_READS", "API_WRITES", "WAITING", "Asking", "Planned", "applescript", "decide", "install_shims", "stop"]
+__all__ = ["API_READS", "API_WRITES", "WAITING", "Asking", "Planned", "admin", "applescript", "decide", "install_shims", "keychain_items", "stop"]

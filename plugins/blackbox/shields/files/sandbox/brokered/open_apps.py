@@ -119,7 +119,7 @@ def open_app(context: ShieldContext, body: Mapping[str, Any]) -> Planned:
     if set(body) - {"argv", "pid", "cwd"}:
         raise ShieldApiError(400, "a request carries the app and the files only")
     asked = Asking.of(context, body)
-    app, files, persons = parse(body.get("argv"), asked.folder)
+    app, files, persons = parse(body.get("argv"), asked.cwd)   # a relative file: where the agent works
     if app == FOLDER:
         return _open_folder(asked, files[0])
     name = os.path.splitext(os.path.basename(app))[0]   # "Preview" (.app), "org.gnome.Evince" (.desktop)

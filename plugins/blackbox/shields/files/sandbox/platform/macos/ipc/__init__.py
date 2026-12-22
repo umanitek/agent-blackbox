@@ -9,6 +9,6 @@ Usage::
 
 from __future__ import annotations
 
-from .posix import AGENT_IPC_PREFIXES, SYSTEM_READ_ONLY, posix_ipc_lines
+from .posix import AGENT_IPC_PREFIXES, QUIET_SEGMENTS, SYSTEM_READ_ONLY, posix_ipc_lines
 
-__all__ = ["AGENT_IPC_PREFIXES", "SYSTEM_READ_ONLY", "posix_ipc_lines"]
+__all__ = ["AGENT_IPC_PREFIXES", "QUIET_SEGMENTS", "SYSTEM_READ_ONLY", "posix_ipc_lines"]

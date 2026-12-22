@@ -11,7 +11,7 @@ import time
 from typing import Any
 from .. import attach, audit
 from . import platform
-from ..kernel import constants, process_guard
+from ..kernel import code_identity, constants, process_guard
 from ..kernel.bounded_files import atomic_write, read_json_object
 from ..kernel.config import load_blackbox_config
 
@@ -61,7 +61,16 @@ def record_when_serving(server: Any) -> None:
     threading.Thread(target=watch, name="blackbox-dashboard-record", daemon=True).start()   # health: allow HX012 -- writes one file under Blackbox's home, no profile scope
 
 
+def serving(server: Any) -> None:
+    """What the dashboard does once its server exists: it records itself once it holds its port, and it watches its
+    own code (BB-112): under its launchd job or systemd unit it ends cleanly when an upgrade wrote new code, and the
+    service starts the new code."""
+    record_when_serving(server)
+    code_identity.restart_when_stale(lambda: setattr(server, "should_exit", True), threading.Event(), name="the dashboard")
+
+
 def cmd_dashboard(args: argparse.Namespace) -> int:
+    code_identity.remember()   # the code this process starts with, before anything else is imported (BB-112)
     cfg = load_blackbox_config()
     port = args.port or cfg.dashboard_port
     # Before the port is touched: where the system's service runs the dashboard, a start by hand goes through
@@ -96,7 +105,7 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     guarded = process_guard.make_private()
     if guarded != process_guard.PRIVATE:
         logger.warning("the dashboard's memory is not kept from other programs of this user: %s", guarded)
-    start_dashboard(port, prepare=record_when_serving)
+    start_dashboard(port, prepare=serving)
     return 0
 
 

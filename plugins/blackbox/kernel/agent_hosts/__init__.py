@@ -324,6 +324,7 @@ from . import installs  # the installed code that calls the hooks (LES-137)
 from . import runner_record  # the interpreters that run the hooks, their hashes and install folders
 from . import hermes_catalog  # the saved catalogue that decides whether Hermes loads Blackbox
 from . import agent_installs  # each agent's install as Blackbox recorded it (BB-074)
+from . import keychain_items  # each agent's own keychain items (BB-114)
 
 
 def host(agent_id: str) -> Optional[Host]:
@@ -347,4 +348,4 @@ _COMMANDS = tuple(program for one in HOSTS for program in one.programs if progra
 
 
 __all__ = ["BY_ID", "DECISION_TOO_LATE", "EVENTS", "HERMES_ID", "HERMES_NAME", "HOOK_WAIT_FLOOR_SECONDS", "HOOK_WAIT_SECONDS", "HOSTS", "PLACEHOLDER_MARK", "PROTECTION_HOOKS", "PROTECTION_SANDBOXED", "PROTECTION_SHELLS", "TOOL_KINDS", "USER_BIN_DIRS",
-           "HookTimeout", "Host", "agent_installs", "hermes_catalog", "hook_callers", "hook_switches", "host", "installs", "is_agents_program", "other_homes", "product_name", "runner_record"]
+           "HookTimeout", "Host", "agent_installs", "hermes_catalog", "hook_callers", "hook_switches", "host", "installs", "is_agents_program", "keychain_items", "other_homes", "product_name", "runner_record"]

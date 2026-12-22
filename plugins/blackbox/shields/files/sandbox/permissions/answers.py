@@ -34,7 +34,7 @@ from .....kernel.settings import write_settings
 from ....shield_api import ShieldApiError
 from . import grants, requests
 from .catalogue import BY_ID
-from .model import Choice, Mode, OnceGrant, PermissionRequest, Route, Rule, Scope
+from .model import Choice, Mode, OnceGrant, PermissionRequest, Route, Rule, Scope, target_lasts, target_words
 from .section import SECTION, as_section, current
 
 logger = logging.getLogger(__name__)
@@ -44,9 +44,29 @@ Act = Callable[[PermissionRequest], None]
 
 
 def choices(request: PermissionRequest) -> list[str]:
-    """The answers offered for *request* (AppleScript: never "always", F5)."""
-    allowed = Mode.ALLOW in BY_ID[request.permission].modes
-    return [Choice.ONCE.value] + ([Choice.ALWAYS.value] if allowed else []) + [Choice.KEEP_BLOCKED.value]
+    """The answers offered for *request*: once, this agent type, every agent, deny, and ``always`` (F3). A permission
+    that is never allowed for good (AppleScript, F5) offers once and deny only; a request from an agent Blackbox could
+    not name offers no "this agent type", so an unknown agent never becomes every agent."""
+    # A permission not offered yet takes no rule (the writer refuses one), so it is never offered for good either.
+    permission = BY_ID[request.permission]
+    if Mode.ALLOW not in permission.modes or not permission.controllable \
+            or (request.target and not target_lasts(permission.targets, request.target)):
+        return [Choice.ONCE.value, Choice.KEEP_BLOCKED.value]
+    named_agent = [Choice.AGENT.value] if request.agent else []
+    return [Choice.ONCE.value, *named_agent, Choice.ALL.value, Choice.KEEP_BLOCKED.value, *([Choice.ALWAYS.value] if request.agent else [])]
+
+
+def _rule_scope(request: PermissionRequest, choice: Choice, in_project: bool) -> Scope:
+    """Where a lasting allow applies: ``always`` this agent in this project (F3); ``agent`` this agent type and ``all``
+    every agent, in every project unless *in_project* (the project tick) keeps them to the request's project."""
+    if choice is Choice.ALWAYS:
+        return Scope(agent=request.agent, project=request.project)
+    project = request.project if in_project else ""
+    return Scope(agent=request.agent if choice is Choice.AGENT else "", project=project)
+
+
+#: The lasting answers: each writes a rule (:func:`_rule_scope`).
+LASTING = (Choice.AGENT, Choice.ALL, Choice.ALWAYS)
 
 
 #: Who asked, when Blackbox could not tell which agent it was (a refusal seen with no agent name).
@@ -61,14 +81,30 @@ def asker(request: PermissionRequest) -> str:
     return name + (f" in {request.project}" if request.project else "")
 
 
+def offered(request: PermissionRequest) -> list[dict[str, str]]:
+    """The answers a person is shown for *request*, in the words every client uses (the dashboard, a companion app, a
+    notification): Allow once, Allow for <agent>, Allow for every agent, Deny. ``always`` (F3) stays answerable for an
+    older client but is not offered: the project choice (:func:`row`'s ``project_choice``) says the same."""
+    labels = {Choice.ONCE.value: "Allow once", Choice.AGENT.value: f"Allow for {product_name(request.agent)}" if request.agent else "",
+              Choice.ALL.value: "Allow for every agent", Choice.KEEP_BLOCKED.value: "Deny"}
+    return [{"choice": each, "label": labels[each]} for each in choices(request) if labels.get(each)]
+
+
 def row(request: PermissionRequest) -> dict[str, Any]:
-    """One request as the ``permission-requests`` read shows it."""
+    """One request as the ``permission-requests`` read shows it: what it is, who asks, the answers offered
+    (:func:`offered`), the ``default`` one (this agent type when it is known, else once), and ``project_choice`` (the
+    project a lasting allow may be kept to, "" when there is none)."""
+    answers = offered(request)
+    lasting = any(each["choice"] in (Choice.AGENT.value, Choice.ALL.value) for each in answers)
     permission = BY_ID[request.permission]
     return {"id": request.id, "permission": request.permission, "name": permission.name, "cost": permission.cost,
             "agent": request.agent, "agent_name": product_name(request.agent) if request.agent else UNKNOWN_AGENT, "instance": request.instance,
             "project": request.project, "what": request.what, "detail": request.detail, "created": request.created,
-            "choices": choices(request),
-            "text": f"{asker(request)} wants to use {permission.name}."}
+            "choices": choices(request), "answers": answers,
+            "default": Choice.AGENT.value if request.agent and lasting else Choice.ONCE.value,
+            "project_choice": request.project if lasting else "",
+            "target": request.target,
+            "text": f"{asker(request)} wants to use {permission.name}" + (f" for {named(target_words(BY_ID[request.permission].targets, request.target))}" if request.target else "") + "."}
 
 
 def _request(body: Mapping[str, Any]) -> tuple[PermissionRequest, Choice]:
@@ -89,21 +125,27 @@ def weakening(body: Mapping[str, Any]) -> list[str]:
         return []
     if choice is Choice.KEEP_BLOCKED:
         return []
-    who = asker(replace(request, project=named(request.project)))
-    how = "once" if choice is Choice.ONCE else "from now on"
     quoted = f' ("{named(request.what)}")' if request.what else ""
-    return [Worded(f"Let {who} use {BY_ID[request.permission].name} {how}{quoted}", [request.project, request.what])]
+    name = BY_ID[request.permission].name + (f" for {named(target_words(BY_ID[request.permission].targets, request.target))}" if request.target else "")
+    if choice is Choice.ONCE or choice is Choice.ALWAYS:
+        who, how = asker(replace(request, project=named(request.project))), "once" if choice is Choice.ONCE else "from now on"
+        return [Worded(f"Let {who} use {name} {how}{quoted}", [request.project, request.what, request.target])]
+    scope = _rule_scope(request, choice, bool(body.get("project")))
+    who = (product_name(scope.agent) if scope.agent else "every agent") + (f" in {named(scope.project)}" if scope.project else "")
+    where = "" if scope.project else " in every project"
+    return [Worded(f"Let {who} use {name}{where} from now on{quoted}", [request.project, request.what, request.target])]
 
 
 def answer(body: Mapping[str, Any], act: Act) -> dict[str, Any]:
     """Applies the person's answer (see the module doc); answers ``{"answered": id, "choice": …}``."""
     request, choice = _request(body)
     permission = BY_ID[request.permission]
-    if choice is Choice.ALWAYS:
-        scope = Scope(agent=request.agent, project=request.project)
+    if choice in LASTING:
+        scope = _rule_scope(request, choice, bool(body.get("project")))
         now = current()
-        kept = tuple(each for each in now.rules if (each.permission, each.scope) != (request.permission, scope))
-        result = write_settings({SECTION: as_section(replace(now, rules=kept + (Rule(request.permission, Mode.ALLOW, scope),)))})
+        allowed = Rule(request.permission, Mode.ALLOW, scope, target=request.target)
+        kept = tuple(each for each in now.rules if each.identity != allowed.identity)
+        result = write_settings({SECTION: as_section(replace(now, rules=kept + (allowed,)))})
         if not result.get("ok"):
             raise ShieldApiError(400, "; ".join(result.get("errors") or ["the permission could not be saved"]))
         if permission.acts_on_answer:
@@ -140,7 +182,14 @@ def requested(request: PermissionRequest) -> None:
 
 
 def read(_context: Any, _params: Mapping[str, str]) -> dict[str, Any]:
-    return {"requests": [row(each) for each in requests.pending()]}
+    """The ``permission-requests`` read: the open requests, and ``held_back`` — each instance's permission Blackbox
+    stopped asking about after several denials, as one line for the person (security review A3)."""
+    held = [{"agent": each.agent, "instance": each.instance, "permission": each.permission, "asked": each.asked,
+             "until": each.until,
+             "text": f"{product_name(each.agent) if each.agent else UNKNOWN_AGENT} asked for {each.asked} "
+                     f"{BY_ID[each.permission].name}; Blackbox stopped asking for {requests.COOLDOWN_SECONDS // 60} minutes "
+                     "and refuses them meanwhile."} for each in requests.held_back()]
+    return {"requests": [row(each) for each in requests.pending()], "held_back": held}
 
 
-__all__ = ["Act", "answer", "choices", "read", "requested", "row", "weakening"]
+__all__ = ["LASTING", "Act", "answer", "choices", "offered", "read", "requested", "row", "weakening"]

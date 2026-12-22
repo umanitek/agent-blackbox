@@ -17,8 +17,13 @@ the person granted, behind their password:
   run time is the residual every Blackbox key shares);
 * the changes whose handler proves its caller itself pass without the token (:data:`OPEN_CHANGES`):
   the pairing steps (the person's password), a hook event (its sending process, DEC-144), the
-  system protection helper's reports (their signature, ``shields.helper_link``) and the sandbox
-  broker's requests (decided per asking agent, ``permissions.broker_decision``).
+  system protection helper's reports (their signature, ``shields.helper_link``), the sandbox
+  broker's requests (decided per asking agent, ``permissions.broker_decision``) and an agent
+  runtime's verdict ask (``/api/guard/verdict`` / ``after``: it judges a tool call and changes nothing).
+
+ONE connection rule follows (BB-PENDING-d11842, the engine SDK's): the person and Blackbox's own programs
+carry the token; an agent or the runtime it runs in carries NONE — any file it could read, the agent could
+read — and calls only endpoints that ask about itself, none of which can approve, answer or loosen.
 
 Usage (``dashboard.server``)::
 
@@ -57,7 +62,11 @@ OPEN_CHANGES = frozenset({
     "/api/shields/network-shield/api/incident-collection", "/api/shields/file-shield/api/file-report",
     # The sandbox broker (shields/files/sandbox: packages + brokered): each handler decides per asking agent
     # (permissions.broker_decision — allowed, held for the person, or refused); its client holds no token.
-    *(f"/api/shields/file-shield/api/{name}" for name in ("brew", "install", "open-link", "open-app", "applescript")),
+    *(f"/api/shields/file-shield/api/{name}" for name in ("brew", "install", "open-link", "open-app", "applescript",
+                                                           "keychain", "admin")),
+    # An agent runtime's verdict ask (OpenClaw): the same checks a hook runs, on the call it describes; it records,
+    # approves and changes nothing, so it needs no token — which no agent-side caller can hold safely anyway.
+    "/api/guard/verdict", "/api/guard/after",
 })
 
 

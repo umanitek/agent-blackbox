@@ -89,6 +89,10 @@ def on_refusal(kind: str, name: str, agent: str, instance: str, folder: str, pid
         changes.record_seen_refusal(kind, name, agent, instance, sandbox.self_protected_files(mode.current()))
 
 
+#: How a sandbox refusal goes on for an agent (``sandbox.retry_route``).
+retry_route = sandbox.retry_route
+
+
 def describe_change(option: str, values: list[str], added: bool) -> str:
     """The approval dialog's sentence for a File Shield list change that turns protection down."""
     if option in (mode.OPT_SANDBOXED, mode.OPT_DECLINED):

@@ -9,13 +9,12 @@ Usage::
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 from ......kernel import store
 from ...permissions import Allowances
 from ...places import Places
 from .egress_profile import (EGRESS_BEGIN, EGRESS_END, EGRESS_FETCHERS, EGRESS_PORT_MARK, EGRESS_SOCKETS, egress_bind_lines, egress_lines, internet_closed_lines)
-from .credentials import credential_lines
+from .credentials import KEYCHAIN_FOLDER, KEYCHAIN_SERVICES, credential_lines, keychain_lines
 from .git_hooks import git_hooks_lines
 from .ipc import posix_ipc_lines
 from .devices import hid_lines, mount_lines, screen_lines
@@ -23,7 +22,7 @@ from .on_request_agents import on_request_lines
 from .vendor_daemons import vendor_daemon_lines
 from .session_servers import session_server_lines
 from .strict import strict_lines
-from .home import home_lines
+from .home import SHELL_STARTUP_PERMISSION, home_lines, without_shell_startup
 from .settings import settings_lines
 from .sbpl import glob_regex as _glob_regex, name_regex as _name_regex, quote as _quote, tagged
 
@@ -71,14 +70,6 @@ DOCKER_PORTS = (2375, 2376)
 
 #: The pasteboard server: refusing its lookup refuses reading and writing the clipboard.
 PASTEBOARD = "com.apple.pasteboard.1"
-#: The keychain, while the ``keychain`` permission is blocked: the daemon every file-keychain call
-#: goes through, and the person's keychain files (so they can not be copied out to be cracked
-#: offline). Probed on macOS 27.2 (LOOP-001 cycle 10): with the daemon refused, a ``security``
-#: lookup fails ("parameters not valid") instead of searching, and git's keychain helper fails
-#: (-50); the folder's listing is refused (EPERM), 3 of 3. The data-protection keychain needs an
-#: entitlement no command-line tool has, so it is closed to agents already.
-KEYCHAIN_SERVICES = ("com.apple.SecurityServer",)
-KEYCHAIN_FOLDER = "~/Library/Keychains"
 
 #: The camera and the microphone, refused while ``camera-mic`` is blocked (founder decision F8: blocked
 #: once proven). The camera has two proven rules, either one alone enough; the microphone has ONE
@@ -134,18 +125,6 @@ SCREENCAPTURE = "/usr/sbin/screencapture"
 AUTH_DIALOG_SERVICES = ("com.apple.authd", "com.apple.security.authhost")
 #: The kind the never-list's refusals name in the log (``sbpl.tagged``): what no permission opens.
 PROTECTED = "protected"
-
-
-def keychain_lines(home: str) -> list[str]:
-    """The keychain refused (:data:`KEYCHAIN_SERVICES`, :data:`KEYCHAIN_FOLDER` under *home*), and every
-    folder from its parent up to *home* kept in place. WHY: the rule names the path, so renaming
-    ``~/Library`` walked the files out from under it (LOOP-001 cycle 34). The private stores' closed
-    folders happened to pin ``~/Library`` too, but the keychain must not depend on that."""
-    folder = KEYCHAIN_FOLDER.replace("~", home, 1)
-    above = [str(level) for level in Path(folder).parents if str(level).startswith(home)]
-    return tagged(["(deny mach-lookup " + " ".join(f'(global-name "{name}")' for name in KEYCHAIN_SERVICES) + ")",
-                   f"(deny file-read* file-write* (subpath {_quote(folder)}))",
-                   "(deny file-write-unlink " + " ".join(f"(literal {_quote(level)})" for level in above) + ")"], "keychain")
 
 
 def _local_port_lines(allowances: Allowances) -> list[str]:
@@ -223,7 +202,7 @@ def render(places: Places, digest_line: str = "", allowances: Allowances = Allow
     lines += permission_lines(allowances)
     lines.append(NEVER_MARK)
     ends = store.store_endpoints()
-    lines += _never(places, ends)
+    lines += _never(places, ends, allowances)
     lines += port_lines(allowances, store_ports_closed(ends))
     return "\n".join(lines) + "\n"
 
@@ -281,9 +260,17 @@ def store_lines(ends: store.StoreEndpoints) -> list[str]:
     return tagged(lines, "store")
 
 
-def _write_closed(places: Places) -> list[str]:
+def _write_closed(places: Places, shell_startup_open: bool = False) -> list[str]:
     """The never-list's write refusals: Blackbox's own folders, every add-on's manifest, the shell
-    startup files, the startup places and the files that may not be renamed away."""
+    startup files, the startup places and the files that may not be renamed away.
+
+    *shell_startup_open* (``shell-startup`` is in ``Allowances.lifted``, DEC-261): the shell startup files
+    (``persistence_places.is_shell_startup``) are left out of every one of these lists, so an installer's append
+    and an atomic rewrite (renamed over) both work; every other entry (an agent's hook settings, Blackbox's own
+    files) stays. WHY Blackbox's PATH block in them is not kept here: Seatbelt refuses a file, not a line. With the
+    files open, the sandbox sync's restore (``shell_path.add``) puts a removed block back and records it."""
+    if shell_startup_open:
+        places = without_shell_startup(places)
     lines = []
     if places.no_write:
         lines.append("(deny file-write*\n  " + "\n  ".join(f"(subpath {_quote(p)})" for p in places.no_write) + ")")
@@ -306,10 +293,10 @@ def _write_closed(places: Places) -> list[str]:
     return lines
 
 
-def _never(places: Places, ends: store.StoreEndpoints | None = None) -> list[str]:
+def _never(places: Places, ends: store.StoreEndpoints | None = None, allowances: Allowances = Allowances()) -> list[str]:
     """The never-list: the person's protected items, Blackbox's own places, the startup places, app
     drivers, ssh to this Mac, the store's ports (*ends*, read from the kernel when not given) and
-    signals out of the sandbox."""
+    signals out of the sandbox. *allowances* names how the keychain's change segment is refused (``ipc``, BB-049)."""
     ends = ends or store.store_endpoints()
     refused = [f"(subpath {_quote(p)})" for p in places.denied_folders]
     refused += [f"(literal {_quote(p)})" for p in places.denied_files if p != places.canary]
@@ -322,7 +309,9 @@ def _never(places: Places, ends: store.StoreEndpoints | None = None) -> list[str
         # The canary is refused WITHOUT a report: every hook call probes it, and a log line per probe
         # buried the refusals the helper reads (KI-600: ~30 canary lines, then no line for a real read).
         lines.append(f"(deny file-read* file-write* file-link (literal {_quote(places.canary)}) (with no-report))")
-    lines += _write_closed(places)
+    # WHY an agent: the shared profile (agents.sb, no agent) can not tell which agent type it serves, so it keeps the
+    # shell startup files closed, the strictest answer (the re-review, G4); an agent's own profile follows its rule.
+    lines += _write_closed(places, SHELL_STARTUP_PERMISSION in allowances.lifted and bool(allowances.agent))
     if CLOSE_PREFERENCES_THROUGH_CFPREFSD:
         lines += cfprefsd_lines()
     lines.append(f"(deny file-read* file-write* (regex {KERNEL_DEVICES}))")   # packet capture (N6)
@@ -333,7 +322,7 @@ def _never(places: Places, ends: store.StoreEndpoints | None = None) -> list[str
     lines.append("(deny appleevent-send)")
     lines += tagged(["(deny mach-lookup " + " ".join(f'(global-name "{name}")' for name in SCREEN_CAPTURE_SERVICES) + ")", f"(deny process-exec (literal {_quote(SCREENCAPTURE)}))"], "screen")   # fails at once, never hangs
     lines += tagged(["(deny mach-lookup " + " ".join(f'(global-name "{name}")' for name in AUTH_DIALOG_SERVICES) + ")"], "auth-dialog")
-    lines += git_hooks_lines() + on_request_lines() + credential_lines(os.path.realpath(os.path.expanduser("~"))) + hid_lines() + posix_ipc_lines() + vendor_daemon_lines()   # launch agents and vendors' root helpers that run work outside; the keychain search list, browser profiles; HID input; POSIX IPC
+    lines += git_hooks_lines() + on_request_lines() + credential_lines(os.path.realpath(os.path.expanduser("~"))) + hid_lines() + posix_ipc_lines("keychain" in allowances.refused) + vendor_daemon_lines()   # launch agents and vendors' root helpers that run work outside; the keychain search list, browser profiles; HID input; POSIX IPC
     # No typing into the terminal: TIOCSTI pushes bytes into its input, which the person's shell (outside the sandbox)
     # reads once the agent exits. Probed on macOS 27.2 (LOOP-001 cycle 7): refused with EPERM; its other controls work.
     lines.append("(deny file-ioctl (ioctl-command TIOCSTI))")

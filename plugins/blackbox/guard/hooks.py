@@ -22,7 +22,7 @@ from . import injection_sites
 from . import reporting
 from .judgement import failure, raw_findings
 from .reporting import blackbox_block_message
-from .graph_rules import ALLOWED_BY_PERMISSION, held as _held_unchecked
+from .graph_rules import ALLOWED_BY_PERMISSION, asked_shell_startup, held as _held_unchecked
 from . import dependency_files, effects, host_process, session_context
 from .activity import record_activity as _record_activity
 
@@ -79,11 +79,17 @@ def _blocking(cfg: BlackboxConfig, findings: list[detection.Finding]) -> list[de
 
 
 def _permitted(findings: list[detection.Finding], permissions: shields.HookPermissions) -> list[detection.Finding]:
-    """*findings* less those a HOOK-route permission the person ALLOWED lets through (each marked)."""
+    """*findings* less those a HOOK-route permission the person ALLOWED (or allowed once) lets through, each marked.
+    An allowed shell startup edit is recorded as information, or high when a line in it is suspicious (DEC-261)."""
     for finding in findings:
         if allowed := permissions.allowing(finding.matched, finding.kind or ""):
             finding.fields[ALLOWED_BY_PERMISSION] = allowed
-    return [finding for finding in findings if ALLOWED_BY_PERMISSION not in finding.fields]
+    kept = asked_shell_startup([finding for finding in findings if ALLOWED_BY_PERMISSION not in finding.fields], permissions,
+                               action_context.acting_agent(), action_context.working_folder())
+    for finding in findings:
+        if finding.matched == detection.SHELL_STARTUP and ALLOWED_BY_PERMISSION in finding.fields:
+            finding.severity = "high" if finding.fields.get(detection.SHELL_SUSPICIOUS) else "info"
+    return kept
 
 
 def _would_block(cfg: BlackboxConfig, findings: list[detection.Finding],
@@ -154,12 +160,15 @@ class _Judgement:
     notes: list[str]   # what could not be checked ("dependencies not checked: …"), said on the session
 
 
-def _judge(tool_name: str, args: Any, cwd: str = "", agent: str = "") -> _Judgement:
+def _judge(tool_name: str, args: Any, cwd: str = "", agent: str = "", act: bool = True) -> _Judgement:
     """The checks on one call *agent* runs in the folder *cwd* (``kernel.action_context``: a script a
-    command names by a relative path is the one there; a folder rule scoped to an agent is its own)."""
+    command names by a relative path is the one there; a folder rule scoped to an agent is its own).
+    *act* False: judge only — no git-settings snapshot is taken (a caller that holds no token, and so is
+    not this agent's own hook, must never reset the take-back of DEC-218)."""
     with config_mod.one_entry_read(), action_context.working_in(cwd, agent):   # one read: config, shields, watch rules, permissions
         cfg = _config()
-        outside = effects.before(action_context.working_folder())   # a repository's run-later git settings, before the call (DEC-218)
+        # a repository's run-later git settings, before the call (DEC-218); never for a judge-only ask
+        outside = effects.before(action_context.working_folder()) if act else []
         rs, graph_evidence = graph_rules.detection_rules(cfg, tool_name, args)
         notes: list[str] = []
         active = shields.snapshot()   # every shield's mode, read once for this call
@@ -203,7 +212,8 @@ class ToolCallVerdict(TypedDict):
 
 
 @_with_normalised_call
-def tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agent: str = "", **_: Any) -> ToolCallVerdict:
+def tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agent: str = "", act: bool = True,
+                      **_: Any) -> ToolCallVerdict:
     """What Blackbox makes of one tool call, for a runtime that is not Hermes (2026-11-20).
 
     The OpenClaw plugin asks this through the dashboard (``POST /api/guard/verdict``) before
@@ -221,7 +231,7 @@ def tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agen
     catalogue id (``claude-code``), so a folder rule the person scoped to it applies.
     """
     try:
-        judged = _judge(tool_name, args, cwd, agent)
+        judged = _judge(tool_name, args, cwd, agent, act)
     except Exception as exc:   # health: allow BLE001 -- raised again by verdict_after_failure when Blackbox itself is broken
         return ToolCallVerdict(**reporting.verdict_after_failure(exc, tool_name, _refusals_after(exc, tool_name, args)))
     decision = _decision(judged.cfg, judged.findings, judged.blocking, judged.overridden) if judged.findings else ""
@@ -231,12 +241,15 @@ def tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agen
 
 
 @_with_normalised_call
-def after_tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", **_: Any) -> ToolCallVerdict:
+def after_tool_call_verdict(tool_name: str = "", args: Any = None, cwd: str = "", agent: str = "", act: bool = True,
+                            **_: Any) -> ToolCallVerdict:
     """What one tool call left AFTER it ran, for a runtime that is not Hermes (the Hermes post hook runs the same):
     the packages an install added (``dependency_files.after_check``, KI-602) and a repository's new run-later git
     settings, taken back (``effects``, DEC-218). Never blocks (it already ran). ``after_tool_call_verdict("terminal", args, cwd="/app")``"""
     check = dependency_files.after_check(_config(), tool_name, args, cwd)
-    found = [*check.findings, *effects.after(cwd, shields.hook_permissions(action_context.acting_agent(), cwd), tool_name)]
+    # *act* False (a caller holding no token): never take back keys in a repository the body names (security review V2)
+    taken = effects.after(cwd, shields.hook_permissions(agent or action_context.acting_agent(), cwd), tool_name) if act else []
+    found = [*check.findings, *taken]
     return ToolCallVerdict(findings=[finding.to_dict() for finding in found], blocked=[],
                            decision="flag" if found else "", message="", notes=check.notes)
 

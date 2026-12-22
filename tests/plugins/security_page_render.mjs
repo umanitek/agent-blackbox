@@ -57,7 +57,7 @@ const fetch = (url, options) => {
   const exact = hits.find(([prefix]) => url === prefix) || hits.sort((a, b) => b[0].length - a[0].length)[0];
   return exact ? answer(200, exact[1]) : answer(404, {});
 };
-const context = { location: { search: "" }, document, fetch, console, Promise, Date, Math, Number, String, Array, Object, JSON, URLSearchParams,
+const context = { location: { search: "", hash: fixture.hash || "" }, document, fetch, console, Promise, Date, Math, Number, String, Array, Object, JSON, URLSearchParams,
                   encodeURIComponent, setInterval() {}, setTimeout() {} };
 context.window = context;   // as in a browser: the page's globals live on window
 vm.createContext(context);
@@ -77,7 +77,7 @@ for (const [kind, hostId, value] of fixture.actions || []) {
   }
   await settle();
 }
-const wanted = ["sec-mode-help", "sec-perms", "sec-perm-rules", "sec-perm-note", "sec-perm-scope", "sec-checks", "sec-checks-note",
+const wanted = ["sec-asks", "sec-mode-help", "sec-perms", "sec-perm-rules", "sec-perm-note", "sec-perm-scope", "sec-checks", "sec-checks-note",
                 "sec-mode-note", "sec-limits-note", "sec-always", "sec-never", "sec-hook-limit", "sec-mode-audit", "sec-mode-block"];
 process.stdout.write(JSON.stringify({ hosts: Object.fromEntries(wanted.map((id) => [id, outline(hosts[id])])), posts, gets,
                                       hidden: { "sec-limits": hosts["sec-limits"].hidden }, errors }));

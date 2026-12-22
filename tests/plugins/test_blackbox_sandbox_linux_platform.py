@@ -64,7 +64,10 @@ def test_the_policy_names_every_place_the_way_the_launcher_reads_it(places, tmp_
     directives = {line.split(" ", 1)[0] for line in lines[2:] if not line.startswith("#")}
     assert directives <= {"hide-dir", "hide-file", "hide-glob", "canary", "ro", "ro-file", "ro-glob", "pin", "startup-ro",
                           "startup-ro-glob", "hide-socket", "hide-socket-glob", "display", "bus", "docker", "devices",
-                          "local-ports", "allow-port", "dashboard-port"}
+                          "local-ports", "allow-port", "dashboard-port",
+                          # what a launcher that reports them reads (probe: "placeholders", "must_close"), as on a machine
+                          # with the launcher installed (the 1.9.1 Linux round: the list lacked them there)
+                          "placeholder", "placeholder-dir", "must-close", "must-close-glob", "nested", "accept-open"}
 
 
 def test_a_path_with_a_backslash_or_a_newline_is_escaped_for_the_line_format(tmp_path):

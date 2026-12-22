@@ -238,8 +238,18 @@ def test_only_the_process_that_asked_can_confirm_or_claim(client, monkeypatch):
 # WebKit only for the app the system holds responsible for it.
 
 
+#: WHY a gate: on macOS, a copied program started from an incomplete, unsigned bundle makes the system
+#: assess that bundle, and the person at the Mac is shown "'Firefox' is damaged and can't be opened. Move
+#: to Trash?" on every run. That case runs on the test Macs only (BLACKBOX_LIVE_PROBES=1, like the other
+#: probes a person would see); the bare firefox proves the same refusal everywhere, and Linux keeps both.
+BUNDLE_ON_A_PERSONS_MAC = pytest.mark.skipif(sys.platform == "darwin" and os.environ.get("BLACKBOX_LIVE_PROBES") != "1",
+                                             reason="starts a program inside an unsigned .app: macOS shows the person a dialog; "
+                                                    "test Macs only (BLACKBOX_LIVE_PROBES=1)")
+
+
 @pytest.mark.skipif(not (sys.platform == "darwin" or sys.platform.startswith("linux")), reason="macOS's and Linux's own checks")
-@pytest.mark.parametrize("where", ["Firefox.app/Contents/MacOS/firefox", "bin/firefox"], ids=["in a browser-named bundle", "a bare firefox"])
+@pytest.mark.parametrize("where", [pytest.param("Firefox.app/Contents/MacOS/firefox", marks=BUNDLE_ON_A_PERSONS_MAC), "bin/firefox"],
+                         ids=["in a browser-named bundle", "a bare firefox"])
 def test_a_detached_program_named_like_a_browser_is_not_one(tmp_path, where):
     """No fake: a real process, started detached, running a copy of a system program renamed firefox."""
     import shutil

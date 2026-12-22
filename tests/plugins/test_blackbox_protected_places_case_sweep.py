@@ -22,6 +22,14 @@ from __future__ import annotations
 import pytest
 
 from plugins.blackbox import guard
+from tests.plugins._shell_startup import protect_shell_startup
+
+
+@pytest.fixture(autouse=True)
+def _shell_startup_protected(monkeypatch):
+    """The person protects shell startup files (DEC-261: open by default), so each way of writing one must refuse."""
+    protect_shell_startup(monkeypatch)
+
 
 #: (place, exact spelling, case-changed spellings), each relative to the home folder.
 PLACES = (

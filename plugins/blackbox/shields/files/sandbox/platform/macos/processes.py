@@ -12,7 +12,13 @@ import os
 import signal
 import subprocess
 from dataclasses import dataclass
-from typing import Callable, Optional
+from pathlib import Path
+from platform import machine
+from typing import Callable, Collection, Optional
+
+from ......kernel import constants
+from ..sandbox_check import SandboxCheck, same_process
+from .launchers import LAUNCH_CONTROL, LAUNCH_PROBE_PREFIX, STARTED_FOLDER
 
 PS = "/bin/ps"
 TIMEOUT_SECONDS = 5
@@ -68,4 +74,89 @@ def terminate(pid: int, confirm: Callable[[], bool]) -> bool:
     return True
 
 
-__all__ = ["SYSTEM_NAME", "SYSTEM_PREFIXES", "ProcessFacts", "describe", "is_system", "terminate"]
+#: ``sandbox_check``'s filter type for a Mach service's global name.
+_GLOBAL_NAME = 2
+
+
+def started_folder() -> Path:
+    """Where the launcher records each start by its nonce (``sandbox.layout.started_dir``, which imports this package,
+    so the path is named here too; a drift test holds them together)."""
+    return constants.blackbox_home() / "sandbox" / STARTED_FOLDER
+
+
+def _sandbox_check(pid: int, operation: bytes, name: bytes) -> int:
+    """``sandbox_check(pid, operation, SANDBOX_FILTER_GLOBAL_NAME, name)``: 1 when *pid*'s profile refuses *operation* on
+    *name*, 0 when it allows it, anything else an error (never an answer: the re-review, J7). WHY two call shapes: *name*
+    is a variadic argument; Apple's arm64 passes those on the stack, which ctypes reaches only as a ninth fixed argument
+    after eight register words (LES-299; measured on macOS 27.2.1); x86_64 passes it like any fourth argument. The form
+    with no operation is never used: it answers 1 for any Seatbelt profile, and for a pid nobody holds."""
+    import ctypes   # WHY here: only the session-start check asks
+    library = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    word, text = ctypes.c_int, ctypes.c_char_p
+    if machine() == "arm64":
+        call = ctypes.CFUNCTYPE(word, word, text, word, word, word, word, word, word, text)(("sandbox_check", library))
+        return call(pid, operation, _GLOBAL_NAME, 0, 0, 0, 0, 0, name)
+    call = ctypes.CFUNCTYPE(word, word, text, word, text)(("sandbox_check", library))
+    return call(pid, operation, _GLOBAL_NAME, name)
+
+
+
+
+
+
+def _launches() -> Optional[list[tuple[str, str]]]:
+    """``(nonce, profile digest)`` of every recorded launch; None when they can not be read."""
+    try:
+        entries = [entry for entry in started_folder().iterdir() if entry.is_file()]
+        records = [(entry.name, (entry.read_text(encoding="utf-8-sig").split() + ["", ""])[1]) for entry in entries]
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError):
+        return None
+    return records
+
+
+def _judge(pid: int, digests: frozenset[str]) -> SandboxCheck:
+    """SANDBOXED only when the profile allows the control name (exactly 0) and refuses the probe name (exactly 1) of a
+    recorded launch whose profile digest is one of *digests*; any other answer from ``sandbox_check`` is none."""
+    control = _sandbox_check(pid, b"mach-lookup", LAUNCH_CONTROL.encode())
+    if control == 1:
+        return SandboxCheck.NOT_SANDBOXED   # a deny-by-default profile: it refuses every name, ours included
+    if control != 0:
+        return SandboxCheck.COULD_NOT_TELL
+    launches = _launches()
+    if launches is None:
+        return SandboxCheck.COULD_NOT_TELL
+    for nonce, digest in launches:
+        answer = _sandbox_check(pid, b"mach-lookup", (LAUNCH_PROBE_PREFIX + nonce).encode())
+        if answer not in (0, 1):
+            return SandboxCheck.COULD_NOT_TELL
+        if answer == 1:
+            return SandboxCheck.SANDBOXED if digest in digests else SandboxCheck.NOT_SANDBOXED
+    return SandboxCheck.NOT_SANDBOXED
+
+
+def process_is_sandboxed(pid: int, reference_pid: Optional[int] = None, *, digests: Collection[str] = (),
+                         started: Optional[float] = None) -> SandboxCheck:
+    """Whether *pid* runs under a profile Blackbox's launcher started, asked of macOS (``sandbox_check``), in the
+    signature every OS shares.
+    *digests*: the profile digests Blackbox rendered for this agent (none: COULD_NOT_TELL); the launch record names
+    the digest of the profile it ran, and only a launch of one of them counts. *started*: the start time the caller
+    saw for *pid* (``sandbox_check.process_started``), which pins it before and after the question through
+    ``sandbox_check.same_process`` (the re-review, J7; L1); none is COULD_NOT_TELL.
+    *reference_pid* is the Linux half's (a process to compare namespaces with); macOS ignores it.
+    SANDBOXED only when the profile refuses that launch's probe name and allows the control name
+    (``launchers.LAUNCH_PROBE_PREFIX`` / ``LAUNCH_CONTROL``) — never "some Seatbelt profile": Codex and Claude Code
+    bring their own. NOT_SANDBOXED for any other process; COULD_NOT_TELL for a pid of 0 or below, no start time or one that is
+    not the one the caller saw, a process gone, launches that can not be read, or an answer that is not exactly 0
+    or 1."""
+    # The pid is pinned before and after the question by the ONE shared definition (L1): sandbox_check.same_process.
+    if type(pid) is not int or pid <= 0 or not digests or not same_process(pid, started):
+        return SandboxCheck.COULD_NOT_TELL
+    try:
+        answer = _judge(pid, frozenset(digests))
+    except (OSError, AttributeError):
+        return SandboxCheck.COULD_NOT_TELL
+    return answer if same_process(pid, started) else SandboxCheck.COULD_NOT_TELL
+
+__all__ = ["SYSTEM_NAME", "SYSTEM_PREFIXES", "ProcessFacts", "describe", "is_system", "process_is_sandboxed", "started_folder", "terminate"]

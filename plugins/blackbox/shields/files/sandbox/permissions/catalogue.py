@@ -30,7 +30,7 @@ import sys
 
 from .....kernel import constants, persistence_places, protected_defaults
 from .....kernel.os_layout import machine_words
-from .model import Mode, Never, Permission, Route
+from .model import TARGET_HOST, TARGET_ITEM, Mode, Never, Permission, Route
 
 LINUX = sys.platform.startswith("linux")
 MACOS = sys.platform == "darwin"
@@ -47,6 +47,11 @@ BLOCK_ALLOW = (Mode.BLOCK, Mode.ALLOW)
 #: Why a permission is "not controllable yet": its OS check is not proven on a real service.
 UNPROVEN = (f"not controllable yet: Blackbox has not yet proven that {'Linux' if LINUX else 'macOS'} enforces it, so it is "
             "not offered")
+#: Rules for one ssh host or one keychain item (DEC-257) are read by what enforces them: Blackbox's internet proxy (the
+#: helper) for a host, and the ``security`` stand-in on the sandboxed PATH for an item. Until both read them, the
+#: permissions are not offered: a rule that nothing enforces would read "on" while the old behaviour still holds.
+SSH_HOSTS_PENDING = "arrives with the next release: Blackbox's internet proxy reads a host rule from then"
+KEYCHAIN_ITEMS_PENDING = "arrives with the next release, with the sandbox's security stand-in"
 #: Linux, phase 1 (F4): the keyring is reached over the session bus, which the sandbox hides.
 KEYCHAIN_BLOCKED = ("blocked inside the sandbox on Linux for now: the session bus that reaches your keyring is hidden "
                     "there (gh and git fall back to their own token files)")
@@ -76,8 +81,9 @@ PERMISSIONS: tuple[Permission, ...] = (
     Permission("tool-folders", "Writing to your tool folders", "direct writes to ~/.local/bin, ~/.cargo/bin, ~/go/bin, ~/bin "
                "and the other program folders on your PATH that you own",
                "a program the agent leaves there runs outside the sandbox the next time you type its name",
-               Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW, refusal_kinds=(KIND_TOOL_FOLDER,),
-               when_blocked="the agent can not drop a program into ~/.local/bin or the other folders on your PATH"),   # F2: blocked once the broker ships
+               Route.PROFILE, Mode.ASK, BLOCK_ASK_ALLOW, refusal_kinds=(KIND_TOOL_FOLDER,),
+               # F2 made this blocked once the broker shipped; DEC-257 makes every block approachable: asked, never open unasked.
+               when_blocked="the agent can not drop a program into ~/.local/bin or the other folders on your PATH"),
     Permission("open-links", "Opening web links", "open https://… in your browser (sign-ins such as gh auth login --web)",
                "the page loads outside the sandbox, and a link can carry data out", Route.BROKER, Mode.ALLOW, BLOCK_ASK_ALLOW,
                refusal_kinds=(KIND_OPEN_APP,),
@@ -141,12 +147,32 @@ PERMISSIONS: tuple[Permission, ...] = (
                "opened in the sandbox)", Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
                refusal_kinds=(KIND_DISPLAY,) if LINUX else (),
                when_blocked="pbpaste and reading what you copied fail (copy and paste inside a sandboxed editor stops too)"),
-    Permission("keychain", "Keychain", "security, git's keychain helper and agent sign-ins that use your keychain",
-               "the agent can use keychain items that trust the tool it runs", Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
+    # Three modes (security review G6, DEC-266): allow = open (the agent reaches the keychain itself); ask = its own
+    # items only (the keychain closed in the sandbox; Blackbox's go-between serves the agent type's own sign-in and asks
+    # for any other item one at a time, keychain-items); block = nothing, its own sign-in included.
+    Permission("keychain", "Keychain", "security, git's keychain helper and agent sign-ins that use your keychain; on ask, "
+               "only the agent's own sign-in, any other item asked one at a time",
+               "the agent can use keychain items that trust the tool it runs", Route.PROFILE, Mode.ALLOW, BLOCK_ASK_ALLOW,
                controllable=not LINUX, note=KEYCHAIN_BLOCKED if LINUX else "",
                when_blocked="keychain reads fail: git's keychain helper, gh and agents that keep their sign-in in the "
                             "keychain (Claude Code) are signed out inside the sandbox; use a token in the environment "
-                            "or a file instead"),
+                            "or a file instead (on ask, the agent's own sign-in still works)"),
+    Permission("ssh-hosts", "ssh to other machines", "ssh, scp and git over ssh to a host you allowed, one host at a time "
+               "(your ssh-agent signs; the key files stay closed)",
+               "the agent can log in to that machine and run commands there, outside the sandbox", Route.BROKER, Mode.ASK,
+               BLOCK_ASK_ALLOW, targets=TARGET_HOST, controllable=False, note=SSH_HOSTS_PENDING,
+               when_blocked="ssh reaches only the common git hosts (github.com, gitlab.com, bitbucket.org, codeberg.org) "
+                            "through Blackbox's proxy"),
+    Permission("keychain-items", "Other tools' keychain items", "the security command reading or saving one keychain "
+               "item by its name, done by Blackbox outside the sandbox (an agent's own sign-in needs no answer)",
+               "the item may be another tool's password or token", Route.BROKER, Mode.ASK, BLOCK_ASK_ALLOW,
+               targets=TARGET_ITEM, controllable=False, note=KEYCHAIN_ITEMS_PENDING,
+               when_blocked="security finds no item but the agent's own sign-in; dumping or exporting the keychain is "
+                            "refused in every mode"),
+    Permission("admin-commands", "Commands as an administrator", "sudo <command>: one command at a time, shown whole "
+               "in your system's password dialog and run once outside the sandbox (nothing is remembered)",
+               "the command runs as root for the whole machine", Route.BROKER, Mode.ASK, (Mode.BLOCK, Mode.ASK),
+               when_blocked="sudo is refused inside the sandbox; run the command yourself"),
     Permission("mounts", "Mounting disk images and network shares", "attaching a disk image (hdiutil attach) or mounting a "
                "network share (smb, nfs, afp) from inside the sandbox",
                "a crafted disk image puts the system's filesystem code in the agent's reach, a share can carry your stored "
@@ -178,7 +204,7 @@ PERMISSIONS: tuple[Permission, ...] = (
     Permission(protected_defaults.DEV_TOKENS, "Developer tokens",
                "the token files git, gh and the package tools read: ~/.git-credentials, gh's hosts.yml, ~/.pypirc, "
                "cargo's and RubyGems' credentials, ~/.vault-token, Terraform Cloud's",
-               "the agent can push code, publish a package or read a vault as you", Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW,
+               "the agent can push code, publish a package or read a vault as you", Route.PROFILE, Mode.ASK, BLOCK_ASK_ALLOW,
                refusal_kinds=(protected_defaults.DEV_TOKENS,),
                when_blocked="git pushes through the store helper, twine upload, cargo publish, private registries, gem push, "
                             "vault and Terraform Cloud fail inside the sandbox (git through your keychain and gh with its "
@@ -189,7 +215,7 @@ PERMISSIONS: tuple[Permission, ...] = (
     Permission("user-apps", "Opening apps you installed", "open an app you put in Applications yourself (Brave, Slack, an app "
                "you dragged in), not only the system's and the ones an administrator installed",
                "an app you own can be replaced by any program running as you; an agent that swapped one in could have it "
-               "run outside the sandbox", Route.BROKER, Mode.BLOCK, BLOCK_ASK_ALLOW, refusal_kinds=(KIND_OPEN_APP,),
+               "run outside the sandbox", Route.BROKER, Mode.ASK, BLOCK_ASK_ALLOW, refusal_kinds=(KIND_OPEN_APP,),
                when_blocked="only system apps and apps an administrator installed can be opened; the agent tells you which "
                "app it wanted"),
     Permission("startup-items", "Adding things that start by themselves", "add launchd jobs, login items, cron and at jobs, "
@@ -198,11 +224,17 @@ PERMISSIONS: tuple[Permission, ...] = (
                Mode.BLOCK, BLOCK_ALLOW, hook_findings=(persistence_places.STARTUP_ITEM,),
                when_blocked="the change is refused in every mode and the agent tells you to make it yourself; inside the "
                             "sandbox these places stay closed whatever you pick"),
+    # DEC-261 (the founder, 2026-12-21): open by default — Homebrew, nvm, pyenv, rustup, bun and conda write these files.
+    # Open by default only WITH DEC-265's guard (the founder's answer to the security review's D1): Blackbox's own PATH
+    # block is measured and put right on a 2 s beat and at each session start, a link is never followed, every added
+    # line is recorded, and the dashboard asks the OS at each session start whether the agent really runs sandboxed.
     Permission("shell-startup", "Editing your shell startup files", "edit ~/.zshrc, ~/.bashrc, ~/.profile and the other "
-               "files your shell reads when it starts; Blackbox's own line in them stays protected",
-               "what it adds runs in your next terminal, outside the sandbox and with your rights", Route.HOOK, Mode.BLOCK,
-               BLOCK_ALLOW, hook_findings=(persistence_places.SHELL_STARTUP,),
-               when_blocked="the edit is refused in every mode; inside the sandbox these files stay closed whatever you pick"),
+               "files your shell reads when it starts (installers need it); every edit is recorded with what it wrote, a "
+               "suspicious line is flagged, and Blackbox's own block in them stays protected",
+               "what it adds runs in your next terminal, outside the sandbox and with your rights", Route.HOOK, Mode.ALLOW,
+               BLOCK_ASK_ALLOW, hook_findings=(persistence_places.SHELL_STARTUP,),
+               when_blocked="the edit is refused in every mode (on ask: until you allow it); inside the sandbox these files "
+                            "stay closed"),
     Permission("root-writes", "sudo changes to system folders", "sudo writes into /etc, /usr, /boot and the machine's other "
                "own folders",
                "the agent can change how the whole machine works, for every user", Route.HOOK, Mode.BLOCK, BLOCK_ALLOW,

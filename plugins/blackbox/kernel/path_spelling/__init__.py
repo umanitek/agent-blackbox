@@ -185,4 +185,17 @@ def compared(path: str) -> str:
     return normal.casefold() if FOLDS_CASE else normal
 
 
-__all__ = ["FIRMLINK", "FOLDS_CASE", "absolute", "climbs", "compared", "home_expanded", "links_followed", "on_demand", "resolved", "variables_expanded"]
+def narrowed_folder(own: str, asked: str) -> str:
+    """The folder a caller's request is judged in: its own folder *own* (what Blackbox found for it, never its word),
+    narrowed to *asked* (the folder the request names) only when *asked* is inside it; "" when *own* is not known —
+    nothing a caller names is believed then. Both are compared as the real paths (links followed)."""
+    if not own:
+        return ""
+    real_own = os.path.realpath(own)
+    real_asked = os.path.realpath(asked) if isinstance(asked, str) and asked.startswith("/") else ""
+    inside = real_asked == real_own or real_asked.startswith(real_own.rstrip("/") + "/")
+    return real_asked if real_asked and inside else real_own
+
+
+__all__ = ["FIRMLINK", "FOLDS_CASE", "absolute", "climbs", "compared", "home_expanded", "links_followed", "narrowed_folder",
+           "on_demand", "resolved", "variables_expanded"]

@@ -93,3 +93,36 @@ def test_the_helpers_watch_reads_folders_inside_the_one_list():
     names = re.findall(r'"([^"]+)"', watched)
     fixed = [place.replace("{home}/", "") for place in persistence_places.USER_TOOL_FOLDERS]
     assert names and all(any(name == root or name.startswith(root + "/") for root in fixed) for name in names), names
+
+
+def _writes(profile: Path, home: Path) -> str:
+    """``tool=<rc> work=<rc>``: a write into ~/.local/bin and one into a project folder, inside *profile*."""
+    script = f"echo x > '{home}/.local/bin/new'; echo tool=$?; echo x > '{home}/work/ok'; echo work=$?"
+    done = subprocess.run([macos_profile.SANDBOX_EXEC, "-f", str(profile), "/bin/sh", "-c", script], capture_output=True,
+                          text=True, timeout=30, check=False)
+    return " ".join(line for line in done.stdout.split() if line.startswith(("tool=", "work=")))
+
+
+@REAL
+@pytest.mark.parametrize("run", range(3))
+def test_an_allow_for_one_agent_type_opens_its_tool_folders_and_not_anothers(home, entry, run):
+    """DEC-257 "allow for this agent type": the person's Allow becomes a rule for that agent only."""
+    entry["agent_sandbox"] = {"permissions": [{"permission": "tool-folders", "mode": "block"},
+                                              {"permission": "tool-folders", "mode": "allow", "agent": "claude-code"}]}
+    sandbox.sync(files_mode.build(enabled=True, sandboxed=("claude-code", "codex")))
+    assert _writes(sandbox.layout.agent_profile("claude-code"), home) == "tool=0 work=0"
+    assert _writes(sandbox.layout.agent_profile("codex"), home) == "tool=1 work=0"
+
+
+@REAL
+def test_an_allow_for_every_agent_in_one_project_opens_only_that_projects_profile(home, entry):
+    """DEC-257 "allow for all agents" with "only in this project": each agent's profile for that project
+    opens the tool folders; the same agents' profiles everywhere else keep them closed."""
+    from plugins.blackbox.shields.files.sandbox import profiles
+    project = str(home / "work")   # the profile's key: the canonical folder; the rule names it as the person writes it
+    entry["agent_sandbox"] = {"permissions": [{"permission": "tool-folders", "mode": "block"},
+                                              {"permission": "tool-folders", "mode": "allow", "project": "~/work"}]}
+    sandbox.sync(files_mode.build(enabled=True, sandboxed=("claude-code", "codex")))
+    for agent in ("claude-code", "codex"):
+        assert _writes(profiles.projects_dir(agent) / profiles.project_file(project), home) == "tool=0 work=0", agent
+        assert _writes(sandbox.layout.agent_profile(agent), home) == "tool=1 work=0", agent

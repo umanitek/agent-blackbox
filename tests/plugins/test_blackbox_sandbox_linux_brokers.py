@@ -99,7 +99,7 @@ def test_link_openers_hand_one_web_link_to_the_broker_and_refuse_the_rest(tmp_pa
     python, called = _client(tmp_path)
     tools = str(tmp_path)
     all_shims = shims.broker_shims(tools, str(python), "http://127.0.0.1:9700")
-    assert set(all_shims) == {*shims.LINK_OPENERS, "gio"}
+    assert set(all_shims) == {*shims.LINK_OPENERS, "gio", "sudo"}
     done = _run(all_shims["xdg-open"], tmp_path, "https://github.com/login/device")
     assert done.returncode == 0
     assert called.read_text(encoding="utf-8").splitlines()[2:] == ["http://127.0.0.1:9700", "--action", "open-link",
@@ -126,3 +126,25 @@ def test_the_broker_looks_for_linuxbrew_and_the_persons_managers_in_linuxs_place
     assert "/home/linuxbrew/.linuxbrew/bin" in shims.MANAGER_FOLDERS and "{home}/.local/bin" in shims.MANAGER_FOLDERS
     assert shims.BREW_PATHS == ("/home/linuxbrew/.linuxbrew/bin/brew", "{home}/.linuxbrew/bin/brew")
     assert shims.osascript_shim("/t", "/py", "http://x") == ""
+
+
+# -- 1.9.1 (DEC-257): sudo inside the sandbox asks the person, once ------------------------------------------------
+# Inside the sandbox no_new_privs makes the real sudo fail. The stand-in hands the whole command to Blackbox's admin
+# broker (sandbox permission admin-commands), which shows it in the system's password dialog (pkexec) and runs it
+# once outside; the broker refuses sudo's own options, hidden characters and a line too long to show. Lands after or
+# with eng/everyday-ask-elias (the broker is its).
+
+def test_sudo_hands_the_whole_command_to_the_admin_broker_word_for_word(tmp_path):
+    python, called = _client(tmp_path)
+    sudo = shims.broker_shims(str(tmp_path), str(python), "http://127.0.0.1:9700")["sudo"]
+    done = _run(sudo, tmp_path, "apt", "install", "ripgrep", "a b")
+    assert done.returncode == 0, done.stderr
+    assert called.read_text(encoding="utf-8").splitlines()[2:] == ["http://127.0.0.1:9700", "--action", "admin",
+                                                                     "apt", "install", "ripgrep", "a b"]
+
+
+def test_sudo_without_a_command_asks_nobody(tmp_path):
+    python, called = _client(tmp_path)
+    sudo = shims.broker_shims(str(tmp_path), str(python), "http://x")["sudo"]
+    done = _run(sudo, tmp_path)
+    assert done.returncode != 0 and "sudo <command>" in done.stderr and not called.exists()

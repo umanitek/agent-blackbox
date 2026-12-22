@@ -206,7 +206,7 @@ def apply(row: Mapping[str, Any]) -> bool:
     refused = sandbox_errors.refusals(str(detail.get("result") or "")) if reads else []
     fields.update(ts=now, refused=sandbox_errors.counted(refused))
     if fields["refused"]:   # KI-590 / KI-600
-        decision, reason = "block", sandbox_errors.note(refused)
+        decision, reason = "block", sandbox_errors.note(refused, HERMES_ID, str(detail.get("cwd") or ""))
     if refused:
         sandbox_errors.emit(refused, HERMES_ID, key, str(detail.get("cwd") or ""))
     record(fields, key, decision=decision if decision == "block" else "", findings=int(row.get("findingCount") or 0), reason=reason)

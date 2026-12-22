@@ -16,9 +16,10 @@
  * from a call made to fail, UNREAD. The caller refuses LATE and UNREAD, as Blackbox refuses a call it did not judge.
  * Each call asks again.
  *
- * The service only answers local processes: a POST needs the session token from
- * `GET /api/session`, which a web page cannot obtain. The token is fetched once and re-fetched
- * when refused.
+ * The service answers local processes; a web page is refused by its Origin check. No token is sent: an agent's
+ * runtime asks about its own calls only, and the change token belongs to the person and Blackbox's own programs (one
+ * connection rule, BB-PENDING-d11842: the token came from `GET /api/session`, which gives it to paired browsers only,
+ * so every ask was refused and the plugin fell back to its own checks).
  *
  * Its only import is the loopback request (localHttp.ts).
  *
@@ -67,7 +68,6 @@ export const LATE = "late";
 /** What the agent is told then (the hook runner's `NOT_CHECKED_IN_TIME`). */
 export const LATE_MESSAGE =
   "Blackbox could not check this action in time, so it was refused. The computer may be very busy, or the action takes long to read: try it again, or in smaller steps.";
-const REFUSED = 403;
 /** The one failure that means "the service is not running": nothing listens at the address. */
 const NOT_RUNNING = "ECONNREFUSED";
 /** The service could not read the call: too large, or not a body it can parse. It was not judged. */
@@ -106,7 +106,6 @@ export function readVerdict(body: unknown): RemoteVerdict | null {
 export class VerdictClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: Fetch;
-  private token = "";
   private readonly timeoutMs: number;
 
   /** `fetchImpl` and `timeoutMs` are seams for tests; an empty `baseUrl` means "never ask". */
@@ -144,49 +143,31 @@ export class VerdictClient {
   }
 
   private async askOnce(toolName: string, args: unknown, signal: AbortSignal): Promise<RemoteVerdict | typeof LATE | typeof UNREAD | null> {
-    for (const attempt of [1, 2]) {
-      if (!this.token) this.token = await this.fetchToken(signal);
-      if (!this.token) return null;
-      // JSON.stringify throws on a call nested deeper than this process can write out (OpenClaw read it in): it is
-      // caught in ask() and judged as any other failure, never handed to the plugin's shallower checks.
-      const response = await this.fetchImpl(`${this.baseUrl}/api/guard/verdict`, {
-        method: "POST",
-        signal,
-        headers: { "content-type": "application/json", accept: "application/json", "x-blackbox-token": this.token },
-        body: JSON.stringify({ tool_name: toolName, args }),
-      });
-      if (response.status === REFUSED && attempt === 1) { this.token = ""; continue; }   // the service restarted
-      if (NOT_READ.has(response.status)) return UNREAD;
-      const verdict = response.ok ? readVerdict(await response.json()) : null;
-      if (verdict) return verdict;
-      return this.afterFailure(signal);   // an error status, or an answer that is not a verdict
-    }
-    return null;
+    // JSON.stringify throws on a call nested deeper than this process can write out (OpenClaw read it in): it is
+    // caught in ask() and judged as any other failure, never handed to the plugin's shallower checks.
+    const response = await this.fetchImpl(`${this.baseUrl}/api/guard/verdict`, {
+      method: "POST",
+      signal,
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ tool_name: toolName, args }),
+    });
+    if (NOT_READ.has(response.status)) return UNREAD;
+    const verdict = response.ok ? readVerdict(await response.json()) : null;
+    if (verdict) return verdict;
+    return this.afterFailure(signal);   // an error status, or an answer that is not a verdict
   }
 
   /** "judged" when the service judges a plain, harmless call now; "error-status" when it answers it with an error
    * status (broken for every call); throws, or "not-a-verdict", when that can not be told. */
   private async plainCall(signal: AbortSignal): Promise<"judged" | "error-status" | "not-a-verdict"> {
-    for (const attempt of [1, 2]) {
-      if (!this.token) this.token = await this.fetchToken(signal);
-      const response = await this.fetchImpl(`${this.baseUrl}/api/guard/verdict`, {
-        method: "POST",
-        signal,
-        headers: { "content-type": "application/json", accept: "application/json", "x-blackbox-token": this.token },
-        body: JSON.stringify({ tool_name: "exec", args: { command: "ls" } }),
-      });
-      if (response.status === REFUSED && attempt === 1) { this.token = ""; continue; }   // the service restarted: as askOnce
-      if (!response.ok) return "error-status";
-      return readVerdict(await response.json()) !== null ? "judged" : "not-a-verdict";
-    }
-    return "error-status";
-  }
-
-  private async fetchToken(signal: AbortSignal): Promise<string> {
-    const response = await this.fetchImpl(`${this.baseUrl}/api/session`, { signal, headers: { accept: "application/json" } });
-    if (!response.ok) return "";
-    const body = await response.json();
-    return isRecord(body) && typeof body.token === "string" ? body.token : "";
+    const response = await this.fetchImpl(`${this.baseUrl}/api/guard/verdict`, {
+      method: "POST",
+      signal,
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ tool_name: "exec", args: { command: "ls" } }),
+    });
+    if (!response.ok) return "error-status";
+    return readVerdict(await response.json()) !== null ? "judged" : "not-a-verdict";
   }
 }
 

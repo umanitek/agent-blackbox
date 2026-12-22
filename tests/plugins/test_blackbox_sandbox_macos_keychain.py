@@ -14,6 +14,14 @@ to or changed in the person's keychain, so the test runs on any Mac (no live-pro
 
 Red on the base d3479619cc: with the permission blocked, the lookup still searched the keychain and
 the folder was listed.
+
+Per-item keychain (the 1.9.1 review, A2(b)): any keychain mode but Allow is refused in the profile, so the
+go-between (``brokered.keychain_items``, outside the sandbox) is the only way to an item. What stays open is
+certificate trust: no rule names trustd or ocspd, so TLS keeps working (the strict profile, which refuses
+SecurityServer too, was measured with git, pip, npm and curl over https). The cost, a KNOWN BREAK: an in-process
+keychain call (SecItemCopyMatching, which Claude Code's runtime uses) can not even search (-50, errSecParam)
+where outside it answers "not found" (-25300); Claude Code's sign-in itself goes through ``security``, whose
+stand-in hands it to the go-between.
 """
 
 from __future__ import annotations
@@ -122,3 +130,130 @@ def test_the_folders_above_the_keychain_can_not_be_renamed_to_walk_it_out_of_its
                                   capture_output=True, text=True, timeout=30, check=False)
             assert "fake-secret" not in done.stdout, f"renaming {name} walked the keychain out of its rule"
             assert (home / "Library" / "Keychains" / "login.keychain-db").exists(), f"renaming {name} moved it"
+
+
+#: An in-process keychain lookup of :data:`NO_SUCH_ITEM`'s service through the Security framework
+#: (SecItemCopyMatching): prints its OSStatus.
+IN_PROCESS = """import ctypes
+sec = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+cf.CFDictionaryCreate.restype = ctypes.c_void_p
+cf.CFDictionaryCreate.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p), ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
+sec.SecItemCopyMatching.restype = ctypes.c_int32
+sec.SecItemCopyMatching.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+const = lambda lib, name: ctypes.c_void_p.in_dll(lib, name).value
+callbacks = lambda name: ctypes.addressof(ctypes.c_char.in_dll(cf, name))
+service = cf.CFStringCreateWithCString(None, b"com.blackbox.test.no-such-item-7f3", 0x08000100)
+keys = (ctypes.c_void_p * 2)(const(sec, "kSecClass"), const(sec, "kSecAttrService"))
+values = (ctypes.c_void_p * 2)(const(sec, "kSecClassGenericPassword"), service)
+query = cf.CFDictionaryCreate(None, keys, values, 2, callbacks("kCFTypeDictionaryKeyCallBacks"), callbacks("kCFTypeDictionaryValueCallBacks"))
+found = ctypes.c_void_p()
+print(sec.SecItemCopyMatching(query, ctypes.byref(found)))
+"""
+#: The same lookup in the data-protection keychain (``kSecUseDataProtectionKeychain``), which secd serves.
+IN_PROCESS_DATA_PROTECTION = """import ctypes
+sec = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+cf.CFDictionaryCreate.restype = ctypes.c_void_p
+cf.CFDictionaryCreate.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p), ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
+sec.SecItemCopyMatching.restype = ctypes.c_int32
+sec.SecItemCopyMatching.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+const = lambda lib, name: ctypes.c_void_p.in_dll(lib, name).value
+callbacks = lambda name: ctypes.addressof(ctypes.c_char.in_dll(cf, name))
+service = cf.CFStringCreateWithCString(None, b"com.blackbox.test.no-such-item-7f3", 0x08000100)
+keys = (ctypes.c_void_p * 3)(const(sec, "kSecClass"), const(sec, "kSecAttrService"), const(sec, "kSecUseDataProtectionKeychain"))
+values = (ctypes.c_void_p * 3)(const(sec, "kSecClassGenericPassword"), service, const(cf, "kCFBooleanTrue"))
+query = cf.CFDictionaryCreate(None, keys, values, 3, callbacks("kCFTypeDictionaryKeyCallBacks"), callbacks("kCFTypeDictionaryValueCallBacks"))
+found = ctypes.c_void_p()
+print(sec.SecItemCopyMatching(query, ctypes.byref(found)))
+"""
+#: SecItemCopyMatching's answers: searched and not found; the search could not be made; no keychain available.
+ITEM_NOT_FOUND, NOT_SEARCHABLE, NO_KEYCHAIN = "-25300", "-50", "-25291"
+#: Certificate trust: never refused with the keychain, so TLS keeps working.
+TRUST_SERVICES = ("com.apple.trustd", "com.apple.trustd.agent", "com.apple.ocspd")
+LIVE = pytest.mark.skipif(not MAC or os.environ.get("BLACKBOX_LIVE_PROBES") != "1",
+                          reason="reaches the internet over https: only on a macOS VM with BLACKBOX_LIVE_PROBES=1")
+
+
+def _in_process(prefix: list[str], script: str = IN_PROCESS) -> str:
+    return subprocess.run([*prefix, sys.executable, "-I", "-c", script], capture_output=True, text=True, timeout=60,
+                          check=False).stdout.strip()
+
+
+@REAL
+def test_with_the_keychain_refused_the_data_protection_keychain_is_closed_too(tmp_path):
+    """G7: secd's keychain needs no entitlement for a plain program's own items; refused, it is not available."""
+    assert _in_process([], IN_PROCESS_DATA_PROTECTION) == ITEM_NOT_FOUND   # LES-165: outside, it is searched
+    assert _in_process(_profile(tmp_path, Allowances()), IN_PROCESS_DATA_PROTECTION) == ITEM_NOT_FOUND
+    refused = _profile(tmp_path, Allowances(refused=frozenset({"keychain"})))
+    for _ in range(3):   # LES-138
+        assert _in_process(refused, IN_PROCESS_DATA_PROTECTION) == NO_KEYCHAIN
+
+
+@pytest.mark.skipif(not MAC, reason="the Seatbelt profile is rendered on macOS")
+def test_with_the_keychain_refused_certificate_trust_stays_open(tmp_path):
+    text = open(_profile(tmp_path, Allowances(refused=frozenset({"keychain"})))[-1], encoding="utf-8").read()
+    assert '"com.apple.SecurityServer"' in text
+    assert not [name for name in TRUST_SERVICES if f'"{name}"' in text]
+
+
+@REAL
+def test_with_the_keychain_refused_an_in_process_lookup_can_not_search_it(tmp_path):
+    """The known break of per-item mode: the go-between is the only way to an item."""
+    assert _in_process([]) == ITEM_NOT_FOUND   # LES-165: outside, the keychain is searched
+    assert _in_process(_profile(tmp_path, Allowances())) == ITEM_NOT_FOUND
+    refused = _profile(tmp_path, Allowances(refused=frozenset({"keychain"})))
+    for _ in range(3):   # LES-138
+        assert _in_process(refused) == NOT_SEARCHABLE
+
+
+@LIVE
+@pytest.mark.parametrize("run", range(3))
+def test_live_with_the_keychain_refused_tls_still_works(tmp_path, run):
+    """curl (its own TLS) and nscurl (the system's, through trustd) reach an https site inside the profile."""
+    refused = _profile(tmp_path, Allowances(refused=frozenset({"keychain"})))
+    curl = subprocess.run([*refused, "/usr/bin/curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "https://www.apple.com/"],
+                          capture_output=True, text=True, timeout=60, check=False)
+    assert curl.returncode == 0 and curl.stdout.startswith(("2", "3")), curl.stderr
+    if os.access("/usr/bin/nscurl", os.X_OK):
+        system = subprocess.run([*refused, "/usr/bin/nscurl", "https://www.apple.com/"], capture_output=True, text=True,
+                                timeout=60, check=False)
+        assert system.returncode == 0, system.stderr
+
+
+#: Every route to keychain data a sandboxed program could ask for by name (the re-review, J9): the file keychains'
+#: daemon, secd's every service (the data-protection keychain and its sync, escrow and sharing), the stored web
+#: sign-ins' broker (CFNetwork's URL credentials), and the keychain's own helpers.
+KEYCHAIN_ROUTES = ("com.apple.SecurityServer", "com.apple.securityd.xpc", "com.apple.securityd.general",
+                   "com.apple.securityd.ckks", "com.apple.security.octagon", "com.apple.security.kcsharing",
+                   "com.apple.securityd.aps", "com.apple.security.escrow-update", "com.apple.securityd.sos",
+                   "com.apple.cfnetwork.AuthBrokerAgent", "com.apple.security.KeychainStasher",
+                   "com.apple.keychainsharingmessagingd", "com.apple.security.cloudkeychainproxy3")
+
+
+def _refusals(tmp_path, allowances: Allowances, names) -> dict[str, int]:
+    """``sandbox_check``'s answer for each Mach name under the profile: 1 refused, 0 allowed (a real Seatbelt process)."""
+    from plugins.blackbox.shields.files.sandbox.platform.macos import processes
+    child = subprocess.Popen([*_profile(tmp_path, allowances), "/bin/cat"], stdin=subprocess.PIPE)
+    try:
+        import psutil
+        from tests.waiting import wait_until
+        wait_until(lambda: psutil.Process(child.pid).exe() == "/bin/cat", what="the sandboxed process")
+        return {name: processes._sandbox_check(child.pid, b"mach-lookup", name.encode()) for name in names}
+    finally:
+        child.kill()
+        child.wait(timeout=30)
+
+
+@REAL
+@pytest.mark.parametrize("run", range(3))
+def test_with_the_keychain_refused_every_keychain_route_is_refused_and_trust_stays_open(tmp_path, run):
+    refused = _refusals(tmp_path, Allowances(refused=frozenset({"keychain"})), (*KEYCHAIN_ROUTES, *TRUST_SERVICES))
+    assert {name: answer for name, answer in refused.items() if name in KEYCHAIN_ROUTES and answer != 1} == {}
+    assert {name: refused[name] for name in TRUST_SERVICES} == dict.fromkeys(TRUST_SERVICES, 0)
+    allowed = _refusals(tmp_path, Allowances(), KEYCHAIN_ROUTES)
+    assert set(allowed.values()) == {0}, allowed

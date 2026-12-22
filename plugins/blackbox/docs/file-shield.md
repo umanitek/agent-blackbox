@@ -303,5 +303,5 @@ the helper), `permissions` (the permissions, your rules, the never-list, `restar
 `permission-requests`, `brew-job`, `install-job`; writes `protect`, `unprotect` (held for your
 approval), `open-protected` (`{"app": "cursor"}`), `file-report` (the helper's, signed — including
 the sandbox's refusals), `permission-set` / `permission-clear` / `folder-set` / `folder-clear`
-(turning up is held for your approval), `permission-answer` (`{"id", "choice"}`), `stop-agent`
+(one `agent`, several `agents`, or neither for every agent; revoking an allow or blocking applies at once, turning up is held for your approval), `permission-answer` (`{"id", "choice", "project"}`: `once`, `agent` for this agent type, `all` for every agent, `always` for this agent in this project, or `keep-blocked`; `project: true` keeps an allow to the request's project; a request nobody answers is a deny), `stop-agent`
 (held for your approval), and the brokers `brew`, `install`, `open-link`, `open-app`, `applescript`.

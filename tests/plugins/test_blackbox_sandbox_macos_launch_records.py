@@ -76,3 +76,51 @@ def test_a_launch_that_can_not_be_recorded_still_starts_and_says_so(tmp_path):
     done = _launch(profile)
     assert done.returncode == 0, "fail-open: the agent starts"
     assert f"blackbox: {launchers.STARTED_UNRECORDED}" in done.stderr
+
+
+def _launcher_digest(path) -> str:
+    """The digest the launcher records for the profile at *path* (its own digest step, run as the launcher runs it)."""
+    script = f'p="$1"; d="${{p%/profiles/*}}"; [ "$d" = "$p" ] && d="${{p%/*}}"\n{launchers.digest_script()}printf "%s" "$g"'
+    done = subprocess.run(["/bin/sh", "-c", script, "digest", str(path)], capture_output=True, text=True, timeout=60, check=True)
+    return done.stdout
+
+
+@pytest.fixture
+def signed(tmp_path, monkeypatch):
+    """Blackbox's own profiles as ``render_signed`` writes them, for claude-code and the shared policy."""
+    from plugins.blackbox.kernel import config as config_mod
+    from plugins.blackbox.shields.files import mode as files_mode, sandbox
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("BLACKBOX_HOME", str(home / "bb"))
+    monkeypatch.setattr(config_mod, "_blackbox_entry", dict)
+    sandbox.sync(files_mode.build(enabled=True, sandboxed=("claude-code",)))
+    return sandbox
+
+
+def test_the_launchers_digest_is_the_one_verified_digest_recomputes_for_every_profile_form(signed):
+    """DEC-PENDING-de4b5b / L2 drift guard: one formula, render_signed's. The launcher works the agent out of the path
+    the way digests_for names it: the agent's own file, its allow-once and per-run copies, its project profiles, and
+    the shared policy (no agent)."""
+    from plugins.blackbox.shields.files.sandbox import profiles
+    own = signed.layout.agent_profile("claude-code")
+    text = own.read_text(encoding="utf-8")
+    project = profiles.projects_dir("claude-code") / "0123456789abcdef.sb"
+    project.parent.mkdir(parents=True, exist_ok=True)
+    forms = {own: "claude-code", signed.layout.profile_path(): "", project: "claude-code",
+             own.with_name("claude-code.once.sb"): "claude-code", own.with_name("claude-code.run.4242.sb"): "claude-code"}
+    for path in (project, own.with_name("claude-code.once.sb"), own.with_name("claude-code.run.4242.sb")):
+        path.write_text(text, encoding="utf-8")
+    for path, agent in forms.items():
+        expected = profiles.verified_digest(str(path), agent)
+        assert expected and _launcher_digest(path) == expected, path
+
+
+def test_a_profile_changed_after_blackbox_wrote_it_records_a_digest_no_profile_has(signed):
+    """L2: the record is computed from the text the launch runs, never read from the marker line it carries."""
+    from plugins.blackbox.shields.files.sandbox import profiles
+    own = signed.layout.agent_profile("claude-code")
+    marker = profiles.digest_of(str(own))
+    own.write_text(own.read_text(encoding="utf-8") + "(allow default)\n", encoding="utf-8")
+    assert profiles.digest_of(str(own)) == marker, "the control: the copied marker still reads as Blackbox's"
+    assert _launcher_digest(own) not in {marker, ""}
