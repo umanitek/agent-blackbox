@@ -13,6 +13,7 @@ import threading
 import time
 
 import pytest
+from _dashboard_token import dashboard_client
 from _blackbox_loader import load_blackbox
 from tests.waiting import wait_until
 
@@ -179,13 +180,12 @@ def test_the_kernel_redacts_own_keys_through_the_shields_address_reader():
 
 def test_the_settings_routes_compose_shields_trader_and_a_save_retires_the_legacy_keys(monkeypatch, tmp_path):
     pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
 
     server = load_blackbox("dashboard.server")
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bbhome"))
     monkeypatch.setenv("HOME", str(tmp_path))   # the app's agent discovery must not find the real ~/.hermes
     _write_entry(LEGACY)
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         read = client.get("/api/settings").json()
         token = client.get("/api/session").json()["token"]
         # Every wallet: a save that ADDS protection applies at once (removing one waits for the
@@ -205,12 +205,11 @@ def test_the_settings_routes_compose_shields_trader_and_a_save_retires_the_legac
 
 def _dashboard(monkeypatch, tmp_path):
     pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
 
     server = load_blackbox("dashboard.server")
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bbhome"))
     monkeypatch.setenv("HOME", str(tmp_path))   # the app's agent discovery must not find the real ~/.hermes
-    return TestClient(server.create_app(), base_url="http://127.0.0.1:9700")
+    return dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700")
 
 
 def _trader_card(client, wait_s=5.0):

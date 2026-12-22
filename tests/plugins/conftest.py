@@ -249,7 +249,7 @@ def _gateway_spawn_check_in_linear_time(monkeypatch):
 @pytest.fixture(autouse=True)
 def _a_paired_browser(request, monkeypatch):
     """Dashboard tests read the change token from ``/api/session`` as the page does: they stand for a
-    browser the person paired (``dashboard.session_gate``) — on both module copies a test can load
+    browser the person paired, and no agent started (``dashboard.session_gate``) — on both module copies a test can load
     (``plugins.blackbox`` and the ``hermes_plugins.blackbox`` copy of ``load_blackbox``). The gate's own
     tests carry the ``browser_pairing`` marker and meet the real check."""
     if request.node.get_closest_marker("browser_pairing"):
@@ -262,8 +262,9 @@ def _a_paired_browser(request, monkeypatch):
     loader = getattr(request.module, "load_blackbox", None)
     if callable(loader):
         copies.append(loader("dashboard.session_gate"))
+    from _dashboard_token import pair_this_browser
     for copy in copies:
-        monkeypatch.setattr(copy, "paired_browser", lambda _request: True)
+        pair_this_browser(monkeypatch, copy)
 
 
 def pytest_configure(config):

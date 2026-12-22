@@ -25,7 +25,9 @@ check and the run. So a whole-archive unpack into such a folder is refused; unpa
 project folder (``tar -C ~/projects -xf a.tar``) never reaches this check.
 
 Moves and links also reach their SOURCE: moving a guarded place away (``mv ~/.hermes/config.yaml
-/tmp``) changes it, and a link to one is a second name for it (KI-472) — both refused.
+/tmp``) changes it, and a link to one is a second name for it (KI-472) — both refused. So does a copy
+or archive told to delete what it copied (:func:`removes_sources`: ``tar --remove-files``, ``zip -m``,
+``rsync --remove-source-files``): it is a move, not a read.
 
 Usage::
 
@@ -48,6 +50,16 @@ from ...kernel import path_spelling
 LANDING_COPIES = frozenset({"cp", "rsync", "scp", "ditto", "mv", "ln"})
 #: Of those, the ones that also change their source (a move takes it away; a link aliases it).
 _CHANGES_SOURCE = frozenset({"mv", "ln"})
+#: The option with which a copier or archiver DELETES what it copied, by program: ``(long option, its
+#: shortest accepted abbreviation, short letter)``. GNU tar (getopt) and rsync (popt) take any unambiguous
+#: prefix of a long option (``tar --remove``), so every prefix from the shortest one counts; zip's ``-m``
+#: may sit among other short letters (``zip -rm``). Core team audit 2026-12-14, O2.
+_SOURCE_REMOVERS = {
+    "tar": (("--remove-files", "--rem", ""),),
+    "gtar": (("--remove-files", "--rem", ""),),
+    "zip": (("--move", "--mo", "m"),),
+    "rsync": (("--remove-source-files", "--remove-s", ""), ("--remove-sent-files", "--remove-s", "")),
+}
 #: Archive extractors judged by :func:`unpack_writes_a_place`.
 UNPACKERS = frozenset({"tar", "bsdtar", "gtar", "unzip"})
 #: At most this many entries of a source folder are read to learn what a contents-copy lands; more
@@ -120,11 +132,26 @@ def destinations(segment: list[str]) -> list[str]:
     return [arg.path for arg in shell_files.shell_file_args(shlex.join(segment)) if arg.destination]
 
 
+def removes_sources(name: str, rest: list[str]) -> bool:
+    """True when copier or archiver *name*, given the words *rest*, deletes the files it copies
+    (``tar --remove-files``, ``zip -m``, ``rsync --remove-source-files``): its sources are then
+    changed, never only read."""
+    for long, shortest, letter in _SOURCE_REMOVERS.get(name, ()):
+        for word in rest:
+            if word.startswith(shortest) and long.startswith(word):
+                return True
+            if letter and word.startswith("-") and not word.startswith("--") and letter in word[1:]:
+                return True
+    return False
+
+
 def copy_writes_a_place(name: str, segment: list[str], folder: str) -> bool:
-    """True when one copy/move/link command (*segment*, run in *folder*) writes a guarded place."""
+    """True when one copy/move/link command (*segment*, run in *folder*) writes a guarded place, or
+    takes one away (a move, a link, a copy that deletes its sources)."""
     args = shell_files.shell_file_args(shlex.join(segment))
     sources = [arg.path for arg in args if not arg.destination]
-    if name in _CHANGES_SOURCE and any(guard_places.reaches(_joined(source, folder)) for source in sources):
+    takes_away = name in _CHANGES_SOURCE or removes_sources(name, segment[1:])
+    if takes_away and any(guard_places.reaches(_joined(source, folder)) for source in sources):
         return True
     names = [_landing_names(name, source, folder) for source in sources]
     return any(_lands_on_a_place(_joined(arg.path, folder), names) for arg in args if arg.destination)

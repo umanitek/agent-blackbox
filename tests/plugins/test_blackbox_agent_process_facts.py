@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import dashboard_client
 
 from plugins.blackbox.agent_hooks import process_facts
 from plugins.blackbox.agent_hooks.observe import platform
@@ -64,7 +64,7 @@ def test_the_app_sandbox_entitlement_is_read_once_per_program_version_and_unknow
 
 def test_the_route_answers_a_gone_process_honestly_and_refuses_a_bad_pid(monkeypatch):
     monkeypatch.setattr(platform, "process_path", lambda pid: "")
-    client = TestClient(server.create_app(), base_url="http://127.0.0.1")
+    client = dashboard_client(server.create_app(), base_url="http://127.0.0.1")
     assert client.get("/api/agent-instances/process?pid=99999").json() == {
         "pid": 99999, "path": "", "found": False, "sandboxed": None, "app_sandbox": None,
         "signer": {"kind": "unknown", "signer": "", "team": "", "verified": None, "notarised": False}}

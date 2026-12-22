@@ -106,8 +106,6 @@ function useDash(key, path, interval, enabled = true) {
 
 const refreshDash = () => queryClient.invalidateQueries({ queryKey: ['blackbox', 'dash'] })
 const modeLabel = mode => (mode === 'block' ? 'Block' : 'Audit')
-const severityVariant = severity =>
-  severity === 'critical' || severity === 'high' ? 'destructive' : severity === 'medium' ? 'warn' : 'muted'
 const asList = value => (Array.isArray(value) ? value : [])
 const asObject = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {})
 const num = value => (typeof value === 'number' ? value.toLocaleString() : '–')
@@ -197,7 +195,6 @@ function StatusChip() {
     ]
   })
 }
-
 
 // ---------------------------------------------------------------- Threat graph map
 
@@ -838,23 +835,6 @@ function BubbleMap({ graph, loading, onPick }) {
   })
 }
 
-// One bubble per threat seen here: grouped by rule AND title (two wallets under one rule stay two
-// bubbles, as on the dashboard), keeping the newest finding so a click opens its full record.
-function localThreats(rows) {
-  const byThreat = new Map()
-  for (const row of rows) {
-    const key = `${row.identifier || ''}|${row.title || ''}`
-    const seen = byThreat.get(key)
-    if (seen) {
-      seen.count += 1
-      seen.finding.firstSeen = Math.min(Number(seen.finding.firstSeen || row.ts || 0), Number(row.ts || 0)) || seen.finding.firstSeen
-    } else {
-      byThreat.set(key, { identifier: row.identifier || row.title, category: row.category, severity: row.severity, name: row.title, count: 1, local: true, finding: { ...row, firstSeen: row.ts } })
-    }
-  }
-  return Array.from(byThreat.values())
-}
-
 // ---------------------------------------------------------------- the look
 //
 // The page carries its own small stylesheet (class prefix bbx-) in the Blackbox dashboard's design —
@@ -1122,31 +1102,12 @@ button.bbx-stat:hover { border-color: color-mix(in srgb, ${SIGNAL} 45%, var(--bb
 .bbx-chat-input { display: flex; gap: 10px; align-items: flex-end; padding: 14px 20px 18px; border-top: 1px solid var(--bbx-line); }
 `
 
-const SEVERITY_ORDER = { critical: 4, high: 3, medium: 2, low: 1, info: 0 }
-const EVENT_LABELS = {
-  session_start: 'Session started', session_end: 'Session ended', message_received: 'Message received',
-  pre_api_request: 'API request', pre_tool_call: 'Tool call', post_tool_call: 'Tool result',
-  file_access: 'File access', dependency_install: 'Package install', flagged: 'Threat flagged', blocked: 'Threat blocked'
-}
 const TYPE_LABELS = {
   dependency: 'Dependency', injection: 'Prompt injection', escalation: 'Escalation', fileaccess: 'File access',
   skill: 'Suspicious skill', secret: 'Secret exposure', ioc: 'Indicator', other: 'Other'
 }
 const PAGE_SIZE = 10
 const cap = text => (text ? text.charAt(0).toUpperCase() + text.slice(1) : '')
-
-function timeCell(seconds) {
-  if (typeof seconds !== 'number' || !seconds) return jsx('span', { className: 'bbx-small', children: '–' })
-  const date = new Date(seconds * 1000)
-  const today = new Date()
-  const sameDay = date.toDateString() === today.toDateString()
-  return jsxs('div', {
-    children: [
-      jsx('div', { className: 'bbx-mono', children: date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }) }),
-      jsx('div', { className: 'bbx-small bbx-mono', children: sameDay ? 'Today' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) })
-    ]
-  })
-}
 
 function Pill({ tone, children }) {
   return jsx('span', { className: `bbx-pill ${tone || 'neutral'}`, children })
@@ -1171,13 +1132,6 @@ function Switch({ checked, onChange, label, disabled }) {
   return jsx('button', {
     type: 'button', role: 'switch', 'aria-checked': checked ? 'true' : 'false', 'aria-label': label, disabled: !!disabled,
     className: 'bbx-switch', onClick: () => onChange(!checked)
-  })
-}
-
-function Segmented({ value, options, onChange }) {
-  return jsx('div', {
-    className: 'bbx-seg',
-    children: options.map(([id, label]) => jsx('button', { type: 'button', 'aria-pressed': value === id ? 'true' : 'false', onClick: () => onChange(id), children: label }, id))
   })
 }
 
@@ -1235,42 +1189,6 @@ function ago(seconds) {
   return `${Math.round(elapsed / 86400)}d ago`
 }
 
-// Several detectors can record the same threat at the same moment (one record each); the dashboard
-// shows it once, choosing the record with the strongest source, then the highest severity. The
-// dashboard serves that decision with every row (display_key / display_rank, from
-// audit/finding_display.py); the functions below only key rows from an older running dashboard.
-const normalizedText = text => String(text || '').toLowerCase().replace(/\s+/g, ' ').trim()
-const lastUserText = finding => {
-  const turns = asList(asObject(finding.context).turns).map(asObject)
-  for (let i = turns.length - 1; i >= 0; i--) if (String(turns[i].role || '').toLowerCase() === 'user' && turns[i].text) return String(turns[i].text)
-  return ''
-}
-const SOURCE_RANK = { public: 6, custom: 5, community: 4, secret: 3, llm: 2, heuristic: 1 }
-function findingDisplayKey(finding) {
-  if (typeof finding.display_key === 'string' && finding.display_key) return finding.display_key
-  const agent = [finding.framework || '', finding.workspace || '', finding.agent_id || finding.agentId || finding.profile || ''].join('\u001e')
-  const occurrence =
-    finding.turn_id || finding.turnId || finding.task_id || finding.taskId ||
-    [finding.session_id || finding.sessionId || '', normalizedText(lastUserText(finding)), Math.floor(Number(finding.ts || 0))].join('\u001e')
-  return [agent, occurrence, finding.category || finding.type || '', normalizedText(finding.evidence || finding.matched || finding.title || finding.identifier || '')].join('\u001f')
-}
-const representativeRank = finding =>
-  typeof finding.display_rank === 'number' ? finding.display_rank : (SOURCE_RANK[sourceKey(finding)] || 0) * 10 + (SEVERITY_ORDER[finding.severity] || 0)
-function dedupeFindings(rows) {
-  const unique = []
-  const indexByKey = new Map()
-  for (const row of rows.map(asObject)) {
-    const key = findingDisplayKey(row)
-    if (!indexByKey.has(key)) {
-      indexByKey.set(key, unique.length)
-      unique.push(row)
-    } else if (representativeRank(row) > representativeRank(unique[indexByKey.get(key)])) {
-      unique[indexByKey.get(key)] = row
-    }
-  }
-  return unique
-}
-
 // The dashboard's first-detection card (index.html #findings-onboarding): with nothing detected
 // yet, a harmless prompt to paste into a protected chat, which the verified graph flags as prompt
 // injection — "Graph-backed" once the graph holds that rule, "Syncing graph" until then.
@@ -1312,16 +1230,10 @@ function showFindings(setTab) {
 function StatCards({ status, setTab }) {
   const graph = useDash('graph-status', 'api/graph-status')
   const community = useDash('community-stats', 'api/community-stats')
-  const findings = useDash('findings-all', 'api/findings?limit=500', POLL_MS)
   const settings = useDash('settings', 'api/settings')
   const g = asObject(graph.data)
   const c = asObject(community.data)
-  const raw = asList(asObject(findings.data).findings)
-  const rows = dedupeFindings(raw)
-  const critical = rows.filter(row => row.severity === 'critical').length
-  // the server counts every record; take away the duplicates seen in the loaded window (renderFindings)
-  const total = asObject(findings.data).total
-  const openCount = typeof total === 'number' ? Math.max(rows.length, total - (raw.length - rows.length)) : rows.length
+  const today = asObject(asObject(status && status.data).today)   // counted in process by /status, never read over /dash
   const sharing = !!asObject(settings.data).report
   const minutes = g.sync_interval ? Math.round(g.sync_interval / 60) : null
   const card = (icon, label, value, note, extra, warm, onOpen) =>
@@ -1338,7 +1250,7 @@ function StatCards({ status, setTab }) {
   return jsxs('div', {
     className: 'bbx-stats',
     children: [
-      card('warning', 'Open findings', num(openCount), critical ? `${critical} critical` : 'across all sessions', null, false,
+      card('warning', 'Findings today', num(today.findings), typeof today.blocked === 'number' ? `${num(today.blocked)} blocked` : '', null, false,
         setTab ? () => showFindings(setTab) : null),
       card('shield', 'Verified threats synced', num(g.curated), "from Umanitek's curated graph"),
       card('history', 'Last sync', ago(g.last_sync), minutes ? `auto every ${minutes >= 60 ? `${Math.round(minutes / 60)}h` : `${minutes}m`}` : ''),
@@ -1923,7 +1835,6 @@ function ShieldsTab() {
   })
 }
 
-
 function Overview({ status, setTab, readiness, ctx }) {
   return jsxs('div', {
     className: 'bbx-wrap',
@@ -1937,7 +1848,6 @@ function Overview({ status, setTab, readiness, ctx }) {
     ]
   })
 }
-
 
 // ---------------------------------------------------------------- pop-ups
 
@@ -1995,8 +1905,6 @@ function DetailGrid({ rows }) {
 }
 
 const TIER_NAMES = { public: 'Verifiable graph (VM)', community: 'Community graph (SWM)', local: 'Local graph (WM)' }
-const fullDate = seconds => (typeof seconds === 'number' && seconds > 0 ? new Date(seconds * 1000).toLocaleString() : '')
-
 // Everything the dashboard's threat and finding pop-ups say about a threat, as its own tables do
 // (dashboard/static/index.html: SRC_META, EVENT_LABEL, FOUND_IN, RULE_FROM, ruleIdMeaning, profileRows,
 // IOC_KIND_LABEL, IOC_TYPE_LABEL, FEED_LABEL, SOURCE_INFO, advisoryUrl, findingAdvisoryRefs,
@@ -2374,35 +2282,6 @@ function FindingModal({ row, onClose }) {
   })
 }
 
-// One row of Agent activity, with everything the dashboard's activity pop-up shows (index.html
-// activityDetailBodyHTML) and the raw record. All of it stays on this machine.
-function ActivityModal({ entry, onClose }) {
-  const detail = asObject(entry.detail)
-  const args = asObject(detail.args)
-  const command = args.command || args.path || args.url || args.query || ''
-  const pkg = entry.ecosystem || detail.ecosystem ? `${entry.ecosystem || detail.ecosystem}:${entry.name || detail.name || ''}@${entry.version || detail.version || ''}` : ''
-  return jsx(Modal, {
-    title: EVENT_LABELS[entry.event] || cap(entry.event || 'Activity'),
-    sub: fullDate(entry.ts),
-    onClose,
-    children: jsxs('div', {
-      style: { display: 'flex', flexDirection: 'column', gap: 18 },
-      children: [
-        jsx(DetailGrid, {
-          rows: [
-            ['Agent', cap(entry.framework || 'hermes')], ['Event', EVENT_LABELS[entry.event] || entry.event], ['Time', fullDate(entry.ts)],
-            ['Session', detail.session_id, true], ['Tool', detail.tool_name, true], ['Command', command, true],
-            ['Model', detail.model], ['Provider', detail.provider], ['Duration', detail.duration_ms != null ? `${detail.duration_ms} ms` : ''],
-            ['Path', entry.path || detail.path, true], ['Mode', entry.mode || detail.mode], ['Package', pkg, true], ['Via', entry.tool || detail.tool, true]
-          ]
-        }),
-        jsx('div', { className: 'bbx-label', children: 'Raw record' }),
-        jsx('pre', { className: 'bbx-log', style: { maxHeight: 320 }, children: JSON.stringify(entry, null, 2) })
-      ]
-    })
-  })
-}
-
 // ---------------------------------------------------------------- a threat type's pop-up
 
 // What each threat type is, in one line (index.html CAT_SUMMARY).
@@ -2482,30 +2361,6 @@ function CategoryModal({ focus, onOpenThreat, onClose }) {
               ]
             })
         })
-      ]
-    })
-  })
-}
-
-// A hub of the Local graph: every threat of that type seen on this machine (openLocalCategoryModal),
-// newest first; each opens its full finding record.
-function LocalCategoryModal({ focus, threats, onOpenThreat, onClose }) {
-  const items = threats.filter(threat => (GRAPH_CATEGORIES[threat.category] ? threat.category : 'other') === focus.type)
-    .sort((a, b) => Number(asObject(b.finding).ts || 0) - Number(asObject(a.finding).ts || 0))
-  const findings = items.map(item => asObject(item.finding))
-  const blocked = findings.filter(finding => finding.decision === 'block').length
-  const category = GRAPH_CATEGORIES[focus.type] || GRAPH_CATEGORIES.other
-  return jsx(Modal, {
-    title: category.name,
-    tags: [jsx(TypeCell, { type: focus.type }, 'type'), jsx(Pill, { tone: 'neutral', children: 'Local' }, 'kind')],
-    onClose,
-    children: jsxs('div', {
-      style: { display: 'flex', flexDirection: 'column', gap: 18 },
-      children: [
-        jsx('p', { style: { margin: 0, lineHeight: 1.6 }, children: TYPE_SUMMARY[focus.type] || TYPE_SUMMARY.other }),
-        jsx(DetailGrid, { rows: [['Graph', 'Local · this machine only'], ['Threats of this type', items.length.toLocaleString()], ['Blocked', `${blocked} of ${items.length}`], ['Severity mix', severityMix(items)]] }),
-        jsx('div', { className: 'bbx-label', children: 'Each threat, and how often it was seen · click one for the full story' }),
-        jsx(ThreatList, { items: items.map(item => ({ ...item, ts: asObject(item.finding).ts })), onOpen: onOpenThreat, empty: 'Nothing of this type on this machine yet.' })
       ]
     })
   })
@@ -2620,208 +2475,43 @@ function FindThreat({ onOpen }) {
   })
 }
 
-function reasonOf(row) {
-  const lines = [row.evidence || row.title || row.identifier, [row.title, row.tool_name && `via ${row.tool_name}`].filter(Boolean).join(' · ')]
-  return jsxs('div', { children: [jsx('div', { className: 'bbx-mono', style: { fontSize: 13 }, children: lines[0] }), lines[1] ? jsx('div', { className: 'bbx-small bbx-mono', children: lines[1] }) : null] })
-}
-
 function ThreatsDetected() {
-  const [shown, setShown] = useState(null)   // the finding whose pop-up is open
-  const [order, setOrder] = useState('newest')
-  const [page, setPage] = useState(0)
-  const query = useDash('findings-all', 'api/findings?limit=500', POLL_MS)
   return jsxs('section', {
     id: 'bbx-findings',
     className: 'bbx-section',
     children: [
       jsx(Heading, {
-        title: jsxs('span', { style: { display: 'inline-flex', gap: 12, alignItems: 'center' }, children: [jsx('span', { style: { color: SIGNAL }, children: jsx(Codicon, { name: 'warning', size: '22px' }) }), 'Threats detected'] }),
-        actions: jsxs('div', { style: { display: 'flex', gap: 10, alignItems: 'center' }, children: [jsx('span', { className: 'bbx-label', children: 'Sort' }), jsx(Segmented, { value: order, options: [['newest', 'Newest'], ['severity', 'Severity']], onChange: value => { setOrder(value); setPage(0) } })] })
+        title: jsxs('span', { style: { display: 'inline-flex', gap: 12, alignItems: 'center' }, children: [jsx('span', { style: { color: SIGNAL }, children: jsx(Codicon, { name: 'warning', size: '22px' }) }), 'Threats detected'] })
       }),
-      jsx('div', {
-        className: 'bbx-panel',
-        children: jsx(Loading, {
-          query,
-          empty: 'No threats detected yet. Blackbox is watching every tool call your agents make.',
-          children: data => {
-            const rows = dedupeFindings(asList(asObject(data).findings))
-            if (!rows.length) return jsx(FirstDetectionCard, {})
-            if (order === 'severity') rows.sort((a, b) => (SEVERITY_ORDER[b.severity] || 0) - (SEVERITY_ORDER[a.severity] || 0) || (b.ts || 0) - (a.ts || 0))
-            const pages = Math.ceil(rows.length / PAGE_SIZE)
-            const current = Math.min(page, pages - 1)
-            return jsxs('div', {
-              children: [
-                jsxs('table', {
-                  className: 'bbx-table',
-                  children: [
-                    jsx('thead', { children: jsxs('tr', { children: [jsx('th', { children: 'Time' }), jsx('th', { children: 'Agent' }), jsx('th', { children: 'Severity' }), jsx('th', { children: 'Type' }), jsx('th', { children: 'Reasoning' })] }) }),
-                    jsx('tbody', {
-                      children: rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((row, index) =>
-                        jsxs('tr', {
-                          className: 'bbx-row-open',
-                          title: 'Open this threat',
-                          onClick: () => setShown(row),
-                          children: [
-                            jsx('td', { style: { width: 130 }, children: timeCell(row.ts) }),
-                            jsx('td', { children: jsx('span', { style: { color: '#3FA568', fontFamily: 'var(--bbx-mono)' }, children: cap(row.framework || 'agent') }) }),
-                            // Severity with the outcome under it: six columns did not fit beside Hermes' sidebar.
-                            jsx('td', { children: jsxs('div', { className: 'bbx-stack', children: [jsx(Pill, { tone: row.severity, children: cap(row.severity || 'unknown') }), jsx(Pill, { tone: row.decision === 'block' ? 'blocked' : 'neutral', children: row.decision === 'block' ? 'Blocked' : 'Flagged' })] }) }),
-                            jsx('td', { children: jsx(TypeCell, { type: row.category }) }),
-                            jsx('td', { className: 'bbx-text', children: reasonOf(row) })
-                          ]
-                        }, `${row.ts}-${index}`)
-                      )
-                    })
-                  ]
-                }),
-                jsx(Pager, { page: current, pages, total: rows.length, onPage: setPage })
-              ]
-            })
-          }
-        })
-      }),
-      shown ? jsx(FindingModal, { row: shown, onClose: () => setShown(null) }) : null
+      jsx(InDashboard, { what: 'The threats Blackbox detected, with what each action did,' }),
+      jsx(FirstDetectionCard, {})
     ]
   })
-}
-
-// One Agent activity row's details, as the dashboard writes them (index.html detailCellHTML,
-// toolActionText, parseToolResult, fmtDuration): a main line and a line of facts under it.
-// cmdById maps a tool call id to its command, so a tool's result row names what it answered.
-const durationText = ms => {
-  const value = Number(ms) || 0
-  if (value < 1000) return `${Math.round(value)} ms`
-  if (value < 60000) return `${(value / 1000).toFixed(1)} s`
-  return `${(value / 60000).toFixed(1)} min`
-}
-const toolAction = args => {
-  const a = asObject(args)
-  return String(a.command || a.cmd || a.script || a.path || a.file || a.filename || a.url || a.query || '')
-}
-// A tool result's outcome: blocked, error, or its exit code (null when it says nothing).
-function toolResult(result) {
-  let value = result
-  if (typeof result === 'string') {
-    try {
-      value = JSON.parse(result)
-    } catch (error) {
-      return null
-    }
-  }
-  const r = asObject(value)
-  if (typeof r.error === 'string' && r.error) return /^BLOCKED/i.test(r.error) ? { text: 'blocked', tone: 'blocked' } : { text: 'error', tone: 'high' }
-  if (r.exit_code !== undefined && r.exit_code !== null) return Number(r.exit_code) === 0 ? { text: 'exit 0', tone: 'ok' } : { text: `exit ${r.exit_code}`, tone: 'medium' }
-  return null
-}
-const shortSession = id => String(id || '').slice(-6)
-
-function activityLines(entry, cmdById) {
-  const detail = asObject(entry.detail)
-  const event = entry.event
-  if (event === 'flagged' || event === 'blocked') {
-    const finding = asObject(entry.finding)
-    return [finding.title || finding.identifier || 'Threat', [finding.identifier, finding.severity, finding.tool_name || detail.tool_name ? `via ${finding.tool_name || detail.tool_name}` : ''].filter(Boolean).join(' · ')]
-  }
-  if (event === 'pre_tool_call' || event === 'post_tool_call') {
-    const action = toolAction(detail.args) || (detail.tool_call_id ? cmdById.get(detail.tool_call_id) || '' : '')
-    const result = event === 'post_tool_call' ? toolResult(detail.result) : null
-    return [
-      action ? `${detail.tool_name || 'tool'}  ${action}` : detail.tool_name || 'tool',
-      [result ? result.text : '', detail.duration_ms != null ? durationText(detail.duration_ms) : '', entry.findingCount ? `${entry.findingCount} finding${entry.findingCount === 1 ? '' : 's'}` : '',
-        entry.sandbox ? 'sandbox test' : detail.session_id ? `session ${shortSession(detail.session_id)}` : ''].filter(Boolean).join(' · ')
-    ]
-  }
-  if (event === 'pre_api_request') return [detail.model || detail.provider || 'API request', [detail.provider && detail.model ? detail.provider : '', detail.session_id ? `session ${shortSession(detail.session_id)}` : ''].filter(Boolean).join(' · ')]
-  if (event === 'session_start') return [`session ${shortSession(detail.session_id) || 'started'}`, [detail.session_id, detail.resumed_from ? `resumed from ${shortSession(detail.resumed_from)}` : ''].filter(Boolean).join(' · ')]
-  if (event === 'session_end')
-    return [`session ${shortSession(detail.session_id) || 'ended'}`, [detail.interrupted ? 'interrupted' : detail.completed ? 'completed' : detail.reason || '', detail.message_count != null ? `${detail.message_count} messages` : '', detail.duration_ms != null ? durationText(detail.duration_ms) : ''].filter(Boolean).join(' · ')]
-  if (event === 'message_received') return ['Inbound agent message', [detail.channel, detail.session_id ? `session ${shortSession(detail.session_id)}` : '', detail.content_length != null ? `${detail.content_length} characters` : ''].filter(Boolean).join(' · ')]
-  if (event === 'file_access') return [`${entry.mode || detail.mode || ''} ${entry.path || detail.path || ''}`.trim(), entry.tool || detail.tool ? `via ${entry.tool || detail.tool}` : '']
-  if (event === 'dependency_install') return [`${entry.ecosystem || detail.ecosystem || ''}:${entry.name || detail.name || ''}@${entry.version || detail.version || ''}`, entry.tool || detail.tool ? `via ${entry.tool || detail.tool}` : '']
-  return [detail.identifier || detail.name || detail.path || EVENT_LABELS[event] || event || 'event', '']
-}
-
-function activityDetails(entry, cmdById) {
-  const [main, facts] = activityLines(entry, cmdById || new Map())
-  return jsxs('div', {
-    children: [
-      jsx('div', { className: 'bbx-mono', style: { fontSize: 13, wordBreak: 'break-word' }, children: main }),
-      facts ? jsx('div', { className: 'bbx-small bbx-mono', children: facts }) : null
-    ]
-  })
-}
-
-// tool_call_id → command, from every tool call that carried one (a result row has no arguments).
-function commandsById(entries) {
-  const map = new Map()
-  for (const entry of entries) {
-    const detail = asObject(entry.detail)
-    const action = toolAction(detail.args)
-    if (detail.tool_call_id && action && !map.has(detail.tool_call_id)) map.set(detail.tool_call_id, action)
-  }
-  return map
 }
 
 function AgentActivity() {
-  const [shown, setShown] = useState(null)
-  const [filter, setFilter] = useState('all')
-  const [page, setPage] = useState(0)
-  const query = useDash('audit-all', 'api/audit?limit=500', POLL_MS)
   return jsxs('section', {
     className: 'bbx-section',
     children: [
-      jsx(Heading, {
-        title: 'Agent activity',
-        sub: 'Recorded sessions, API calls, tool calls and installs.',
-        actions: jsx(Segmented, { value: filter, options: [['all', 'All activity'], ['threats', 'Threats only']], onChange: value => { setFilter(value); setPage(0) } })
-      }),
-      jsx('div', {
-        className: 'bbx-panel',
-        children: jsx(Loading, {
-          query,
-          empty: 'No activity recorded yet.',
-          children: data => {
-            const all = asList(asObject(data).entries)
-            const cmdById = commandsById(all)
-            const rows = filter === 'threats' ? all.filter(entry => entry.event === 'flagged' || entry.event === 'blocked' || (entry.severity && entry.severity !== 'info')) : all
-            if (!rows.length) return null
-            const pages = Math.ceil(rows.length / PAGE_SIZE)
-            const current = Math.min(page, pages - 1)
-            return jsxs('div', {
-              children: [
-                jsxs('table', {
-                  className: 'bbx-table',
-                  children: [
-                    jsx('thead', { children: jsxs('tr', { children: [jsx('th', { children: 'Time' }), jsx('th', { children: 'Agent' }), jsx('th', { children: 'Event' }), jsx('th', { children: 'Details' })] }) }),
-                    jsx('tbody', {
-                      children: rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((entry, index) =>
-                        jsxs('tr', {
-                          className: 'bbx-row-open',
-                          title: 'Open this activity',
-                          onClick: () => setShown(entry),
-                          children: [
-                            jsx('td', { style: { width: 130 }, children: timeCell(entry.ts) }),
-                            jsx('td', { style: { width: 110 }, children: cap(entry.framework || 'agent') }),
-                            jsx('td', { style: { width: 170 }, children: jsx(Pill, { tone: entry.event === 'blocked' ? 'blocked' : entry.event === 'flagged' ? entry.severity || 'high' : 'neutral', children: EVENT_LABELS[entry.event] || entry.event }) }),
-                            jsx('td', { className: 'bbx-text', children: activityDetails(entry, cmdById) })
-                          ]
-                        }, `${entry.ts}-${index}`)
-                      )
-                    })
-                  ]
-                }),
-                jsx(Pager, { page: current, pages, total: rows.length, onPage: setPage })
-              ]
-            })
-          }
-        })
-      }),
-      shown && (shown.event === 'flagged' || shown.event === 'blocked') && asObject(shown.finding).identifier
-        ? jsx(FindingModal, { row: { ...asObject(shown.finding), ts: shown.ts, framework: shown.framework, decision: shown.event === 'blocked' ? 'block' : '', session_id: asObject(shown.detail).session_id }, onClose: () => setShown(null) })
-        : shown
-          ? jsx(ActivityModal, { entry: shown, onClose: () => setShown(null) })
-          : null
+      jsx(Heading, { title: 'Agent activity', sub: 'Recorded sessions, API calls, tool calls and installs.' }),
+      jsx(InDashboard, { what: "Your agents' recorded activity" })
     ]
+  })
+}
+
+// What only the Blackbox dashboard shows: the findings, the activity and the sessions are read there, in a browser
+// the person paired, never through Hermes's route — any local program can fetch Hermes's own token (X1).
+function InDashboard({ what }) {
+  const url = asObject(useStatus().data).dashboardUrl
+  return jsx('div', {
+    className: 'bbx-panel',
+    children: jsxs('div', {
+      style: { display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' },
+      children: [
+        jsx('span', { className: 'bbx-small', children: `${what} are shown in the Blackbox dashboard, where only a browser you paired can read them.` }),
+        url ? jsx('button', { type: 'button', className: 'bbx-btn', onClick: () => openDashboard(null, url), children: 'Open the Blackbox dashboard' }) : null
+      ]
+    })
   })
 }
 
@@ -2838,7 +2528,6 @@ function ThreatGraphTab({ readiness }) {
     refetchInterval: SLOW_POLL_MS,
     placeholderData: previous => previous, // the last graph stays up while the next tier loads
     queryFn: async () => {
-      if (tier === 'local') return { ...asObject(await dash('api/findings?limit=500')), loadedTier: tier }
       const first = await dash(`api/graph?tier=${tier}&limit=${LEAVES_PER_TYPE}`)
       const totals = asObject(asObject(first).category_totals)
       const types = Object.keys(totals).filter(type => totals[type] > 0)
@@ -2855,14 +2544,14 @@ function ThreatGraphTab({ readiness }) {
     }
   })
   const mapData = asObject(map.data)
-  const tierLabel = { public: 'Verified', community: 'Community', local: 'Local' }[tier]
+  const tierLabel = { public: 'Verified', community: 'Community' }[tier]
   // drawn from the tier the data belongs to: while the next tier loads, the last graph stays as it was
   const graph = useMemo(() => {
     const shown = mapData.loadedTier || tier
-    const threats = shown === 'local' ? localThreats(asList(mapData.findings)) : asList(mapData.threats).map(threat => ({ ...threat, tier: shown }))
-    const totals = shown === 'local' ? {} : asObject(mapData.category_totals)
-    const ecosystemTotals = shown === 'local' ? {} : asObject(mapData.ecosystem_totals)
-    const label = { public: 'Verifiable graph', community: 'Community graph', local: 'Local graph' }[shown]
+    const threats = asList(mapData.threats).map(threat => ({ ...threat, tier: shown }))
+    const totals = asObject(mapData.category_totals)
+    const ecosystemTotals = asObject(mapData.ecosystem_totals)
+    const label = { public: 'Verifiable graph', community: 'Community graph' }[shown]
     return threats.length ? buildBubbleGraph(label, threats, totals, ecosystemTotals) : null
   }, [map.dataUpdatedAt, mapData.loadedTier])
   const syncNow = async () => {
@@ -2871,11 +2560,10 @@ function ThreatGraphTab({ readiness }) {
     refreshDash()
   }
   const g = asObject(status.data)
-  const counts = { public: g.curated, community: asObject(community.data).community_threats ?? g.community, local: g.findings_logged }
+  const counts = { public: g.curated, community: asObject(community.data).community_threats ?? g.community }
   const subtitles = {
     public: 'Threats verified by Umanitek. A verified rule may block.',
-    community: 'Threats reported by other Blackbox nodes. They only ever flag.',
-    local: 'Threats Blackbox found on this machine.'
+    community: 'Threats reported by other Blackbox nodes. They only ever flag.'
   }
   return jsxs('div', {
     className: 'bbx-wrap',
@@ -2892,7 +2580,7 @@ function ThreatGraphTab({ readiness }) {
               children: [
                 jsxs('div', {
                   className: 'bbx-tabs',
-                  children: [['public', 'Verifiable'], ['community', 'Community'], ['local', 'Local']].map(([id, label]) =>
+                  children: [['public', 'Verifiable'], ['community', 'Community']].map(([id, label]) =>
                     jsxs('button', { type: 'button', className: 'bbx-tab', 'aria-selected': tier === id ? 'true' : 'false', onClick: () => setTier(id), children: [label, jsx('span', { className: 'bbx-tab-count', children: typeof counts[id] === 'number' ? counts[id].toLocaleString() : '–' })] }, id)
                   )
                 }),
@@ -2929,10 +2617,7 @@ function ThreatGraphTab({ readiness }) {
       jsx(ThreatsDetected, {}),
       jsx(AgentActivity, {}),
       open ? jsx(ThreatModal, { threat: open, onClose: () => setOpen(null) }) : null,
-      focus && !open && focus.tier === 'local'
-        ? jsx(LocalCategoryModal, { focus, threats: localThreats(asList(mapData.findings)), onOpenThreat: threat => setOpen(threat), onClose: () => setFocus(null) })
-        : null,
-      focus && !open && focus.tier !== 'local' ? jsx(CategoryModal, { focus, onOpenThreat: threat => setOpen(threat), onClose: () => setFocus(null) }) : null
+      focus && !open ? jsx(CategoryModal, { focus, onOpenThreat: threat => setOpen(threat), onClose: () => setFocus(null) }) : null
     ]
   })
 }
@@ -3621,27 +3306,17 @@ function NodePill() {
   return jsx('span', { className: 'bbx-modepill', style: { color: '#E5484D', borderColor: 'color-mix(in srgb, #E5484D 50%, transparent)' }, title: 'The local DKG node does not answer: verified checks run from the last rules Blackbox compiled.', children: 'Node offline' })
 }
 
-const BELL_SEEN_KEY = 'threatsSeenUntil' // ctx.storage: the newest finding the person has looked at
-
-// The dashboard's threat bell: how many findings arrived since you last looked; a click marks them
-// seen and opens Threats detected.
-function ThreatBell({ ctx, onOpen }) {
-  const findings = useDash('findings-all', 'api/findings?limit=500', POLL_MS)
-  const [seenUntil, setSeenUntil] = useState(() => Number(ctx.storage.get(BELL_SEEN_KEY, 0)) || 0)
-  const rows = dedupeFindings(asList(asObject(findings.data).findings))
-  const newest = rows.reduce((max, row) => Math.max(max, Number(row.ts || 0)), 0)
-  const unread = rows.filter(row => Number(row.ts || 0) > seenUntil).length
+// The dashboard's threat bell: how many findings today (the counts /status reads in process); a click opens
+// Threats detected.
+function ThreatBell({ onOpen }) {
+  const today = asObject(asObject(useStatus().data).today)
+  const count = Number(today.findings) || 0
   return jsxs('button', {
     type: 'button',
     className: 'bbx-iconbtn bbx-bell',
-    title: unread ? `${unread} new threat${unread === 1 ? '' : 's'} since you last looked` : 'No new threats',
-    onClick: () => {
-      const seen = Math.max(seenUntil, newest) // findings not loaded yet must not mark everything unread
-      ctx.storage.set(BELL_SEEN_KEY, seen)
-      setSeenUntil(seen)
-      onOpen()
-    },
-    children: [jsx(Codicon, { name: 'bell' }), unread ? jsx('span', { className: 'bbx-bell-count', children: unread > 99 ? '99+' : String(unread) }) : null]
+    title: count ? `${count} threat${count === 1 ? '' : 's'} today` : 'No threats today',
+    onClick: onOpen,
+    children: [jsx(Codicon, { name: 'bell' }), count ? jsx('span', { className: 'bbx-bell-count', children: count > 99 ? '99+' : String(count) }) : null]
   })
 }
 
@@ -3976,7 +3651,7 @@ function BlackboxPage({ ctx }) {
               setupScreen ? null : jsx(NodePill, {}),
               setupScreen ? null : jsx('button', { type: 'button', className: 'bbx-iconbtn', title: 'Blackbox assistant', onClick: () => setChatOpen(true), children: jsx(Codicon, { name: 'comment-discussion' }) }),
               setupScreen || !(s && s.dashboardUrl) ? null : jsx('button', { type: 'button', className: 'bbx-iconbtn', title: 'Docs (opens in your browser)', onClick: () => openDashboard(ctx, new URL('docs', s.dashboardUrl).href), children: jsx(Codicon, { name: 'book' }) }),
-              setupScreen ? null : jsx(ThreatBell, { ctx, onOpen: () => showFindings(setTab) }),
+              setupScreen ? null : jsx(ThreatBell, { onOpen: () => showFindings(setTab) }),
               s ? jsx('button', { type: 'button', className: `bbx-modepill${s.mode === 'block' ? ' block' : ''}`, title: 'Change the mode in Settings', onClick: () => setTab('settings'), children: s.mode === 'block' ? 'Block mode' : 'Audit mode' }) : null,
               s && s.dashboardUrl && !setupScreen ? jsx('button', { type: 'button', className: 'bbx-iconbtn', title: 'Open the dashboard in your browser', onClick: () => openDashboard(ctx, s.dashboardUrl), children: jsx(Codicon, { name: 'link-external' }) }) : null
             ]

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from _dashboard_token import NO_TOKEN, dashboard_client
 from fastapi.testclient import TestClient
 
 from plugins.blackbox import ruleset as rs_mod
@@ -54,7 +55,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("BLACKBOX_CONTEXT_GRAPH_ID", DEV_GRAPH)   # the community lives in this graph (one graph since 2026-10-16)
     monkeypatch.setattr(rs_mod, "peek", lambda cfg: _community_ruleset())
     app = server.create_app()
-    with TestClient(app, base_url="http://127.0.0.1:9700") as c:   # the dashboard's own port (KI-390: the Origin must match it)
+    with dashboard_client(app, base_url="http://127.0.0.1:9700") as c:   # the dashboard's own port (KI-390: the Origin must match it)
         yield c
 
 
@@ -80,7 +81,7 @@ def test_foreign_origin_rejected(client):
 
 
 def test_mutation_without_token_rejected(client):
-    res = client.post("/api/settings", json={"report": True})
+    res = client.post("/api/settings", json={"report": True}, headers=NO_TOKEN)
     assert res.status_code == 403
     assert "token" in res.json().get("error", "")
 
@@ -205,7 +206,7 @@ def test_graph_status_carries_the_community_tier_version(client):
 def test_graph_status_community_version_is_null_before_any_tier(monkeypatch, tmp_path):
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bbhome"))
     monkeypatch.setattr(rs_mod, "peek", lambda cfg: Ruleset())
-    with TestClient(server.create_app(), base_url="http://127.0.0.1") as c:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1") as c:
         assert c.get("/api/graph-status").json()["community_version"] is None
 
 
@@ -230,7 +231,7 @@ def test_the_boot_warm_up_runs_every_read_without_failing(monkeypatch, tmp_path,
     monkeypatch.setenv("BLACKBOX_CONTEXT_GRAPH_ID", DEV_GRAPH)
     monkeypatch.setattr(rs_mod, "peek", lambda cfg: _community_ruleset())
     with caplog.at_level(logging.WARNING, logger="plugins.blackbox.dashboard.lifecycle"):
-        with TestClient(server.create_app(), base_url="http://127.0.0.1:9700"):
+        with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700"):
             pass                                     # leaving the app ends the warm-up and waits for it
     assert not [r for r in caplog.records if "cache warm failed" in r.getMessage()]
 
@@ -337,7 +338,7 @@ def test_the_threat_route_sends_a_hostile_identifier_as_one_escaped_literal(monk
     monkeypatch.setattr(rs_mod, "peek", lambda cfg: rules)
     monkeypatch.setattr(rs_mod, "get", lambda cfg: rules)
     hostile_identifier = 'ioc:domain:x"\n} ?s ?p ?o . {'
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         client.get("/api/graph-status")                      # lets the liveness check learn the node is up
         for identifier in (hostile_identifier, "ioc:domain:known.example"):
             for _ in range(20):

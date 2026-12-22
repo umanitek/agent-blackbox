@@ -206,8 +206,9 @@ def validate_section(raw: Any, errors: list[str]) -> dict[str, Any]:
     # WHY here too: the lists above are the only ones written, and an accepted place would go. One stored that
     # does not read cleanly now stays, as a rule does, unless the request names it.
     places = [*settings.open_places, *(row for row in _unreadable_places(held) if _row_id(OPEN_PLACES, row) not in gone)]
-    if places:
-        out[OPEN_PLACES] = list(dict.fromkeys(places))
+    # WHY always, an empty list too: the settings writer deep-merges this section, so a list left out keeps the stored
+    # one — taking back the last accepted place said "Saved" and left it open to agents.
+    out[OPEN_PLACES] = list(dict.fromkeys(places))
     errors.extend(found)
     return {} if found else out
 

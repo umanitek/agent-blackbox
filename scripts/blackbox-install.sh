@@ -3868,11 +3868,42 @@ blackbox_dashboard_control() {
     esac
 }
 
+# The dashboard's session token, as Blackbox's own programs read it (kernel/session_token: the key file the running
+# dashboard writes in Blackbox's home, owner-only); "" when there is none (an engine older than the read gate) or the
+# file does not hold exactly one token (secrets.token_urlsafe: letters, digits, - and _). WHY so strict: the token goes
+# into a curl config line, where a quote or a new line could add curl options. Read again on every ask: a restarted
+# dashboard writes a new one.
+BLACKBOX_DASHBOARD_KEY_FILE="dashboard-change.key"
+blackbox_dashboard_token() {
+    local file="$BLACKBOX_HOME/$BLACKBOX_DASHBOARD_KEY_FILE" token="" extra=""
+    [ -f "$file" ] && [ ! -L "$file" ] || return 0
+    { IFS= read -r token && IFS= read -r extra; } <"$file" 2>/dev/null || true
+    token="${token#$'\xef\xbb\xbf'}"
+    token="${token%$'\r'}"
+    case "$token" in ""|*[!A-Za-z0-9_-]*) return 0 ;; esac
+    [ -z "$extra" ] || return 0
+    printf '%s' "$token"
+}
+
+# GET PATH from the dashboard at URL (ending in /) with its session token (every /api read but a few needs it since
+# the read gate, BB-119), on stdout. WHY the token goes in on stdin (curl --config -, written by the shell's own
+# printf): an argument would show in the process list, which a sandboxed agent can read. No token (an engine older
+# than the gate): asked without one, as before.
+blackbox_dashboard_read() {
+    local url="${1%/}$2" token
+    token="$(blackbox_dashboard_token)"
+    if [ -n "$token" ]; then
+        printf 'header = "X-Blackbox-Token: %s"\n' "$token" | curl -fsS --max-time 10 --config - "$url" 2>/dev/null
+    else
+        curl -fsS --max-time 10 "$url" 2>/dev/null
+    fi
+}
+
 # Whether the dashboard at URL (ending in /) runs the Blackbox code installed now: its own report of the code it
-# loaded against the code on disk (GET /api/protection/running-code, kernel/code_identity, BB-112). A dashboard
-# that does not answer, or one too old to have the route, is not.
+# loaded against the code on disk (GET /api/protection/running-code, kernel/code_identity, BB-112), read with the
+# session token (BB-119). A dashboard that does not answer, refuses the read, or is too old to have the route, is not.
 blackbox_dashboard_code_current() {
-    curl -fsS --max-time 10 "${1%/}/api/protection/running-code" 2>/dev/null | grep -Eq '"current" *: *true'
+    blackbox_dashboard_read "$1" /api/protection/running-code | grep -Eq '"current" *: *true'
 }
 
 # Whether the dashboard at URL runs the code just installed, restarting it once through its service when it does

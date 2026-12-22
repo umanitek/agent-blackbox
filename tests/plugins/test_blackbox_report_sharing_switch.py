@@ -14,6 +14,7 @@ import argparse
 from plugins.blackbox.community.report_cli import report_command, report_rights
 from plugins.blackbox.kernel.config import load_blackbox_config
 from tests.plugins._approvals import pair_confirmed
+from _dashboard_token import dashboard_client
 
 
 def _parse(*argv: str) -> argparse.Namespace:
@@ -94,7 +95,6 @@ def test_the_dashboard_shows_sharing_off_and_a_later_save_does_not_opt_back_in(r
     # A machine opted out BEFORE this fix: consent withdrawn, but `report: true` still in config.
     import pytest
     pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
     from plugins.blackbox.dashboard import server
 
     real_consent.record()
@@ -102,7 +102,7 @@ def test_the_dashboard_shows_sharing_off_and_a_later_save_does_not_opt_back_in(r
     real_consent.withdraw()                                  # the old --withdraw-consent left report on
     assert load_blackbox_config().report is True
     monkeypatch.setenv("HOME", str(tmp_path))                # agent discovery must not see the real ~/.hermes
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         view = client.get("/api/settings").json()
         token = {"X-Blackbox-Token": client.get("/api/session").json()["token"]}
         assert view["report"] is False                       # the toggle reads off
@@ -145,7 +145,6 @@ def test_a_fresh_install_shares_nothing_until_enable_sharing(real_consent, capsy
 def test_the_dashboard_toggle_records_the_opt_in_and_other_saves_do_not(real_consent, monkeypatch, tmp_path):
     import pytest
     pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
     from plugins.blackbox import approvals
     from plugins.blackbox.approvals.store import Held, answer_message, sign
     from plugins.blackbox.dashboard import approval_routes as gate, server
@@ -153,7 +152,7 @@ def test_the_dashboard_toggle_records_the_opt_in_and_other_saves_do_not(real_con
     KEY = bytes(range(32))
     monkeypatch.setenv("HOME", str(tmp_path))                # agent discovery must not see the real ~/.hermes
     monkeypatch.setattr(approvals, "STORE", approvals.Approvals())   # a fresh store, paired below
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         token = {"X-Blackbox-Token": client.get("/api/session").json()["token"]}
         assert client.get("/api/settings").json()["report"] is False                   # a fresh install reads off
         assert client.post("/api/settings", json={"mode": "block"}, headers=token).status_code == 200

@@ -64,9 +64,9 @@ def test_every_findings_row_is_served_with_its_key_and_rank():
     assert row["display_key"] == finding_display.display_key(row) and row["display_rank"] == 64
 
 
-def test_both_pages_group_on_the_served_key_first():
-    desktop = (PAGE.parents[2] / "desktop" / "plugin.js").read_text(encoding="utf-8")
+def test_the_page_groups_on_the_served_key_first():
+    """The dashboard's page groups findings on the served key. (The Hermes Desktop page lists no findings since
+    X1: they are read in the Blackbox dashboard only.)"""
     page = PAGE.read_text(encoding="utf-8")
     assert 'if (typeof f.display_key === "string" && f.display_key) return f.display_key;' in page
-    assert "if (typeof finding.display_key === 'string' && finding.display_key) return finding.display_key" in desktop
-    assert 'typeof f.display_rank === "number"' in page and "typeof finding.display_rank === 'number'" in desktop
+    assert 'typeof f.display_rank === "number"' in page

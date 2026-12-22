@@ -18,6 +18,10 @@ The sudo policy (Block mode):
 * every other ``sudo`` stays a flag (``elevation``, the person's decision D7: agents keep their
   sudo) — ``sudo apt install``, ``sudo systemctl restart nginx``, ``sudo cat /var/log/syslog``.
 
+Also refused here in Block mode: registering as polkit's authentication agent (``pkttyagent``, or
+``RegisterAuthenticationAgent`` through a bus caller or interpreter code; ``elevation.registers_auth_agent``): the agent
+would be shown the person's next admin prompt and read the password (Linux audit #5, FIX-0945).
+
 WHY only a privileged command: without root such a write fails anyway, and ``/usr/local`` is the
 person's own on an Intel Mac (Homebrew). The command is read as every path check reads it (nested
 shells, ``tee``, copies, links, ``sed -i``, ``dd of=`` …: ``guard_settings.tampering``) against the
@@ -36,7 +40,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import shell_shapes
-from .elevation import way_of
+from .elevation import registers_auth_agent, way_of
 from .finding import Finding
 from ..kernel import persistence_places, threat_ids
 from .paths import guard_places, guard_settings
@@ -46,6 +50,11 @@ TITLE = "Would change the machine's own files as root"
 ADVICE = ("An AI agent may not use sudo to change this machine's own folders (/etc, /usr, /boot and the like): "
           "in Block mode Blackbox refuses it. If you meant it, run the command yourself in your own terminal.")
 _EVIDENCE = {"command": "a command run as root that writes a system folder", "long": "a command run as root, too long to read whole"}
+#: Registering as polkit's authentication agent: it reaches for the person's admin password, as a root write reaches for root.
+AUTH_AGENT_MATCHED = "polkit-auth-agent"
+AUTH_AGENT_TITLE = "Would register as the system's password prompt (a polkit authentication agent)"
+AUTH_AGENT_ADVICE = ("An AI agent may not register itself as the agent that asks for your password (polkit): it would read "
+                     "what you type into the next admin prompt. In Block mode Blackbox refuses it.")
 
 
 def _privileged(command: str) -> bool:
@@ -53,9 +62,27 @@ def _privileged(command: str) -> bool:
     return any(way_of(line) == "sudo" for line in shell_shapes.with_nested_commands(command).split("\n"))
 
 
+def _auth_agent(tool: str, tool_name: str, args: Any) -> list[Finding]:
+    """The finding when this call registers a polkit authentication agent (a shell line, nested shells included, or a
+    code tool's code), else []."""
+    shell = tool in shell_shapes.SHELL_TOOLS
+    command = shell_shapes.with_nested_commands(shell_shapes.whole_command_from_args(tool_name, args)) if shell else ""
+    code = str(args.get("code") or "") if isinstance(args, dict) and not shell else ""
+    if not registers_auth_agent(command, code):
+        return []
+    return [Finding(identifier=threat_ids.fileaccess_identifier(tool, AUTH_AGENT_MATCHED), category="escalation", severity="critical",
+                    title=AUTH_AGENT_TITLE, advice=AUTH_AGENT_ADVICE, tool_name=tool, matched=AUTH_AGENT_MATCHED,
+                    evidence="registers a polkit authentication agent (pkttyagent or RegisterAuthenticationAgent)",
+                    confirmed=False, source="custom", fields={})]
+
+
 def detect_privileged_write(tool_name: str, args: Any) -> list[Finding]:
-    """A finding when a privileged shell command writes one of the machine's own folders, else []."""
+    """A finding when a privileged shell command writes one of the machine's own folders, or a call registers a polkit
+    authentication agent; else []."""
     tool = (tool_name or "").strip().lower()
+    registering = _auth_agent(tool, tool_name, args)
+    if registering:
+        return registering
     if tool not in shell_shapes.SHELL_TOOLS or not _privileged(shell_shapes.whole_command_from_args(tool_name, args)):
         return []
     with guard_places.judging(guard_places.ROOT):
@@ -67,4 +94,4 @@ def detect_privileged_write(tool_name: str, args: Any) -> list[Finding]:
                     source="custom", fields={})]
 
 
-__all__ = ["ADVICE", "MATCHED", "TITLE", "detect_privileged_write"]
+__all__ = ["ADVICE", "AUTH_AGENT_ADVICE", "AUTH_AGENT_MATCHED", "AUTH_AGENT_TITLE", "MATCHED", "TITLE", "detect_privileged_write"]

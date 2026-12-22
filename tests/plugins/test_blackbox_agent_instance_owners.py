@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import dashboard_client
 
 from plugins.blackbox import audit
 from plugins.blackbox.agent_hooks import observe, owners, tracking
@@ -89,8 +89,8 @@ def test_a_kernel_refusal_names_the_instance_it_was_given_to_and_an_ungiven_one_
     assert audit.read_findings(limit=5)[0]["framework"] == audit.SANDBOX_RECORDER   # the record itself is unchanged
 
 
-def _client() -> TestClient:
-    return TestClient(server.create_app(), base_url="http://127.0.0.1")
+def _client():   # a TestClient with the page's token (_dashboard_token)
+    return dashboard_client(server.create_app(), base_url="http://127.0.0.1")
 
 
 def test_a_pid_is_owned_by_the_live_instance_whose_agent_process_is_its_ancestor(home, monkeypatch):

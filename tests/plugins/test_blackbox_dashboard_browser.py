@@ -196,6 +196,8 @@ def served(fixture_app):
     assert server.started, "uvicorn did not start"
     # The dashboard's node reads are stale-while-revalidate: poll until the community read has landed.
     with httpx.Client(base_url=base, timeout=5) as client:
+        # Reads need the session token as the page sends it (FIX-0919); this test's browser is a paired one.
+        client.headers["X-Blackbox-Token"] = client.get("/api/session").json()["token"]
         while time.time() < deadline:
             client.get("/api/health")
             if client.get("/api/community-statements").json().get("available"):
@@ -290,7 +292,9 @@ def test_a_read_only_view_says_changes_are_off_instead_of_network_error(served, 
     chromium = _chromium()
     if chromium is None:
         pytest.skip("no Chromium build in Playwright's cache (npx playwright install chromium)")
-    result = subprocess.run(["node", str(READ_ONLY), served, str(tmp_path)], capture_output=True, text=True, timeout=240,
+    import httpx
+    token = httpx.get(served + "/api/session", timeout=5).json()["token"]   # what the view's server adds to reads
+    result = subprocess.run(["node", str(READ_ONLY), served, str(tmp_path), token], capture_output=True, text=True, timeout=240,
                             cwd=str(REPO), env={**os.environ, "PW_EXEC": chromium}, check=False)
     assert result.returncode == 0, result.stderr[-2000:]
     summary = json.loads((tmp_path / "read-only-view-summary.json").read_text(encoding="utf-8"))
@@ -313,6 +317,6 @@ def test_a_page_opened_before_a_dashboard_restart_can_still_save(served, tmp_pat
     assert result.returncode == 0, result.stderr[-2000:]
     summary = json.loads((tmp_path / "stale-token-summary.json").read_text(encoding="utf-8"))
     assert summary["pageErrors"] == [], summary
-    assert summary["settingsPosts"] == [403, 200], summary     # refused once, then sent again with the new token
+    assert summary["settingsPosts"][-1] == 200, summary        # saved with the new token (a read may meet the old first)
     # The pairing card reads /api/session as the page loads too (dashboard.session_gate): two or more reads.
     assert summary["sessionReads"] >= 2 and "403" not in summary["saveStatus"], summary

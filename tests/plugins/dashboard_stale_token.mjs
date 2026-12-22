@@ -20,11 +20,14 @@ const pageErrors = [];
 page.on("pageerror", (err) => pageErrors.push(String(err)));
 let sessionReads = 0;
 const settingsPosts = [];
-// Every /api/session read before the first save answers the token of the dashboard before the restart (the
-// pairing card reads it too, as the page loads); after the save was refused, the page's next read is real.
+// Every /api/session read answers the token of the dashboard before the restart until the dashboard first
+// refuses it (reads need the token too, FIX-0919: the first refusal may be a read or the save); after that the
+// page's next read is real, as it is after a real restart.
+let refused = false;
+page.on("response", (response) => { if (response.status() === 403 && new URL(response.url()).pathname.startsWith("/api/")) refused = true; });
 await page.route("**/api/session", (route) => {
   sessionReads += 1;
-  if (settingsPosts.length === 0) {
+  if (!refused) {
     return route.fulfill({ status: 200, contentType: "application/json",
       body: JSON.stringify({ token: "token-of-the-dashboard-before-the-restart" }) });
   }

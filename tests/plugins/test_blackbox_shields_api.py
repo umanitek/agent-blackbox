@@ -13,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import NO_TOKEN, dashboard_client
 
 from plugins.blackbox import shields
 from plugins.blackbox.dashboard import server
@@ -81,7 +81,7 @@ def test_a_refusal_keeps_its_status_and_a_crash_is_a_plain_500(fake_shield):
 @pytest.fixture
 def client(tmp_path, monkeypatch, fake_shield):
     monkeypatch.setenv("HOME", str(tmp_path))   # never the real ~/.hermes
-    with TestClient(server.create_app(), base_url=LOCAL) as test_client:
+    with dashboard_client(server.create_app(), base_url=LOCAL) as test_client:
         yield test_client
 
 
@@ -98,7 +98,7 @@ def test_the_routes_serve_a_shields_endpoints_uncached(client):
 
 
 def test_a_write_needs_the_session_token_and_a_bounded_json_object(client):
-    assert client.post("/api/shields/fake/api/echo", json={"x": 1}).status_code in (401, 403)
+    assert client.post("/api/shields/fake/api/echo", json={"x": 1}, headers=NO_TOKEN).status_code in (401, 403)
     headers = _token(client)
     ok = client.post("/api/shields/fake/api/echo", headers=headers, json={"x": 1})
     assert ok.status_code == 200 and ok.json()["body"] == {"x": 1}

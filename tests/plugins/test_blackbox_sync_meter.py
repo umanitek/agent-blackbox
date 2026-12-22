@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 import pytest
+from _dashboard_token import dashboard_client
 
 from plugins.blackbox import ruleset
 from plugins.blackbox.dashboard import server, sync_meter
@@ -396,8 +397,6 @@ def test_the_dashboard_status_says_syncing_until_the_graph_has_arrived(monkeypat
     import time
     from types import SimpleNamespace
 
-    from fastapi.testclient import TestClient
-
     from plugins.blackbox import audit
     from plugins.blackbox.kernel import config, dkg_client
 
@@ -423,7 +422,7 @@ def test_the_dashboard_status_says_syncing_until_the_graph_has_arrived(monkeypat
                         lambda _cfg, reachable: {"node_reachable": True, "catchup": {}, "subscribed": True})
     monkeypatch.setattr(sync_meter, "verified_graph_still_arriving", lambda _cfg: arriving)
 
-    client = TestClient(server.create_app(), base_url="http://127.0.0.1")
+    client = dashboard_client(server.create_app(), base_url="http://127.0.0.1")
     deadline = time.time() + 5
     public = {}
     while time.time() < deadline:   # the node probe is stale-while-revalidate: wait for the first real answer

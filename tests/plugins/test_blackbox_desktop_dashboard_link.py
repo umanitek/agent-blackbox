@@ -128,13 +128,15 @@ def test_a_dashboard_that_is_not_running_is_a_calm_answer():
 
 def test_every_panel_route_is_allowed():
     """The routes the Hermes Desktop panels read and change (keep in step with desktop/plugin.js)."""
-    reads = ["api/findings", "api/audit", "api/graph-status", "api/verified-sync", "api/graph", "api/threat",
+    reads = ["api/graph-status", "api/verified-sync", "api/graph", "api/threat",
              "api/shields", "api/shields/trader/events", "api/agents", "api/community-stats", "api/reports",
              "api/trust", "api/settings", "shields/trader/content.json"]
     writes = ["api/settings", "api/agents/protection", "api/agents/rescan", "api/sync", "api/blackbox-chat",
               "api/playground/run", "api/playground/wallets/run"]
     assert all(DashboardLink.allowed("GET", path) for path in reads)
     assert all(DashboardLink.allowed("POST", path) for path in writes)
+    # Never the findings, the audit trail or the sessions (X1): they are read in the Blackbox dashboard only.
+    assert not any(DashboardLink.allowed("GET", path) for path in ("api/findings", "api/audit", "api/local-activity"))
 
 
 def test_every_route_the_desktop_panels_call_is_allowed():

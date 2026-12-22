@@ -284,7 +284,8 @@ def _only_reads(name: str, rest: list[str]) -> bool:
     if name == "find":
         return _find_only_reads(rest)
     if name in ("tar", "bsdtar", "gtar"):          # making an archive reads; unpacking one writes
-        return bool(rest) and "c" in rest[0].lstrip("-") and "x" not in rest[0].lstrip("-")
+        return (bool(rest) and "c" in rest[0].lstrip("-") and "x" not in rest[0].lstrip("-")
+                and not guard_landing.removes_sources(name, rest))
     if name == "plutil":                           # ``-p`` / ``-lint`` / ``-type`` print; every other verb writes
         return bool(rest) and rest[0] in ("-p", "-lint", "-type", "-help") and "-o" not in rest
     if name == "plistbuddy":                       # only ``-c Print…`` commands read; Add / Set / Delete / Merge / Import write
@@ -380,9 +381,8 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
     if name in guard_landing.LANDING_COPIES:
         # Judged by what LANDS, not by the folder word: ``cp notes.md ~`` writes ``~/notes.md``.
         return guard_landing.copy_writes_a_place(name, segment, folder)
-    if name in _COPIES:
-        written = guard_landing.destinations(segment)
-        return any(_reaches(path, folder) for path in written)
+    if name in _COPIES:   # a copy that deletes its sources (``zip -m``) changes them, as a move does
+        return guard_landing.removes_sources(name, rest) or any(_reaches(path, folder) for path in guard_landing.destinations(segment))
     if guard_landing.extracts(name, rest):
         return guard_landing.unpack_writes_a_place(name, rest, folder)
     if guard_places.scope() == guard_places.PROGRAMS:
