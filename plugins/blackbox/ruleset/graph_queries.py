@@ -14,14 +14,11 @@ from typing import Sequence
 
 from ..kernel import constants, sparql_text
 
-_SELECT_COLUMNS = """?threat ?rdfType ?identifier ?severity ?name ?description
-       ?pattern ?toolName ?argShape ?packageName ?packageVersion
-       ?packageEcosystem ?advisoryId ?curated ?category ?skillName
-       ?skillVersion ?dangerShape ?kind ?iocValue ?targetSubject
-       ?correctionAction ?canonicalType ?observationCategory
-       ?lifecycleStatus ?normalizedValue ?provenanceJson ?sourceId
-       ?signedStatement ?targetEntity ?observes ?affectedJson ?skillRegistry
-       ?contentSha256"""
+_SELECT_COLUMNS = """?threat ?rdfType ?identifier ?severity ?name ?description ?pattern ?toolName ?argShape
+       ?packageName ?packageVersion ?packageEcosystem ?advisoryId ?curated ?category ?skillName ?skillVersion
+       ?dangerShape ?kind ?iocValue ?targetSubject ?correctionAction ?canonicalType ?observationCategory
+       ?lifecycleStatus ?normalizedValue ?provenanceJson ?sourceId ?signedStatement ?targetEntity ?observes
+       ?affectedJson ?skillRegistry ?contentSha256"""
 
 _DEFENDER_PREFIXES = """PREFIX defender: <urn:defender:>
 PREFIX dp: <urn:defender:p:>
@@ -57,17 +54,15 @@ def _threat_cursor_filter(after: str) -> str:
 
 
 def _paged(selection: str, cursor_filter: str, limit: int, rest: str, graph_uri: str, graph_prefix: str) -> tuple:
-    """One page's WHERE body and its select columns: the next *limit* subjects
-    matching *selection* after the cursor, then *rest* (their properties).
+    """One page's WHERE body and its select columns: the next *limit* subjects matching *selection*
+    (one pattern or VALUES per line) after the cursor, then *rest* (their properties, one per line).
 
     * ONE named graph (*graph_uri*): the whole body runs inside ``GRAPH <uri>``.
-    * Every graph under *graph_prefix*: the sub-select pages the DISTINCT
-      subjects of ALL those graphs together (``GRAPH ?g`` INSIDE it), and the
-      outer part reads each subject's rows from every graph that holds it, with
-      ``?g`` selected so the caller keeps only the confirmed assets. WHY (review
-      2026-11-26): with the sub-select inside ``GRAPH ?g`` its LIMIT applied per
-      graph — a page took the first *limit* subjects of EVERY asset and the cursor
-      then skipped the unread subjects of all but the last one.
+    * Every graph under *graph_prefix*: the sub-select pages the DISTINCT subjects of ALL those
+      graphs together, and the outer part reads each subject's rows from every graph that holds it,
+      with ``?g`` selected so the caller keeps only the confirmed assets (a sub-select inside
+      ``GRAPH ?g`` LIMITed each graph, and the cursor skipped unread subjects: review 2026-11-26).
+      Each pattern is in a ``GRAPH ?g`` of its own (:func:`_each_in_graph`).
     """
     def page_of(pattern: str) -> str:
         return (f"{{\n        SELECT DISTINCT ?threat WHERE {{\n            {pattern}\n            {cursor_filter}\n        }}\n"
@@ -75,13 +70,32 @@ def _paged(selection: str, cursor_filter: str, limit: int, rest: str, graph_uri:
 
     if graph_prefix:
         in_prefix = f"FILTER(STRSTARTS(STR(?g), {json.dumps(graph_prefix)}))"
-        body = (f"    {page_of(f'GRAPH ?g {{ {selection} }} {in_prefix}')}\n"
-                f"  GRAPH ?g {{\n    {selection}\n{rest}\n  }}\n  {in_prefix}")
+        body = (f"    {page_of(f'{_each_in_graph(selection, page=True)} {in_prefix}')}\n"
+                f"  {_each_in_graph(selection + chr(10) + rest)}\n  {in_prefix}")
         return body, f"{_SELECT_COLUMNS} ?g"
     body = f"    {page_of(selection)}\n{rest}"
     if graph_uri:
         body = f"  GRAPH <{graph_uri}> {{\n{body}\n  }}"
     return body, _SELECT_COLUMNS
+
+
+def _each_in_graph(lines: str, *, page: bool = False) -> str:
+    """*lines* (a triple pattern, ``OPTIONAL { pattern }``, ``BIND`` or ``VALUES`` per line) with each
+    pattern in a ``GRAPH ?g`` of its own; in a *page* sub-select the first pattern drives the read and
+    each later one is a ``FILTER EXISTS``. WHY (BB-PENDING-695ab1): Oxigraph 0.5.8 plans a ``GRAPH ?g``
+    group of several patterns or an OPTIONAL, joined with a sub-select or VALUES, as hash joins with
+    NO keys — a cross join (a lane never finished on 2.6M rules and held a store core for hours) —
+    and a page's second pattern as one too (5.5 s at 128k subjects, 1.4 s as an EXISTS)."""
+    out, driving = [], None
+    for line in dict.fromkeys(line.strip() for line in lines.split("\n") if line.strip()):
+        if page and driving and not line.startswith(("BIND(", "VALUES ")):
+            out.append(f"FILTER EXISTS {{ GRAPH ?g {{ {line} }} }}")
+        elif line.startswith("OPTIONAL {"):
+            out.append(f"OPTIONAL {{ GRAPH ?g {{ {line[len('OPTIONAL {'):-1].strip()} }} }}")
+        else:
+            out.append(line if line.startswith(("BIND(", "VALUES ")) else f"GRAPH ?g {{ {line} }}")
+            driving = driving or not line.startswith(("BIND(", "VALUES "))
+    return "\n    ".join(out)
 
 
 def _defender_page_sparql(
@@ -97,7 +111,7 @@ def _defender_page_sparql(
 ) -> str:
     """One page of *signal_type* subjects; *narrowed_by* is a pattern the PAGE itself must match
     (a type filter inside the sub-select, so a page never walks the subjects it would drop)."""
-    body, columns = _paged(f"?threat a {vocabulary}:{signal_type} . {narrowed_by}", _threat_cursor_filter(after), limit,
+    body, columns = _paged(f"{narrowed_by}\n?threat a {vocabulary}:{signal_type} .", _threat_cursor_filter(after), limit,
                            f"    BIND({vocabulary}:{signal_type} AS ?rdfType)\n{properties}", graph_uri, graph_prefix)
     return f"""{_DEFENDER_PREFIXES}
 SELECT DISTINCT {columns}
@@ -153,9 +167,7 @@ def _threats_sparql(limit: int, after: str = "", graph_uri: str = "") -> str:
     OPTIONAL { ?threat dp:version ?packageVersion . }
     OPTIONAL { ?threat dp:ecosystem ?packageEcosystem . }
     OPTIONAL { ?threat dp:advisoryId ?advisoryId . }""",
-        limit,
-        after,
-        graph_uri,
+        limit, after, graph_uri,
     )
 
 
@@ -173,9 +185,7 @@ def _defender_threats_sparql(
     OPTIONAL { ?threat schema:name ?name . }
     OPTIONAL { ?threat schema:description ?description . }
     OPTIONAL { ?threat dp:pattern ?pattern . }""",
-            limit,
-            after,
-            graph_uri,
+            limit, after, graph_uri,
         ),
         _defender_page_sparql(
             "SkillSignal",
@@ -183,9 +193,7 @@ def _defender_threats_sparql(
     OPTIONAL { ?threat dp:severity ?severity . }
     OPTIONAL { ?threat schema:name ?name . }
     OPTIONAL { ?threat schema:description ?description . }""",
-            limit,
-            after,
-            graph_uri,
+            limit, after, graph_uri,
         ),
         _defender_page_sparql(
             "IocSignal",
@@ -195,16 +203,11 @@ def _defender_threats_sparql(
     OPTIONAL { ?threat schema:description ?description . }
     OPTIONAL { ?threat dp:iocType ?category . }
     OPTIONAL { ?threat dp:value ?iocValue . }""",
-            limit,
-            after,
-            graph_uri,
+            limit, after, graph_uri,
         ),
         _defender_page_sparql(
             "CorrectionSignal",
-            CORRECTION_PROPERTIES,
-            limit,
-            after,
-            graph_uri,
+            CORRECTION_PROPERTIES, limit, after, graph_uri,
         ),
         _defender_page_sparql("Correction", BB_CORRECTION_PROPERTIES, limit, after, graph_uri, vocabulary="blackbox"),
         _source_observations_sparql(limit, after, graph_uri),
@@ -228,7 +231,7 @@ SMALL_TIER_SIGNALS = (
 )
 #: The bb observations the compile keeps in memory: skills and injections, scanned against text
 #: like their July twins (the IOC and package observations are looked up live instead).
-BB_SMALL_TIER_NARROWING = '?threat bp:canonicalType ?canonicalType . VALUES ?canonicalType { "skill" "injection" }'
+BB_SMALL_TIER_NARROWING = 'VALUES ?canonicalType { "skill" "injection" }\n?threat bp:canonicalType ?canonicalType .'
 BB_SMALL_TIER_OBSERVATION_PROPERTIES = """    OPTIONAL { ?threat bp:normalizedValue ?normalizedValue . }
     OPTIONAL { ?threat bp:lifecycleStatus ?lifecycleStatus . }
     OPTIONAL { ?threat bp:category ?observationCategory . }
