@@ -2,7 +2,7 @@
 
 A wiped or emptied store answers every lookup with no rows. Until the next refresh compared it, that
 read as clean, so a listed package passed. A lookup that finds nothing now asks whether the assets
-verified before are still there (``ruleset.live.asset_integrity.missing_from_store``).
+verified before are still there (``ruleset.live.lookup.missing_from_store``).
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from plugins.blackbox.ruleset import live
-from plugins.blackbox.ruleset.live import asset_integrity
+from plugins.blackbox.ruleset.live import lookup as live_lookup
 from tests.plugins.test_blackbox_live_lookup import GRAPHS, PART_A, PART_B, SCOPE
 from tests.plugins.test_blackbox_live_lookup_store_tamper import WATCHED, _Node, _quiet_and_fresh, _RealStore, _refresh
 
@@ -22,8 +22,7 @@ UNLISTED = ("npm", "left-pad", "1.3.0")
 @pytest.fixture
 def verified(monkeypatch):
     """The scope after two refreshes: both assets read twice and believed."""
-    if hasattr(asset_integrity, "_all_there"):   # each lookup here asks, none rests on the one before
-        monkeypatch.setattr(asset_integrity, "WITNESS_SECONDS", 0.0)
+    monkeypatch.setattr(live_lookup, "WITNESS_SECONDS", 0.0)   # each lookup here asks, none rests on the one before
     node = _Node()
     return _refresh(node, _refresh(node, None, GRAPHS), GRAPHS)
 
@@ -53,8 +52,8 @@ def test_a_machine_that_has_verified_no_asset_yet_answers_as_before():
 
 
 def test_a_yes_is_kept_a_few_seconds_and_a_no_never(verified, monkeypatch):
-    monkeypatch.setattr(asset_integrity, "WITNESS_SECONDS", 60.0)
-    monkeypatch.setattr(asset_integrity, "_all_there", {})
+    monkeypatch.setattr(live_lookup, "WITNESS_SECONDS", 60.0)
+    monkeypatch.setattr(live_lookup, "_all_there", {})
 
     class _Counting(_RealStore):
         asked = 0
@@ -66,7 +65,7 @@ def test_a_yes_is_kept_a_few_seconds_and_a_no_never(verified, monkeypatch):
     whole, wiped = _Counting(GRAPHS), _Counting({})
 
     def ask(store):
-        return asset_integrity.missing_from_store(store, verified.asset_facts, verified.assertion_graphs)[0]
+        return live_lookup.missing_from_store(store, verified.asset_facts, verified.assertion_graphs)[0]
     assert ask(wiped) and ask(wiped) and wiped.asked == 2, "a no is asked again"
     assert ask(whole) == ask(whole) == ask(whole) == "" and whole.asked == 1
 
@@ -265,7 +264,7 @@ def test_an_asset_the_node_still_lists_under_any_status_is_never_a_proven_drop(v
 
 
 def _probe(verified):
-    """Theo's probe (review of 43cb96bfff): X (PART_A) leaves the node's list, B (PART_B) stays listed
+    """The review probe of 43cb96bfff: X (PART_A) leaves the node's list, B (PART_B) stays listed
     unconfirmed, and a newer confirmed asset keeps the list from being empty (BB-096)."""
     from tests.plugins.test_blackbox_live_lookup import VM
     newer = f"{VM}999"
@@ -377,7 +376,7 @@ def test_a_graph_whose_node_never_listed_an_asset_answers_as_before(monkeypatch)
 
 def test_a_hit_in_the_batch_does_not_make_the_rest_clean(monkeypatch):
     """One asset is left: its package is found, the emptied asset's package is not."""
-    monkeypatch.setattr(asset_integrity, "WITNESS_SECONDS", 0.0)
+    monkeypatch.setattr(live_lookup, "WITNESS_SECONDS", 0.0)
     scope = _refreshed(_refreshed(None, GRAPHS, ASSETS), GRAPHS, ASSETS)
     batch = [("npm", "suppressed-pkg", "1.0.0"), WATCHED]
     assert len(live.VerifiedLookup(scope, _RealStore(GRAPHS)).dependencies(batch).rules) == 2

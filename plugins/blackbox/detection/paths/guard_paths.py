@@ -172,7 +172,7 @@ def _named_places(words: list[str], folder: str) -> int:
             if in_text and _at_start(folder) and _ONLY_TEXT.match(piece):
                 continue
             spelled = _UNQUOTED.sub("", piece)
-            if not spelled or (in_text and _ROOT_IN_TEXT.match(_place(spelled, folder))):
+            if not spelled.strip() or (in_text and _ROOT_IN_TEXT.match(_place(spelled, folder))):   # IFS=$'\t' names no folder
                 continue
             path = _reached(spelled, folder)
             if not path:

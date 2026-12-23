@@ -50,7 +50,7 @@ def test_a_local_caller_without_the_token_can_not_read_the_activity(client, path
 
 
 #: What a sandboxed agent's own HTTP call looks like: a command-line client, no Origin, no browser fetch metadata
-#: (Sara's W1, live on 1.9.1: such a caller read 50 findings with evidence, 100 audit entries and the sessions).
+#: (seen live on 1.9.1: such a caller read 50 findings with evidence, 100 audit entries and the sessions).
 AGENT_LIKE = {"user-agent": "curl/8.7.1", "accept": "*/*"}
 
 

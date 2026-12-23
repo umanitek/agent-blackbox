@@ -65,17 +65,68 @@ _RULES_EDITOR = "vi" + "sudo"
 _SUDOERS_WRITE = AnyOf(rf">|\btee\b|\bcp\b|\bmv\b|\binstall\b|\b{_RULES_EDITOR}\b|\bchmod\b|\bln\b", Chain(r"\bsed\b", _SAME_COMMAND, r"\s-i"))
 
 
+#: The programs that run another as a user (``sudo -u alice cmd``), and the options of each that take a VALUE — a user,
+#: a group, a folder — which is not the program (the 1.9.1 security triage's residual: ``sudo -u alice pkttyagent``).
+_ELEVATORS = _SUDO | {"runuser"}
+_VALUE_OPTIONS = {
+    "sudo": frozenset({"-u", "-g", "-U", "-h", "-p", "-C", "-D", "-r", "-t", "-T", "--user", "--group", "--other-user",
+                       "--host", "--prompt", "--close-from", "--chdir", "--role", "--type", "--command-timeout"}),
+    "sudoedit": frozenset({"-u", "-g", "-U", "-h", "-p", "-C", "-D", "-r", "-t", "-T"}),
+    "doas": frozenset({"-u", "-C"}),
+    "pkexec": frozenset({"--user"}),
+    "dzdo": frozenset({"-u", "-g", "-p", "--user", "--group", "--prompt"}),
+    "runuser": frozenset({"-u", "-g", "-G", "-s", "-w", "--user", "--group", "--supp-group", "--shell", "--whitelist-environment"}),
+    "su": frozenset({"-g", "-G", "-s", "-w", "--group", "--supp-group", "--shell", "--whitelist-environment"}),
+}
+#: The option of ``su`` / ``runuser`` whose value is a command line for the shell they start.
+_COMMAND_OPTIONS = frozenset({"-c", "--command"})
+
+
+def _past_elevator(name: str, words: list[str], cursor: int, end: int) -> tuple[int, str]:
+    """The cursor past *name*'s options (and their values) and, for ``su`` / ``runuser`` without ``-u``, past the user
+    too; with the command line its ``-c`` hands the shell ("" when none)."""
+    values, command = _VALUE_OPTIONS.get(name, frozenset()), ""
+    while cursor < end and words[cursor].startswith("-"):
+        word = words[cursor]
+        cursor += 1
+        if word == "--":
+            break
+        option, has_value, value = word.partition("=")
+        if option in _COMMAND_OPTIONS and name in ("su", "runuser"):
+            command, cursor = (value, cursor) if has_value else (words[cursor] if cursor < end else "", cursor + 1)
+        elif not has_value and (word in values or (not word.startswith("--") and len(word) > 2 and "-" + word[-1] in values)):
+            cursor += 1   # the option's value (``-u alice``, ``-iu alice``)
+    if name in ("su", "runuser") and not command:
+        rest = words[cursor:end]
+        for position, word in enumerate(rest):   # ``su alice -c cmd``: the user, then its options
+            option, has_value, value = word.partition("=")
+            if option in _COMMAND_OPTIONS:
+                command = value if has_value else (rest[position + 1] if position + 1 < len(rest) else "")
+                return end, command
+        if rest and not rest[0].startswith("-") and name == "su":
+            return end, ""   # ``su alice``: a shell, no program named
+    return cursor, command
+
+
 def _simple_commands(command: str, past_sudo: bool = False) -> list[tuple[str, list[str]]]:
     """Each simple command of *command*: (the program's name, the words after it), after assignments and prefixes —
-    and, with *past_sudo*, after ``sudo`` and the like too (the program they run)."""
+    and, with *past_sudo*, after ``sudo`` and the like too, their options and those options' values (the program they
+    run; a ``su -c`` command line is read as commands of its own)."""
     words = shell_words._words(command)
     found, index = [], 0
     while index < len(words):
         end = shell_words._segment_end(words, index)
         cursor = index
-        while cursor < end and (shell_words._ASSIGNMENT.match(words[cursor]) or words[cursor] in _PREFIXES
-                                or (past_sudo and words[cursor] in _SUDO) or (words[cursor].startswith("-") and cursor > index)):
-            cursor += 1
+        while cursor < end:
+            word = words[cursor]
+            if past_sudo and word in _ELEVATORS:
+                cursor, nested = _past_elevator(word, words, cursor + 1, end)
+                if nested:
+                    found.extend(_simple_commands(nested, past_sudo=True))
+            elif shell_words._ASSIGNMENT.match(word) or word in _PREFIXES or (word.startswith("-") and cursor > index):
+                cursor += 1
+            else:
+                break
         if cursor < end:
             found.append((words[cursor].rsplit("/", 1)[-1], words[cursor + 1:end]))
         index = end + 1
@@ -97,6 +148,11 @@ _ONLY_HELP = frozenset({"-h", "--help", "--version"})
 _BUS_CALLERS = frozenset({"busctl", "gdbus", "dbus-send", "qdbus", "qdbus6", "qdbus-qt5", "qdbus-qt6"})
 _INTERPRETER = re.compile(r"(?:python[\d.]*|perl|ruby|node(?:js)?|gjs|lua[\d.]*|php[\d.]*|deno|bun)$")
 _REGISTERS = re.compile(r"RegisterAuthenticationAgent|polkit_agent_listener_register|\bPolkitAgent\b", re.IGNORECASE)
+#: Every name the check below can match, read in the text with what splits a word only for a reader taken out (quotes,
+#: backslashes, a backslash-newline). WHY (LES-271): the check walks every word of the whole command, nested shells
+#: included; most commands name nothing of polkit, and one search of the text tells so at a fraction of the cost.
+_MENTIONS = re.compile(r"pkttyagent|RegisterAuthenticationAgent|polkit_agent_listener_register|PolkitAgent", re.IGNORECASE)
+_SPLITS_A_WORD = re.compile(r"\\\n|[\\\"']")
 
 
 def registers_auth_agent(command: str = "", code: str = "") -> bool:
@@ -105,7 +161,10 @@ def registers_auth_agent(command: str = "", code: str = "") -> bool:
     the method or the agent library. Reading about it (``grep …``, introspection) is not."""
     if code and _REGISTERS.search(code):
         return True
-    for line in command.splitlines():
+    # ANSI-C quoting ($'…') is not read by the word reader, so its text is never judged by the cheap search alone.
+    if "$'" not in command and not _MENTIONS.search(_SPLITS_A_WORD.sub("", command)):
+        return False
+    for line in command.replace("\\\n", "").splitlines():   # a backslash-newline continues the line, for the shell
         for program, rest in _simple_commands(line, past_sudo=True):
             if program in _AUTH_AGENT_PROGRAMS and not (rest and all(word in _ONLY_HELP for word in rest)):
                 return True

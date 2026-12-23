@@ -33,6 +33,7 @@ from .node_profile import (
     _persisted_dkg_sync_settings,
     _set_persisted_dkg_sync_state,
     node_sync_settings,
+    unit_pin_messages,
 )
 from ..kernel.bounded_files import atomic_write, file_lock
 
@@ -203,10 +204,8 @@ def expected_node_settings(cfg: BlackboxConfig) -> dict[str, str]:
     pinned = _service_environment(pid)
     skipped = sorted(name for name in expected
                      if name in _DKG_ENV_ONLY_SETTINGS or (name in pinned and pinned[name] != expected[name]))
-    if skipped:
-        logger.warning(
-            "blackbox: the DKG node runs under a service unit; %s can only be changed in the unit's "
-            "environment — re-run the Blackbox installer to update the unit", ", ".join(skipped))
+    for level, message in unit_pin_messages(expected, pinned, skipped):   # each once per process
+        logger.log(level, "%s", message)
     return {name: value for name, value in expected.items() if name not in skipped}
 
 

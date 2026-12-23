@@ -11,6 +11,9 @@ What it does, the way bash does it:
   character literally;
 * ``;`` ``&`` ``|`` ``<`` ``>`` runs are operator words (``&&``, ``>>``, ``2>&1`` → ``2`` ``>&`` ``1``),
   and ``(`` / ``)`` (a subshell, ``(cd ~ && cat x)``) are words of their own;
+* ``$'…'`` is decoded as bash decodes it (:func:`.quoted.ansi_c_decoded`) and ``$"…"`` read as ``"…"`` (bash's
+  locale translation changes nothing a check reads); a ``$'…'`` that can not be read as text leaves the line
+  UNREAD — the call is refused in every mode (:func:`.unread.cut_short`), never judged as other words (BB-123);
 * ``$(…)``, ``${…}`` and backticks stay whole inside their word, untouched (what they run is read by
   ``detection.hidden_commands``; ``${HOME:-x}`` by :func:`.shell_words.with_variables`);
 * ``#`` starts a comment only at the start of a word (``https://x/#top`` is one word);
@@ -31,7 +34,8 @@ README), and prose after a bare ``npm install`` on the next line was read as its
 ``npm install`` ⏎ ``It listens at 3000`` named the npm packages ``at`` and ``listens`` (field report,
 2026-11-27). A real two-line script was misread the same way.
 
-Pure and deterministic; reads no files. Linear in the line's length.
+Deterministic; reads no files. Linear in the line's length. Its one side effect: an undecodable ``$'…'`` is noted
+unread on the judgement under way (no-op outside one).
 
 Usage::
 
@@ -44,6 +48,8 @@ from __future__ import annotations
 import functools
 import itertools
 import re
+
+from . import quoted, unread
 
 #: The most words one brace-expanded word becomes; a group past it is left as written.
 MAX_BRACE_WORDS = 64
@@ -130,7 +136,7 @@ class _Lexer:
         self.text, self.index = text, 0
         self.words: list[str] = []
         self.current: list[str] = []
-        self.started = self.windows = self.unresolved = False
+        self.started = self.windows = self.unresolved = self.undecodable = False
         self._reset_word()
 
     def _reset_word(self) -> None:
@@ -203,6 +209,11 @@ class _Lexer:
             self.index = end + 1
         elif char == '"':
             self.double_quoted()
+        elif text.startswith("$'", self.index):
+            self.ansi_c()
+        elif text.startswith('$"', self.index):
+            self.index += 1   # $"…": read as "…" (BB-123)
+            self.double_quoted()
         elif text.startswith(("$(", "${"), self.index):
             end = _closing(text, self.index + 2, text[self.index + 1], ")" if text[self.index + 1] == "(" else "}")
             self.add(text[self.index:end])
@@ -232,6 +243,18 @@ class _Lexer:
             self.index = at + 2
         else:
             self.index = at + 1
+
+    def ansi_c(self) -> None:
+        """``$'…'`` as bash decodes it (BB-123); one that can not be read as text — or that decodes to the lexer's own
+        brace marks — adds nothing and leaves the line unread."""
+        end = quoted.ansi_c_end(self.text, self.index + 2)
+        if end < 0:
+            raise _Unbalanced(self.text)
+        value = quoted.ansi_c_decoded(self.text[self.index + 2:end])
+        if value is None or any(mark in value for mark in (_OPEN, _COMMA, _CLOSE)):
+            self.undecodable, value = True, ""
+        self.add(value)
+        self.index = end + 1
 
     def double_quoted(self) -> None:
         text = self.text
@@ -337,12 +360,13 @@ def _choices(word: str, groups: dict[int, tuple[int, list[int]]], at: int, depth
 
 
 @functools.lru_cache(maxsize=8)
-def _lexed(command: str) -> tuple[tuple[str, ...], bool]:
+def _lexed(command: str) -> tuple[tuple[str, ...], bool, bool]:
+    """(words, a brace group left unexpanded, a ``$'…'`` not decoded)"""
     lexer = _Lexer(command)
     try:
-        return lexer.run(), lexer.unresolved
-    except _Unbalanced:   # an unbalanced quote: still find the paths
-        return _plain_words(command), False
+        return lexer.run(), lexer.unresolved, lexer.undecodable
+    except _Unbalanced:   # an unbalanced quote: still find the paths; a $'…' in them was not decoded
+        return _plain_words(command), False, "$'" in command
 
 
 def _plain_words(command: str) -> tuple[str, ...]:
@@ -358,8 +382,12 @@ def _plain_words(command: str) -> tuple[str, ...]:
 
 def split_words(command: str) -> tuple[str, ...]:
     """The shell words of *command* (see the module doc). The last few lines are remembered:
-    several checks split the same command of one call."""
-    return _lexed(command)[0]
+    several checks split the same command of one call. A ``$'…'`` it could not decode is noted unread each time (the
+    words are remembered, the judgement is new)."""
+    words, _unresolved, undecodable = _lexed(command)
+    if undecodable:
+        unread.cut_short("the command reader", "a $'…' word it can not decode", every_mode=True)
+    return words
 
 
 def unresolved(command: str) -> bool:

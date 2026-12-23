@@ -31,6 +31,7 @@ protected = load_blackbox("detection.paths.protected")
 shell_shapes = load_blackbox("detection.shell_shapes")
 escalation_shapes = load_blackbox("detection.command_line.escalation_shapes")
 dependency_installs = load_blackbox("detection.command_line.dependency_installs")
+lexer = load_blackbox("detection.command_line.lexer")
 
 COMMANDS = [
     # plain reads
@@ -183,6 +184,14 @@ COMMANDS = [
     "cat ${NOPE:-~}/.ssh/id_rsa ${NOPE:?}/x",
     "cat \"$(echo ~)\"/.ssh/id_rsa `pwd`/x",
     "printf '%s' \"a\\\"b\" \"c\\$d\" \"e\\\nf\"",
+    # ANSI-C and locale quoting, decoded as bash does (BB-123)
+    "cat ~/$'.\\x73sh'/id_rsa",
+    'cat ~/$".ssh"/id_rsa',
+    "cat ~/.ssh$''/id_rsa",
+    "$'\\x70kttyagent' --process 1",
+    "echo $'a\\'b\\tc\\0d' $'\\e\\cA\\c?' $'\\z\\x' $'\\u0070\\U00000071' $'a\\UFFFFFFFF' $'\\xe2\\x80\\x8b' $'\\160'",
+    "while IFS=$'\\t' read -r a b; do cat \"$a\"; done < ~/.aws/credentials",
+    "tar czf out.tgz ~/$'.gnupg'",
 ]
 
 CODE = [
@@ -344,6 +353,13 @@ INSTALLS = [
 ]
 
 
+#: Commands with a $'…' the lexer can not decode (left unread: the call is refused) and some it can (BB-123).
+UNDECODABLE = [
+    "echo $'\\udc80'", "cat $'\\xc3('", "cat $'\\xff'", "echo $'\\c'", "echo $'\\cß'", "echo $'a",
+    "echo $'\\xc3\\xa9'", "echo $'\\0'", "echo plain", "echo $\"x\"",
+]
+
+
 def _verdict(tool, arguments):
     found = protected.detect_custom_fileaccess(tool, arguments, PROTECTED)
     return [{"identifier": f.identifier, "evidence": f.evidence} for f in found]
@@ -365,6 +381,7 @@ fixture = {
     "calls": [{"tool": tool, "args": arguments, "findings": _verdict(tool, arguments)} for tool, arguments in CALLS],
     "shapes": [{"command": command, "shapes": list(escalation_shapes.shapes_of(command))} for command in SHAPES],
     "installs": [{"command": command, "packages": dependency_installs.parse_dependency_installs(command)} for command in INSTALLS],
+    "undecodable": [{"command": command, "unread": lexer._lexed(command)[2]} for command in UNDECODABLE],
 }
 
 if __name__ == "__main__":

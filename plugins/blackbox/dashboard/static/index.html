@@ -1035,6 +1035,7 @@
   .wev-when { color: var(--muted); font-size: 12.5px; }
   .wev-story { margin: 16px 0 0; font-size: 15px; line-height: 1.6; max-width: 72ch; }
   .wev-story q { font-style: italic; }
+  .wev-asked { margin: 10px 0 0; max-width: 72ch; } .wev-asked q { font-style: italic; } .wev-asked .k { opacity: .7; }
   .wev-sec { margin-top: 26px; }
   .wev-sec > h4 { margin: 0 0 10px; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
   .wev-facts { display: grid; grid-template-columns: minmax(120px, 170px) 1fr; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
@@ -4205,6 +4206,8 @@
     if (m.state === "counting") return m.counts_note || "Counting what this node holds\u2026";
     if (m.state === "unknown") return "The node has not reported the graph's full size yet \u2014 showing what it holds so far.";
     if (m.state === "synced") return "Caught up with every verified asset Umanitek has published" + checked + ". New assets are picked up automatically.";
+    // "live": checks are answered live and the compile count is an older full read's (server's live_over_older_read)
+    if (m.phase === "live") return m.phase_text;
     var left = m.graph_assets - (m.downloaded_assets || 0);
     if (left > 0) return "Downloading " + vsNumber(left) + " more verified asset" + (left === 1 ? "" : "s") + checked + ".";
     return "Everything is downloaded \u2014 turning the last assets into rules" + checked + ".";
@@ -4220,7 +4223,7 @@
     var line = document.getElementById("vs-phase");
     if (!line) return;
     var phase = m.phase || "";
-    line.hidden = !phase || phase === "synced" || !m.phase_text;
+    line.hidden = !phase || phase === "synced" || phase === "live" || !m.phase_text;   // "live": the note says it
     if (line.hidden) return;
     line.setAttribute("data-phase", phase);
     vsSet("vs-phase-text", m.phase_text);

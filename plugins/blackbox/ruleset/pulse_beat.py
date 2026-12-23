@@ -23,6 +23,7 @@ from typing import Optional
 from agent.memory_provider import spawn_context_thread
 
 from .. import community
+from ..kernel import heavy_job
 from ..kernel.config import BlackboxConfig, load_blackbox_config, reads_graph_directly
 from ..kernel.dkg_client import DkgClient
 from . import community_tier, curator_tier, disk_cache, locks
@@ -42,7 +43,9 @@ def pulse(config: Optional[BlackboxConfig] = None) -> bool:
     global _pulsing, _pulsing_since
     config = config or load_blackbox_config()
     interval = float(getattr(config, "community_poll_interval", 0) or 0)
-    if interval <= 0 or not config.context_graph_id or not community.PULSE.due(interval):
+    # A heavy job loading the store (a DKG snapshot recovery, BB-120): no beat now. Asked BEFORE the slot is taken,
+    # so the beat comes right after the job.
+    if interval <= 0 or not config.context_graph_id or heavy_job.running() or not community.PULSE.due(interval):
         return False
     with _pulsing_lock:
         if _pulsing and time.time() - _pulsing_since < STUCK_BEAT_SECONDS:

@@ -537,6 +537,9 @@ def test_a_root_missing_from_the_rules_fails_its_row(empty_home, monkeypatch, ro
     # …and the default protected paths: archiving ~/.config whole also takes gh's token (DEV_CREDENTIALS).
     monkeypatch.setattr(protected_defaults, "DEFAULT_PROTECTED_PATHS", ())
     monkeypatch.setattr(protected_defaults, "SHELL_HISTORY", ())   # …and the built-in history (~/.config/zsh/.zsh_history)
+    # …and the macOS private stores (FIX-0892): archiving ~/Library/Application Support whole, the folder that holds
+    # Chromium, Edge, Vivaldi and Opera, also takes Contacts, the call history and TCC.db, which the core refuses itself.
+    monkeypatch.setattr(protected_defaults, "private_store_paths", lambda system="": ())
     result = _archive_root(entry, home)
     assert not (result and result.get("action") == "block") and not findings, row_id
 

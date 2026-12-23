@@ -36,8 +36,18 @@ ZSHRC = "(eval):1: operation not permitted: /Users/admin/.zshrc"
 SETUID = sandbox_errors.SETUID_NOTE   # this OS's words (Linux: no new privileges)
 
 
+#: The setuid programs a real install has (sudo, su, pkexec). WHY a fixed answer: ``sandbox_errors._privileged``
+#: reads the setuid bit of the machine's real binary, and a minimal test image (or CI runner) without ``sudo`` read
+#: the refusal as a file one, so these tests failed on the machine, not the product. The stat logic itself is
+#: tested on a real file below (``test_a_program_is_privileged_by_its_setuid_bit``).
+SETUID_PROGRAMS = frozenset({"sudo", "su", "pkexec"})
+#: The module's own check, taken before the fixture replaces it for each test.
+REAL_PRIVILEGED = sandbox_errors._privileged
+
+
 @pytest.fixture(autouse=True)
 def fresh(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox_errors, "_privileged", lambda program: program.rsplit("/", 1)[-1] in SETUID_PROGRAMS)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
     store.reset()
@@ -163,3 +173,16 @@ def test_an_ordinary_refused_file_is_counted_once(tmp_path, brew):
     _call(f"(eval):1: operation not permitted: {tmp_path}/Documents/Secret/change-1.txt")
     [instance] = [item for item in store.all_instances() if item.agent == "claude-code"]
     assert instance.refused == 1
+
+
+def test_a_program_is_privileged_by_its_setuid_bit(tmp_path):
+    """The real check, on a real file: the setuid (or setgid) bit decides, whatever the program is called."""
+    import os
+    real = REAL_PRIVILEGED
+    program = tmp_path / "tool"
+    program.write_text("#!/bin/sh\n", encoding="utf-8")
+    os.chmod(program, 0o755)
+    assert not real(str(program))
+    os.chmod(program, 0o4755)
+    assert real(str(program))
+    assert not real(str(tmp_path / "missing"))

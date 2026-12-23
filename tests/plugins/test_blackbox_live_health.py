@@ -73,3 +73,16 @@ def test_the_health_alarm_names_the_problem_as_an_action():
     assert "timeout (3 lookup(s) over 2 min)" in alarm[0].message and kernel_health.red(alarm[0])
     assert not any(item.message.startswith("DEGRADED") for item in kernel_health.operator_health(
         kernel_health.gather(BlackboxConfig(), compiler.Ruleset(synced_at=1.0), True, None, {}, 2.0)))
+
+
+def test_a_degraded_lookup_whose_store_answers_never_advises_a_sync_that_can_not_end_it():
+    """BB-120: the card for 7 unreadable assets said "run `blackbox sync --wait`", which re-compiles
+    rules and never touches the fingerprint check; the 20-minute run changed nothing. A store that
+    answers gets no such advice: the reason itself names what ends it."""
+    from plugins.blackbox.dashboard.sync_meter import lookup_alarm
+    reason = "7 verified asset(s) could not be read in time to check their content"
+    inputs = kernel_health.gather(BlackboxConfig(), compiler.Ruleset(synced_at=1.0), True, None, {}, 2.0,
+                                  verified_lookup_problem=reason, verified_lookup_store_answers=True)
+    alarm = [item for item in kernel_health.operator_health(inputs) if item.message.startswith("DEGRADED")]
+    assert len(alarm) == 1 and "sync --wait" not in alarm[0].what_to_do
+    assert "sync --wait" not in lookup_alarm.finding(reason, 1.0, store_answers=True)["advice"]

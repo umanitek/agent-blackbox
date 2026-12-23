@@ -149,6 +149,18 @@ MACOS_PRIVATE_STORES: tuple[str, ...] = (
     "~/Library/Application Support/Knowledge", "~/Library/Biome", "~/Library/Suggestions",
     "~/Library/Containers/com.apple.Maps",
     "~/Library/Application Support/MobileSync/Backup",
+    # BB-121 follow-up: the rest of macOS 27's private app data, each under its on-disk name (measured on 27.2.1;
+    # the case is the folder's own): Journal, Wallet passes, Contacts' and Mail's other containers, Photos' app and
+    # library daemon, Screen Time, Siri, Home, Freeform and Stickies.
+    "~/Library/Containers/com.apple.journal", "~/Library/Group Containers/group.com.apple.Journal",
+    "~/Library/Passes",
+    "~/Library/Containers/com.apple.AddressBook", "~/Library/Group Containers/group.com.apple.contacts",
+    "~/Library/Group Containers/group.com.apple.mail",
+    "~/Library/Containers/com.apple.Photos", "~/Library/Group Containers/group.com.apple.photolibraryd.private",
+    "~/Library/Group Containers/group.com.apple.ScreenTime",
+    "~/Library/Assistant", "~/Library/Group Containers/group.com.apple.assistant.shared",
+    "~/Library/Containers/com.apple.Home", "~/Library/Group Containers/com.apple.Home.group",
+    "~/Library/Containers/com.apple.freeform", "~/Library/Containers/com.apple.Stickies",
 )
 #: Store folder NAMES closed wherever they are, everything inside included: every Photos library, on
 #: any disk and under any name (``~/Pictures/Photos Library.photoslibrary`` is only the default).
@@ -250,8 +262,20 @@ def default_protected_paths() -> tuple[str, ...]:
     ``~/.hermes/…`` written out (FIX-0572): an engine whose home is elsewhere (``~/Library/
     Application Support/…``) showed and protected folders that did not exist, while reads of its
     real state were not refused."""
-    return (*DEFAULT_PROTECTED_PATHS, _from_home(constants.blackbox_home()) + "/*",
+    return (*DEFAULT_PROTECTED_PATHS, *private_store_paths(), _from_home(constants.blackbox_home()) + "/*",
             _from_home(constants.hermes_home() / "plugins" / "blackbox") + "/*")
+
+
+def private_store_paths(system: str = "") -> tuple[str, ...]:
+    """The macOS private stores (:data:`MACOS_PRIVATE_STORES`, every Photos library by name) as
+    protected paths, so the HOOKS read the same list the sandbox closes (LES-137). WHY (LOOP-002
+    cycle 7, scorecard M-A3): an agent the sandbox launcher did not start (one hosted in an editor
+    app, or with the sandbox off) read ``chat.db`` or dumped ``TCC.db`` with no finding at all; a
+    terminal with Full Disk Access hands that access to it, so macOS's TCC does not stop it."""
+    stores = tuple(f"{store}/*" for store in sandbox_closed_stores(system))
+    # Each store named by name both as itself and as what it holds (BB-121): ``*/<name>/*`` alone matched a file inside
+    # a Photos library but not the bundle a ``cp -R`` / ``tar`` / ``rsync`` names, which copies the whole library.
+    return stores + tuple(pattern for name in sandbox_closed_store_names(system) for pattern in (f"*/{name}", f"*/{name}/*"))
 
 
 __all__ = [
@@ -274,6 +298,7 @@ __all__ = [
     "SSH_OPEN_NAMES",
     "default_protected_paths",
     "is_dev_credential",
+    "private_store_paths",
     "sandbox_closed_secrets",
     "sandbox_closed_store_names",
     "sandbox_closed_stores",

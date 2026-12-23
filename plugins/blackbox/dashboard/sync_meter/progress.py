@@ -6,6 +6,8 @@ This module tells the steps apart in plain words (:func:`sync_phase`) and tells
 "sit tight" from "stuck" (:class:`SyncProgressWatch`, one per dashboard process:
 :data:`WATCH`). The meter (``sync_meter.__init__``) feeds every reading in and
 serves the phase; the health poll reads :meth:`SyncProgressWatch.first_sync`.
+While the verified lookups answer live, a compile count left by an older full read is
+the "live" step with its date, never compiling or stalled (:func:`live_over_older_read`).
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, Protocol
 
+from ... import ruleset
 from ...kernel import constants, yaml_files
 
 
@@ -29,6 +32,8 @@ class SyncMeter(Protocol):
     graph_assets: Optional[int]
     downloaded_assets: Optional[int]
     compiled_assets: Optional[int]
+    compiled_read_at: Optional[float]
+    lookups: dict[str, str]
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +43,25 @@ logger = logging.getLogger(__name__)
 STALL_SECONDS = 20 * 60
 #: :meth:`SyncProgressWatch.first_sync` before a first sync shows numbers (bounded by STALL_SECONDS).
 STARTING = "starting"
+#: The meter's ``lookups["state"]`` that proves verified checks are answered now (``sync_meter.lookup_status``).
+LOOKUPS_LIVE = "live"
+
+
+def live_over_older_read(meter: SyncMeter) -> str:
+    """The meter's reading of :func:`ruleset.verified_older_full_read` (the one decision): its words
+    ("281 of 2,815 assets, last full read Dec 20") when the lookups are live, nothing is left to
+    download and the compile count is an older full read's, else "".
+
+    WHY only then: with nothing left to download and checks answered live, nothing is in progress —
+    the count is history, so it is neither the compiling step nor a stall. A fresh reading only
+    (``syncing``; a stale ``counting`` one says nothing) with a known total (LES-159: unknown keeps
+    the protective branch); a download still running stays the downloading step and can stall.
+    """
+    total, downloaded = meter.graph_assets, meter.downloaded_assets
+    if meter.state != "syncing" or total is None or downloaded is None or downloaded < total:
+        return ""
+    return ruleset.verified_older_full_read(meter.compiled_assets, downloaded, meter.compiled_read_at,
+                                            lookups_live=meter.lookups.get("state") == LOOKUPS_LIVE)
 
 
 def sync_phase(meter: SyncMeter, stalled: bool) -> tuple[str, str]:
@@ -49,6 +73,9 @@ def sync_phase(meter: SyncMeter, stalled: bool) -> tuple[str, str]:
     """
     if meter.state in ("unavailable", "counting", "synced"):
         return ("synced", "") if meter.state == "synced" else ("", "")
+    older = live_over_older_read(meter)
+    if older:
+        return ("live", f"Verified checks are answered live from the graph. Compiled rules: {older}.")
     downloaded, total = meter.downloaded_assets or 0, meter.graph_assets
     if stalled:
         return ("stalled", f"No progress for {STALL_SECONDS // 60}+ minutes. Check that the DKG node is "
@@ -136,7 +163,7 @@ class SyncProgressWatch:
         with self._lock:
             self._load()
             self._observed = True
-            if meter.state == "synced":
+            if meter.state == "synced" or live_over_older_read(meter):   # nothing in progress: never a stall
                 if self._since is not None:
                     self._since = self._last_change = self._last_counts = None
                     self._save()

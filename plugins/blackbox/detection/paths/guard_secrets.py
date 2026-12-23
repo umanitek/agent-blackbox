@@ -48,7 +48,8 @@ ADVICE = ("Blackbox's key files sign its records and the system protection helpe
           "(e.g. ~/.hermes/config.yaml), or archive/search a folder that does not hold Blackbox's keys.")
 #: The key files in Blackbox's data folders: the reporter and curator keys (``.pem``), and the
 #: node's keystore, wallets and API token (the names setup/uninstall backs up as NODE_KEY_FILES).
-KEY_FILES = ("*.pem", "*.key", "*.p12", "agent-keystore.json", "wallets.json", "wallets.key", "auth.token")
+#: ``auth*.token``: every node token, as the installer reads them (auth.token and auth*.token; FIX-0893).
+KEY_FILES = ("*.pem", "*.key", "*.p12", "agent-keystore.json", "wallets.json", "wallets.key", "auth*.token")
 #: Code that names one of the keys in pieces (``"Application Support", "Blackbox", "helper"``) —
 #: the paths code builds piece by piece are not seen by the path reading.
 _IN_PIECES = re.compile(r"plan\.key|Blackbox\W{1,8}helper|(?:reporter|curator)_key\.pem|agent-keystore\.json|wallets\.key",

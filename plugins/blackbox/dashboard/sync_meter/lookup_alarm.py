@@ -58,8 +58,8 @@ def finding(reason: str, since: float, until: float = 0.0, store_answers: bool =
               "it. Check Blackbox's node and its store (`blackbox status`), then run `blackbox sync --wait`.")
     if store_answers:
         advice = ("Packages and addresses are still checked against the threat graph and what it matches is flagged, but "
-                  "while these verified assets are missing nothing is cleared by it. Run `blackbox sync --wait`; check "
-                  "Blackbox's node and its store (`blackbox status`) if it does not end.")
+                  "while some verified assets are not believed nothing is cleared by it. The evidence says why and what ends it; "
+                  "check Blackbox's node and its store (`blackbox status`) if it does not end.")
     return {"identifier": UNAVAILABLE_ID, "category": "dependency", "severity": "high",
             "title": PARTIAL_TITLE if store_answers else TITLE,
             "matched": "threat-graph-unavailable", "source": "custom", "kind": "flag-only", "confirmed": False,

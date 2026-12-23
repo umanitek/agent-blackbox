@@ -7,10 +7,12 @@ told the way a person reads it:
 
 * ``outcome`` (blocked / flagged), ``title``, ``identifier``, ``severity``, ``ts``;
 * ``tool`` and ``command`` — the exact tool call (redacted, size-capped);
-* ``asked`` — the request in the conversation just before the agent acted (redacted);
+* ``asked`` — the request in the conversation just before the agent acted (redacted). It is the ONLY field
+  that carries it (R5): the story says the agent acted on a request without quoting it, so a list can drop
+  ``asked`` and the one-event view draws it as its own quoted line;
 * ``logo`` — the wallet's logo URL for a vault event whose pack ships one, else "";
-* ``story`` — what happened, in sentences: HTML-safe text with a few ``<b>`` / ``<q>``
-  spans (every value from the logs is HTML-escaped into it);
+* ``story`` — what happened, in sentences: HTML-safe text with a few ``<b>`` spans (every value from the
+  logs is HTML-escaped into it; never the request);
 * ``what_to_do`` — plain sentences; ``facts`` — labelled values (``mono`` for a command);
 * ``session`` — agent, model, start/end, how it ended;
 * ``timeline`` — that session's steps in order (model calls, tool calls, file reads,
@@ -180,12 +182,14 @@ def _story(event: ShieldEvent, kind: str, evidence: str, blocking: bool, warned:
     else:
         did = "handled a wallet private key — the key that signs for an account"
     where = "In a conversation with " + _escaped(event.session.model) if event.session.model else "In an agent session"
-    asked = f"{where}, your agent was asked: <q>{_escaped(event.asked)}</q> " if event.asked else where + ", "
+    # WHY no quote (R5): the request is the person's own words and lives in ``asked`` alone, so a list can drop it
+    # and only the one-event view shows it; the story says only that the agent acted on a request.
+    opening = f"{where}, right after a request in the conversation, " if event.asked else where + ", "
     # A blocked action never ran, so the agent "tried to"; a flagged one did run.
     verb = "tried to " if event.outcome == "blocked" else ""
     using = ((("run" if verb else "ran") + " a terminal command that would have ") if event.tool == "terminal" else
              (("use" if verb else "used") + f" its {_escaped(event.tool or 'tool')} tool in a way that would have "))
-    acted = ("It then " if event.asked else "your agent ") + verb + using + did + "."
+    acted = opening + "your agent " + verb + using + did + "."
     if event.outcome == "blocked":
         outcome = " <b>Blackbox stopped it before it ran</b> — nothing was read, copied or sent, and the agent was told why."
     elif not blocking:
@@ -195,7 +199,7 @@ def _story(event: ShieldEvent, kind: str, evidence: str, blocking: bool, warned:
                    "need it); sending it off the machine is what gets blocked.")
     before = (f" Just before, Blackbox had flagged <b>{_escaped('; '.join(warned))}</b> in what the agent was given — "
               "a sign the agent was being steered there.") if warned else ""
-    return asked + acted + outcome + before
+    return acted + outcome + before
 
 
 def _what_to_do(kind: str, blocked: bool, asked: bool) -> tuple[str, ...]:

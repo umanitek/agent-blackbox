@@ -3,8 +3,12 @@
 ``(['"`])(…)\\1`` tried from every quote reads on for the closing one each time, and every escaped quote after an
 opening is an opening too. :class:`Quotes` lists the quotes and the escapes once; each question is then a look-up.
 
+The shell's ANSI-C quoting (``$'…'``) is read here too, as bash decodes it (:func:`ansi_c_decoded`, BB-123): the lexer
+asks it for each such word.
+
 Usage::
 
+    ansi_c_decoded(r"\x70kttyagent")   # -> "pkttyagent"
     list(literals(code, 4096))        # what stands between the quotes of each literal, one after the other
     first_join("'cron' + 'tab'", 1024)   # -> Join(start=0, end=14, left="cron", operator="+", right="tab")
 
@@ -17,10 +21,53 @@ import re
 from bisect import bisect_left, bisect_right
 from typing import Iterator, NamedTuple, Optional
 
+#: The body of a ``$'…'`` up to its closing quote (an escaped ``\'`` does not close it).
+_ANSI_C_BODY = re.compile(r"(?:\\.|[^'\\])*'", re.DOTALL)
+#: One escape inside ``$'…'``: hex, ``\u`` / ``\U``, octal, ``\cX``, or any other character after the backslash.
+_ANSI_C_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|c(.?)|(.))", re.DOTALL)
+#: bash's one-letter escapes; any other letter keeps its backslash (``\z`` is ``\z``, ``\x`` with no digit ``\x``).
+_ANSI_C_LETTERS = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
+                   "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
 _ESCAPE_OR_QUOTE = re.compile(r"""\\.|['"`]""", re.DOTALL)
 _QUOTE = re.compile(r"""['"`]""")
 #: A closing quote, the operator that joins two literals, an opening quote.
 _JOINT = re.compile(r"""(['"`])\s*([+./])\s*(?=['"`])""")
+
+
+
+def ansi_c_end(text: str, start: int) -> int:
+    """The index of the ``'`` that closes a ``$'…'`` whose body starts at *start*, or -1 (it never closes)."""
+    found = _ANSI_C_BODY.match(text, start)
+    return found.end() - 1 if found else -1
+
+
+def ansi_c_decoded(body: str) -> Optional[str]:
+    """*body* (what stands between ``$'`` and its closing ``'``) as bash decodes it, or None when it can not be read as
+    text: a ``\\u`` / ``\\U`` naming a surrogate (one past Unicode is kept as written), a ``\\c`` with nothing or no ASCII character after it, bytes that are not UTF-8.
+    Bytes from ``\\xHH`` and octal escapes are read together as UTF-8 (a UTF-8 terminal's reading), and a NUL ends the
+    string, as it does in bash (``read -d $'\\0'`` is ``read -d ''``)."""
+    out, at = bytearray(), 0
+    try:
+        for escape in _ANSI_C_ESCAPE.finditer(body):
+            out += body[at:escape.start()].encode("utf-8")
+            at = escape.end()
+            hexa, small, big, octal, control, other = escape.groups()
+            if hexa or octal:
+                out.append(int(hexa, 16) if hexa else int(octal, 8) & 0xFF)
+            elif small or big:
+                point = int(small or big, 16)   # past Unicode: kept as written, as bash leaves it; a surrogate raises
+                out += (escape.group(0) if point > 0x10FFFF else chr(point)).encode("utf-8")
+            elif control is not None:
+                if not control or not control.isascii():   # none, or past ASCII (``\\cß`` uppers to two)
+                    return None
+                out.append(0x7F if control == "?" else ord(control.upper()) & 0x1F)
+            else:
+                out += _ANSI_C_LETTERS.get(other, "\\" + other).encode("utf-8")
+        out += body[at:].encode("utf-8")
+        return bytes(out).split(b"\0", 1)[0].decode("utf-8")
+    except (UnicodeError, ValueError, OverflowError):
+        return None
 
 
 class Join(NamedTuple):
@@ -94,4 +141,4 @@ def first_join(text: str, limit: int) -> Optional[Join]:
     return best
 
 
-__all__ = ["Join", "Quotes", "first_join", "literals"]
+__all__ = ["Join", "Quotes", "ansi_c_decoded", "ansi_c_end", "first_join", "literals"]

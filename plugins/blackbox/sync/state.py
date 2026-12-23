@@ -139,3 +139,40 @@ def unfinished_reason(context_graph_id: str) -> str:
     if status == "partial" and phase in TIMED_OUT_PHASES:
         return "it stopped waiting before the graph was complete"
     return ""
+
+
+#: After a failed job the next one waits this long, doubling per failure in a row up to the
+#: most (BB-120: a job failing every 20 minutes kept a busy store busy). Kept in BACKOFF_NAME.
+BACKOFF_FIRST_SECONDS = 20 * 60.0
+BACKOFF_MAX_SECONDS = 4 * 3600.0
+BACKOFF_NAME = "snapshot-job-backoff.json"
+
+
+def snapshot_backoff() -> str:
+    """Why the last failed DKG snapshot job holds a new one back ("" = it does not): the back-off
+    ``sync.core_snapshot`` applies before it starts a job (BB-120)."""
+    record = read_json_object(constants.blackbox_home() / BACKOFF_NAME) or {}
+    failures, failed_at = int(record.get("failures") or 0), float(record.get("failed_at") or 0.0)
+    if failures < 1:
+        return ""
+    until = failed_at + min(BACKOFF_MAX_SECONDS, BACKOFF_FIRST_SECONDS * 2 ** (failures - 1))
+    if time.time() >= until:
+        return ""
+    return (f"the last DKG snapshot job failed at {_utc_minute(failed_at)} ({record.get('reason') or 'no reason given'}); "
+            f"the next try is after {_utc_minute(until)} (run `blackbox sync --wait` in a terminal to try now)")
+
+
+def note_snapshot_job(failed_reason: str = "") -> None:
+    """Record a snapshot job's outcome for :func:`snapshot_backoff`: a failure counts one more in a row, a success clears."""
+    path = constants.blackbox_home() / BACKOFF_NAME
+    record = read_json_object(path) or {}
+    if not failed_reason and not record:
+        return
+    new = ({"failures": int(record.get("failures") or 0) + 1, "failed_at": time.time(), "reason": failed_reason}
+           if failed_reason else {})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, json.dumps(new))
+
+
+def _utc_minute(at: float) -> str:
+    return time.strftime("%H:%M UTC", time.gmtime(at))
