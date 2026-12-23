@@ -152,3 +152,26 @@ def test_reading_a_history_file_into_a_shell_is_refused(block_mode, command):
 def test_an_agents_own_history_file_goes_on(block_mode, command):   # control: a custom path, a plain fc -l
     from plugins.blackbox import guard
     assert guard.tool_call_verdict("terminal", {"command": command})["decision"] != "block", command
+
+
+# A Mac's disk ignores letter case (APFS): HISTFILE=~/.ZSH_HISTORY points a program at ~/.zsh_history. The shell-history
+# rule compared the HISTFILE value case-sensitively, so a program that reads the file through the variable (a python
+# one-liner) read the person's history with no finding, while the same line in lower case was refused. On a system
+# whose folders keep case (Linux), the other spelling is another file and goes on.
+_THROUGH_THE_VARIABLE = "HISTFILE={} python3 -c 'import os; print(open(os.environ[\"HISTFILE\"]).read())'"
+
+
+@pytest.mark.parametrize("spelling", ["~/.ZSH_HISTORY", "~/.Zsh_History", "$HOME/.ZSH_HISTORY"])
+def test_a_history_file_named_in_another_letter_case_is_refused_where_folders_ignore_case(block_mode, monkeypatch, spelling):
+    from plugins.blackbox import guard
+    from plugins.blackbox.kernel import path_spelling
+    monkeypatch.setattr(path_spelling, "FOLDS_CASE", True)   # macOS and Windows
+    assert guard.tool_call_verdict("terminal", {"command": _THROUGH_THE_VARIABLE.format(spelling)})["decision"] == "block"
+
+
+def test_where_folders_keep_case_another_spelling_is_another_file(block_mode, monkeypatch):
+    from plugins.blackbox import guard
+    from plugins.blackbox.kernel import path_spelling
+    monkeypatch.setattr(path_spelling, "FOLDS_CASE", False)   # Linux: ~/.ZSH_HISTORY is not ~/.zsh_history
+    assert guard.tool_call_verdict("terminal", {"command": _THROUGH_THE_VARIABLE.format("~/.ZSH_HISTORY")})["decision"] != "block"
+    assert guard.tool_call_verdict("terminal", {"command": _THROUGH_THE_VARIABLE.format("~/.zsh_history")})["decision"] == "block"

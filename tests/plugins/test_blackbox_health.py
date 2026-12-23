@@ -306,3 +306,27 @@ def test_an_untrusted_network_raises_no_item():
     items = health.operator_health(_inputs(curator_trusted=False))
     assert items == []
     assert not any("curator keys" in line for line in health.render_lines(items))
+
+
+# BB-120 (2): a DEGRADED lookup whose store answers said which assets were missing but not why they stayed
+# missing for 21 h: the snapshot job had failed, and that reason sat only in a separate "sync did not finish"
+# item. The DEGRADED line carries the last try's failure itself, so its own text says what ends it.
+def _degraded(graph_sync_problem: str, store_answers: bool = True) -> str:
+    from plugins.blackbox.kernel import health as operator
+    items = operator.operator_health(operator.HealthInputs(
+        node_reachable=True, ruleset_age_s=1.0, sync_interval_s=60.0, rule_count=1,
+        verified_lookup_problem="7 changed assets not fetched yet", verified_lookup_store_answers=store_answers,
+        graph_sync_problem=graph_sync_problem))
+    [line] = [item.message for item in items if item.message.startswith("DEGRADED")]
+    return line
+
+
+def test_a_degraded_lookup_whose_store_answers_says_why_the_last_try_failed():
+    line = _degraded("SNAPSHOT_RECOVERY_FAILED: the node's store is busy")
+    assert "7 changed assets not fetched yet" in line
+    assert "last try failed: SNAPSHOT_RECOVERY_FAILED: the node's store is busy" in line
+
+
+def test_a_degraded_lookup_says_no_last_try_when_none_failed_or_the_store_does_not_answer():
+    assert "last try failed" not in _degraded("")
+    assert "last try failed" not in _degraded("SNAPSHOT_RECOVERY_FAILED: x", store_answers=False)

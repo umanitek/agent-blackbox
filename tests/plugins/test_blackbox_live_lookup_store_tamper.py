@@ -223,22 +223,20 @@ class _SlowFor(_RealStore):
         return super().select(sparql, timeout=timeout)
 
 
-def test_a_batch_that_timed_out_backs_off_and_never_holds_the_others_back(node):
-    """G2: a batch that timed out is asked again one asset at a time; the slow asset then waits
-    (it is not asked first on every refresh) while the others are checked."""
+def test_a_batch_that_timed_out_is_split_and_the_slow_asset_backs_off(node):
+    """G2 (BB-120: split in the same round): a batch that timed out is asked again in halves at once; the
+    slow asset then waits (it is not asked first on every refresh) and is asked alone, while the others are checked."""
     facts = _settled(node, GRAPHS).asset_facts
     graphs = frozenset({PART_A, PART_B})
     once = asset_integrity.recheck(_SlowFor(GRAPHS, PART_A), facts, graphs, now=1_000.0)
-    assert once[PART_A].check_failures == once[PART_B].check_failures == 1     # next time: each alone
-    twice = asset_integrity.recheck(_SlowFor(GRAPHS, PART_A), once, graphs, now=1_001.0)
-    assert twice[PART_B].check_failures == 0 and twice[PART_B].checked_at == 1_001.0
-    assert twice[PART_A].retry_at > 1_001.0                                    # the slow one backs off
+    assert once[PART_B].check_failures == 0 and once[PART_B].checked_at == 1_000.0   # read in the same round
+    assert once[PART_A].check_failures == 1 and once[PART_A].retry_at > 1_000.0      # the slow one backs off
     later = _SlowFor(GRAPHS, PART_A)
-    thrice = asset_integrity.recheck(later, twice, graphs, now=1_002.0)
+    twice = asset_integrity.recheck(later, once, graphs, now=1_001.0)
     assert all(f"<{PART_A}>" not in query for query in later.fingerprints)    # not asked while it waits
-    assert thrice[PART_B].checked_at == 1_002.0                                # the others still are
+    assert twice[PART_B].checked_at == 1_001.0                                # the others still are
     due = _SlowFor(GRAPHS, "urn:none")
-    asset_integrity.recheck(due, thrice, graphs, now=twice[PART_A].retry_at + 1)
+    asset_integrity.recheck(due, twice, graphs, now=once[PART_A].retry_at + 1)
     alone = [query for query in due.fingerprints if f"<{PART_A}>" in query]
     assert alone and all(f"<{PART_B}>" not in query for query in alone)        # retried on its own
 

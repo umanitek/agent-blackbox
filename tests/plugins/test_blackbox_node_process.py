@@ -150,3 +150,48 @@ def test_a_node_started_inside_the_restart_wait_is_starting(monkeypatch, cfg):
     monkeypatch.setattr(node_process, "managed_daemon_pid", lambda c: None)
     assert node_process.node_starting(cfg, 300) is False
 
+
+
+# --------------------------------------------- the scan reads no other process's program (1.9.2)
+# The scan asked psutil for every process's "exe" and never read it. On Linux a process that is not dumpable (another
+# user's, a setuid one, one of Blackbox's own hardened processes) hides its program link, and psutil then falls back
+# to a file check of its own (an isfile under the person's home): eight Linux test failures, and a readlink per
+# process per scan. Contract: the scan asks for each process's command line only; the program of OUR daemon is read
+# where it is used (the node finder), never another process's.
+
+def _scanning(monkeypatch, table: dict[int, list[str]]) -> list[int]:
+    """A process table whose scan fetches what it is asked for, as ``psutil.process_iter(attrs)`` does; the pids whose
+    program was read are returned (as they are read)."""
+    psutil, read = node_process.psutil, []
+
+    class Process:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def cmdline(self):
+            return table[self.pid]
+
+        def exe(self):
+            read.append(self.pid)
+            return "/usr/bin/node"
+
+    def process_iter(attrs=None):
+        for pid in table:
+            process = Process(pid)
+            process.info = {name: getattr(process, name)() for name in (attrs or ())}
+            yield process
+    monkeypatch.setattr(psutil, "process_iter", process_iter)
+    return read
+
+
+def test_the_scan_reads_no_other_processs_program(cfg, monkeypatch):
+    read = _scanning(monkeypatch, {FOREIGN: ["python", "server.py"], WORKER: _ours(cfg, "daemon-worker"), 4242: ["bash"]})
+    assert [process.pid for process in node_process.managed_daemons(cfg)] == [WORKER]
+    assert read == [], "the scan read the program of every process on the machine"
+
+
+def test_the_node_finder_still_reads_our_daemons_program(cfg, monkeypatch):
+    read = _scanning(monkeypatch, {FOREIGN: ["python", "server.py"], WORKER: _ours(cfg, "daemon-worker")})
+    monkeypatch.setattr(managed_node, "_node_runtime_matches_dkg", lambda executable, cfg: False)
+    managed_node._managed_dkg_node_executable(cfg)
+    assert read == [WORKER], "only our daemon's program is read, where it is used"

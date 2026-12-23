@@ -162,3 +162,20 @@ def test_a_whole_folder_read_says_it_would_read_the_keys_and_what_to_do_instead(
 def test_the_form_the_advice_names_is_allowed(machine, command):
     (machine / ".hermes" / "config.yaml").write_text("mode: block\n", encoding="utf-8")
     assert not _refused("terminal", {"command": command})
+
+
+@pytest.mark.parametrize("name", ["auth.token", "auth-node2.token", "auth.backup.token"])
+@pytest.mark.parametrize("place", ["blackbox home", "node home"])
+def test_every_node_token_name_is_a_key_file(machine, monkeypatch, name, place):
+    """FIX-0893 (LOOP-004 N6): the installer treats every ``auth*.token`` in the node home as a node token
+    (blackbox-install.sh reads auth.token and auth*.token), so the key files name them all, not only ``auth.token``;
+    in Blackbox's home and in the node's home alike."""
+    if place == "node home":
+        node = machine / "node-home"
+        node.mkdir()
+        monkeypatch.setenv("BLACKBOX_DKG_HOME", str(node))
+        folder, shown = node, str(node)
+    else:
+        folder, shown = machine / ".hermes" / "blackbox", "~/.hermes/blackbox"
+    (folder / name).write_text("node-token\n", encoding="utf-8")
+    assert _refused("terminal", {"command": f"cat {shown}/{name}"})

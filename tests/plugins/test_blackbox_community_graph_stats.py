@@ -17,7 +17,7 @@ from _dashboard_token import dashboard_client
 from plugins.blackbox import attach, audit
 from plugins.blackbox.community import graph_stats
 from plugins.blackbox.community.verification import VerifiedReport
-from plugins.blackbox.dashboard import server
+from plugins.blackbox.dashboard import node_probe, server
 from plugins.blackbox.kernel import dkg_client, reporter_key
 
 from _community_rows import GRAPH, NETWORK, Reporter, signed_row
@@ -92,6 +92,8 @@ def wired(monkeypatch, tmp_path):
         return []
 
     monkeypatch.setattr(dkg_client.DkgClient, "reachable", lambda self, timeout=None: True)
+    monkeypatch.setattr(dkg_client.DkgClient, "context_graphs", lambda self: [{"id": GRAPH, "subscribed": True}])
+    monkeypatch.setattr(node_probe, "GRAPH_SETTLE_SECONDS", 0.0)   # the node lists the graph ready (BB-124)
     monkeypatch.setattr(dkg_client.DkgClient, "status", lambda self, timeout=None: {"networkId": NETWORK})
     monkeypatch.setattr(dkg_client.DkgClient, "agent_identity", lambda self: {"agentAddress": LOCAL_ADDRESS})
     monkeypatch.setattr(dkg_client.DkgClient, "query", query)

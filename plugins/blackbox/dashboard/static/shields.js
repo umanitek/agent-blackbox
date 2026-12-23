@@ -292,6 +292,8 @@
       winDetail.innerHTML = logoHTML(str(e.logo), str(e.title), "huge") + '<div><span class="wev-chip ' + outcome + '">' + outcome + "</span></div><h3>" +
         esc(str(e.title) || str(e.identifier)) + '</h3><div class="wev-when">' + esc(when(e.ts)) + (e.tool ? " · via " + esc(e.tool) : "") + "</div>" +
         '<p class="wev-story">' + safeStory(e.story) + "</p>" +
+        // The request is its own field (R5), drawn here only, as text: never inside the story.
+        (str(e.asked) ? '<p class="wev-asked"><span class="k">What led to it</span> <q>' + esc(str(e.asked)) + "</q></p>" : "") +
         '<div class="wev-sec"><h4>What to do</h4><ul class="wev-todo">' + list(e.what_to_do).map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul></div>" +
         '<div class="wev-sec"><h4>The details</h4>' + factsHTML(e) + "</div>" +
         '<div class="wev-sec"><h4>What happened in that session</h4>' + timelineHTML(e) + "</div>";

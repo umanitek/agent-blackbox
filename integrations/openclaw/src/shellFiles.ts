@@ -111,6 +111,63 @@ const WINDOWS_TAIL = 256;
 const MAX_SEQUENCE_BODY = 16;
 /** A run of characters that mean nothing special inside a word. */
 const PLAIN = /[^\s;&|<>()\\'"$`{},]+/y;
+/** The body of a `$'…'` up to its closing quote, an escaped `\'` not closing it (quoted.py `_ANSI_C_BODY`). */
+const ANSI_C_BODY = /(?:\\[\s\S]|[^'\\])*'/y;
+/** One escape inside `$'…'`: hex, `\u` / `\U`, octal, `\cX`, or any other character after the backslash (quoted.py `_ANSI_C_ESCAPE`). */
+const ANSI_C_ESCAPE = /\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|c([\s\S]?)|([\s\S]))/gu;
+/** bash's one-letter escapes; any other letter keeps its backslash (quoted.py `_ANSI_C_LETTERS`). */
+const ANSI_C_LETTERS: Record<string, string> = {
+  a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?",
+};
+/** A lone surrogate, which Python's UTF-8 encoder refuses (TextEncoder would quietly write U+FFFD instead). */
+const LONE_SURROGATE = /\p{Cs}/u;
+const UTF8 = new TextEncoder();
+
+/** The index of the `'` that closes a `$'…'` whose body starts at `start`, or -1 (quoted.py `ansi_c_end`). */
+export function ansiCEnd(text: string, start: number): number {
+  ANSI_C_BODY.lastIndex = start;
+  return ANSI_C_BODY.exec(text) ? ANSI_C_BODY.lastIndex - 1 : -1;
+}
+
+/**
+ * `body` (between `$'` and its closing `'`) as bash decodes it, or null when it can not be read as text — a
+ * surrogate, a `\c` with nothing or no ASCII character after it, bytes that are not UTF-8 (quoted.py
+ * `ansi_c_decoded`, BB-123). `\x` and octal escapes are bytes, read together as UTF-8; a `\u` / `\U` past Unicode
+ * is kept as written; a NUL ends the string.
+ */
+export function ansiCDecoded(body: string): string | null {
+  if (LONE_SURROGATE.test(body)) return null;
+  const out: number[] = [];
+  const push = (text: string): void => {
+    for (const byte of UTF8.encode(text)) out.push(byte);
+  };
+  let at = 0;
+  for (const escape of body.matchAll(ANSI_C_ESCAPE)) {
+    push(body.slice(at, escape.index));
+    at = escape.index + escape[0].length;
+    const [, hexa, small, big, octal, control, other] = escape;
+    if (hexa !== undefined || octal !== undefined) {
+      out.push(hexa !== undefined ? parseInt(hexa, 16) : parseInt(octal!, 8) & 0xff);
+    } else if (small !== undefined || big !== undefined) {
+      const point = parseInt((small ?? big)!, 16);
+      if (point >= 0xd800 && point <= 0xdfff) return null;
+      push(point > 0x10ffff ? escape[0] : String.fromCodePoint(point));
+    } else if (control !== undefined) {
+      if (!control || control.codePointAt(0)! > 0x7f) return null;
+      out.push(control === "?" ? 0x7f : control.toUpperCase().charCodeAt(0) & 0x1f);
+    } else {
+      push(ANSI_C_LETTERS[other!] ?? "\\" + other);
+    }
+  }
+  push(body.slice(at));
+  const nul = out.indexOf(0);
+  try {
+    // ignoreBOM: Python keeps a leading U+FEFF; TextDecoder would drop it.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(new Uint8Array(nul < 0 ? out : out.slice(0, nul)));
+  } catch {
+    return null;
+  }
+}
 const SEQUENCE = /^(-?\d{1,6})\.\.(-?\d{1,6})(?=\n?$)|^([A-Za-z])\.\.([A-Za-z])(?=\n?$)/;
 const DOUBLE_QUOTE_ESCAPE = /\\([$`"\\\n])/g;
 
@@ -181,6 +238,8 @@ class Lexer {
   private long = false;
   private windowsSeen = false;
   unresolved = false;
+  /** A `$'…'` it could not decode (lexer.py `undecodable`): the call is not read (BB-123). */
+  undecodable = false;
   private readonly text: string;
 
   // A plain field, not a constructor parameter property: Node's type stripping (how the parity
@@ -257,6 +316,11 @@ class Lexer {
       this.index = end + 1;
     } else if (char === '"') {
       this.doubleQuoted();
+    } else if (text.startsWith("$'", this.index)) {
+      this.ansiC();
+    } else if (text.startsWith('$"', this.index)) {
+      this.index += 1;   // $"…": read as "…" (lexer.py, BB-123)
+      this.doubleQuoted();
     } else if (text.startsWith("$(", this.index) || text.startsWith("${", this.index)) {
       const open = text[this.index + 1]!;
       const end = closing(text, this.index + 2, open, open === "(" ? ")" : "}");
@@ -292,6 +356,19 @@ class Lexer {
     } else {
       this.index = at + 1;
     }
+  }
+
+  /** `$'…'` as bash decodes it; one it can not read as text, or that decodes to a brace mark, adds nothing (lexer.py `ansi_c`). */
+  private ansiC(): void {
+    const end = ansiCEnd(this.text, this.index + 2);
+    if (end < 0) throw new Unbalanced(this.text);
+    let value = ansiCDecoded(this.text.slice(this.index + 2, end));
+    if (value === null || [OPEN, COMMA, CLOSE].some((mark) => value!.includes(mark))) {
+      this.undecodable = true;
+      value = "";
+    }
+    this.add(value);
+    this.index = end + 1;
   }
 
   private doubleQuoted(): void {
@@ -391,6 +468,22 @@ export function splitWords(command: string): string[] {
   } catch (error) {
     if (!(error instanceof Unbalanced)) throw error;
     return plainWords(command);
+  }
+}
+
+/**
+ * True when `command` holds a `$'…'` the lexer can not decode, or one in a line it can not split (lexer.py `_lexed`'s
+ * third answer): the call has not been read, and is refused (BB-123).
+ */
+export function undecodableQuoting(command: string): boolean {
+  if (!command.includes("$'")) return false;
+  const lexer = new Lexer(command);
+  try {
+    lexer.run();
+    return lexer.undecodable;
+  } catch (error) {
+    if (!(error instanceof Unbalanced)) throw error;
+    return true;
   }
 }
 

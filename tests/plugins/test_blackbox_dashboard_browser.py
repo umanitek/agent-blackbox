@@ -164,6 +164,8 @@ def fixture_app(monkeypatch, tmp_path):
             return lambda *a, **k: {}
 
     monkeypatch.setattr(dkg_module, "DkgClient", dkg_client_fake(FakeDkg))       # create_app imports it from here
+    from plugins.blackbox.dashboard import node_probe
+    monkeypatch.setattr(node_probe, "GRAPH_SETTLE_SECONDS", 0.0)   # FakeDkg lists the graph ready at once (BB-124)
     monkeypatch.setattr(ruleset_pkg, "peek", lambda cfg: rs)
     monkeypatch.setattr(ruleset_pkg, "get", lambda cfg=None: rs)
     monkeypatch.setattr(community, "read_verified_reports", lambda client, cfg: read)

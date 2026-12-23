@@ -52,7 +52,7 @@ import {
 } from "./detection.js";
 import { DkgClient, DkgError } from "./dkgClient.js";
 import { recordEvent, recordFinding, type ConvTurn, type FindingContext, type FindingOutcome } from "./audit.js";
-import { nestedPastLimit } from "./shellFiles.js";
+import { nestedPastLimit, undecodableQuoting } from "./shellFiles.js";
 import { LATE, LATE_MESSAGE, UNREAD, UNREAD_MESSAGE, VerdictClient, type RemoteFinding } from "./verdictClient.js";
 import { OUTAGE_MESSAGE, OWN_RULE, ownCoreTouched } from "./selfProtection.js";
 import { BlackboxConfig, categoryAllows, resolveConfig } from "./config.js";
@@ -544,6 +544,7 @@ async function judgeToolCall(rt: BlackboxRuntime, toolName: string, params: Reco
   rt.log("warn", "blackbox: the service did not judge this call; the plugin's own checks did");
   const command = typeof params.command === "string" ? params.command : "";
   if (command && nestedPastLimit(command)) return refused(toolName, "nested too deep to read", UNREAD_MESSAGE);
+  if (command && undecodableQuoting(command)) return refused(toolName, "quoted in a way it could not decode", UNREAD_MESSAGE);   // BB-123
   const raw = detectAll(toolName, params, ruleset, rt.cfg.discover);
   raw.push(...detectCustomFileAccess(toolName, params, rt.cfg.protectedPaths));
   const findings = flagWorthy(rt.cfg, raw);

@@ -10,7 +10,8 @@
   node holds confirmed assets the last refresh did not read (one aggregate count).
 * **Progress** — :mod:`.reader`: how many confirmed assets the last refresh covered,
   when the node's asset count last grew (:func:`catching_up`), and the sync meter's
-  download totals (:func:`verified_download_totals`).
+  download totals (:func:`verified_download_totals`), and whether the compile count is an
+  older full read's while the live lookups answer (:func:`older_full_read`).
 
 The per-asset triple reader and its gzip cache (KI-288/KI-289) were retired by the
 live lookups (DKG-lookup B6); :func:`forget_cached_assets` cleans the old files up.
@@ -23,7 +24,8 @@ Usage::
 
 from .growth_watch import GrowthWatch
 from .observations import superseded
-from .reader import DownloadTotals, PartitionRead, catching_up, forget_cached_assets, progress, record_progress, verified_download_totals
+from .reader import (DownloadTotals, PartitionRead, catching_up, forget_cached_assets, older_full_read, progress, record_progress,
+                     verified_download_totals)
 from .rows import COLUMN_PREDICATES, THREAT_TYPES, rows_from_triples
 
 __all__ = [
@@ -34,6 +36,7 @@ __all__ = [
     "PartitionRead",
     "catching_up",
     "forget_cached_assets",
+    "older_full_read",
     "progress",
     "record_progress",
     "rows_from_triples",

@@ -103,6 +103,9 @@ class CommunitySharePolicy:
             return False, "community-only match: flagged here, shared only by an explicit `blackbox report`"
         if not str(finding.get("identifier") or "").strip():
             return False, "no identifier"
+        parsed = threat_ids.parse_ioc_identifier(str(finding.get("identifier")))
+        if parsed and threat_ids.names_private_host(*parsed):   # N9: never name the person's own network
+            return False, "names a host on your own network: stays in the local audit"
         if not reporter:
             return False, "no resolved reporter identity"
         return _schema_decision(finding)

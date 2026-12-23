@@ -82,9 +82,10 @@ for (const vp of viewports) {
   await page.waitForTimeout(800);
   found.window = await shown(".wev-overlay");
   found.windowStory = await shown(".wev-overlay .wev-story");
+  found.windowAsked = await shown(".wev-overlay .wev-asked");
   found.windowFacts = await page.locator(".wev-overlay .wev-facts .k").count();
   found.windowSteps = await page.locator(".wev-overlay .wev-step").count();
-  found.injected = await page.evaluate(() => window.__shieldsReplayInjected === true || document.querySelector(".wev-story img, .wev-story script") !== null);
+  found.injected = await page.evaluate(() => window.__shieldsReplayInjected === true || document.querySelector(".wev-story img, .wev-story script, .wev-asked img") !== null);
   checks.push(await overflow("events-window"));
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);

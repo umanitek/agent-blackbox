@@ -51,7 +51,7 @@ _BACKUP_README = """\
 Kept by `blackbox uninstall` (delete this folder when you no longer need it).
 
 keys/node-*               your Blackbox DKG node's identity and operational wallet
-                          (agent-keystore.json, wallets.json, wallets.key, auth.token, config.json)
+                          (agent-keystore.json, wallets.json, wallets.key, every auth*.token, config.json)
 keys/reporter_key.pem     the key that signed your community threat reports
 keys/sharing_consent.json your community-sharing consent record
 audit-record/             your local audit record, if you ran uninstall with --keep-logs

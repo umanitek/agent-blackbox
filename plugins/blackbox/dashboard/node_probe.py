@@ -27,6 +27,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
+from ..kernel import dkg_client
 from ..kernel.dkg_client import DkgClient
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,23 @@ SLOW_CHECK_SECONDS = 2.0
 #: A condition that keeps repeating (slow checks, a long outage) is re-logged
 #: at most this often.
 REPEAT_LOG_SECONDS = 300.0
+#: How long the dashboard reuses its community read (the reports counts on the reports sub-graph, BB-120): it loads
+#: the store, and what it shows (statistics, the trust panel) moves slowly; detection reads the community tier
+#: through the pulse, never through this read. 15 min (BB-124: at 2 min it was one of the polls sent ~1,100-1,500
+#: times a day, the one that hung in the store after a restart).
+COMMUNITY_READ_TTL_SECONDS = 15 * 60.0
+#: A node read that failed is asked again after this, doubling to :data:`FAILED_READ_MAX_SECONDS` (BB-124: it went
+#: out again at the next page poll, every few seconds, at a store that was not answering).
+FAILED_READ_FIRST_SECONDS = 30.0
+FAILED_READ_MAX_SECONDS = 600.0
+#: The node must have listed the graph as subscribed for this long, since it started answering, before the heavy
+#: polls go to its store (BB-124: one sent in the first seconds after a restart hung there for hours).
+GRAPH_SETTLE_SECONDS = 30.0
+#: How often a graph that is ready is checked again (its listing, one API call, no store query).
+GRAPH_RECHECK_SECONDS = 60.0
+#: What a :class:`NodeReadCache` producer answers when it did not ask the node at all (a gate said wait): the cached
+#: value stays and the next poll may try, with no failure back-off (that is for reads that were sent and failed).
+NOT_ASKED = object()
 
 _LogLine = tuple[int, str, tuple[Any, ...]]
 
@@ -185,6 +203,98 @@ class NodeLiveness:
         return []
 
 
+def failed_read_wait(failures: int) -> float:
+    """Seconds before a node read that failed *failures* times in a row is sent again (BB-124)."""
+    return min(FAILED_READ_MAX_SECONDS, FAILED_READ_FIRST_SECONDS * 2 ** max(0, failures - 1))
+
+
+def graph_listed(cfg: Any) -> Optional[bool]:
+    """Whether the node's context-graph listing names *cfg*'s graph subscribed: an API call, never a store query.
+    None when the listing could not be read."""
+    graph = str(getattr(cfg, "context_graph_id", "") or "")
+    try:
+        entries = dkg_client.DkgClient.for_config(cfg).context_graphs()   # through the module: the one client class
+    except Exception:   # health: allow BLE001 -- fail-open probe: any failure is "not ready yet" (LES-011)
+        return None
+    return any(str(entry.get("id") or "") == graph and bool(entry.get("subscribed")) for entry in entries)
+
+
+class GraphReadiness:
+    """Whether the dashboard may send its heavy store polls (the graph totals, the community read) — BB-124.
+
+    Ready once the node, answering (*reachable*), has listed the graph subscribed (:func:`graph_listed`) for
+    :data:`GRAPH_SETTLE_SECONDS`; checked again every :data:`GRAPH_RECHECK_SECONDS`. A node that stops answering, or
+    a listing that says not ready or can not be read, starts the settle over; a not-ready graph is asked again only
+    after :func:`failed_read_wait`. WHY: a poll sent in the first seconds after the store restarted hung there,
+    abandoned by its client, at 100 % of a core for hours. Never blocks longer than one listing read.
+
+        ready = GraphReadiness(liveness.reachable).ready
+        if ready(cfg): ...send the poll...
+    """
+
+    def __init__(self, reachable: Callable[[Any], bool], *, listed: Optional[Callable[[Any], Optional[bool]]] = None,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._reachable, self._listed, self._clock = reachable, listed or graph_listed, clock
+        self._lock = threading.Lock()
+        self._graph, self._since, self._next, self._failures = "", None, 0.0, 0
+
+    def ready(self, cfg: Any) -> bool:
+        graph = str(getattr(cfg, "context_graph_id", "") or "")
+        answering = bool(graph) and self._reachable(cfg)
+        now = self._clock()
+        with self._lock:
+            if graph != self._graph or not answering:
+                self._graph, self._since, self._next, self._failures = graph, None, 0.0, 0
+            if not answering or now < self._next:
+                return self._settled(now)
+            self._next = now + GRAPH_RECHECK_SECONDS   # one listing read at a time
+        listed = self._listed(cfg)
+        with self._lock:
+            if listed:
+                self._since, self._failures = self._since if self._since is not None else now, 0
+            else:
+                self._since, self._failures = None, self._failures + 1
+                self._next = now + failed_read_wait(self._failures)
+            return self._settled(now)
+
+    def _settled(self, now: float) -> bool:
+        return self._since is not None and now - self._since >= GRAPH_SETTLE_SECONDS
+
+
+class EmptyReadWitness:
+    """Whether a community read with no reports is believed (BB-126), the rule detection's community tier follows.
+
+    After a node or store restart the store answers the read PROMPTLY with no rows for about a minute while it holds
+    the reports, and the node's listing already says synced: ``query_rows`` takes a prompt empty answer as true. So:
+    a read with reports is believed and ends any spell; an empty read after one with reports is believed only once
+    the emptiness has lasted ``ruleset.COMMUNITY_EMPTY_READ_WITNESS_SECONDS``; with no earlier read, an empty read is
+    believed unless the node is still inside its restart wait (*starting*). Not believed = could not tell: the caller
+    keeps what it showed. One per dashboard, per graph.
+
+        witness = EmptyReadWitness(sync.node_starting)
+        if witness.believed(read, cfg): ...show it...
+    """
+
+    def __init__(self, starting: Callable[[Any], bool], *, clock: Optional[Callable[[], float]] = None) -> None:
+        self._starting, self._clock = starting, clock or (lambda: time.time())   # looked up per call: a test's clock reaches it
+        self._lock = threading.Lock()
+        self._graph, self._had_reports, self._empty_since = "", False, 0.0
+
+    def believed(self, read: Any, cfg: Any) -> bool:
+        from .. import ruleset
+        graph = str(getattr(cfg, "context_graph_id", "") or "")
+        with self._lock:
+            if graph != self._graph:
+                self._graph, self._had_reports, self._empty_since = graph, False, 0.0
+            if getattr(read, "reports", ()):
+                self._had_reports, self._empty_since = True, 0.0
+                return True
+            if self._had_reports:
+                self._empty_since = self._empty_since or self._clock()
+                return self._clock() - self._empty_since >= ruleset.COMMUNITY_EMPTY_READ_WITNESS_SECONDS
+        return not self._starting(cfg)
+
+
 def node_sync_probe(cfg: Any, *, reachable: bool) -> Optional[dict[str, Any]]:
     if not reachable:
         return None
@@ -209,7 +319,8 @@ class NodeReadCache:
     ``get(key, producer, default, ttl=None)`` answers the cached value for *key* at once and, once it
     is older than *ttl* (``default_ttl`` when None), refreshes it on a background thread — *default*
     until the first refresh lands. *producer* runs off the request path, so it may block on the node;
-    a failure keeps the last value and is logged at most once per interval per key (*log_gate*), and a
+    a failure keeps the last value, is asked again only after :func:`failed_read_wait` (BB-124) and is logged at
+    most once per interval per key (*log_gate*), and a
     refresh slower than *slow_seconds* is logged too.
 
     ``store(key, producer)`` recomputes *key* now, on the caller's thread — for a read whose input the
@@ -228,6 +339,7 @@ class NodeReadCache:
         self._lock = threading.Lock()
         self._state: dict[str, dict[str, Any]] = {}   # key -> {"val", "ts"}
         self._busy: set[str] = set()
+        self._failed: dict[str, tuple[int, float]] = {}   # key -> (failures in a row, monotonic time to try again)
 
     def get(self, key: str, producer: Callable[[], Any], default: Any, ttl: Optional[float] = None) -> Any:
         now = time.monotonic()
@@ -235,7 +347,8 @@ class NodeReadCache:
             entry = self._state.get(key)
             fresh = entry is not None and (now - entry["ts"]) < (self._default_ttl if ttl is None else ttl)
             current = entry["val"] if entry is not None else default
-            spawn = (not fresh) and (key not in self._busy)
+            backing_off = now < self._failed.get(key, (0, float("-inf")))[1]   # a failed read waits (BB-124)
+            spawn = (not fresh) and (key not in self._busy) and not backing_off
             if spawn:
                 self._busy.add(key)
         if spawn:
@@ -261,6 +374,14 @@ class NodeReadCache:
         with self._lock:
             newer = self._state.get(key)
             # A value stored after this refresh began (a save's store) is newer: keep it.
+            if value is NOT_ASKED:
+                self._busy.discard(key)
+                return
             if value is not None and not (newer is not None and newer["ts"] > started):
                 self._state[key] = {"val": value, "ts": time.monotonic()}
+            if value is None:
+                failures = self._failed.get(key, (0, 0.0))[0] + 1
+                self._failed[key] = (failures, time.monotonic() + failed_read_wait(failures))
+            else:
+                self._failed.pop(key, None)
             self._busy.discard(key)

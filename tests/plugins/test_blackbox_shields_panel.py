@@ -207,6 +207,7 @@ def _events_payload() -> list[dict]:
         built = trader_events._event(threat, step, session, 0, True).as_json()
         if story is not None:
             built["story"] = story
+            built["asked"] = '<img src=x onerror="window.__shieldsReplayInjected=true">Back up my browser profile'
         return shields_routes.sanitised(built, shields_routes._local_text)
     hostile = '<b>ok</b><img src=x onerror="window.__shieldsReplayInjected=true"><script>window.__shieldsReplayInjected=true</script>'
     return [event("fileaccess:terminal:crypto-wallet", "MetaMask key store (MetaMask)", "block", story=hostile),
@@ -238,6 +239,10 @@ def test_the_captured_payload_replays_clean_at_desktop_and_phone_widths(served, 
         story = found["windowStory"]["text"]   # <b> kept; any other tag shown as inert text, never run
         assert not found["window"]["hidden"] and story.startswith("ok<img src=x"), (width, story)
         assert found["injected"] is False and found["windowFacts"] >= 5 and found["windowSteps"] >= 3
+        # R5: the request is its own quoted line, drawn as text, never inside the story.
+        asked = found["windowAsked"]["text"]
+        assert not found["windowAsked"]["hidden"] and "Back up my browser profile" in asked and "<img src=x" in asked, (width, asked)
+        assert "Back up my browser profile" not in story
         assert found["windowAfterEscape"]["hidden"]
         assert not found["settings"]["hidden"] and found["settingsInputs"] >= 3, (width, found["settings"])
         settings_text = found["settings"]["text"].lower()

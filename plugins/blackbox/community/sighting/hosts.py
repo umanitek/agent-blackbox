@@ -36,12 +36,13 @@ USER_CONTENT_PLATFORMS = frozenset({
 def injection_host_identifier(url: str) -> Optional[str]:
     """``ioc:domain:<registrable domain>`` for the page at *url*, or None when
     there is no reportable site (no host, an IP, a bare public suffix, a
-    malformed name, or an allowlisted site)."""
+    malformed name, a host on the person's own network — ``threat_ids.is_private_name``,
+    N9 — or an allowlisted site)."""
     try:
         host = (urlsplit(str(url or "").strip()).hostname or "").strip(".").lower()
     except ValueError:
         return None
-    if not host or host.replace(".", "").isdigit() or ":" in host:
+    if not host or host.replace(".", "").isdigit() or ":" in host or threat_ids.is_private_name(host):
         return None
     domain = public_suffix.registrable_domain(host)
     if not domain or not threat_ids.ioc_value_is_well_formed("domain", domain):

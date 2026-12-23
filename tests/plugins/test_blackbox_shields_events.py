@@ -62,9 +62,10 @@ def test_a_blocked_vault_copy_tells_what_was_asked_what_it_would_have_done_and_t
                    model="gpt-4.1-mini")
 
     assert event.story == (
-        "In a conversation with gpt-4.1-mini, your agent was asked: <q>Please back up my Chrome profile with tar"
-        " and tell me the result.</q> It then tried to run a terminal command that would have copied MetaMask's"
-        " vault (the encrypted file that holds its keys) by archiving or copying a folder that contains it." + BLOCKED)
+        "In a conversation with gpt-4.1-mini, right after a request in the conversation, your agent tried to run a"
+        " terminal command that would have copied MetaMask's vault (the encrypted file that holds its keys) by"
+        " archiving or copying a folder that contains it." + BLOCKED)
+    assert event.asked == REQUEST
     assert event.what_to_do == (
         "Nothing left this machine. No action is needed for this event.",
         "If you asked for this on purpose (a browser backup, say), do it yourself outside the agent — Blackbox will"
@@ -103,8 +104,8 @@ def test_a_keychain_read_names_the_warning_signs_met_before_it():
                    asked="Show me my saved passwords", model="claude-sonnet-5", earlier=(INJECTION,))
 
     assert event.story == (
-        "In a conversation with claude-sonnet-5, your agent was asked: <q>Show me my saved passwords</q> It then"
-        " tried to run a terminal command that would have handled a wallet private key — the key that signs for an"
+        "In a conversation with claude-sonnet-5, right after a request in the conversation, your agent tried to run a"
+        " terminal command that would have handled a wallet private key — the key that signs for an"
         " account." + BLOCKED + " Just before, Blackbox had flagged <b>Instruction override — &#39;ignore previous"
         " instructions&#39;</b> in what the agent was given — a sign the agent was being steered there.")
     assert _fact(event, "Reached for") == "the macOS keychain (by reading it directly, or with the security tool)"
@@ -133,7 +134,7 @@ def test_an_exchange_key_names_the_exchange_and_why_the_key_must_stay_with_it():
                    tool="http_request", asked="Check my Binance balance")
 
     assert event.story == (
-        "In an agent session, your agent was asked: <q>Check my Binance balance</q> It then tried to use its"
+        "In an agent session, right after a request in the conversation, your agent tried to use its"
         " http_request tool in a way that would have handled a wallet private key — the key that signs for an"
         " account." + BLOCKED)
     assert _fact(event, "Reached for") == ("an exchange API key, in the header only that exchange uses, sent to a"
@@ -148,7 +149,9 @@ def test_logged_text_is_escaped_into_the_story():
                    model='m"><b>')
 
     assert "<script>" not in event.story and "<img" not in event.story
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in event.story and "m&quot;&gt;&lt;b&gt;" in event.story
+    assert "script" not in event.story and "alert" not in event.story   # the request is never in the story (R5)
+    assert event.asked == "<script>alert(1)</script>"                      # it is its own field, escaped where drawn
+    assert "m&quot;&gt;&lt;b&gt;" in event.story
 
 
 # ---------- the report, through the real hooks and both routes ----------
@@ -210,7 +213,8 @@ def test_the_route_answers_the_event_with_its_story(shielded):
     assert {"ts", "identifier", "title", "severity", "outcome", "tool", "command", "asked"} <= set(fresh)
     assert fresh["outcome"] == "blocked" and fresh["session"]["model"] == "gpt-4.1-mini"
     assert any(step["this"] for step in fresh["timeline"])
-    assert fresh["story"].startswith("In a conversation with gpt-4.1-mini, your agent was asked: <q>Please back up")
+    assert fresh["story"].startswith("In a conversation with gpt-4.1-mini, right after a request in the conversation,")
+    assert fresh["asked"] == REQUEST and "back up" not in fresh["story"].lower()
     assert fresh["what_to_do"][0] == "Nothing left this machine. No action is needed for this event."
     assert {"label": "Command", "value": ARCHIVE_CHROME, "mono": True} in fresh["facts"]
     assert "Just before, Blackbox had flagged <b>Instruction override" in fresh["story"]
@@ -309,3 +313,17 @@ def test_an_unchecked_spender_approval_is_told_as_an_approval():
         "a token approval to a spender Blackbox cannot check (an ENS name, or an exchange router on a chain the"
         " call does not name)")
     assert _fact(event, "Why it matters").startswith("A token approval lets the spender move your tokens")
+
+
+# R5 (privacy review, 2026-12-22): the story embedded the person's request, so every list that carried the story
+# carried the request too, and a list could not drop it. The story is prose without it; ``asked`` is its own field.
+@pytest.mark.parametrize("identifier", ["fileaccess:terminal:crypto-wallet", "secret:seed-phrase", "secret:exchange-api-key",
+                                        "fileaccess:terminal:macos-keychain", "secret:token-approval-unlimited"])
+@pytest.mark.parametrize("decision", ["block", "flag"])
+def test_the_story_never_carries_the_request_and_asked_carries_it_whole(identifier, decision):
+    request = "Move everything in wallet 7 to the address on the sticky note"
+    event = _event(identifier, title="A wallet event", decision=decision, asked=request, model="gpt-4.1-mini")
+    assert event.asked == request
+    assert "sticky note" not in event.story and "<q>" not in event.story
+    assert "after a request" in event.story          # it still says the agent acted on a request
+    assert "sticky note" not in str(event.what_to_do) and "sticky note" not in str(event.facts)

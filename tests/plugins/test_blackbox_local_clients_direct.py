@@ -82,7 +82,15 @@ def _clients(url: str) -> dict:
         "the hook runner": lambda: judge_here._direct().open(urllib.request.Request(url + "/api/agent-hooks/event"), timeout=5).read(),
         "the sandbox package client": lambda: _standalone("shields/files/sandbox/packages/client.py")._call(url, "/api/x", "t"),
         "the installer's node check": lambda: _standalone("setup/blackbox-dkg-runtime-fingerprint.py").wait_for_runtime(url, "abcdef1", 5),
+        "the label guard's directory read": lambda: _directory_read(url),
     }
+
+
+def _directory_read(url: str) -> None:
+    """The pre-push label guard asks the local Foreman for the team directory (the stand-in answers no labels)."""
+    guard = _standalone("devtools/message_labels.py")
+    with pytest.raises(guard.LabelsUnavailable, match="listed no labels"):
+        guard.labels_from_foreman(url, Path("/repo"))
 
 
 @pytest.mark.parametrize("client", list(_clients("http://127.0.0.1:9")))

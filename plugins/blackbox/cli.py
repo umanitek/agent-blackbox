@@ -185,7 +185,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
           f"{counts['escalation']} escalation, {counts['dependency']} dependency, "
           f"{counts['fileaccess']} fileaccess, {counts['skill']} skill, {counts['ioc']} ioc")
     if not reads_graph_directly(cfg):
-        _print_verified_progress(cfg)
+        _print_verified_progress(cfg, rs)
     if not any(counts.values()) and not health.node_installed(cfg, reachable):
         print("  !! SETUP NEEDED:   Blackbox setup has not run — no DKG node, so the verified threat graph is not loaded.")
         print(f"                     To {health.NODE_INSTALL_HINT}.")
@@ -228,10 +228,20 @@ def _verified_lookups_text(rs: Any) -> str:
     return f"{where} — DEGRADED: {state.problem()} — {answering}"
 
 
-def _print_verified_progress(cfg: Any) -> None:
-    """KI-290: rules that cover only part of the verified graph must look partial."""
+def _print_verified_progress(cfg: Any, rs: Any) -> None:
+    """KI-290: rules that cover only part of the verified graph must look partial. While the verified lookups
+    answer live, a count an older full read left is said with its date against what they cover
+    (``ruleset.verified_older_full_read``, the meter's same decision), never as the graph's size."""
     done = ruleset.verified_progress(cfg.context_graph_id)
     if not done or not done.get("assets_total"):
+        return
+    scope = getattr(rs, "verified_scope", None)
+    live = scope is not None and scope.ready and not ruleset.live.HEALTH.read().degraded \
+        and not ruleset.live.first_load.still_loading(getattr(rs, "context_graph_id", ""))   # the meter's "live"
+    older = ruleset.verified_older_full_read(done.get("assets_compiled"), len(scope.assertion_graphs) if live else None,
+                                             done.get("at"), lookups_live=live)
+    if older:
+        print(f"  verified graph:    {older} (verified checks are answered live from the graph)")
         return
     line = f"  verified graph:    {done['assets_compiled']} of {done['assets_total']} assets compiled into rules"
     if done.get("stopped_early"):

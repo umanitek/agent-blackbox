@@ -52,7 +52,9 @@ def unfinished_reason(cfg) -> str:
     finish: SNAPSHOT_UNAVAILABLE" beside 2815 of 2815 assets compiled (only the fast path failed)."""
     graph = getattr(cfg, "context_graph_id", "") or ""
     reason = state.unfinished_reason(graph)
-    if reason and graph:
+    # A job the node ran and failed (it says why) leaves the node missing assets, whatever the
+    # rules compiled from its list (BB-120): only a missing fast path is hidden below.
+    if reason and graph and not reason.startswith("SNAPSHOT_RECOVERY_FAILED"):
         from .. import ruleset
         done = ruleset.verified_progress(graph) or {}
         total = int(done.get("assets_total") or 0)

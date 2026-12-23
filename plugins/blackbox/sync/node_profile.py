@@ -9,6 +9,7 @@ process side — starting, restarting, waiting — stays in :mod:`.managed_node`
 from __future__ import annotations
 
 import json
+import logging
 import os
 import psutil
 from pathlib import Path
@@ -69,6 +70,34 @@ _DKG_CONFIG_SYNC_SETTINGS = {
 #: config.json keys DKG reads as integers; every other mapped key is a boolean.
 _INTEGER_CONFIG_KEYS = frozenset({"syncGlobalMaxInflight", "syncGlobalQueueLimit"})
 
+
+
+#: The messages :func:`unit_pin_messages` has handed out in this process: each is said once, not at every hourly sync.
+_said: set[str] = set()
+
+
+def unit_pin_messages(expected: dict[str, str], pinned: dict[str, str], skipped: list[str]) -> list[tuple[int, str]]:
+    """What to tell the person, not yet told in this process, about the *skipped* settings of a node a service unit
+    runs, as ``(log level, message)``: *expected* the sync profile's values, *pinned* the unit's environment.
+
+    WHY two messages: only an environment-only switch the unit LACKS (or carries another value of) is fixed by re-running
+    the installer — a WARNING with that advice; a value the unit pins differently is the installer's own choice (KI-044
+    keeps sync-on-connect on), which a re-run writes again — INFO, without the advice. A switch the unit carries as
+    wanted is not named. Warning all three at every hourly sync told the person to do something that changed nothing
+    (seen on a Mac VM and on Linux, for 1.9.2)."""
+    lacking = [name for name in skipped if name in _DKG_ENV_ONLY_SETTINGS and pinned.get(name) != expected[name]]
+    differing = [f"{name}={pinned[name]} (the sync profile asks {expected[name]})" for name in skipped
+                 if name not in _DKG_ENV_ONLY_SETTINGS and name in pinned]
+    messages = []
+    if lacking:
+        messages.append((logging.WARNING, f"blackbox: the DKG node runs under a service unit that lacks {', '.join(lacking)}; it "
+                                          "can only be set in the unit's environment — re-run the Blackbox installer to update the unit"))
+    if differing:
+        messages.append((logging.INFO, f"blackbox: the DKG node's service unit pins {'; '.join(differing)}; the node keeps the "
+                                       "unit's value while it runs under it"))
+    fresh = [(level, message) for level, message in messages if message not in _said]
+    _said.update(message for _level, message in fresh)
+    return fresh
 
 def node_sync_settings(cfg: BlackboxConfig) -> dict[str, str]:
     """The node settings this configuration needs, keyed by DKG env-var name.

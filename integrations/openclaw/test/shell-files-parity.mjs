@@ -1,7 +1,8 @@
 /**
  * shellFiles.ts, escalationShapes.ts and dependencyInstalls.ts must answer exactly as the canonical
  * Python (detection/paths/shell_files.py, detection/command_line/): the same words for every
- * command, the same path arguments, the same escalation shapes and the same installs by name,
+ * command, the same path arguments, the same escalation shapes, the same installs by name and the
+ * same $'…' it can not decode (BB-123),
  * against the shared fixture tests/parity/shell_files_fixtures.json (regenerate:
  * tests/parity/generate_shell_files.py).
  *
@@ -24,7 +25,7 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { codeFileArgs, shellFileArgs, splitWords, withNestedCommands } = await import("../src/shellFiles.ts");
+const { codeFileArgs, shellFileArgs, splitWords, undecodableQuoting, withNestedCommands } = await import("../src/shellFiles.ts");
 const { shapesOf } = await import("../src/escalationShapes.ts");
 const { parseDependencyInstalls } = await import("../src/dependencyInstalls.ts");
 
@@ -54,10 +55,14 @@ for (const { command, packages } of fixture.installs) {
   const got = parseDependencyInstalls(command);
   if (!same(got, packages)) failures.push({ command, expectedPackages: packages, got });
 }
+for (const { command, unread } of fixture.undecodable) {
+  const got = undecodableQuoting(command);
+  if (got !== unread) failures.push({ command, expectedUnread: unread, got });
+}
 if (failures.length) {
   console.error(JSON.stringify(failures, null, 1));
   console.error(`FAIL ${failures.length} mismatches`);
   process.exit(1);
 }
-const cases = fixture.commands.length + fixture.code.length + fixture.nested.length + fixture.shapes.length + fixture.installs.length;
+const cases = fixture.commands.length + fixture.code.length + fixture.nested.length + fixture.shapes.length + fixture.installs.length + fixture.undecodable.length;
 console.log(`PASS ${cases} cases`);

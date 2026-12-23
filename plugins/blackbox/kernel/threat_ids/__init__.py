@@ -20,6 +20,7 @@ from typing import Iterable, Mapping, Optional
 from ..whole_numbers import plain_digits
 from . import versions  # version ranges: versions.is_range / versions.admits (FIX-0568)
 from .address_spellings import bracketed_url_hosts, written_address  # an address written another way (E12)
+from .private_hosts import PRIVATE_NAME_SUFFIXES, is_private_name, names_private_host  # never shared (N9)
 from .ioc import (  # re-exported: listed in __all__
     ADDRESS_TYPES,
     IOC_TYPES,
@@ -41,6 +42,7 @@ __all__ = [
     "HEX64_PATTERN",
     "IOC_TYPES",
     "MAX_IOC_VALUE_CHARS",
+    "PRIVATE_NAME_SUFFIXES",
     "SELF_PROTECTION",
     "bracketed_url_hosts",
     "canonical_package_name",
@@ -57,8 +59,10 @@ __all__ = [
     "ioc_value_is_well_formed",
     "is_agent_address",
     "is_hex64",
+    "is_private_name",
     "is_rule_value",
     "is_self_protection",
+    "names_private_host",
     "normalize_ioc_value",
     "parse_dependency_identifier",
     "parse_ioc_identifier",

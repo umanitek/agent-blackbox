@@ -260,7 +260,8 @@ def test_a_setting_the_service_pins_is_not_a_reason_to_restart_through_it(cfg, m
     monkeypatch.setattr(managed_node, "_daemon_pid", lambda _cfg: GRANDCHILD_PID)
     monkeypatch.setattr(managed_node, "node_sync_settings",
                         lambda _cfg: {"DKG_SYNC_ON_CONNECT_ENABLED": "0", "DKG_VM_RECOVERY_PREFETCH_ENABLED": "0"})
-    with caplog.at_level("WARNING"):
+    monkeypatch.setattr("plugins.blackbox.sync.node_profile._said", set())
+    with caplog.at_level("INFO"):   # the installer's own pin is said once, as information (test_blackbox_node_unit_settings)
         expected = managed_node.expected_node_settings(cfg)
     assert expected == {"DKG_VM_RECOVERY_PREFETCH_ENABLED": "0"}   # not pinned: still held to the profile
     assert "DKG_SYNC_ON_CONNECT_ENABLED" in caplog.text

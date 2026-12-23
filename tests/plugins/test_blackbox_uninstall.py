@@ -57,8 +57,8 @@ def machine(tmp_path, monkeypatch):
     (hermes / "config.yaml").write_text(CONFIG.format(dkg_home=dkg), encoding="utf-8")
     (hermes / "plugins" / ".install-metadata.json").write_text(json.dumps({"blackbox": {"pinned": True}}), encoding="utf-8")
     (dkg / uninstall.DKG_HOME_MARKER).write_text("{}", encoding="utf-8")
-    for name in uninstall.NODE_KEY_FILES:
-        (dkg / name).write_text(f"secret {name}", encoding="utf-8")
+    for name in uninstall.NODE_KEY_FILES:   # a pattern (auth*.token) as the file an install writes (auth.token)
+        (dkg / name.replace("*", "")).write_text(f"secret {name}", encoding="utf-8")
     (dkg / "daemon.pid").write_text("2147483646", encoding="utf-8")       # no such process
     (bb / "reporter_key.pem").write_text("reporter", encoding="utf-8")
     (bb / "sharing_consent.json").write_text("{}", encoding="utf-8")
@@ -124,7 +124,7 @@ def test_uninstall_removes_blackbox_and_keeps_the_keys(machine):
     assert "blackbox" not in config and "# the model" in config and "browser" in config
     # kept, private, and explained
     keys = plan.backup_dir / "keys"
-    assert {p.name for p in keys.iterdir()} == {f"node-{n}" for n in uninstall.NODE_KEY_FILES} | {
+    assert {p.name for p in keys.iterdir()} == {f"node-{n.replace('*', '')}" for n in uninstall.NODE_KEY_FILES} | {
         "reporter_key.pem", "sharing_consent.json"}
     assert stat.S_IMODE(os.stat(keys / "node-wallets.key").st_mode) == 0o600
     assert stat.S_IMODE(os.stat(plan.backup_dir).st_mode) == 0o700
@@ -559,3 +559,14 @@ def test_an_operators_own_blazegraph_is_never_touched(machine):
     assert plan.store is None
     calls, _ = _execute(plan)
     assert not [call for call in calls if call[:1] == ["docker"]]
+
+
+def test_every_node_token_is_kept_not_only_auth_token(machine):
+    """FIX-0893's follow-up: the installer reads every auth*.token in the node home as a node token and the hooks
+    protect them all, so an uninstall keeps them all in the backup, not only auth.token."""
+    dkg = machine / ".hermes" / "blackbox" / "node" / ".dkg"
+    for name in ("auth.token", "auth-node2.token", "auth.backup.token"):
+        (dkg / name).write_text(f"secret {name}", encoding="utf-8")
+    plan = uninstall.build_plan(homes=[machine / ".hermes"], purge=False, keep_logs=False)
+    kept = {path.name for path in plan.key_files}
+    assert {"auth.token", "auth-node2.token", "auth.backup.token"} <= kept

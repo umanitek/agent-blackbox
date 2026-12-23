@@ -299,14 +299,14 @@ def _meta_graph(graph: str) -> str:
 
 def meta_sparql(batch: list[str]) -> str:
     """The UAL and day of each asset graph in *batch*, each bound to its own ``_meta`` graph;
-    "" when no graph in *batch* can be written safely."""
+    "" when no graph in *batch* can be written safely. One pattern per ``GRAPH ?m``: Oxigraph 0.5.8
+    joins a group of two with an OPTIONAL, under the VALUES, without keys (BB-PENDING-695ab1)."""
     pairs = " ".join(f"({sparql_text.sparql_iri(graph)} {sparql_text.sparql_iri(meta)})" for graph in batch
                      if (meta := _meta_graph(graph)) and sparql_text.is_safe_iri(graph) and sparql_text.is_safe_iri(meta))
     if not pairs:
         return ""
-    return (f"SELECT ?g ?ual ?at WHERE {{ VALUES (?g ?m) {{ {pairs} }} GRAPH ?m {{ "
-            f"?ka <{_DKG}assertionGraph> ?g ; <{_DKG}kaUal> ?ual . "
-            f"OPTIONAL {{ ?ka <{_DKG}publishedAt> ?at . }} }} }}")
+    return (f"SELECT ?g ?ual ?at WHERE {{ VALUES (?g ?m) {{ {pairs} }} GRAPH ?m {{ ?ka <{_DKG}assertionGraph> ?g . }} "
+            f"GRAPH ?m {{ ?ka <{_DKG}kaUal> ?ual . }} OPTIONAL {{ GRAPH ?m {{ ?ka <{_DKG}publishedAt> ?at . }} }} }}")
 
 
 def _read_meta(store: StoreClient, batch: list[str]) -> Optional[dict[str, tuple[str, str]]]:

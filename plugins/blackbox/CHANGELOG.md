@@ -38,6 +38,49 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+## [1.9.2] - 2026-12-22
+
+A fixes release for 1.9.1. It closes more of macOS's private app data to agents, reads two more
+kinds of shell quoting the way the shell does, and makes the threat-graph sync and its status calmer
+and more honest on slow or busy machines.
+
+### Fixed
+
+- **Private app data (macOS).** The hooks now refuse an agent's read of your Messages, Mail and
+  Safari data and of macOS's privacy settings database, the same places the sandbox already closes.
+  More of macOS 27's private app data is closed in both, and a Photos library is protected as a
+  whole, not only what it holds.
+- **Shell quoting.** Commands written with `$'…'` or `$"…"` quoting are read the way bash reads
+  them, in Blackbox and in the OpenClaw bridge. A command Blackbox can not decode is treated as one
+  it could not read, never as harmless.
+- **Shell history** spelled in another letter case still counts as your history on disks that
+  ignore letter case.
+- **Node keys.** Every DKG node token counts as one of Blackbox's key files, and an uninstall keeps
+  all of them.
+- **Community reports** never name a host on your own network.
+- **Threat-graph sync.** The dashboard asks the graph store less often and waits after a failure;
+  a store recovery job starts only when there is a reason, never over a busy store, and says why it
+  failed; the store's readers wait while it runs. `blackbox sync --wait` says what it waits for,
+  re-reads the rules at most every three minutes and stops when the reads keep failing. A sync that
+  starts no recovery job still refreshes the rules when they are due. The sync no longer tells you
+  to re-run the installer for settings already in place, or gives advice that can not clear an
+  alarm.
+- **Honest status.** While the verified lookups answer live, the progress meter and `blackbox
+  status` show the last full read's count with its date (with the year, and a date in the future
+  flagged) instead of "stalled". Right after a node or store restart, an empty community read shows
+  as "could not tell", never "0 reports". DEGRADED says why the last try failed. A verified asset
+  that could not be read is read again at the next refresh and never called changed.
+- **Slow stores.** The fingerprint check asks in batches a slow store can answer and splits a batch
+  that timed out. Building the rules from the threat graph no longer keeps the graph store busy for
+  hours: the store's own planner paired every record with every other in a few of its reads, so
+  each read is now written so the store matches records directly, and the build finishes with the
+  same rules.
+- **Linux.** Finding the threat-graph node's process reads only each process's command line, so it
+  no longer fails on processes it may not inspect. The check for agents registering as the password
+  dialog reads commands run through `sudo`, `doas`, `pkexec`, `runuser` or `su`, and lines continued
+  with a backslash, and costs nothing for commands that do not name polkit.
+- **Trader Shield** tells its story without repeating your request.
+
 ## [1.9.1] - 2026-12-21
 
 A fixes release for 1.9.0. Its focus is everyday agent work inside the sandbox: what used to be a
@@ -1540,7 +1583,8 @@ The first version in the Hermes plugin catalog (commit `7d697683`, added by Herm
 in NousResearch/hermes-agent#140529). Its `plugin.yaml` said 1.0.0 while Blackbox's own code and
 dashboard reported 1.1.0; 1.1.0 is therefore skipped, so no two different builds share a number.
 
-[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.9.1...main
+[Unreleased]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.9.2...main
+[1.9.2]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.9.1...blackbox-v1.9.2
 [1.9.1]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.9.0...blackbox-v1.9.1
 [1.9.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.8.0...blackbox-v1.9.0
 [1.8.0]: https://github.com/umanitek/agent-blackbox/compare/blackbox-v1.7.3...blackbox-v1.8.0

@@ -21,6 +21,7 @@ import os
 import re
 
 from ..command_line.program_runs import is_program, program_runs
+from ...kernel import path_spelling
 from ...kernel.protected_defaults import SHELL_HISTORY
 
 
@@ -69,12 +70,15 @@ _HISTFILE_SET = re.compile(r"""\bHISTFILE=(['"]?)([^'"\s;&|)]+)""")
 
 def _names_listed_history(command: str) -> str:
     """The listed history file a ``HISTFILE=`` assignment in *command* points a shell at ("" when none does)."""
-    home = os.path.expanduser("~")
-    listed = [f"~/{name}" for name in SHELL_HISTORY]
+    # Compared as one file is (path_spelling.compared): where folders ignore case (a Mac's APFS), HISTFILE=~/.ZSH_HISTORY
+    # IS ~/.zsh_history, and a program reading it through the variable read the person's history unrefused.
+    home = path_spelling.compared(os.path.expanduser("~"))
+    listed = [path_spelling.compared(f"~/{name}") for name in SHELL_HISTORY]
     for match in _HISTFILE_SET.finditer(command):
         value = match.group(2).replace("${HOME}", "~").replace("$HOME", "~")
-        value = "~" + value[len(home):] if value.startswith(home + "/") else value
-        if any(fnmatch.fnmatch(value, place) for place in listed):
+        spelled = path_spelling.compared(value)
+        spelled = "~" + spelled[len(home):] if spelled.startswith(home + "/") else spelled
+        if any(fnmatch.fnmatchcase(spelled, place) for place in listed):
             return value
     return ""
 

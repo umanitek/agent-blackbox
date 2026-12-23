@@ -12,6 +12,7 @@ the query itself kept the store queue full.
 
 * one read at a time, in the background, at most once per :data:`REFRESH_SECONDS`,
   with a generous :data:`QUERY_TIMEOUT_SECONDS` wait (a busy store is slow, not gone);
+  after a failed read the next waits twice as long, and so on, up to :data:`MAX_BACKOFF_SECONDS` (BB-124);
 * the last good count is kept with WHEN it was read, so a failed or slow read shows the
   last numbers and their age, never "—" or zero (LES-011);
 * a count older than :data:`FRESH_SECONDS` is *stale*: it can still be shown, but the
@@ -48,14 +49,16 @@ logger = logging.getLogger(__name__)
 #: Seconds to wait for the count. It runs in the background, so a busy store gets time to
 #: answer (measured 4.3–10.1 s on a 2-vCPU node holding 1,749 assets, 2026-11-27).
 QUERY_TIMEOUT_SECONDS = 60.0
-#: Seconds between count reads. The node moves every minute or two; the old 10 s pace
-#: queued a 5–10 s query behind itself. WHY this is safe: the count is a progress
-#: display, not a security bound — "synced" waits for a FRESH count (below), so a slower
-#: count only delays "synced", never claims it early.
-REFRESH_SECONDS = 60.0
+#: Seconds between count reads. The old 10 s pace queued a 5–10 s query behind itself, and 60 s still sent it
+#: ~1,440 times a day (BB-124: one such poll, sent just after a store restart, hung in the store for hours).
+#: WHY this is safe: the count is a progress display, not a security bound — "synced" waits for a FRESH count
+#: (below), so a slower count only delays "synced", never claims it early.
+REFRESH_SECONDS = 10 * 60.0
 #: A count read longer ago than this is stale: shown with its age, never taken as "synced".
 #: Three refreshes, so one slow or failed read does not flip the meter.
 FRESH_SECONDS = 3 * REFRESH_SECONDS
+#: The longest wait between reads after failures in a row.
+MAX_BACKOFF_SECONDS = 60 * 60.0
 
 
 @dataclass(frozen=True)
@@ -113,7 +116,8 @@ class DownloadCountReader:
         with self._lock:
             if graph != self._graph:
                 self._graph, self._totals, self._read_at, self._tried_at, self._failures = graph, None, None, -1e18, 0
-            due = reachable and bool(graph) and not self._busy and self._clock() - self._tried_at >= REFRESH_SECONDS
+            wait = min(MAX_BACKOFF_SECONDS, REFRESH_SECONDS * 2 ** min(self._failures, 8))   # a failure backs off
+            due = reachable and bool(graph) and not self._busy and self._clock() - self._tried_at >= wait
             if due:
                 self._busy, self._tried_at = True, self._clock()
         if due:
@@ -143,7 +147,7 @@ class DownloadCountReader:
     def _reading_locked(self) -> CountReading:
         if self._totals is None or self._read_at is None:
             note = ("The node is answering but has not returned its count yet (it is busy) — trying again "
-                    "every minute." if self._failures else "Counting what this node holds…")
+                    "every few minutes." if self._failures else "Counting what this node holds…")
             return CountReading(None, None, False, note)
         age = self._clock() - self._read_at
         if age <= FRESH_SECONDS:
@@ -154,4 +158,4 @@ class DownloadCountReader:
                             "so a newer count has not come back yet.")
 
 
-__all__ = ["FRESH_SECONDS", "QUERY_TIMEOUT_SECONDS", "REFRESH_SECONDS", "CountReading", "DownloadCountReader"]
+__all__ = ["FRESH_SECONDS", "MAX_BACKOFF_SECONDS", "QUERY_TIMEOUT_SECONDS", "REFRESH_SECONDS", "CountReading", "DownloadCountReader"]

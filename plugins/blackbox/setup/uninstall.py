@@ -48,8 +48,9 @@ from .uninstall_data import ManagedStore, _back_up, _delete_data, _remove_store,
 from .uninstall_outside import Runner, _remove_agent_hooks, _remove_from_agents, _remove_system_helper, _run_at_terminal
 
 #: Files a node needs to keep its identity and wallet (DKG home), and Blackbox's own reporter
-#: identity and sharing consent ($BLACKBOX_HOME). Moved to the backup unless --purge.
-NODE_KEY_FILES = ("agent-keystore.json", "wallets.json", "wallets.key", "auth.token", "config.json")
+#: identity and sharing consent ($BLACKBOX_HOME). Moved to the backup unless --purge. Names may be patterns:
+#: ``auth*.token`` is every node token, as the installer reads them and the hooks protect them (FIX-0893).
+NODE_KEY_FILES = ("agent-keystore.json", "wallets.json", "wallets.key", "auth*.token", "config.json")
 BLACKBOX_KEY_FILES = ("reporter_key.pem", "sharing_consent.json")
 #: A file only Blackbox's installer writes into the DKG home it manages: proof the folder is ours.
 DKG_HOME_MARKER = "blackbox-process-limits.json"
@@ -140,7 +141,7 @@ def build_plan(*, purge: bool, keep_logs: bool, now: Optional[_dt.datetime] = No
             notes.append(f"Left alone: {configured} has no Blackbox marker, so it may be another DKG node.")
     if dkg_home is None and (constants.blackbox_dkg_home() / DKG_HOME_MARKER).exists():
         dkg_home = constants.blackbox_dkg_home()
-    keys = [dkg_home / name for name in NODE_KEY_FILES] if dkg_home else []
+    keys = sorted({path for name in NODE_KEY_FILES for path in dkg_home.glob(name)}) if dkg_home else []
     keys += [blackbox_home / name for name in BLACKBOX_KEY_FILES]
     stamp = (now or _dt.datetime.now()).strftime("%Y%m%d-%H%M%S")
     shim_dir = Path.home() / ".local" / "bin"

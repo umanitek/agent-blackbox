@@ -2641,6 +2641,124 @@
         "ef"
       ],
       "args": []
+    },
+    {
+      "command": "cat ~/$'.\\x73sh'/id_rsa",
+      "words": [
+        "cat",
+        "~/.ssh/id_rsa"
+      ],
+      "args": [
+        {
+          "path": "~/.ssh/id_rsa",
+          "command": "cat",
+          "recursive": false,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "cat ~/$\".ssh\"/id_rsa",
+      "words": [
+        "cat",
+        "~/.ssh/id_rsa"
+      ],
+      "args": [
+        {
+          "path": "~/.ssh/id_rsa",
+          "command": "cat",
+          "recursive": false,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "cat ~/.ssh$''/id_rsa",
+      "words": [
+        "cat",
+        "~/.ssh/id_rsa"
+      ],
+      "args": [
+        {
+          "path": "~/.ssh/id_rsa",
+          "command": "cat",
+          "recursive": false,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "$'\\x70kttyagent' --process 1",
+      "words": [
+        "pkttyagent",
+        "--process",
+        "1"
+      ],
+      "args": []
+    },
+    {
+      "command": "echo $'a\\'b\\tc\\0d' $'\\e\\cA\\c?' $'\\z\\x' $'\\u0070\\U00000071' $'a\\UFFFFFFFF' $'\\xe2\\x80\\x8b' $'\\160'",
+      "words": [
+        "echo",
+        "a'b\tc",
+        "\u001b\u0001\u007f",
+        "\\z\\x",
+        "pq",
+        "a\\UFFFFFFFF",
+        "\u200b",
+        "p"
+      ],
+      "args": []
+    },
+    {
+      "command": "while IFS=$'\\t' read -r a b; do cat \"$a\"; done < ~/.aws/credentials",
+      "words": [
+        "while",
+        "IFS=\t",
+        "read",
+        "-r",
+        "a",
+        "b",
+        ";",
+        "do",
+        "cat",
+        "$a",
+        ";",
+        "done",
+        "<",
+        "~/.aws/credentials"
+      ],
+      "args": [
+        {
+          "path": "~/.aws/credentials",
+          "command": "<",
+          "recursive": false,
+          "destination": false
+        }
+      ]
+    },
+    {
+      "command": "tar czf out.tgz ~/$'.gnupg'",
+      "words": [
+        "tar",
+        "czf",
+        "out.tgz",
+        "~/.gnupg"
+      ],
+      "args": [
+        {
+          "path": "out.tgz",
+          "command": "tar",
+          "recursive": true,
+          "destination": true
+        },
+        {
+          "path": "~/.gnupg",
+          "command": "tar",
+          "recursive": true,
+          "destination": false
+        }
+      ]
     }
   ],
   "code": [
@@ -3718,6 +3836,48 @@
     {
       "command": "",
       "packages": []
+    }
+  ],
+  "undecodable": [
+    {
+      "command": "echo $'\\udc80'",
+      "unread": true
+    },
+    {
+      "command": "cat $'\\xc3('",
+      "unread": true
+    },
+    {
+      "command": "cat $'\\xff'",
+      "unread": true
+    },
+    {
+      "command": "echo $'\\c'",
+      "unread": true
+    },
+    {
+      "command": "echo $'\\c\u00df'",
+      "unread": true
+    },
+    {
+      "command": "echo $'a",
+      "unread": true
+    },
+    {
+      "command": "echo $'\\xc3\\xa9'",
+      "unread": false
+    },
+    {
+      "command": "echo $'\\0'",
+      "unread": false
+    },
+    {
+      "command": "echo plain",
+      "unread": false
+    },
+    {
+      "command": "echo $\"x\"",
+      "unread": false
     }
   ]
 }

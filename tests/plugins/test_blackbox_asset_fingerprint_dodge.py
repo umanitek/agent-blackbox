@@ -185,3 +185,49 @@ def test_a_fingerprint_saved_in_the_older_shape_is_read_afresh_never_a_change(tm
     facts = asset_integrity.recheck(store, facts, [ASSET], now=1000.0)
     assert ASSET not in asset_integrity.changed_assets(facts, [ASSET])
     assert facts[ASSET].pending.count(":") == 4 and not facts[ASSET].fingerprint
+
+
+# ------------------------------------------------ "unreadable" is a read that failed, never a change (BB-120)
+
+def _unreadable(store, facts, now):
+    """*facts* once their reads timed out on enough refreshes to be not believed, and the time after."""
+    store.slow = True
+    for _ in range(asset_integrity.DISTRUST_AFTER_TIMEOUTS):
+        facts = asset_integrity.recheck(store, facts, [ASSET], now=now)
+        now += asset_integrity.BACKOFF_MAX_SECONDS + 1
+    assert facts[ASSET].changed == asset_integrity.UNREADABLE
+    store.slow = False
+    return facts, now
+
+
+def test_an_asset_never_believed_is_readable_again_at_its_first_good_read(tmp_path, monkeypatch):
+    """BB-120: on a 1.9.1 VM six assets that had never been believed kept "unreadable" through good
+    reads, because the pending branch never cleared it, and lookups stayed degraded for 21 h."""
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
+    monkeypatch.setattr(asset_integrity, "PAUSE_SECONDS", 0.0)
+    store = _Store()
+    facts, now = _unreadable(store, {ASSET: AssetFacts(counts={"npm": 1})}, 1000.0)
+    facts = asset_integrity.recheck(store, facts, [ASSET], now=now)
+    assert ASSET not in asset_integrity.changed_assets(facts, [ASSET]), "a good read left it unreadable"
+    assert facts[ASSET].pending and not facts[ASSET].fingerprint, "it goes back to waiting for a second equal read"
+
+
+def test_an_unreadable_asset_is_read_again_at_the_next_refresh(believed):
+    """Not believed while it can not be read, so it is asked at every refresh, never after a day's back-off."""
+    store, facts = believed
+    facts, now = _unreadable(store, facts, 3000.0)
+    next_refresh = now - asset_integrity.BACKOFF_MAX_SECONDS - 1 + 3600.0
+    facts = asset_integrity.recheck(store, facts, [ASSET], now=next_refresh)
+    assert ASSET not in asset_integrity.changed_assets(facts, [ASSET]), "the next refresh did not read it again"
+
+
+def test_an_unreadable_asset_is_never_called_changed_and_asks_no_catch_up(believed):
+    store, facts = believed
+    facts, _now = _unreadable(store, facts, 3000.0)
+    reason = asset_integrity.changed_reason(asset_integrity.changed_assets(facts, [ASSET]), facts)
+    assert "could not be read in time" in reason and "changed in the local store" not in reason
+    asked = []
+    client = type("Node", (), {"subscribe_context_graph": lambda self, graph: asked.append(graph)})()
+    store.slow = True
+    asset_integrity.after_refresh(client, "g", store, facts, frozenset({ASSET}), frozenset(), 0.0)
+    assert asked == [], "a read that was too slow asked the node to download the graph again"

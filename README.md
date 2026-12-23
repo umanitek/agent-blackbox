@@ -926,32 +926,32 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-883 Python files, 136,668 lines, counted from the code on 2026-12-22 (`scripts/blackbox-readme-inventory.py`).
+886 Python files, 137,914 lines, counted from the code on 2026-12-22 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 208 | 29,941 | `████████████████████` |
-| `kernel/` | 130 | 16,683 | `███████████` |
+| `shields/` | 208 | 29,945 | `████████████████████` |
+| `kernel/` | 132 | 16,853 | `███████████` |
 | `curate/` | 88 | 14,850 | `██████████` |
-| `detection/` | 89 | 14,695 | `██████████` |
+| `detection/` | 89 | 14,834 | `██████████` |
 | `agent_hooks/` | 57 | 11,498 | `████████` |
-| `community/` | 72 | 10,805 | `███████` |
-| `ruleset/` | 44 | 8,134 | `█████` |
-| `dashboard/` | 48 | 7,844 | `█████` |
-| `sync/` | 31 | 4,972 | `███` |
-| `setup/` | 20 | 2,810 | `██` |
+| `community/` | 72 | 10,809 | `███████` |
+| `ruleset/` | 44 | 8,278 | `██████` |
+| `dashboard/` | 48 | 8,009 | `█████` |
+| `sync/` | 31 | 5,194 | `███` |
+| `setup/` | 20 | 2,811 | `██` |
 | `guard/` | 19 | 2,711 | `██` |
 | `attach/` | 13 | 2,375 | `██` |
 | `audit/` | 12 | 2,095 | `█` |
 | `notify/` | 12 | 1,614 | `█` |
 | `approvals/` | 8 | 1,272 | `█` |
 | `desktop/` | 4 | 886 | `█` |
+| `devtools/` | 2 | 683 | `█` |
 | `playground/` | 5 | 608 | `█` |
 | `killlist/` | 5 | 574 | `█` |
 | `watch/` | 3 | 420 | `█` |
 | `model_connect/` | 3 | 393 | `█` |
 | `chat/` | 2 | 361 | `█` |
-| `devtools/` | 1 | 296 | `█` |
 | `semantic/` | 4 | 278 | `█` |
 | `overrides/` | 3 | 188 | `█` |
 
@@ -987,7 +987,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>detection/</code></b> · 89 files · 14,695 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
+<summary><b><code>detection/</code></b> · 89 files · 14,834 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
 
 | File | What it does |
 |---|---|
@@ -1084,7 +1084,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>ruleset/</code></b> · 44 files · 8,134 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
+<summary><b><code>ruleset/</code></b> · 44 files · 8,278 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
 
 | File | What it does |
 |---|---|
@@ -1136,7 +1136,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 208 files · 29,941 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 208 files · 29,945 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1352,7 +1352,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>community/</code></b> · 72 files · 10,805 lines · Everything about the community graph: write, sign, read, verify, stage.</summary>
+<summary><b><code>community/</code></b> · 72 files · 10,809 lines · Everything about the community graph: write, sign, read, verify, stage.</summary>
 
 | File | What it does |
 |---|---|
@@ -1432,7 +1432,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sync/</code></b> · 31 files · 4,972 lines · Runs the local DKG node and catches up the verified graph.</summary>
+<summary><b><code>sync/</code></b> · 31 files · 5,194 lines · Runs the local DKG node and catches up the verified graph.</summary>
 
 | File | What it does |
 |---|---|
@@ -1491,7 +1491,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>dashboard/</code></b> · 48 files · 7,844 lines · The loopback web UI and its API.</summary>
+<summary><b><code>dashboard/</code></b> · 48 files · 8,009 lines · The loopback web UI and its API.</summary>
 
 | File | What it does |
 |---|---|
@@ -1698,7 +1698,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 130 files · 16,683 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 132 files · 16,853 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -1759,6 +1759,7 @@ Click a module to open its file list.
 | `health/inputs.py` | The facts the operator-health rules read —:class:`HealthInputs`, one frozen record |
 | `health/manifest_watch.py` | The manifest watcher's health items |
 | `health/store_open.py` | Health's word on a node's store that is not on one of its listed ports (``sync.store_port``) |
+| `heavy_job/__init__.py` | ONE mark that says a heavy job is loading Blackbox's store right now |
 | `host_command/__init__.py` | The command that starts THIS Hermes again, for every child ``hermes …`` process |
 | `host_command/agent_model.py` | Does a Hermes agent have an AI model it can use? Hermes answers; Blackbox only asks |
 | `host_command/hermes_root.py` | The machine's MAIN Hermes home — where the one Blackbox for every profile lives |
@@ -1829,6 +1830,7 @@ Click a module to open its file list.
 | `threat_ids/__init__.py` | Deterministic threat identifiers and URIs — the shared naming vocabulary |
 | `threat_ids/address_spellings.py` | An address written another way: a number, hex, short dotted form, a bracketed or IPv4-mapped IPv6 |
 | `threat_ids/ioc.py` | IOC identifiers: the network and crypto indicator types, their canonical spellings and the |
+| `threat_ids/private_hosts.py` | Names and addresses that belong to a person's own network: never sent in a community report |
 | `threat_ids/versions.py` | Version ranges an install names, and whether a listed version is one the range could install |
 | `whole_numbers/__init__.py` | Numbers read out of text someone else wrote: total, bounded, and said plainly when there is none |
 | `yaml_files.py` | YAML config files (Hermes ``config.yaml`` and friends), read and written safely |
@@ -1929,10 +1931,11 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>devtools/</code></b> · 1 files · 296 lines</summary>
+<summary><b><code>devtools/</code></b> · 2 files · 683 lines</summary>
 
 | File | What it does |
 |---|---|
+| `message_labels.py` | Refuse a push whose new commit messages, or the text it adds to Blackbox's files, name a team label |
 | `run_targeted.py` | Run a targeted list of Blackbox test files, safely: the team's one way in |
 
 </details>
@@ -1994,7 +1997,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>setup/</code></b> · 20 files · 2,810 lines</summary>
+<summary><b><code>setup/</code></b> · 20 files · 2,811 lines</summary>
 
 | File | What it does |
 |---|---|

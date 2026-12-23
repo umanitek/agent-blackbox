@@ -10,12 +10,14 @@ replaced by the live lookups (DKG-lookup B6): the small tiers are read by typed
 lanes in :mod:`..fetching`, dependency / IOC rules stay in the node's store.
 :func:`forget_cached_assets` removes the old cache files.
 
-Usage: ``record_progress(cg_id, PartitionRead(total=n, compiled=n))`` · ``progress(cg_id)``
+Usage: ``record_progress(cg_id, PartitionRead(total=n, compiled=n))`` · ``progress(cg_id)`` ·
+``older_full_read(compiled, held, at, lookups_live=…)`` (is the count an older full read's?)
 """
 
 from __future__ import annotations
 
 import json
+import math
 import logging
 import time
 from dataclasses import dataclass, field
@@ -107,6 +109,42 @@ def progress(cg_id: str) -> Optional[dict[str, object]]:
     except (OSError, ValueError):
         return None
     return record if isinstance(record, dict) and record.get("context_graph_id") == cg_id else None
+
+
+#: The latest record time :func:`older_full_read` reads as a date (the end of year 9999, UTC); a later one is corrupt.
+LATEST_READ_AT = 253_402_300_799
+#: How far ahead of this machine's clock a record may be before its date is called "in the future" (clock skew).
+FUTURE_SLACK_SECONDS = 24 * 60 * 60
+
+
+def older_full_read(compiled: object, held: object, read_at: object, *, lookups_live: bool,
+                    now: Optional[float] = None) -> str:
+    """The ONE decision on whether the compile count (:func:`progress`'s ``assets_compiled``) is
+    no longer the verified sync's progress, and the words for it: "" when it IS progress, else
+    ``"281 of 2,815 assets, last full read Dec 20"`` (*held* = verified assets the node holds or
+    the live lookups cover; *read_at* = the record's ``at``, epoch seconds, the date in UTC).
+
+    WHY: the record is rewritten only when a FULL verified read finishes. While the live lookups
+    answer, verified checks no longer wait on that read, so its count stays where the last one left
+    it (281 of 281, days old) while the node lists more (2,815): read as progress it showed "10%"
+    and, never moving, "stalled" over checks that answered. Only *lookups_live* — the lookup state
+    that proves verified checks are answered now — makes it an older read; any other state (paused,
+    loading, unknown) keeps it as progress, so a real stall is still reported (LES-159).
+    Callers: the meter (``dashboard.sync_meter``: phase, percent, stall watch) and ``blackbox status``.
+    """
+    if not (lookups_live and isinstance(compiled, int) and isinstance(held, int) and compiled < held):
+        return ""
+    count = f"{compiled:,} of {held:,} assets"
+    # a corrupt record ("at": NaN, 1e20, negative, a boolean) names no date and never raises out of the meter or status
+    if (isinstance(read_at, bool) or not isinstance(read_at, (int, float)) or not math.isfinite(read_at)
+            or not 0 < read_at <= LATEST_READ_AT):
+        return f"{count}, from an older full read"
+    current = time.time() if now is None else now
+    day, today = time.gmtime(read_at), time.gmtime(current)
+    date = f"{time.strftime('%b', day)} {day.tm_mday}"
+    if read_at > current + FUTURE_SLACK_SECONDS:   # a clock that was wrong when it was written, or is now
+        return f"{count}, from a full read dated {date} {day.tm_year}, in the future"
+    return f"{count}, last full read {date}" + ("" if day.tm_year == today.tm_year else f" {day.tm_year}")
 
 
 def catching_up(cg_id: str) -> bool:

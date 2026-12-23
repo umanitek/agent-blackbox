@@ -54,7 +54,7 @@ def managed_daemons(cfg: BlackboxConfig) -> Iterator[psutil.Process]:
     """
     found = []
     try:
-        for process in psutil.process_iter(["cmdline", "exe"]):
+        for process in psutil.process_iter(["cmdline"]):   # no other process's exe: it may fall back to a file check
             try:
                 role = _role(cfg, [str(item) for item in (process.info.get("cmdline") or [])])
             except (TypeError, ValueError):
