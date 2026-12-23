@@ -40,6 +40,7 @@ from ...kernel.config import one_entry_read
 from ...kernel.bounded_files import read_json_object, write_json_object
 from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
 from ..observe import Sender, acting_event, why_not_sent_by_runner
+from ..observe import session_start
 from . import recorder, sandbox_errors, unverified
 from .event_fields import validate
 from .tool_shapes import patch_sections
@@ -151,6 +152,10 @@ def _verdict(event: Mapping[str, Any]) -> dict[str, Any]:
             verdicts = _tool_verdicts(event["tool_name"], event["args"], event["cwd"], event["agent"])
         if text:   # a file a pre-read hook is about to let the agent read
             verdicts.append(guard.text_verdict([("in-tool-output", text)], before_tool=event["tool_name"] or "read_file"))
+        if (outside := session_start.refusal(event["agent"], event["session"])):
+            # A session the OS did not show inside the sandbox, in Block mode (DEC-265's session-start check)
+            verdicts.append({"findings": [outside], "blocked": [outside["identifier"]], "decision": "block",
+                             "message": str(outside.get("advice") or "")})
         return _merge(verdicts)
     if kind in ("prompt", "session_start") and text:   # a task's first message comes with its start (Cline, KI-604)
         return _merge([guard.text_verdict([("in-user-prompt", text)])])
@@ -264,11 +269,12 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
     refused = sandbox_errors.refusals(event["text"], run) if event["event"] == "post_tool" and event["sandboxed"] is True \
         and sandbox_errors.read_output_of(event["tool_name"]) else []
     if refused and not blocked:   # the kernel refused part of the call: said to the agent, counted once each (KI-590, KI-637)
-        if sandbox_errors.note(refused):
-            answer["note"] = sandbox_errors.note(refused)
+        said = sandbox_errors.note(refused, event["agent"], event["cwd"])
+        if said:
+            answer["note"] = said
         event["refused"] = sandbox_errors.counted(refused)
         if event["refused"]:
-            verdict = {**verdict, "decision": "block", "message": sandbox_errors.reason(refused)}
+            verdict = {**verdict, "decision": "block", "message": sandbox_errors.reason(refused, event["agent"], event["cwd"])}
         recorder.submit(lambda: sandbox_errors.emit(refused, event["agent"], session, event["cwd"], event["pid"]))
     if event["tool_call_id"] and event["event"] in ("pre_tool", "post_tool"):
         _note_answer(session, call_key, answer)
@@ -357,8 +363,11 @@ def record_event(body: Any) -> dict[str, Any]:
 
 def answer_event(body: Any, sender: Optional[Sender] = None) -> dict[str, Any]:
     """Answer one hook event now and record it right after, on the recorder thread (:mod:`.recorder`) —
-    what ``POST /api/agent-hooks/event`` calls with its *sender*; a ValueError for a malformed event (KI-552)."""
+    what ``POST /api/agent-hooks/event`` calls with its *sender*; a ValueError for a malformed event (KI-552).
+    A session start then runs every :func:`on_session_start` listener there too."""
     answer, judged = judge(body, sender)
     if judged is not None:
         recorder.submit(lambda: bookkeep(judged))
+        if judged.event["event"] == "session_start":
+            session_start.started(judged.event["agent"], judged.event["session"], sender)
     return answer

@@ -27,11 +27,9 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Optional
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
-
-router = APIRouter()
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 _OWN_COPY = "hermes_blackbox_ui_backend"   # the name this file loads the package under, if it must
@@ -59,12 +57,37 @@ def _load_own_copy() -> str:
     return _OWN_COPY
 
 
+def _package() -> str:
+    return _loaded_package() or _load_own_copy()
+
+
 def _desktop_module() -> ModuleType:
     global _desktop
     if _desktop is None:
-        package = _loaded_package() or _load_own_copy()
-        _desktop = importlib.import_module(f"{package}.desktop")
+        _desktop = importlib.import_module(f"{_package()}.desktop")
     return _desktop
+
+
+def _asker_of(request: Request) -> Any:
+    """The process holding the client end of *request*'s connection to Hermes (``agent_hooks.who_asks``)."""
+    client, server = request.client, request.scope.get("server") or ("", 0)
+    who_asks = importlib.import_module(f"{_package()}.agent_hooks").who_asks
+    return who_asks(int(client.port) if client else 0, int(server[1] or 0))
+
+
+async def _refuse_agent_callers(request: Request) -> None:
+    """Refuse (403) a caller an AI agent may have started: one with an agent among its parents, inside an agent's
+    sandbox, whose parents can not be read, or that Blackbox can not identify at all.
+
+    WHY (X1, review of the W1 read gate): Hermes's own credential is no proof of the person here — Hermes puts its
+    session token in its page at ``/``, which any local program can fetch — yet these routes read Blackbox's data
+    with Blackbox's token and switch its mode. The person's Hermes Desktop app is none of those, so it passes."""
+    asker = await run_in_threadpool(_asker_of, request)
+    if not asker.pid or not asker.read or asker.agent or asker.scope:
+        raise HTTPException(status_code=403, detail="Blackbox answers these routes only for a program no AI agent started")
+
+
+router = APIRouter(dependencies=[Depends(_refuse_agent_callers)])
 
 
 def _unavailable(exc: Exception) -> dict[str, Any]:

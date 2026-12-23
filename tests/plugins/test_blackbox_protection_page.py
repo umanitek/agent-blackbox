@@ -10,7 +10,7 @@ pre-filled rule; the page and its script are served.
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import NO_TOKEN, dashboard_client
 
 from plugins.blackbox import audit, guard
 from plugins.blackbox.dashboard import server
@@ -38,8 +38,9 @@ def _rule(client, value):
 
 def test_the_page_shows_tamper_counts_the_log_check_and_the_watch_rules():
     audit.record_for("codex", event="pre_tool_call", findings=[SELF], detail={"blocked": [SELF["identifier"]]})
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
-        assert client.post("/api/protection/watch", json={"kind": "package", "value": "npm:left-pad"}).status_code in (401, 403)
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+        assert client.post("/api/protection/watch", json={"kind": "package", "value": "npm:left-pad"},
+                           headers=NO_TOKEN).status_code in (401, 403)
         assert _post(client, "/api/protection/watch", {"kind": "package", "value": "npm:left-pad"}).json()["ok"]
         assert _post(client, "/api/protection/watch", {"kind": "host", "value": "not a host"}).status_code == 400
         guard.tool_call_verdict("terminal", {"command": "npm install left-pad"}, agent="cursor")
@@ -51,7 +52,7 @@ def test_the_page_shows_tamper_counts_the_log_check_and_the_watch_rules():
 
 
 def test_blocking_applies_at_once_and_stopping_a_block_waits_for_the_person():
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         _post(client, "/api/protection/watch", {"kind": "host", "value": "files.example.top"})
         rule = _rule(client, "files.example.top")
         assert _post(client, "/api/protection/watch/promote", {"rule_id": rule["rule_id"]}).json()["ok"]
@@ -65,6 +66,6 @@ def test_blocking_applies_at_once_and_stopping_a_block_waits_for_the_person():
 def test_a_finding_is_turned_into_a_prefilled_rule():
     finding = {"identifier": "dependency:npm:left-pad", "title": "Malicious package left-pad",
                "fields": {"ecosystem": "npm", "package_name": "left-pad"}}
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         assert _post(client, "/api/protection/watch/suggest", {"finding": finding}).json()["suggestion"]["value"] == "npm:left-pad"
         assert _post(client, "/api/protection/watch/suggest", {"finding": {"matched": "hello"}}).json() == {"suggestion": None}

@@ -14,6 +14,7 @@ import dataclasses
 import re
 
 import pytest
+from _dashboard_token import dashboard_client
 from fastapi.responses import FileResponse
 from fastapi.testclient import TestClient
 
@@ -60,7 +61,7 @@ def test_every_shield_route_refuses_a_foreign_host(app):
 
 
 def test_every_shield_route_refuses_a_foreign_origin(app):
-    with TestClient(app, base_url=LOCAL) as client:
+    with dashboard_client(app, base_url=LOCAL) as client:
         answers = {path: client.get(path, headers={"Origin": FOREIGN}, follow_redirects=False).status_code
                    for path in _shield_paths(app)}
     assert answers == dict.fromkeys(answers, 403)
@@ -75,7 +76,7 @@ def test_the_aliases_answer_307_to_a_fixed_location(app, host):
 
 
 def test_the_aliases_land_on_what_they_name(app):
-    with TestClient(app, base_url=LOCAL) as client:
+    with dashboard_client(app, base_url=LOCAL) as client:
         for alias, location in ALIASES.items():
             assert client.get(alias).content == client.get(location).content, alias
 
@@ -96,7 +97,7 @@ def test_traversal_and_unknown_names_are_404_before_any_file_is_opened(app, path
         raise AssertionError("a file was opened for a name the registry does not know")
 
     monkeypatch.setattr(FileResponse, "__init__", opened)
-    with TestClient(app, base_url=LOCAL) as client:
+    with dashboard_client(app, base_url=LOCAL) as client:
         assert client.get(path, follow_redirects=False).status_code == 404
 
 
@@ -104,7 +105,7 @@ def test_traversal_and_unknown_names_are_404_before_any_file_is_opened(app, path
 @pytest.mark.parametrize("pack_id", ["okx-wallet"])
 def test_a_pack_without_a_logo_is_404(app, pack_id):
     assert shields.pack_logo("trader", pack_id) is None
-    with TestClient(app, base_url=LOCAL) as client:
+    with dashboard_client(app, base_url=LOCAL) as client:
         assert client.get(f"/shields/trader/packs/{pack_id}/logo.svg").status_code == 404
 
 
@@ -116,7 +117,7 @@ def test_an_unavailable_pack_serves_no_logo_even_when_it_carries_one(app, monkey
                     for pack in data.packs)
     monkeypatch.setitem(shields._registry()["data"], "trader", dataclasses.replace(data, packs=demoted))
     assert shields.pack_logo("trader", "metamask") is None
-    with TestClient(app, base_url=LOCAL) as client:
+    with dashboard_client(app, base_url=LOCAL) as client:
         assert client.get("/shields/trader/packs/metamask/logo.svg").status_code == 404
 
 
@@ -131,7 +132,7 @@ def test_the_logo_packs_are_the_ones_shipped_with_terms():
 
 @pytest.mark.parametrize("shield_id, pack_id", LOGO_PACKS)
 def test_a_logo_is_served_as_an_image_never_a_document(app, shield_id, pack_id):
-    with TestClient(app, base_url=LOCAL) as client:
+    with dashboard_client(app, base_url=LOCAL) as client:
         response = client.get(f"/shields/{shield_id}/packs/{pack_id}/logo.svg")
     assert response.status_code == 200 and b"<svg" in response.content
     assert {name: response.headers.get(name) for name in LOGO_HEADERS} == LOGO_HEADERS
@@ -151,7 +152,7 @@ def test_a_shield_without_figures_answers_404(tmp_path, monkeypatch):
 
 
 def test_the_page_and_its_files_are_served(app):
-    with TestClient(app, base_url=LOCAL) as client:
+    with dashboard_client(app, base_url=LOCAL) as client:
         page = client.get("/shields/trader")
         content = client.get("/shields/trader/content.json")
         table = client.get("/shields/trader/attacks.json")
@@ -187,7 +188,7 @@ def test_the_page_treats_a_failed_fetch_as_a_failure_not_an_empty_answer():
 def test_the_old_wallet_routes_are_gone_and_the_shield_routes_answer(app):
     """The page draws every shield from the shield routes; the wallet panel's routes and
     its logo folder are removed in the same change, so the page and the server cannot drift."""
-    with TestClient(app, base_url=LOCAL) as client:
+    with dashboard_client(app, base_url=LOCAL) as client:
         gone = {path: client.get(path).status_code
                 for path in ("/api/wallet-protection", "/api/wallet-protection/events", "/wallets/metamask.svg")}
         served = {path: client.get(path).status_code

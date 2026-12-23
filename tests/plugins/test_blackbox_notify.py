@@ -17,7 +17,7 @@ import time
 import zipfile
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import NO_TOKEN, dashboard_client
 
 from plugins.blackbox import approvals, notify, shields
 from plugins.blackbox.dashboard import server
@@ -310,11 +310,12 @@ def _post(client, path, body):
 
 def test_the_routes_serve_the_feed_the_policy_and_the_lease():
     feed.publish(Notice(id="finding:x", ts=NOW, category="security", kind="stopped", level="critical", title="Blackbox stopped Codex", body="b"))
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         answer = client.get("/api/notifications/feed").json()
         assert answer["top"] == 1 and answer["delivered"] == 0 and [row["id"] for row in answer["notices"]] == ["finding:x"]
         assert client.get("/api/notifications/policy").json()["policy"]["security"] is True
-        assert client.post("/api/notifications/lease", json={"holder": "companion", "seconds": 30}).status_code in (401, 403)   # no token
+        assert client.post("/api/notifications/lease", json={"holder": "companion", "seconds": 30},
+                           headers=NO_TOKEN).status_code in (401, 403)
         assert _post(client, "/api/notifications/lease", {"holder": "companion", "seconds": 30}).json()["seconds"] == 30
         assert client.get("/api/notifications/feed").json()["holder"] == "companion"
         assert _post(client, "/api/notifications/delivered", {"seq": 1}).json() == {"delivered": 1}
@@ -324,7 +325,7 @@ def test_the_routes_serve_the_feed_the_policy_and_the_lease():
 
 
 def test_saving_the_policy_applies_at_once_unless_it_tells_the_person_less():
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         more = _post(client, "/api/settings", {"notifications": {"lifecycle": True, "quiet_hours": "22:00-07:00"}})
         assert more.status_code == 200
         saved = client.get("/api/notifications/policy").json()["policy"]

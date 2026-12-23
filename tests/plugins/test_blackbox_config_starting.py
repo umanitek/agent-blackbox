@@ -13,7 +13,7 @@ as unread.
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import dashboard_client
 
 from plugins.blackbox import desktop
 from plugins.blackbox.dashboard import server
@@ -37,7 +37,7 @@ def test_before_the_settings_were_read_every_status_answer_says_starting(monkeyp
     _reads(monkeypatch, None)                                     # the config cannot be read yet
     assert settings.read_settings()["mode"] == "starting" and settings.read_settings()["starting"] is True
     assert desktop.status_payload()["mode"] == "starting"
-    client = TestClient(server.create_app(), base_url="http://127.0.0.1:9700")
+    client = dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700")
     assert client.get("/api/settings").json()["mode"] == "starting"
     assert client.get("/api/findings").json()["mode"] == "starting"
     assert client.get("/api/audit").json()["mode"] == "starting"

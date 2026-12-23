@@ -144,6 +144,9 @@ def _client() -> TestClient:
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
+    # The person's Hermes Desktop app, which no agent started: the route refuses any other caller (X1).
+    from plugins.blackbox import agent_hooks
+    module._asker_of = lambda _request: agent_hooks.Asker(5120, "/Applications/Hermes.app/Contents/MacOS/Hermes", "", "")
     app = FastAPI()
     app.include_router(module.router, prefix="/api/plugins/blackbox")
     return TestClient(app)

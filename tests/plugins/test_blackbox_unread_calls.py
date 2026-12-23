@@ -22,6 +22,13 @@ from plugins.blackbox.detection.command_line import lexer, program_runs, valued_
 from plugins.blackbox.detection.paths import shell_scripts
 from plugins.blackbox.guard import background, hooks
 from plugins.blackbox.kernel import config
+from tests.plugins._shell_startup import protect_shell_startup
+
+
+@pytest.fixture(autouse=True)
+def _shell_startup_protected(monkeypatch):
+    """The person protects shell startup files (DEC-261: open by default), so a write to one must still refuse."""
+    protect_shell_startup(monkeypatch)
 
 
 @pytest.fixture(scope="module", params=["audit", "block"])

@@ -13,6 +13,14 @@ import pytest
 
 from plugins.blackbox.guard import hooks
 from plugins.blackbox.kernel import config as config_mod
+from tests.plugins._shell_startup import protect_shell_startup
+
+
+@pytest.fixture(autouse=True)
+def _shell_startup_protected(monkeypatch):
+    """The person protects shell startup files (DEC-261: open by default), so each way of writing one must refuse."""
+    protect_shell_startup(monkeypatch)
+
 
 REFUSED = ('echo x >> ${HOME:0}/.zshrc', 'echo x >> ${HOME%/}/.zshrc', 'echo x >> ${HOME#}/.zshrc', 'echo x >> ${HOME//q/q}/.zshrc',
            'echo x >> ${HOME:+$HOME}/.zshrc', 'x=HOME; echo x >> ${!x}/.zshrc', 'a=(~/.zshrc); echo x >> ${a[0]}',

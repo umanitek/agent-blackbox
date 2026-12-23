@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import dashboard_client
 
 from plugins.blackbox.approvals import weakening
 from plugins.blackbox.dashboard import server
@@ -39,7 +39,7 @@ def _page_posts(tmp_path: Path, view: dict, edits: dict | None = None) -> dict:
 
 
 def _served() -> dict:
-    return TestClient(server.create_app(), base_url="http://127.0.0.1").get("/api/settings").json()
+    return dashboard_client(server.create_app(), base_url="http://127.0.0.1").get("/api/settings").json()
 
 
 def test_a_save_from_a_fresh_page_keeps_auto_attach_and_is_not_held_as_weakening(tmp_path):
@@ -77,7 +77,7 @@ def test_the_settings_window_never_posts_what_the_security_page_edits(tmp_path):
 
 
 def test_the_security_page_is_served_and_linked_from_the_dashboard():
-    client = TestClient(server.create_app(), base_url="http://127.0.0.1")
+    client = dashboard_client(server.create_app(), base_url="http://127.0.0.1")
     page = client.get("/security")
     assert page.status_code == 200 and "Protection mode" in page.text and "/permission-card.js" in page.text
     assert client.get("/security.js").status_code == 200 and client.get("/permission-card.js").status_code == 200

@@ -59,6 +59,41 @@ def digest_of(path: str) -> str:
     return marker[1].strip() if len(marker) == 2 else ""
 
 
+def digests_for(agent: str) -> frozenset[str]:
+    """Every profile digest Blackbox rendered that *agent*'s launcher may run (the session-start check's *digests*):
+    its own profile and the shared policy, its project profiles, and each one's allow-once and per-run copy."""
+    own = agent_profile(agent).name[: -len(platform.PROFILE_SUFFIX)]
+    files = [(profile_path(), "")]
+    if profiles_dir().is_dir():
+        files += [(entry, agent) for entry in profiles_dir().iterdir() if entry.is_file() and _of_agent(entry.name, own)]
+    if projects_dir(agent).is_dir():
+        files += [(entry, agent) for entry in projects_dir(agent).iterdir() if entry.is_file() and entry.name != INDEX]
+    return frozenset(found for path, owner in files if (found := verified_digest(str(path), owner)))
+
+
+def verified_digest(path: str, agent: str = "") -> str:
+    """The digest of the profile at *path*, recomputed from its text as :func:`render_signed` made it (the text without
+    its digest marker, named for *agent*); "" when it does not match the marker the file carries (security review K6:
+    a profile changed after Blackbox wrote it, or a forged marker, names no launch)."""
+    text = read_profile(path)
+    marked = digest_of(path)
+    if not marked:
+        return ""
+    lines = text.split("\n")
+    if len(lines) < 2 or not lines[1].endswith(f" sha256:{marked}"):
+        return ""
+    lines[1] = lines[1][: -len(f" sha256:{marked}")].rstrip()
+    unsigned = "\n".join(lines)
+    return marked if digest(f"agent {agent}" + chr(10) + unsigned if agent else unsigned) == marked else ""
+
+
+def _of_agent(name: str, own: str) -> bool:
+    """True for *own*'s profile file names: ``<own>.sb``, its allow-once copy, a per-run copy (``<own><run><pid>.sb``)."""
+    suffix, once, run = platform.PROFILE_SUFFIX, platform.ONCE_SUFFIX, platform.RUN_INFIX
+    return name in (own + suffix, own + once) or (name.startswith(own + run) and name.endswith(suffix)
+                                                   and name[len(own + run): -len(suffix)].isdigit())
+
+
 def render_signed(places: Places, allowed: Allowances = Allowances(), agent: str = "") -> str:
     """The profile text for *places* and *allowed*, its digest line naming the text without it —
     and *agent*, when it is one agent's profile: two agents on the same settings render the same
@@ -190,6 +225,7 @@ __all__ = [
     "clear",
     "digest",
     "digest_of",
+    "digests_for",
     "network_rules",
     "project_file",
     "projects_dir",
@@ -197,5 +233,6 @@ __all__ = [
     "read_profile",
     "render_signed",
     "sync",
+    "verified_digest",
     "write_once",
 ]

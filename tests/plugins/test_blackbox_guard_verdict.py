@@ -113,9 +113,10 @@ def test_the_route_answers_a_local_process_with_the_verdict(client):
     assert answer.json()["decision"] == "block" and answer.json()["blocked"] == ["fileaccess:exec:user-protected"]
 
 
-def test_the_route_refuses_a_caller_without_the_session_token(client):
-    refused = client.post("/api/guard/verdict", json={"tool_name": "exec", "args": {"command": "cat ~/.ssh/id_rsa"}})
-    assert refused.status_code in (401, 403)
+def test_a_local_caller_is_judged_without_the_token_and_a_web_page_is_refused(client):
+    """BB-PENDING-d11842: an agent's runtime holds no token (one connection rule); the route changes nothing."""
+    judged = client.post("/api/guard/verdict", json={"tool_name": "exec", "args": {"command": "cat ~/.ssh/id_rsa"}})
+    assert judged.status_code == 200 and "decision" in judged.json(), judged.text[:300]
     from_a_web_page = client.post("/api/guard/verdict", headers={**_token(client), "Origin": "https://example.invalid"},
                                   json={"tool_name": "exec", "args": {}})
     assert from_a_web_page.status_code in (401, 403)

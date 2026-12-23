@@ -1,10 +1,10 @@
 """Release contract: curated public VM only; community SWM is coming soon."""
 
 import pytest
+from _dashboard_token import dashboard_client
 from argparse import Namespace
 from pathlib import Path
 
-from fastapi.testclient import TestClient
 
 from plugins.blackbox import detection, ruleset
 from plugins.blackbox.community.report_cli import report_command
@@ -178,7 +178,7 @@ def test_dashboard_community_surfaces_live_but_dormant_without_graph(monkeypatch
     states — never 'coming soon'."""
     monkeypatch.delenv("BLACKBOX_REPORT", raising=False)
     app = server.create_app()
-    with TestClient(app, base_url="http://127.0.0.1") as client:
+    with dashboard_client(app, base_url="http://127.0.0.1") as client:
         graph = client.get("/api/graph?tier=community&limit=17&offset=3").json()
         reports = client.get("/api/reports").json()
         threat = client.get("/api/threat?tier=community&identifier=x").json()

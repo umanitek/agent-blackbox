@@ -82,10 +82,16 @@ def observe_now() -> None:
     someone watched. The dashboard calls this every few seconds. Instances whose process left or
     that went quiet are closed here as well, so the history is right with nobody watching (KI-549)."""
     table, _running = _snapshot(max_age=0.0)
-    hermes_sessions.catch_up()   # the Hermes agent's own sessions, from its guard's audit trail
-    hermes_load.catch_up()       # a Hermes that started without Blackbox, from Hermes's own log
-    state_secrets.catch_up()     # an agent saving secrets in its own state files (KI-666)
-    spool.replay()               # hook events spooled while the dashboard was away (L8, BB-LINUX-PENDING-e6e905)
+    # Each catch-up is its own step: one that raises (a log line it can not parse) is logged and the others run, and
+    # what ended is closed whatever they did — one failing step must never stop the history (live run 2026-12-21).
+    for name, step in (("Hermes sessions", hermes_sessions.catch_up),   # the Hermes agent's own sessions (its audit trail)
+                       ("Hermes starts", hermes_load.catch_up),         # a Hermes that started without Blackbox (its log)
+                       ("agent state files", state_secrets.catch_up),   # an agent saving secrets in its own files (KI-666)
+                       ("spooled hook events", spool.replay)):          # sent while the dashboard was away (L8)
+        try:
+            step()
+        except Exception:   # health: allow BLE001 -- fail open: the look goes on, the next one tries again
+            logger.warning("blackbox: the process observer could not catch up on %s", name, exc_info=True)
     views.close_stale(table.keys() if table else None, read_at=_seen["read_at"])
 
 

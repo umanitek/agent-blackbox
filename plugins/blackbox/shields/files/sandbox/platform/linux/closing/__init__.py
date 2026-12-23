@@ -27,9 +27,10 @@ Usage::
 
 from __future__ import annotations
 
+import dataclasses
 import os
 
-from .......kernel import protected_defaults
+from .......kernel import protected_defaults, shell_path
 from .... import own_places
 from ....places import Places
 
@@ -108,4 +109,27 @@ def must_close(places: Places, home: str) -> list[tuple[str, str]]:
     return [("must-close", path) for path in dict.fromkeys(paths) if path] + [("must-close-glob", glob) for glob in globs]
 
 
-__all__ = ["HIDDEN", "HIDDEN_WHILE_ALONE", "READ_ONLY", "apart", "hidden_folders", "must_close", "read_only_folders", "whole"]
+#: The sandbox permission that, let through, leaves the shell startup files open (DEC-261; the catalogue's id).
+SHELL_STARTUP_PERMISSION = "shell-startup"
+
+
+def shell_startup_open(places: Places, lifted: frozenset[str], home: str) -> Places:
+    """*places* without the shell's own start files in *home* when *lifted* lets ``shell-startup`` through (DEC-261:
+    open by default, the person may ask or block). Exactly ``shell_path.shell_start_files(home)`` opens — zsh's,
+    bash's, ``~/.profile`` and fish's ``config.fish``, each by its literal path, and only one whose real path is that
+    literal path under the real home (K7: the kernel's ONE rule) — taken out of the lists that would close it (startup
+    and read-only files), so no ``startup-ro``, ``ro-file``, placeholder or must-close line names it.
+
+    A start file that is a link, or sits under a linked folder, is not on that list: it stays closed, and
+    ``sandbox.path_guard`` records its HIGH (``shell_path.linked_start_files``). Nothing else opens (G2 / D2): the
+    editors' start files and folders, fish's ``conf.d``, every glob and folder, a shell-named file outside *home*, and
+    every agent's hook settings file (self-protection). WHY not Blackbox's own line: a file is writable or not; that
+    line is the restore's (DEC-265)."""
+    if SHELL_STARTUP_PERMISSION not in lifted:
+        return places
+    opened = shell_path.shell_start_files(home)
+    return dataclasses.replace(places, **{name: tuple(path for path in getattr(places, name) if path not in opened)
+                                          for name in ("startup_files", "no_write_files")})
+
+
+__all__ = ["HIDDEN", "HIDDEN_WHILE_ALONE", "READ_ONLY", "SHELL_STARTUP_PERMISSION", "apart", "hidden_folders", "must_close", "read_only_folders", "shell_startup_open", "whole"]

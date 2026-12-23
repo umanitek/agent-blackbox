@@ -129,11 +129,13 @@ def test_the_token_tools_other_verbs_go_on(block_mode, command):   # control
 # (2) A per-agent "developer tokens" permission, blocked by default, and a refusal that names it.
 
 
-def test_the_developer_tokens_permission_is_blocked_by_default_and_says_what_breaks():
+def test_the_developer_tokens_permission_is_closed_until_allowed_and_says_what_breaks():
+    """Asked by default (DEC-257: every block approachable), and closed until the person allows it: a profile
+    permission on "ask" opens nothing by itself (the policy tests below hold the files closed in every sandbox)."""
     from plugins.blackbox.shields.files.sandbox.permissions import catalogue
     from plugins.blackbox.shields.files.sandbox.permissions.model import Mode, Route
     tokens = catalogue.BY_ID["dev-tokens"]
-    assert tokens.default is Mode.BLOCK and tokens.route is Route.PROFILE
+    assert tokens.default is Mode.ASK and tokens.route is Route.PROFILE
     for word in ("store", "twine", "cargo publish", "private registr"):
         assert word in tokens.when_blocked, word
 

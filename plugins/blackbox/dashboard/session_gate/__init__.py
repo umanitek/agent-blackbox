@@ -15,10 +15,16 @@ the person granted, behind their password:
   ``kernel.session_token``, a key file in Blackbox's home that both layers refuse to agents (``*.key``: the
   hooks refuse a read, the sandbox denies it; a hooks-only agent's script that builds the path at
   run time is the residual every Blackbox key shares);
+* every READ of ``/api/`` needs the token too, but :data:`OPEN_READS` (a plain GET read every finding, FIX-0919);
 * the changes whose handler proves its caller itself pass without the token (:data:`OPEN_CHANGES`):
   the pairing steps (the person's password), a hook event (its sending process, DEC-144), the
-  system protection helper's reports (their signature, ``shields.helper_link``) and the sandbox
-  broker's requests (decided per asking agent, ``permissions.broker_decision``).
+  system protection helper's reports (their signature, ``shields.helper_link``), the sandbox
+  broker's requests (decided per asking agent, ``permissions.broker_decision``) and an agent
+  runtime's verdict ask (``/api/guard/verdict`` / ``after``: it judges a tool call and changes nothing).
+
+ONE connection rule follows (BB-PENDING-d11842, the engine SDK's): the person and Blackbox's own programs
+carry the token; an agent or the runtime it runs in carries NONE — any file it could read, the agent could
+read — and calls only endpoints that ask about itself, none of which can approve, answer or loosen.
 
 Usage (``dashboard.server``)::
 
@@ -57,8 +63,31 @@ OPEN_CHANGES = frozenset({
     "/api/shields/network-shield/api/incident-collection", "/api/shields/file-shield/api/file-report",
     # The sandbox broker (shields/files/sandbox: packages + brokered): each handler decides per asking agent
     # (permissions.broker_decision — allowed, held for the person, or refused); its client holds no token.
-    *(f"/api/shields/file-shield/api/{name}" for name in ("brew", "install", "open-link", "open-app", "applescript")),
+    *(f"/api/shields/file-shield/api/{name}" for name in ("brew", "install", "open-link", "open-app", "applescript",
+                                                           "keychain", "admin")),
+    # An agent runtime's verdict ask (OpenClaw): the same checks a hook runs, on the call it describes; it records,
+    # approves and changes nothing, so it needs no token — which no agent-side caller can hold safely anyway.
+    "/api/guard/verdict", "/api/guard/after",
 })
+#: Reads that need no token — every other ``/api/`` read does (FIX-0919, rebuilt for W1: a sandboxed agent on
+#: 1.9.1 read every finding, the audit trail and the sessions with a plain GET; the dashboard port stays open to
+#: sandboxed agents, DEC-193). Each is for a caller that holds no token:
+#: the pairing check itself (the pages); the installer's liveness and model checks; the system protection
+#: helper's plan reads (each answer signed for the helper's nonce — an installed helper sends no token on them,
+#: and closing them waits for a helper that proves its key on the read, LES-230); the sandbox broker's job reads
+#: (an agent follows the job it started, by its random id; the agent's side holds no token).
+OPEN_READS = frozenset({
+    "/api/session",
+    "/api/health", "/api/agent-model",
+    "/api/shields/network-shield/api/enforcement", "/api/shields/network-shield/api/system-plan",
+    "/api/shields/network-shield/api/incident-collection", "/api/shields/file-shield/api/watch-plan",
+    *(f"/api/shields/file-shield/api/{name}" for name in ("brew-job", "install-job", "action-job")),
+})
+
+
+def read_needs_token(path: str) -> bool:
+    """Whether a GET or HEAD of *path* must carry the session token: every ``/api/`` path but :data:`OPEN_READS`."""
+    return path.startswith("/api/") and path not in OPEN_READS
 
 
 def _hash(secret: str) -> str:
@@ -89,19 +118,25 @@ def _with_cookie(response: Any, secret: str) -> Any:
 
 
 def install(app: Any) -> str:
-    """Install the browser boundary (changes need the token, but :data:`OPEN_CHANGES`), ``/api/session``
+    """Install the browser boundary (changes need the token, but :data:`OPEN_CHANGES`; reads too, but
+    :data:`OPEN_READS`), ``/api/session``
     and the pairing routes on *app*; write :data:`TOKEN_FILE`; return the change token."""
     from fastapi import Request
+    from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import Response
 
     token = secrets.token_urlsafe(32)
     session_token.write(token)   # for Blackbox's own programs (kernel.session_token)
-    BrowserBoundary(LOOPBACK_HOSTS, lambda _request: token, open_changes=OPEN_CHANGES).install(app)
+    BrowserBoundary(LOOPBACK_HOSTS, lambda _request: token, open_changes=OPEN_CHANGES,
+                    reads_need_token=read_needs_token).install(app)
 
     @app.get("/api/session")
-    async def session(request: Request) -> Any:   # async: never waits for a pool thread (KI-552)
-        """The change token for a paired browser; ``{"token": "", "pair": "needed"}`` for anyone else."""
-        if paired_browser(request):
+    async def session(request: Request) -> Any:   # async: an unpaired ask never waits for a pool thread (KI-552)
+        """The session token for a paired browser held by a browser no agent started; ``{"token": "", "pair":
+        "needed"}`` for anyone else. The cookie alone is not enough (X2): a process an agent started may hold a
+        copied cookie or drive the paired browser's profile, so the asker check the pairing route makes applies
+        here too — on a worker thread, and only once the cookie checked out."""
+        if paired_browser(request) and (await run_in_threadpool(asker_of, request)).may_pair:
             return {"token": token}
         return {"token": "", "pair": "needed"}
 
@@ -224,4 +259,5 @@ def _install_pairing(app: Any) -> None:
         pairings.open.pop(held_id, None)
         return _with_cookie(JSONResponse({"paired": True}), _pair_new_browser())
 
-__all__ = ["BROWSERS_FILE", "BROWSER_COOKIE", "OPEN_CHANGES", "PAIR_ROUTE", "SCRIPT_PATH", "install", "paired_browser"]
+__all__ = ["BROWSERS_FILE", "BROWSER_COOKIE", "OPEN_CHANGES", "OPEN_READS", "PAIR_ROUTE", "SCRIPT_PATH", "install", "paired_browser",
+           "read_needs_token"]

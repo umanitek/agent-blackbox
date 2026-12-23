@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
-from .state_brief import state_brief, with_state_brief   # the snapshot each question carries
+from .state_brief import with_state_brief as with_state_brief   # the snapshot each question carries (the runner reads it here)
 
 #: How Hermes begins the text it returns instead of an answer when the provider refused for
 #: credits (``_billing_terminal_label`` in agent/conversation_loop.py) — matched exactly (LES-015).

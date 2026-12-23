@@ -1,7 +1,8 @@
 """Which change of the sandbox permissions turns protection DOWN — and so waits for the person.
 
 A change loosens when, at any scope either side names (and everywhere), a permission's effective
-mode moves up (block → ask → allow), local-ports gains a reachable port, a folder rule is
+mode moves up (block → ask → allow) — for the permission as a whole or for any one target (a host, an
+item) either side names, local-ports gains a reachable port, a folder rule is
 removed or widened (none → read), or a place is accepted open. Clearing a "block" rule is a loosening when the mode it falls
 back to is higher. When the current setting can not be read at all, any change of it is held. The reasons are built here from the catalogue, never from the caller's
 words.
@@ -44,24 +45,43 @@ def _folder_of(scope: Scope) -> str:
     return scope.project_path() or "/"
 
 
+def _loosened_at(before: Settings, after: Settings, permission: Any, scope: Scope, target: str,
+                 everywhere: dict[tuple[str, str], tuple[Mode, Mode]], own: set[tuple[str, Scope, str]]) -> Optional[Worded]:
+    """Why *permission* (for *target*, "" = as a whole) loosens for *scope*, or None. What already changes for every
+    agent is not said again per project, unless a rule of its own goes or loosens there."""
+    folder = _folder_of(scope)
+    was, now = before.mode(permission, scope.agent, folder, target), after.mode(permission, scope.agent, folder, target)
+    if scope == Scope():
+        everywhere[(permission.id, target)] = (was, now)
+    if now.rank <= was.rank or not (scope == Scope() or (permission.id, scope, target) in own
+                                    or everywhere.get((permission.id, target)) != (was, now)):
+        return None
+    what = permission.name + (f" for {named(target)}" if target else "")
+    return Worded(f"Let {_who(scope)} use {what} ({'ask you each time' if now is Mode.ASK else 'without asking'}; "
+                  f"was: {was.value})", [scope.project, target])
+
+
 def loosened(before: Optional[Settings], after: Settings) -> list[str]:
     """Why going from *before* to *after* turns protection down (``[]`` when it does not)."""
     if before is None:
         return [UNREADABLE]
     reasons: list[str] = []
     # What already changes for every agent is not said again per project, unless a rule of its own goes or loosens there.
-    everywhere: dict[str, tuple[Mode, Mode]] = {}
-    own = {(rule.permission, rule.scope) for rule in before.rules}
+    # A permission that takes targets is judged for the permission as a whole AND for every target either side names:
+    # a rule for one host changes nothing else, so only that host's own comparison can show its loosening.
+    everywhere: dict[tuple[str, str], tuple[Mode, Mode]] = {}
+    own = {rule.identity for rule in before.rules}
+    targets = {permission.id: ("", *dict.fromkeys((*before.targets(permission.id), *after.targets(permission.id))))
+               for permission in PERMISSIONS}
     for scope in _points(before, after):
         folder = _folder_of(scope)
         for permission in PERMISSIONS:
-            was, now = before.mode(permission, scope.agent, folder), after.mode(permission, scope.agent, folder)
-            if scope == Scope():
-                everywhere[permission.id] = (was, now)
-            if now.rank > was.rank and (scope == Scope() or (permission.id, scope) in own or everywhere.get(permission.id) != (was, now)):
-                reasons.append(Worded(f"Let {_who(scope)} use {permission.name} "
-                                      f"({'ask you each time' if now is Mode.ASK else 'without asking'}; was: {was.value})", [scope.project]))
-            elif permission.ports and now is Mode.BLOCK:
+            for target in targets[permission.id]:
+                reason = _loosened_at(before, after, permission, scope, target, everywhere, own)
+                if reason:
+                    reasons.append(reason)
+            now = after.mode(permission, scope.agent, folder)
+            if permission.ports and now is Mode.BLOCK:
                 added = set(after.ports(permission.id, scope.agent, folder)) - set(before.ports(permission.id, scope.agent, folder))
                 if added:
                     reasons.append(Worded(f"Let {_who(scope)} reach port{'s' if len(added) > 1 else ''} "

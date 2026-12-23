@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 import pytest
+from _dashboard_token import dashboard_client
 
 from plugins.blackbox import shields
 from plugins.blackbox.dashboard import shields_routes
@@ -273,12 +274,11 @@ def test_the_route_sanitises_every_text_once(monkeypatch):
 
 
 def _client(monkeypatch, tmp_path):
-    from fastapi.testclient import TestClient
 
     from plugins.blackbox.dashboard import server
 
     monkeypatch.setenv("HOME", str(tmp_path))   # the app's agent discovery must not find the real ~/.hermes
-    return TestClient(server.create_app(), base_url="http://127.0.0.1:9700")
+    return dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700")
 
 
 def _await_cached(client, path, *, seconds=5.0):

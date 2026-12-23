@@ -2752,8 +2752,8 @@ def test_blackbox_chat_profile_writes_identity_and_attaches(tmp_path, monkeypatc
     soul = (profile_dir / "SOUL.md").read_text(encoding="utf-8")
     assert "You are Agent Blackbox" in soul
     assert "connected agents" in soul
-    assert "http://127.0.0.1:9700" in soul  # dashboard API base
-    assert "/api/agents" in soul            # connected-agents endpoint
+    assert "do not call it" in soul         # the dashboard API needs the session token, which no agent holds (W1)
+    assert "findings.jsonl" in soul         # the local state files it reads instead
     assert "Before naming any threat" in soul
     assert "never fill" in soul
     assert "Hermes default identity" in (profile_dir / "SOUL.md.before-blackbox-chat").read_text(

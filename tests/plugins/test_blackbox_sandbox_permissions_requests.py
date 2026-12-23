@@ -78,11 +78,13 @@ def test_a_refusal_opens_one_request_only_while_its_permission_asks(entry, home)
 
 
 def test_requests_are_bounded_and_cooled_down(home):
-    for index in range(requests.MAX_PER_MINUTE + 3):
+    # each instance asks for itself (the per-instance limits: test_blackbox_sandbox_ask_limits.py)
+    for index in range(5):
         requests.raise_request("docker", "codex", f"s-{index}", "", "x" * 500, now=1000.0)
-    assert len(requests.pending()) == requests.MAX_PER_MINUTE
-    assert all(len(each.what) == requests.MAX_WHAT_CHARS for each in requests.pending())
-    first = requests.pending()[0]
+        requests.raise_request("docker", "codex", f"s-{index}", "", "x" * 500, now=1000.0)   # the same: no second
+    assert len(requests.pending(now=1000.0)) == 5   # read at the same (fake) time: none expired
+    assert all(len(each.what) == requests.MAX_WHAT_CHARS for each in requests.pending(now=1000.0))
+    first = requests.pending(now=1000.0)[0]
     requests.take(first.id)
     requests.keep_blocked(first, now=1000.0)
     assert requests.raise_request("docker", "codex", first.instance, "", "", now=1100.0) is None

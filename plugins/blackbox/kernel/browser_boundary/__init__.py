@@ -15,7 +15,9 @@ same-origin. Two structural gates, enforced in ONE middleware:
    the default port of the Origin's scheme.
 2. A change token on every state-changing request (anything but GET, HEAD,
    OPTIONS), read from the ``X-Blackbox-Token`` header and compared in
-   constant time.
+   constant time — and, when the app asks (``reads_need_token``), on its
+   reads too: a loopback port is open to every local process, so a read
+   of what Blackbox recorded needs the same proof a change does.
 
 Pattern: Strategy for the token source. ``token_for(request)`` returns the
 token the request must carry: the dashboard passes a per-process lookup
@@ -74,13 +76,18 @@ class BrowserBoundary:
     ``allowed_hosts`` — host names (no port) the app answers to.
     ``token_for`` — the token-source Strategy, called per state-changing request.
     ``open_changes`` — paths whose changes need no token because the handler proves its caller itself.
+    ``reads_need_token`` — optional ``(path) -> bool``: a READ (GET, HEAD) of such a path must carry the token
+    too; None (the default) keeps reads open, as the curator console wants.
     """
 
-    def __init__(self, allowed_hosts: Iterable[str], token_for: TokenLookup, open_changes: Iterable[str] = ()) -> None:
+    def __init__(self, allowed_hosts: Iterable[str], token_for: TokenLookup, open_changes: Iterable[str] = (),
+                 reads_need_token: Optional[Callable[[str], bool]] = None) -> None:
         self._allowed_hosts = frozenset(host.strip().lower() for host in allowed_hosts)
         self._token_for = token_for
         #: Paths whose changes need no token: each handler proves its caller itself (a signature, a password).
         self._open_changes = frozenset(open_changes)
+        #: Which read paths must carry the token too (None: only changes do).
+        self._reads_need_token = reads_need_token
 
     def allows_host(self, value: str) -> bool:
         """True when a Host header (or an Origin's netloc) names an allowed host."""
@@ -110,12 +117,19 @@ class BrowserBoundary:
             # Same-origin UI requests carry an allowed origin or none at all.
             if origin and not boundary.allows_origin(origin, request.headers.get("host", "")):
                 return JSONResponse({"error": "forbidden origin"}, status_code=403)
-            if request.method not in SAFE_METHODS and request.url.path not in boundary._open_changes \
-                    and not boundary._token_matches(request):
+            if boundary._needs_token(request) and not boundary._token_matches(request):
                 return JSONResponse(
                     {"error": "missing or invalid session token"}, status_code=403
                 )
             return await call_next(request)
+
+    def _needs_token(self, request: Any) -> bool:
+        """A change needs the token unless its path is open; a read only when ``reads_need_token`` says so
+        (OPTIONS never: a preflight carries no headers of the page's own)."""
+        path = request.url.path
+        if request.method not in SAFE_METHODS:
+            return path not in self._open_changes
+        return request.method != "OPTIONS" and self._reads_need_token is not None and self._reads_need_token(path)
 
     def _token_matches(self, request: Any) -> bool:
         expected = self._token_for(request) or ""

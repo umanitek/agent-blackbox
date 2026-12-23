@@ -31,8 +31,8 @@ NEWEST_FINDINGS = 5
 MAX_BRIEF_CHARS = 2400
 
 _HEADER = ("[Blackbox state, read by the dashboard just now. Answer from this first; use your tools only "
-           "when the question needs more than it shows. Details: GET http://127.0.0.1:9700/api/findings, "
-           "/api/audit, /api/agents, /api/graph-status.]")
+           "when the question needs more than it shows. Details: hermes blackbox status, and the state files "
+           "under $BLACKBOX_HOME (findings.jsonl, audit.jsonl, ruleset.json).]")
 
 
 def _agent(workspace: str) -> str:

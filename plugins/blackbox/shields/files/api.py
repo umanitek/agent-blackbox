@@ -26,10 +26,13 @@ Writes (POST):
   never asks);
 * ``permission-set`` / ``permission-clear`` / ``folder-set`` / ``folder-clear`` / ``open-place-accept`` /
   ``open-place-clear`` — the sandbox
-  permissions; a loosening waits for the person (``sandbox.permissions.API_WEAKENING``), and the
+  permissions (``permission-set`` / ``-clear`` take one ``agent``, several ``agents``, or neither for every
+  agent: revoking an allow or blocking applies at once); a loosening waits for the person (``sandbox.permissions.API_WEAKENING``), and the
   profiles are brought in step after each write;
-* ``permission-answer`` ``{"id", "choice"}`` — Allow once / Always for this agent here (both wait for
-  the person) / Keep blocked (at once);
+* ``permission-answer`` ``{"id", "choice", "project"}`` — ``once``, ``agent`` (this agent type, every project),
+  ``all`` (every agent), ``always`` (this agent in this project) — each waits for the person; ``project: true``
+  keeps ``agent`` and ``all`` to the request's project — or ``keep-blocked`` (at once). A request nobody
+  answers expires as a deny;
 * ``stop-agent`` ``{"instance"}`` — stops a running agent that still has its old sandbox
   permissions (``permissions``' ``restart_needed``), so it restarts with the new ones; the person
   confirms it.

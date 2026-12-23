@@ -238,8 +238,18 @@ def test_only_the_process_that_asked_can_confirm_or_claim(client, monkeypatch):
 # WebKit only for the app the system holds responsible for it.
 
 
+#: WHY a gate: on macOS, a copied program started from an incomplete, unsigned bundle makes the system
+#: assess that bundle, and the person at the Mac is shown "'Firefox' is damaged and can't be opened. Move
+#: to Trash?" on every run. That case runs on the test Macs only (BLACKBOX_LIVE_PROBES=1, like the other
+#: probes a person would see); the bare firefox proves the same refusal everywhere, and Linux keeps both.
+BUNDLE_ON_A_PERSONS_MAC = pytest.mark.skipif(sys.platform == "darwin" and os.environ.get("BLACKBOX_LIVE_PROBES") != "1",
+                                             reason="starts a program inside an unsigned .app: macOS shows the person a dialog; "
+                                                    "test Macs only (BLACKBOX_LIVE_PROBES=1)")
+
+
 @pytest.mark.skipif(not (sys.platform == "darwin" or sys.platform.startswith("linux")), reason="macOS's and Linux's own checks")
-@pytest.mark.parametrize("where", ["Firefox.app/Contents/MacOS/firefox", "bin/firefox"], ids=["in a browser-named bundle", "a bare firefox"])
+@pytest.mark.parametrize("where", [pytest.param("Firefox.app/Contents/MacOS/firefox", marks=BUNDLE_ON_A_PERSONS_MAC), "bin/firefox"],
+                         ids=["in a browser-named bundle", "a bare firefox"])
 def test_a_detached_program_named_like_a_browser_is_not_one(tmp_path, where):
     """No fake: a real process, started detached, running a copy of a system program renamed firefox."""
     import shutil
@@ -362,6 +372,7 @@ def test_a_restarted_dashboard_refuses_the_change_token_of_the_one_before(bare_c
     from _blackbox_loader import load_blackbox
     gate = load_blackbox("dashboard.session_gate")
     monkeypatch.setattr(gate, "paired_browser", lambda _request: True)
+    _as(monkeypatch, _browser())   # held by a browser no agent started (X2)
     old = bare_client.get("/api/session").json()["token"]
     restarted = TestClient(load_blackbox("dashboard.server").create_app(), base_url="http://127.0.0.1:9700")
     new = restarted.get("/api/session").json()["token"]
@@ -517,3 +528,29 @@ def test_where_no_scope_exists_the_seam_says_so_and_the_browser_pairs(monkeypatc
     assert platform.agent_scope(1).startswith("not-supported")
     asker = _scenario(monkeypatch, {800: MAIN, 812: [CHROME, "--type=utility"]}, {}, scope=platform.agent_scope(1))
     assert asker.may_pair, asker.why_not
+
+
+# X2 (review of the W1 read gate, 2026-12-22): /api/session gave the token to ANY connection carrying a paired
+# cookie, without the asker check the pairing route makes, so a process an agent started that got hold of the
+# cookie (a copied cookie store, a driven browser profile) read the token and with it every finding.
+def _paired_cookie(client):
+    from _blackbox_loader import load_blackbox
+    gate = load_blackbox("dashboard.session_gate")
+    client.cookies.set(gate.BROWSER_COOKIE, gate._pair_new_browser())
+
+
+@pytest.mark.parametrize("spec", [
+    (812, CHROME, "claude-code", True),       # the paired browser's profile, driven by an agent
+    (4410, "/usr/bin/curl", "", True),        # a program holding the copied cookie
+    (812, CHROME, "", False),                 # a browser whose parents could not be read
+], ids=["browser an agent started", "not a browser", "ancestry unreadable"])
+def test_a_paired_cookie_gives_no_token_to_an_asker_that_may_not_pair(bare_client, monkeypatch, spec):
+    _paired_cookie(bare_client)
+    _as(monkeypatch, _asker(*spec))
+    assert bare_client.get("/api/session").json() == {"token": "", "pair": "needed"}
+
+
+def test_a_paired_cookie_in_a_browser_no_agent_started_gets_the_token(bare_client, monkeypatch):
+    _paired_cookie(bare_client)
+    _as(monkeypatch, _browser())
+    assert bare_client.get("/api/session").json()["token"]

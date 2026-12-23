@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import dashboard_client
 
 from plugins.blackbox.agent_hooks import profile_detail, versions
 from plugins.blackbox.agent_hooks.instances import store
@@ -76,7 +76,7 @@ def test_the_page_names_this_engine_and_the_version_the_last_test_ran_with(monke
     engine read "How Blackbox 1.5.0 protects each coding agent"."""
     from plugins.blackbox.kernel import constants
     monkeypatch.setattr(versions, "installed", lambda home=None: {})
-    served = TestClient(server.create_app(), base_url="http://127.0.0.1").get("/api/docs/agents").json()
+    served = dashboard_client(server.create_app(), base_url="http://127.0.0.1").get("/api/docs/agents").json()
     assert served["engine_version"] == constants.__version__
     assert served["blackbox"] == agent_registry.load()["blackbox"]          # the recorded test's, kept
     assert f"Last test recorded {served['updated']} with Blackbox {served['blackbox']}." in agent_registry.render_markdown()
@@ -84,7 +84,7 @@ def test_the_page_names_this_engine_and_the_version_the_last_test_ran_with(monke
 
 def test_the_docs_page_serves_what_blackbox_protects(monkeypatch):
     monkeypatch.setattr(versions, "installed", lambda home=None: {"claude-code": versions.Installed("/usr/local/bin/claude", "9.9.9")})
-    client = TestClient(server.create_app(), base_url="http://127.0.0.1")
+    client = dashboard_client(server.create_app(), base_url="http://127.0.0.1")
     claude = next(agent for agent in client.get("/api/docs/agents").json()["agents"] if agent["id"] == "claude-code")
     assert claude["installed"] == {"path": "/usr/local/bin/claude", "version": "9.9.9"} and claude["version_notice"]
     assert "agent-cards" in client.get("/docs").text and client.get("/docs/assets/agents.js").status_code == 200

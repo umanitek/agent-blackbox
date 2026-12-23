@@ -104,3 +104,17 @@ def test_an_instance_whose_process_left_is_closed_by_the_observers_own_look(monk
     ended = store.get("codex:2")
     assert ended.ended is not None and ended.end_reason == "process-exit"
     assert views.history()["instances"][0]["key"] == "codex:2"
+
+
+@pytest.mark.parametrize("step", ["hermes_sessions", "hermes_load", "state_secrets", "spool"])
+def test_a_catch_up_that_fails_never_stops_the_observer_closing_what_ended(monkeypatch, step):
+    """Live run 2026-12-21 (the history read 0 rows while the live view worked): every catch-up the observer's look runs
+    before closing what ended is its own step; one that raises is logged and the rest run, so the history goes on."""
+    record({"agent": "codex", "event": "pre_tool", "tool_name": "terminal", "args": {}, "agent_pid": 999_999}, "codex:3")
+    monkeypatch.setattr(observe.platform, "process_table", lambda: "    1     0 Sun Nov 22 06:51:14 2026     /sbin/launchd\n")
+    module = getattr(tracking, step)
+    name = "replay" if step == "spool" else "catch_up"
+    monkeypatch.setattr(module, name, lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("a bad line")))
+    tracking.observe_now()
+    assert store.get("codex:3").ended is not None
+    assert views.history()["instances"][0]["key"] == "codex:3"

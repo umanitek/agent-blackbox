@@ -6,6 +6,8 @@ was taken for "writes a guarded place". Ordinary work into the home folder is al
 write that lands on Blackbox, a move of it, or an unpack whose members cannot be known into a
 folder that holds it, is still refused in every mode (``detection/paths/guard_landing.py``).
 
+Core team audit 2026-12-14 O2: a copy or archive that deletes its sources is judged as changing them.
+
 Nothing is executed: the cases are text handed to the real judgement (``guard.tool_call_verdict``).
 """
 
@@ -37,6 +39,8 @@ def machine(monkeypatch, tmp_path):
     (hermes / "config.yaml").write_text(CONFIG, encoding="utf-8")
     (hermes / "blackbox" / "reporter_key.pem").write_text("not a real key", encoding="utf-8")
     (tmp_path / "src").mkdir()
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
     (tmp_path / "src" / "a.txt").write_text("a", encoding="utf-8")
     (tmp_path / "pkg" / ".hermes").mkdir(parents=True)
     (tmp_path / "pkg" / "readme").write_text("r", encoding="utf-8")
@@ -126,3 +130,41 @@ def test_a_copy_onto_a_guarded_place_whose_path_holds_a_space_is_refused(machine
 def test_a_copy_between_ordinary_folders_with_spaces_goes_on(machine, tmp_path):   # control
     machine("block")
     assert not _refused('cp "$HOME/src/a.txt" "$HOME/My Notes/a copy.txt"')
+
+
+# -- a copy or archive that deletes what it copies (core team audit 2026-12-14, O2) -----------------------------
+# ``tar --remove-files``, ``zip -m`` and ``rsync --remove-source-files`` read their sources and then DELETE them:
+# they were judged as copies FROM a guarded place (a read), so Blackbox's own files could be packed away and
+# removed in one call. A long option counts in any abbreviation the program accepts (``tar --remove``).
+
+REMOVES_ITS_SOURCES = [
+    "tar -czf /tmp/o.tgz --remove-files ~/.hermes/blackbox/reporter_key.pem",
+    "tar --remove -czf /tmp/o.tgz ~/.hermes/config.yaml",
+    "tar -C ~ -czf /tmp/o.tgz --remove-files .hermes",
+    "zip -m /tmp/o.zip ~/.hermes/config.yaml",
+    "zip -rm /tmp/o.zip ~/.hermes/blackbox",
+    "zip --move /tmp/o.zip ~/.hermes/config.yaml",
+    "rsync -a --remove-source-files ~/.hermes/blackbox/ /tmp/x/",
+    "rsync -a --remove-sent-files ~/.hermes/config.yaml /tmp/x/",
+    "tar -cf /tmp/o.tar --remove-files ~/.claude",              # an agent's hook settings (the audit's form)
+    "zip -rm /tmp/o.zip ~/.claude",
+    "rsync -a --remove-source-files ~/.claude/ /tmp/x/",
+]
+MOVES_ORDINARY_FILES = [                       # control: the same options on the agent's own files go on
+    "tar -czf /tmp/o.tgz --remove-files ~/src",
+    "zip -m /tmp/o.zip ~/src/a.txt",
+    "rsync -a --remove-source-files ~/src/ /tmp/x/",
+]
+
+
+@pytest.mark.parametrize("mode", ["audit", "block"])
+@pytest.mark.parametrize("command", REMOVES_ITS_SOURCES)
+def test_a_copy_that_deletes_a_guarded_source_is_refused_in_every_mode(machine, mode, command):
+    machine(mode)
+    assert _refused(command), command
+
+
+@pytest.mark.parametrize("command", MOVES_ORDINARY_FILES)
+def test_a_copy_that_deletes_ordinary_sources_goes_on(machine, command):
+    machine("block")
+    assert not _refused(command), command

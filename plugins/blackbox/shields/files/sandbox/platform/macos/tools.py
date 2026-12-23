@@ -31,7 +31,8 @@ PS = "/bin/ps"
 CODESIGN = "/usr/bin/codesign"
 #: Setuid tools that need root to work at all (``top`` reads every process through a root-only
 #: library, ``crontab`` the root-owned tables): each existing one gets a stand-in saying why.
-SETUID_TOOLS = ("/usr/bin/top", "/usr/bin/crontab", "/usr/bin/sudo", "/usr/bin/su", "/usr/bin/at", "/usr/bin/atq",
+#: ``sudo`` is not here: its stand-in is the go-between's (``shims.sudo_shim``, written beside these by ``brokered``).
+SETUID_TOOLS = ("/usr/bin/top", "/usr/bin/crontab", "/usr/bin/su", "/usr/bin/at", "/usr/bin/atq",
                 "/usr/bin/atrm", "/usr/bin/batch", "/usr/bin/login", "/usr/bin/newgrp", "/usr/bin/quota")
 SETUID_NOTE = "macOS doesn't allow setuid programs inside the agent sandbox; run it in your own terminal"
 #: The sandbox refuses ScreenCaptureKit (profile.SCREEN_CAPTURE_SERVICES) and running /usr/sbin/screencapture
@@ -49,7 +50,7 @@ SWIFT = "/usr/bin/swift"
 SWIFTPM_COMMANDS = ("build", "test", "run", "package")
 _TOOLS_STAMP = ".macos"
 #: The tools' layout, in the stamp: a folder made by an earlier layout is rebuilt.
-_LAYOUT = "ps-wrapped-2 swift-1"
+_LAYOUT = "ps-wrapped-2 swift-1 sudo-brokered-1"
 #: Where the setuid-free copy of ``ps`` itself lives; ``ps`` is the wrapper below.
 PS_REAL = ".ps-real"
 #: What ``ps`` says when asked for other programs' environments. It says what THIS ps does, never that

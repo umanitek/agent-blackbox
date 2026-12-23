@@ -34,33 +34,78 @@ Usage::
 from __future__ import annotations
 
 import errno
-import json
 import logging
 import os
 import stat
-import time
 from pathlib import Path
 from typing import Any, Optional
 
 from ....detection import blackbox_key_patterns, install_root_places
 from ....kernel import addons, agent_hosts, config, constants, persistence_places, protected_defaults, shell_path
-from ....kernel.bounded_files import atomic_write
 from ...contract import ShieldMode
 from ...shield_api import RunningAgent
 from .. import mode as mode_module
 from ..protect import is_folder
-from . import addon_places, brokered, defaults, layout, own_places, packages, permissions, platform, profiles, terminal_grants
+from . import addon_places, brokered, defaults, layout, own_places, packages, path_guard, permissions, platform, profiles, session_check, terminal_grants
+from .path_guard import lines_added, restorations
+
+
+def guard_path_block() -> None:
+    """One beat of the PATH-block guard (``path_guard.beat``): the dashboard runs it about every 2 s and at each agent
+    session start, so a block an agent undid from inside the sandbox is put right before the next agent starts. Never
+    raises: the beat must keep beating, so a failure is logged and the next beat measures again."""
+    try:
+        path_guard.beat(launcher_dir())
+    except Exception:   # health: allow BLE001 -- the beat goes on; the next one measures again
+        logger.warning("blackbox sandbox: the PATH-block guard could not run this beat", exc_info=True)
 from .hermes import HERMES_CODE_LAUNCHER, HERMES_LAUNCHER_ENV, HERMES_SHELLS, HermesCover, enter_hermes_process, sync_shells
 from .layout import CLI_AGENTS, agent_profile, canary_path, chosen, hermes_shell_dir, home, launcher_dir, profile_path, started_dir, write_if_changed
 from .places import Places, build, canonical
 from .status import HOOKS_ONLY, NOT_INSTALLED_NOTE, SANDBOXED, SHELLS_ONLY, offer, protection, status
 
-__all__ = ["CLI_AGENTS", "HELPER_REPORTS_REFUSALS", "HERMES_CODE_LAUNCHER", "HERMES_LAUNCHER_ENV", "HERMES_SHELLS",
-           "HOOKS_ONLY", "NOT_INSTALLED_NOTE", "SANDBOXED", "SHELLS_ONLY", "HermesCover", "Places", "act_on",
-           "brokered", "canary_path", "chosen", "egress_rules", "enter_hermes_process", "enter_hermes_session",
-           "hermes_shell_dir", "home", "launcher_dir", "network_rules", "offer", "on_refusal", "open_app", "policy",
-           "profile_path", "protection", "proven", "remove_placeholders", "restorations", "run_closes",
-           "run_hides_socket", "self_protected_files", "started_dir", "status", "sync", "unavailable"]
+__all__ = [
+    "CLI_AGENTS",
+    "HELPER_REPORTS_REFUSALS",
+    "HERMES_CODE_LAUNCHER",
+    "HERMES_LAUNCHER_ENV",
+    "HERMES_SHELLS",
+    "HOOKS_ONLY",
+    "NOT_INSTALLED_NOTE",
+    "SANDBOXED",
+    "SHELLS_ONLY",
+    "HermesCover",
+    "Places",
+    "act_on",
+    "brokered",
+    "canary_path",
+    "chosen",
+    "egress_rules",
+    "enter_hermes_process",
+    "enter_hermes_session",
+    "guard_path_block",
+    "hermes_shell_dir",
+    "home",
+    "launcher_dir",
+    "lines_added",
+    "network_rules",
+    "offer",
+    "on_refusal",
+    "open_app",
+    "policy",
+    "profile_path",
+    "protection",
+    "proven",
+    "remove_placeholders",
+    "restorations",
+    "run_closes",
+    "run_hides_socket",
+    "self_protected_files",
+    "session_check",
+    "started_dir",
+    "status",
+    "sync",
+    "unavailable",
+]
 
 
 def unavailable() -> Optional[str]:
@@ -69,19 +114,8 @@ def unavailable() -> Optional[str]:
 
 
 CANARY_TEXT = "Blackbox agent sandbox canary — a sandboxed agent can not read this file.\n"
-#: How many PATH-block restorations are kept for File Shield's alerts.
-MAX_RESTORATIONS = 20
 _PLUGIN = Path(__file__).resolve().parents[3]
 logger = logging.getLogger(__name__)
-
-
-def _on_path_marker() -> Path:
-    """Written once Blackbox has put its block on PATH: a block missing AFTER that was removed."""
-    return home() / "on-path"
-
-
-def _restorations_path() -> Path:
-    return home() / "path-restored.json"
 
 
 def policy(mode: ShieldMode) -> Places:
@@ -126,43 +160,14 @@ def _sync_launchers(commands: dict[str, str]) -> None:
     if commands:
         for command, agent in sorted(commands.items()):
             write_if_changed(folder / command, platform.launcher_script(command, str(folder), str(agent_profile(agent)), str(canary_path())), 0o755)
-        _keep_on_path(folder)
+        path_guard.keep_on_path(folder)
     else:
         shell_path.remove()
-        _on_path_marker().unlink(missing_ok=True)
+        path_guard.marker().unlink(missing_ok=True)
     if folder.is_dir():
         for entry in folder.iterdir():
             if entry.name not in commands and entry.is_file():
                 entry.unlink()
-
-
-def _keep_on_path(folder: Path) -> None:
-    """Puts the block on PATH; when Blackbox had put it there before and it is gone or changed, the
-    restoration is recorded for File Shield's alerts (an agent or a program undid it)."""
-    marker = _on_path_marker()
-    # Only a block that is gone or changed is a restoration: lines the person adds around a whole
-    # block change nothing (add() leaves the file alone), and Blackbox's own older block is an upgrade.
-    was_on, whole, upgrade = marker.is_file(), shell_path.intact(folder), shell_path.upgradable(folder)
-    changed = shell_path.add(folder)
-    if changed and was_on and not whole and not upgrade:
-        _record_restoration([str(path) for path in changed])
-    if not was_on:
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write(marker, "1\n", mode=0o644)
-
-
-def _record_restoration(files: list[str]) -> None:
-    rows = [{"ts": time.time(), "files": files}] + restorations()
-    atomic_write(_restorations_path(), json.dumps(rows[:MAX_RESTORATIONS]), mode=0o644)
-
-
-def restorations() -> list[dict[str, Any]]:
-    """The times File Shield put the PATH block back, newest first: ``[{"ts", "files"}]``."""
-    try:
-        rows = json.loads(_restorations_path().read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return []
-    return [row for row in rows if isinstance(row, dict) and isinstance(row.get("files"), list)] if isinstance(rows, list) else []
 
 
 def remove_placeholders() -> list[str]:
@@ -307,6 +312,11 @@ def on_refusal(kind: str, name: str, agent: str, instance: str, folder: str, pid
                                  unseen=kind == brokered.stop.UNSEEN_KIND)
     else:
         permissions.refused(kind, agent, instance, folder, pid)
+
+
+#: How a sandbox refusal goes on for an agent (the person asked, an allow applying now or at its next start):
+#: ``agent_hooks.answer_retry_with`` reads it through the shields' entry.
+retry_route = permissions.retry_route
 
 
 def open_app(app: str) -> str:

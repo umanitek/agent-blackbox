@@ -56,7 +56,7 @@ from typing import Any
 
 from . import script_files, shell_shapes
 from .finding import KIND_FLAG_ONLY, Finding
-from ..kernel import path_spelling, persistence_places, threat_ids
+from ..kernel import path_spelling, persistence_places, redaction, threat_ids
 from .paths import guard_paths, guard_places, guard_settings, shell_words
 
 git_settings = persistence_places.git_settings
@@ -68,9 +68,13 @@ ADVICE = ("An AI agent may not add a startup item, a scheduled job, a systemd un
           "yourself in your own terminal.")
 SHELL_MATCHED = persistence_places.SHELL_STARTUP
 SHELL_TITLE = "Would change a shell startup file"
-SHELL_ADVICE = ("An AI agent may not edit ~/.zshrc, ~/.bashrc, ~/.profile or another file your shell runs when it starts: "
-                "a line there runs in your next terminal, outside Blackbox's checks. If you meant it, edit the file yourself, "
-                "or allow \"Editing your shell startup files\" for this agent in Blackbox's sandbox permissions.")
+SHELL_ADVICE = ("The person protects ~/.zshrc, ~/.bashrc, ~/.profile and the other files your shell runs when it starts from "
+                "this AI agent: a line there runs in their next terminal, outside Blackbox's checks. Ask them to edit it "
+                "themselves, or to allow \"Editing your shell startup files\" for this agent in Blackbox's sandbox permissions.")
+#: ``Finding.fields`` of a shell startup finding: what the call writes (secret values redacted, at most
+#: :data:`MAX_CHANGE_CHARS`) and what is suspicious in it (``persistence_places.suspicious_shell_lines``).
+CHANGE, SUSPICIOUS = "change", "suspicious"
+MAX_CHANGE_CHARS = 2000
 FLAGGED_MATCHED = persistence_places.RUN_LATER_SETTING
 FLAGGED_TITLE = "Changed a file your own tools run code from later"
 FLAGGED_ADVICE = ("A line in this file runs the next time you use the tool it belongs to (a Python start), outside "
@@ -212,11 +216,30 @@ def _script_judged(tool: str, args: Any) -> _Judged | None:
     return matched, title, advice, f"a script it runs ({os.path.basename(hit[0].path)}): {evidence}"
 
 
+def _written(tool: str, args: Any) -> str:
+    """What the call writes, as the person reads it: a shell's whole command, a file tool's new text (never the text it
+    replaces)."""
+    if tool in shell_shapes.SHELL_TOOLS:
+        return shell_shapes.whole_command_from_args(tool, args)
+    values = args.items() if isinstance(args, dict) else [("", args)]
+    return "\n".join(str(value) for key, value in values if str(key).lower() not in _REPLACED)
+
+
 def detect_persistence_write(tool_name: str, args: Any) -> list[Finding]:
     """A finding when an agent's call would write a place something starts from by itself — itself
-    or through a script file it runs —, else []."""
-    judged = _judged(tool_name, args) or _script_judged((tool_name or "").strip().lower(), args)
-    return [_finding((tool_name or "").strip().lower(), judged)] if judged else []
+    or through a script file it runs —, else []. A shell startup finding carries what was written
+    (:data:`CHANGE`, secret values redacted) and what is suspicious in it (:data:`SUSPICIOUS`):
+    the files are open by default (DEC-261), so its record is what the person reads."""
+    tool = (tool_name or "").strip().lower()
+    judged = _judged(tool_name, args) or _script_judged(tool, args)
+    if not judged:
+        return []
+    finding = _finding(tool, judged)
+    if finding.matched == SHELL_MATCHED:
+        written = _written(tool, args)
+        finding.fields[CHANGE] = redaction.redact_secret_values(written)[:MAX_CHANGE_CHARS]
+        finding.fields[SUSPICIOUS] = persistence_places.suspicious_shell_lines(written)
+    return [finding]
 
 
-__all__ = ["ADVICE", "FLAGGED_MATCHED", "MATCHED", "SHELL_ADVICE", "SHELL_MATCHED", "SHELL_TITLE", "TITLE", "detect_persistence_write"]
+__all__ = ["ADVICE", "CHANGE", "FLAGGED_MATCHED", "MATCHED", "SHELL_ADVICE", "SHELL_MATCHED", "SHELL_TITLE", "SUSPICIOUS", "TITLE", "detect_persistence_write"]

@@ -67,12 +67,36 @@ class RefusalSeen:
 
 
 _listeners: list[Callable[[RefusalSeen], None]] = []
+#: How a refusal of a kind goes on for an agent in a folder (``answer_retry_with``): "now" (the person is asked and an
+#: allow applies at once), "restart" (asked; applies at the agent's next start) or "" (nobody is asked).
+RETRY_NOW, RETRY_RESTART = "now", "restart"
+_retry_route: Optional[Callable[[str, str, str], str]] = None
 
 
 def on_sandbox_refusal(listener: Callable[[RefusalSeen], None]) -> None:
     """Registers *listener* for every refusal seen (once per listener)."""
     if listener not in _listeners:
         _listeners.append(listener)
+
+
+def answer_retry_with(route: Callable[[str, str, str], str]) -> None:
+    """Sets the question a refusal's note asks: ``route(kind, agent, folder)`` -> :data:`RETRY_NOW`,
+    :data:`RETRY_RESTART` or "" (the composer wires the sandbox permissions; this package never imports them)."""
+    global _retry_route
+    _retry_route = route
+
+
+def retry_route(kind: str, agent: str, folder: str) -> str:
+    """How a refusal of *kind* goes on for *agent* in *folder*; "" when nothing is wired or the question fails: a note
+    promises the agent nothing it can not be sure of."""
+    if _retry_route is None:
+        return ""
+    try:
+        answer = _retry_route(kind, agent, folder)
+    except Exception:   # health: allow BLE001 -- a failing question never reaches the agent's answer
+        logger.warning("blackbox: the retry question for a sandbox refusal failed", exc_info=True)
+        return ""
+    return answer if answer in (RETRY_NOW, RETRY_RESTART) else ""
 
 
 def tell_listeners(seen: RefusalSeen) -> None:
@@ -84,4 +108,5 @@ def tell_listeners(seen: RefusalSeen) -> None:
             logger.warning("blackbox: a sandbox refusal listener failed", exc_info=True)
 
 
-__all__ = ["RefusalSeen", "SandboxRun", "answer_hidden_sockets_with", "hides", "on_sandbox_refusal", "tell_listeners"]
+__all__ = ["RETRY_NOW", "RETRY_RESTART", "RefusalSeen", "SandboxRun", "answer_hidden_sockets_with", "answer_retry_with", "hides",
+           "on_sandbox_refusal", "retry_route", "tell_listeners"]

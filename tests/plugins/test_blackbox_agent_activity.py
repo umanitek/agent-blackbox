@@ -17,7 +17,7 @@ import json
 import time
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import NO_TOKEN, dashboard_client
 
 from plugins.blackbox import agent_hooks, audit
 from plugins.blackbox.agent_hooks import observe, prompt_text, tracking
@@ -203,12 +203,12 @@ def test_kept_text_is_served_only_with_the_session_token_and_the_history_can_be_
     _record(True)
     _send("claude-code", "prompt", {"session_id": "p6", "cwd": "/w/app", "prompt": PROMPT})
     key = _session().key
-    with TestClient(server.create_app(), base_url="http://127.0.0.1:9700") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         token = {"X-Blackbox-Token": client.get("/api/session").json()["token"]}
         assert MARKER not in client.get("/api/agent-instances/detail", params={"key": key}).text
         assert MARKER not in client.get("/api/agent-instances/live").text
-        assert client.post("/api/agent-instances/detail", json={"key": key}).status_code == 403          # no token
-        assert client.post("/api/agent-instances/export").status_code == 403
+        assert client.post("/api/agent-instances/detail", json={"key": key}, headers=NO_TOKEN).status_code == 403
+        assert client.post("/api/agent-instances/export", headers=NO_TOKEN).status_code == 403
         shown = client.post("/api/agent-instances/detail", json={"key": key}, headers=token).json()
         assert any(MARKER in row.get("text", "") for row in shown["actions"])
         assert client.get("/api/agent-instances/prompt-text").json()["recording"] is True

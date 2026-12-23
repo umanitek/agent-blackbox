@@ -52,11 +52,12 @@ from typing import Optional
 from ......kernel.persistence_places import startup_places
 from .apps import APPS, ELECTRON_FLAGS, open_app
 from .launchers import ONCE_MINUTES, ONCE_SUFFIX, PROJECT_INDEX, RUN_INFIX, command_shim, launcher_script, shell_shim
-from .applescript import run_script
+from .applescript import admin_dialog_cancelled, run_as_admin, run_script
+from .credentials import run_security
 from .opener import FOLDER_OPENER, find_app, find_person_app, is_driver, open_folder, open_url, open_with
-from .processes import SYSTEM_NAME, ProcessFacts, describe, is_system, terminate
+from .processes import SYSTEM_NAME, ProcessFacts, describe, is_system, process_is_sandboxed, terminate
 from .profile import APP_DRIVERS, LOCAL_SSH, PROFILE_SUFFIX, SANDBOX_EXEC, hides_socket, render
-from .shims import BREW_PATHS, BREW_READ_ONLY, MANAGER_FOLDERS, brew_shim, broker_shims, manager_shims, open_shim, osascript_shim, spawn_brew, stop_group
+from .shims import BREW_PATHS, BREW_READ_ONLY, MANAGER_FOLDERS, brew_shim, broker_shims, manager_shims, open_shim, osascript_shim, spawn_brew, stop_group, unserved_standin
 from .tools import PS, SETUID_NOTE, SETUID_TOOLS, TOOLS_FOLDER, refresh_tools
 
 
@@ -112,6 +113,7 @@ __all__ = [
     "SYSTEM_NAME",
     "TOOLS_FOLDER",
     "ProcessFacts",
+    "admin_dialog_cancelled",
     "brew_shim",
     "broker_shims",
     "command_shim",
@@ -132,9 +134,12 @@ __all__ = [
     "open_with",
     "osascript_shim",
     "prepare",
+    "process_is_sandboxed",
     "refresh_tools",
     "render",
+    "run_as_admin",
     "run_script",
+    "run_security",
     "shell_shim",
     "spawn_brew",
     "startup_places",
@@ -142,4 +147,5 @@ __all__ = [
     "terminate",
     "unavailable",
     "unprepare",
+    "unserved_standin",
 ]

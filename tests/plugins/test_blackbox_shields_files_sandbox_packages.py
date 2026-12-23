@@ -21,7 +21,6 @@ again for a bounded time, and a give-up says why.
 
 from __future__ import annotations
 
-import io
 import json
 import subprocess
 import sys
@@ -276,14 +275,15 @@ def test_the_broker_answers_at_once_while_the_threat_check_is_slow(monkeypatch):
 
 
 class _Dashboard:
-    """A loopback stand-in for Blackbox's dashboard. *slow*: the request kinds ("session", "job")
+    """A loopback stand-in for Blackbox's dashboard. *slow*: the request kinds ("alive": the client's first read,
+    the job read of no job; "job")
     whose FIRST request gets no answer until the client asks again (a busy dashboard, then an
     answering one); *silent*: nothing is ever answered; *job*: what the job read answers."""
 
     def __init__(self, slow=(), silent=False, job=None):
         self.slow, self.silent, self.job = set(slow), silent, job or {}
         self.asked: dict = {}
-        self.again = {kind: threading.Event() for kind in ("session", "brew", "job")}
+        self.again = {kind: threading.Event() for kind in ("alive", "brew", "job")}
         self.closing = threading.Event()
         dashboard = self
 
@@ -292,7 +292,7 @@ class _Dashboard:
                 pass
 
             def do_GET(self):
-                dashboard.answer(self, "session" if self.path == "/api/session" else "job")
+                dashboard.answer(self, "alive" if self.path.endswith("-job?job=") else "job")
 
             def do_POST(self):
                 self.rfile.read(int(self.headers.get("content-length") or 0))
@@ -312,7 +312,7 @@ class _Dashboard:
             return
         if nth == 1 and kind in self.slow:
             self.again[kind].wait(30)   # busy: answers only after the client gave up on it and asked again
-        body = {"session": {"token": "t"}, "brew": {"job": "j1", "command": "brew install hello"}, "job": self.job}[kind]
+        body = {"alive": {"error": "no such install"}, "brew": {"job": "j1", "command": "brew install hello"}, "job": self.job}[kind]
         try:
             data = json.dumps(body).encode()
             handler.send_response(200)
@@ -342,10 +342,10 @@ def dashboard(monkeypatch):
 def test_a_busy_dashboard_is_asked_again_and_the_install_goes_through(dashboard, capsys):
     """KI-632, round 6: during the first sync the dashboard answered late; the client gave up after
     10 s. Now a read with no answer is asked again, and the install goes through."""
-    busy = dashboard(slow=("session", "job"), job={"lines": ["==> Pouring hello"], "next": 1, "done": True, "exit": 0})
+    busy = dashboard(slow=("alive", "job"), job={"lines": ["==> Pouring hello"], "next": 1, "done": True, "exit": 0})
     assert client.main(["brew-client.py", busy.url, "install", "hello"]) == 0
     assert "==> Pouring hello" in capsys.readouterr().out
-    assert busy.asked == {"session": 2, "brew": 1, "job": 2}   # the install itself was asked for once
+    assert busy.asked == {"alive": 2, "brew": 1, "job": 2}   # the install itself was asked for once
 
 
 def test_a_dashboard_that_never_answers_is_given_up_on_with_the_reason(dashboard, monkeypatch, capsys):
@@ -368,11 +368,11 @@ def test_a_refusal_in_the_job_is_told_to_the_agent(dashboard, capsys):
 
 def test_a_brokered_action_waits_on_a_busy_dashboard_and_follows_its_job(dashboard, capsys):
     """Wave 9 (KI-632's pattern for every broker): ``open`` / ``osascript`` used one 10 s request;
-    now the session read is asked again while busy, the action asked for once, its job followed."""
-    busy = dashboard(slow=("session", "job"), job={"lines": ["Opened in your browser."], "next": 1, "done": True, "exit": 0})
+    now the first read is asked again while busy, the action asked for once, its job followed."""
+    busy = dashboard(slow=("alive", "job"), job={"lines": ["Opened in your browser."], "next": 1, "done": True, "exit": 0})
     assert client.main(["brew-client.py", busy.url, "--action", "open-link", "https://github.com/login/device"]) == 0
     assert "Opened in your browser." in capsys.readouterr().out
-    assert busy.asked == {"session": 2, "brew": 1, "job": 2}
+    assert busy.asked == {"alive": 2, "brew": 1, "job": 2}
 
 
 def test_a_brokered_action_given_up_on_says_why_and_that_nothing_was_done(dashboard, monkeypatch, capsys):

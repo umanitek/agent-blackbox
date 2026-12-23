@@ -121,6 +121,9 @@ class ShieldContext:
     #: ``graph_sync_state() -> "synced" | "syncing" | "unknown" | "unavailable"`` — whether this node
     #: still downloads the verified graph (the dashboard's sync meter); None where it cannot be asked.
     graph_sync_state: Optional[Callable[[], str]] = None
+    #: ``(pid, agent) -> folder``: the working folder of the *agent* process the asking *pid* belongs to — where the
+    #: agent was started ("" when not found). A broker judges a request there (security review B2).
+    launch_folder_of_pid: Optional[Callable[[int, str], str]] = None
     request_body: bytes = b""
     request_headers: Mapping[str, str] = field(default_factory=dict)
     #: ``finding_owners()`` — which agent instance each audit finding row belongs to (the agent

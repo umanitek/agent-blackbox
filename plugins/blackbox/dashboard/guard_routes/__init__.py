@@ -14,9 +14,11 @@ OpenClaw agent installed a package the verified graph lists as malware and read 
 while Hermes blocked both on the same machine. Asking here means one implementation judges both.
 Nothing is recorded by this route; the asking runtime records the finding under its own agent.
 
-Who may ask: a local process. It is a POST, so the app-wide browser boundary demands the session
-token from ``GET /api/session`` (a web page in the operator's browser cannot get one — KI-028 /
-LES-006). The body is bounded (:data:`MAX_BODY_BYTES`): a call too large (413) or not readable (400) was not
+Who may ask: a local process, without the change token (``dashboard.session_gate.OPEN_CHANGES``: the
+agent-side callers carry none — BB-PENDING-d11842: OpenClaw took it from ``/api/session``, which gives it to
+paired browsers only, so every verdict ask was refused). A web page is still refused by the boundary's Origin
+check (KI-028 / LES-006); the route judges and records nothing, so an agent asking learns only what its own
+hook would tell it. The body is bounded (:data:`MAX_BODY_BYTES`): a call too large (413) or not readable (400) was not
 judged, and the asker refuses it. A broken Blackbox answers 503 and the asker falls back to its own checks.
 """
 
@@ -24,6 +26,8 @@ judged, and the asker refuses it. A broken Blackbox answers 503 and the asker fa
 # annotation as the class itself, and that class is imported inside ``register``.
 import json
 import logging
+
+from ...kernel import path_spelling
 from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
@@ -39,6 +43,11 @@ MAX_CWD_CHARS = 500
 Cache = Callable[..., Any]
 
 
+#: The folder a token-free caller's call is judged in (security review V2): its process's own working folder, narrowed
+#: to the body's only inside it; "" when not known (the one rule, kernel.path_spelling).
+folder_of = path_spelling.narrowed_folder
+
+
 def register(app: Any, swr: Cache) -> None:
     """Add the verdict route to *app* (called once by the dashboard; *swr* is not used —
     a verdict is never cached)."""
@@ -47,6 +56,7 @@ def register(app: Any, swr: Cache) -> None:
     from fastapi.responses import JSONResponse
 
     from ... import guard
+    from .. import session_gate
 
     async def answer(request: Request, judge: Callable[..., Any], what: str) -> Any:
         raw = await request.body()
@@ -62,10 +72,14 @@ def register(app: Any, swr: Cache) -> None:
         if len(tool_name) > MAX_TOOL_NAME_CHARS:
             half = MAX_TOOL_NAME_CHARS // 2
             tool_name = tool_name[:half - 1] + "…" + tool_name[-half:]
-        cwd = body.get("cwd") if isinstance(body.get("cwd"), str) else ""
+        asked = body.get("cwd") if isinstance(body.get("cwd"), str) else ""
+        # Who asks, from the connection (security review V3); the body's agent or pid are never believed.
+        asker = await run_in_threadpool(session_gate.asker_of, request)
         try:
             # Off the event loop: one call that takes long to judge must not keep every other answer waiting.
-            verdict = await run_in_threadpool(judge, tool_name=tool_name, args=body.get("args"), cwd=cwd[:MAX_CWD_CHARS])
+            # act=False: a caller with no token only learns a verdict; no snapshot is taken or taken back (V1, V2).
+            verdict = await run_in_threadpool(judge, tool_name=tool_name, args=body.get("args"), agent=asker.agent,
+                                              cwd=folder_of(asker.cwd, asked[:MAX_CWD_CHARS]), act=False)
         except Exception:   # health: allow BLE001 -- any failure is "could not tell": 503, the asker uses its own checks
             logger.warning("blackbox dashboard: could not judge a %s call %s for another runtime", tool_name[:40], what,
                            exc_info=True)

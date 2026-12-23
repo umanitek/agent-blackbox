@@ -39,7 +39,7 @@ def _policy(home: Path, settings: Settings = Settings()) -> list[str]:
 
 
 def test_a_settings_folder_is_closed_whole_and_its_file_has_no_cover_to_lose(home):
-    lines = _policy(home)
+    lines = _policy(home, Settings(rules=(Rule("shell-startup", Mode.BLOCK),)))   # DEC-265: open by default
     assert f"ro {home}/.config/git" in lines and f"startup-ro {home}/.config/git/config" not in lines
     assert f"ro {home}/.copilot/hooks" in lines and f"must-close {home}/.copilot/hooks" in lines
     assert any(line.endswith(f"{home}/.bashrc") for line in lines), "a file in the home folder keeps its own"
@@ -106,7 +106,7 @@ def test_the_setting_is_one_spelling_and_survives_every_other_change():
     stored = Settings(open_places=("~/odd",))
     assert section.parse(section.as_section(stored), errors := []).open_places == ("~/odd",) and not errors
     rule, folder = Rule("docker", Mode.ALLOW), FolderRule("~/x", Access.NONE)
-    for changed in (api._with_rule(stored, rule), api._without_rule(stored, "docker", Scope()), api._with_folder(stored, folder),
+    for changed in (api._with_rule(stored, rule), api._without_rule(stored, Rule("docker", Mode.BLOCK, Scope())), api._with_folder(stored, folder),
                     api._without_folder(stored, folder), section.with_legacy(stored)):
         assert changed.open_places == ("~/odd",)
 
@@ -138,7 +138,8 @@ def test_a_save_of_any_other_rule_keeps_the_accepted_places(monkeypatch):
     errors: list[str] = []
     written = section.validate_section(changed, errors)
     assert not errors and written[section.OPEN_PLACES] == ["~/odd"] and written[section.RULES] == [{"permission": "docker", "mode": "ask"}]
-    assert section.validate_section({**changed, "open_places": []}, []).get(section.OPEN_PLACES) is None, "taking one back is written too"
+    # taking the last one back is written too: an empty list, never a missing key (the writer deep-merges a section)
+    assert section.validate_section({**changed, "open_places": []}, []).get(section.OPEN_PLACES) == []
 
 
 def test_accepting_a_place_is_still_held_beside_a_rule_that_loosens():
@@ -170,3 +171,15 @@ def test_the_page_takes_an_unreadable_accepted_place_out_by_its_id_or_its_words(
     for body in ({"row": row.id}, {"path": odd}):
         assert api._section("open-place-clear", body)[section.REMOVE] == [row.id], body
 
+
+
+def test_taking_back_the_last_accepted_place_closes_it_again(monkeypatch):
+    """FIX-PENDING (A2 F2, found by the v1 permission card's test): the settings writer deep-merges a section, so a
+    write that leaves ``open_places`` out keeps the stored list. Taking back the LAST accepted place wrote no list:
+    the page said "Saved" and the place stayed open to agents. Through the real endpoints and the real writer."""
+    monkeypatch.setattr(sandbox, "sync", lambda *_a: {})
+    accept, clear = api.API_WRITES["open-place-accept"], api.API_WRITES["open-place-clear"]
+    accept(None, {"path": "/srv/shared"})
+    assert section.current().open_places == ("/srv/shared",)
+    clear(None, {"path": "/srv/shared"})
+    assert section.current().open_places == ()

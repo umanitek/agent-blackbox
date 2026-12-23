@@ -15,16 +15,22 @@ parsed. Answers are never cached: shield endpoints serve live data.
 # annotation as the class itself, and that class is imported inside ``register``.
 import json
 import re
+import sys
 from typing import Any, Optional
 
 from ... import agent_hooks, approvals, guard, ruleset, shields
 from ...kernel import threat_ids
 from ...kernel.constants import DEFAULT_DASHBOARD_PORT
 from ...kernel.config import load_blackbox_config
-from .. import sync_meter
+from .. import lifecycle, sync_meter
 from ..assistant import runner as assistant_runner
 
 NO_CACHE = {"Cache-Control": "no-store"}
+#: How often the PATH-block guard looks (DEC-265, BB-107). WHY this pace (a security bound, LES-141): with the shell
+#: startup files open, an agent that undid Blackbox's block lets the NEXT agent started from a terminal run outside the
+#: sandbox; the guard puts it back within this many seconds, and at each session start. Each look costs a few small
+#: reads (about 0.05 ms measured), so it is never slowed to save work.
+PATH_GUARD_SECONDS = 2.0
 _NAME = re.compile(shields.API_NAME_PATTERN)
 _SHIELD_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
@@ -96,6 +102,7 @@ def context(body: bytes = b"", headers: Any = None, peer: Optional[shields.Peer]
         finding_owners=finding_owners,
         tool_call_verdict=lambda tool, args, agent="": guard.tool_call_verdict(tool_name=tool, args=args, agent=agent),
         owner_of_pid=owner_of_pid,
+        launch_folder_of_pid=agent_hooks.launch_folder,
         sandboxed_runs=sandboxed_runs,
     )
 
@@ -109,12 +116,31 @@ def _ask_on_refusal(seen: agent_hooks.RefusalSeen) -> None:
     shields.permission_refused(seen.kind, seen.name, seen.agent, seen.instance, seen.folder, seen.pid)
 
 
+def _guard_at_session_start(begun: agent_hooks.SessionStart) -> None:
+    """At each agent session start: the PATH block put right, and the OS asked whether the agent's process really runs
+    in the sandbox — HERE, outside every sandbox, about the hook process named while its request was open (never a pid
+    a body names; a hook inside the sandbox could not ask)."""
+    shields.guard_path_block()
+    shields.check_agent_session(begun.agent, begun.session, begun.pid, begun.started)
+
+
+def _keep_path_block(app: Any) -> None:
+    """Blackbox's PATH block is kept in force on a beat and at each agent session start (DEC-265): see PATH_GUARD_SECONDS."""
+    lifecycle.run_in_background(app, name="blackbox-path-guard", passes=sys.maxsize, pause_s=PATH_GUARD_SECONDS,
+                                calls=[shields.guard_path_block])
+    agent_hooks.on_session_start(_guard_at_session_start)
+    agent_hooks.refuse_sessions_with(shields.session_refusal)
+
+
 def register(app: Any) -> None:
     """Adds the two routes to *app*, and holds a loosening of the agents' Homebrew installs
     (``agent_packages``) and of the sandbox permissions (``agent_sandbox``) for the person's approval."""
     approvals.SECTION_JUDGES[shields.PACKAGE_INSTALLS] = shields.package_installs_weakening
     approvals.SECTION_JUDGES[shields.AGENT_SANDBOX] = shields.agent_sandbox_weakening
     agent_hooks.on_sandbox_refusal(_ask_on_refusal)
+    # A refusal's note says how the agent goes on once the person allows it (DEC-257): asked now, or at the next start.
+    agent_hooks.answer_retry_with(shields.permission_retry_route)
+    _keep_path_block(app)
     # A sandboxed run's refused Docker connect is judged by the profile it started with: this
     # process runs OUTSIDE the sandbox and sees the live socket, never the mask (KI-685).
     agent_hooks.answer_hidden_sockets_with(shields.run_hides_socket)

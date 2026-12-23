@@ -1,12 +1,12 @@
 """Which finding rows are ONE threat on screen, and which row stands for it.
 
 Several detectors can record the same threat in the same agent turn (one record each); the
-dashboard's findings list, its alerts and Hermes Desktop's Threats page show it once, choosing the
-record with the strongest source, then the highest severity. That rule was written in
-JavaScript twice (dashboard/static/index.html, desktop/plugin.js) and the copies drifted
+dashboard's findings list and its alerts show it once, choosing the record with the strongest
+source, then the highest severity. That rule was written in JavaScript twice (the dashboard's
+page and the Hermes Desktop page, which since X1 lists no findings) and the copies drifted
 (raw vs known category, case of the user role). It is defined here, served with every
-findings row (``display_key`` / ``display_rank``), and both pages group on what they are
-served; their own functions remain only for rows from an older running dashboard.
+findings row (``display_key`` / ``display_rank``), and the page groups on what it is served;
+its own function remains only for rows from an older running dashboard.
 
 The key mirrors index.html's ``findingDisplayKey`` exactly — agent scope, occurrence
 (turn / task id, else session + last user words + the second), category, matched text —

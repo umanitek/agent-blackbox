@@ -47,7 +47,7 @@ from .....kernel.canonical_json import canonical_json
 from .....kernel.display_safety import named, show_hidden
 from ... import mode as mode_module
 from .catalogue import BY_ID, THIS_MACHINE
-from .model import Access, FolderRule, Mode, Rule, Scope, Settings
+from .model import Access, FolderRule, Mode, Rule, Scope, Settings, canonical_target
 
 SECTION = "agent_sandbox"
 RULES, FOLDERS, OPEN_PLACES = "permissions", "folders", "open_places"
@@ -60,7 +60,7 @@ _KEYS = frozenset({RULES, FOLDERS, OPEN_PLACES})
 NEVER_PORT = 22
 #: What the section may hold, as an error says it.
 _HOLDS = f"{SECTION} holds {RULES}, {FOLDERS} and {OPEN_PLACES}"
-_RULE_KEYS = frozenset({"permission", "mode", "agent", "project", "ports"})
+_RULE_KEYS = frozenset({"permission", "mode", "agent", "project", "ports", "target"})
 _FOLDER_KEYS = frozenset({"path", "access", "agent", "project"})
 #: The older Homebrew setting (``packages.SETTING`` values) read until a homebrew rule exists.
 LEGACY_SECTION, LEGACY_KEY = "agent_packages", "installs"
@@ -112,8 +112,13 @@ def _rule(row: Any, errors: list[str], where: str) -> Optional[Rule]:
     if NEVER_PORT in ports:
         errors.append(f"{where}: port {NEVER_PORT} (ssh into {THIS_MACHINE}) is never reachable from the sandbox")
         return None
+    target = row.get("target", "")
+    if "target" in row and (not permission.targets or canonical_target(permission.targets, target) != target):
+        errors.append(f"{where}: " + (f"name one {permission.targets} in its one spelling" if permission.targets
+                                      else f"{permission.name} takes no target"))
+        return None
     scope = _scope(row, errors, where)
-    return None if scope is None else Rule(permission.id, mode, scope, tuple(sorted(set(ports))))
+    return None if scope is None else Rule(permission.id, mode, scope, tuple(sorted(set(ports))), target)
 
 
 def _folder(row: Any, errors: list[str], where: str) -> Optional[FolderRule]:
@@ -160,8 +165,8 @@ def parse(raw: Any, errors: list[str]) -> Settings:
         folder_rows = []
     rules = [rule for index, row in enumerate(rows) if (rule := _rule(row, errors, f"{SECTION}.{RULES}[{index}]"))]
     folders = [each for index, row in enumerate(folder_rows) if (each := _folder(row, errors, f"{SECTION}.{FOLDERS}[{index}]"))]
-    if len({(rule.permission, rule.scope) for rule in rules}) != len(rules):
-        errors.append(f"{SECTION}.{RULES}: one rule per permission, agent and project")
+    if len({rule.identity for rule in rules}) != len(rules):
+        errors.append(f"{SECTION}.{RULES}: one rule per permission, agent, project and target")
     if len({(each.path, each.scope) for each in folders}) != len(folders):
         errors.append(f"{SECTION}.{FOLDERS}: one rule per folder, agent and project")
     places = [each for index, row in enumerate(open_rows) if (each := _open_place(row, errors, f"{SECTION}.{OPEN_PLACES}[{index}]"))]
@@ -173,7 +178,8 @@ def as_section(settings: Settings) -> dict[str, list[Any]]:
     def scope(each: Scope) -> dict[str, str]:
         return {key: value for key, value in (("agent", each.agent), ("project", each.project)) if value}
     return {RULES: [{"permission": rule.permission, "mode": rule.mode.value, **scope(rule.scope),
-                     **({"ports": list(rule.ports)} if rule.ports else {})} for rule in settings.rules],
+                     **({"ports": list(rule.ports)} if rule.ports else {}), **({"target": rule.target} if rule.target else {})}
+                    for rule in settings.rules],
             FOLDERS: [{"path": each.path, "access": each.access.value, **scope(each.scope)} for each in settings.folders],
             **({OPEN_PLACES: list(settings.open_places)} if settings.open_places else {})}
 
@@ -200,8 +206,9 @@ def validate_section(raw: Any, errors: list[str]) -> dict[str, Any]:
     # WHY here too: the lists above are the only ones written, and an accepted place would go. One stored that
     # does not read cleanly now stays, as a rule does, unless the request names it.
     places = [*settings.open_places, *(row for row in _unreadable_places(held) if _row_id(OPEN_PLACES, row) not in gone)]
-    if places:
-        out[OPEN_PLACES] = list(dict.fromkeys(places))
+    # WHY always, an empty list too: the settings writer deep-merges this section, so a list left out keeps the stored
+    # one — taking back the last accepted place said "Saved" and left it open to agents.
+    out[OPEN_PLACES] = list(dict.fromkeys(places))
     errors.extend(found)
     return {} if found else out
 
@@ -265,8 +272,8 @@ def _without(rows: Any, left_out: list[Any]) -> Any:
     return [row for row in rows if row not in left_out] if isinstance(rows, list) else rows
 
 
-def _identity(rule: Rule | FolderRule) -> tuple[str, Scope]:
-    return (rule.permission if isinstance(rule, Rule) else rule.path), rule.scope
+def _identity(rule: Rule | FolderRule) -> tuple[str, Scope, str]:
+    return rule.identity if isinstance(rule, Rule) else (rule.path, rule.scope, "")
 
 
 def _as_stored(wanted: tuple[Any, ...], rows: list[dict[str, Any]], stored_rows: Any, key: str, gone: list[Any],
@@ -275,7 +282,7 @@ def _as_stored(wanted: tuple[Any, ...], rows: list[dict[str, Any]], stored_rows:
     a rule stored already as its stored row (every one, when it is stored twice), a changed one in its
     place, every row the setting in force leaves out as it is (unless *gone* has its id), new ones last."""
     read = _read_rows(stored_rows, key)
-    held: dict[tuple[str, Scope], list[Any]] = {}
+    held: dict[tuple[str, Scope, str], list[Any]] = {}
     for _, rule in read[:_LIMIT[key]]:
         if rule is not None:
             held.setdefault(_identity(rule), []).append(rule)
@@ -332,9 +339,9 @@ def in_force(raw: Any) -> Settings:
 def _most_protective(rules: tuple[Rule, ...]) -> tuple[Rule, ...]:
     """One rule per (permission, scope): the lower mode rank wins; two equal ones keep only the
     ports both name (a port is an exception to a block)."""
-    kept: dict[tuple[str, Scope], Rule] = {}
+    kept: dict[tuple[str, Scope, str], Rule] = {}
     for rule in rules:
-        key = (rule.permission, rule.scope)
+        key = rule.identity
         other = kept.get(key)
         if other is None or rule.mode.rank < other.mode.rank:
             kept[key] = rule

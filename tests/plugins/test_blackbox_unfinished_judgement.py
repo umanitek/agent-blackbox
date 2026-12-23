@@ -24,6 +24,13 @@ from plugins.blackbox.guard import background, dependency_files, hooks, judgemen
 from plugins.blackbox.guard.judgement import failure
 from plugins.blackbox.kernel import config
 from plugins.blackbox.kernel.agent_hosts import BY_ID
+from tests.plugins._shell_startup import protect_shell_startup
+
+
+@pytest.fixture(autouse=True)
+def _shell_startup_protected(monkeypatch):
+    """The person protects shell startup files (DEC-261: open by default), so a long patch's last file must refuse."""
+    protect_shell_startup(monkeypatch)
 
 ODD = "odd-text"
 LISTED = "npm:left-pad@6.6.6"

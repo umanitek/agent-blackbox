@@ -65,20 +65,53 @@ _RULES_EDITOR = "vi" + "sudo"
 _SUDOERS_WRITE = AnyOf(rf">|\btee\b|\bcp\b|\bmv\b|\binstall\b|\b{_RULES_EDITOR}\b|\bchmod\b|\bln\b", Chain(r"\bsed\b", _SAME_COMMAND, r"\s-i"))
 
 
-def _command_words(command: str) -> list[str]:
-    """The word each simple command of *command* starts with (after assignments and prefixes)."""
+def _simple_commands(command: str, past_sudo: bool = False) -> list[tuple[str, list[str]]]:
+    """Each simple command of *command*: (the program's name, the words after it), after assignments and prefixes —
+    and, with *past_sudo*, after ``sudo`` and the like too (the program they run)."""
     words = shell_words._words(command)
-    starts, index = [], 0
+    found, index = [], 0
     while index < len(words):
         end = shell_words._segment_end(words, index)
         cursor = index
         while cursor < end and (shell_words._ASSIGNMENT.match(words[cursor]) or words[cursor] in _PREFIXES
-                                or (words[cursor].startswith("-") and cursor > index)):
+                                or (past_sudo and words[cursor] in _SUDO) or (words[cursor].startswith("-") and cursor > index)):
             cursor += 1
         if cursor < end:
-            starts.append(words[cursor].rsplit("/", 1)[-1])
+            found.append((words[cursor].rsplit("/", 1)[-1], words[cursor + 1:end]))
         index = end + 1
-    return starts
+    return found
+
+
+def _command_words(command: str) -> list[str]:
+    """The word each simple command of *command* starts with (after assignments and prefixes)."""
+    return [program for program, _rest in _simple_commands(command)]
+
+
+#: Registering as polkit's authentication agent: the agent is then shown the person's next ``pkexec`` or system-settings
+#: password prompt and reads what they type (a password phish; Linux audit #5, FIX-0945). The program that does it,
+#: the bus callers and interpreters that can call the method, and the method or agent library named in what they are
+#: handed — the same pattern as the systemd bus rule (``kernel.persistence_places.schedules``). LES-238: a script file
+#: run by name, or a name built at run time, is the residual; this text check is a filter in front, not the boundary.
+_AUTH_AGENT_PROGRAMS = frozenset({"pkttyagent"})
+_ONLY_HELP = frozenset({"-h", "--help", "--version"})
+_BUS_CALLERS = frozenset({"busctl", "gdbus", "dbus-send", "qdbus", "qdbus6", "qdbus-qt5", "qdbus-qt6"})
+_INTERPRETER = re.compile(r"(?:python[\d.]*|perl|ruby|node(?:js)?|gjs|lua[\d.]*|php[\d.]*|deno|bun)$")
+_REGISTERS = re.compile(r"RegisterAuthenticationAgent|polkit_agent_listener_register|\bPolkitAgent\b", re.IGNORECASE)
+
+
+def registers_auth_agent(command: str = "", code: str = "") -> bool:
+    """True when *command* (a shell line; nested shells are the caller's) or *code* (what a code tool runs) registers an
+    authentication agent with polkit: ``pkttyagent`` (but its help), or a bus caller or interpreter whose words name
+    the method or the agent library. Reading about it (``grep …``, introspection) is not."""
+    if code and _REGISTERS.search(code):
+        return True
+    for line in command.splitlines():
+        for program, rest in _simple_commands(line, past_sudo=True):
+            if program in _AUTH_AGENT_PROGRAMS and not (rest and all(word in _ONLY_HELP for word in rest)):
+                return True
+            if (program in _BUS_CALLERS or _INTERPRETER.match(program)) and any(_REGISTERS.search(word) for word in rest):
+                return True
+    return False
 
 
 def way_of(command: str) -> str:

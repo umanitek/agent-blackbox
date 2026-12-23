@@ -250,8 +250,9 @@ SERVICE_VERDICT = {
 
 @pytest.fixture
 def service():
-    """A stand-in for Blackbox's local service: hands out a session token, answers the verdict
-    route with whatever ``state["answer"]`` holds, and remembers what it was asked."""
+    """A stand-in for Blackbox's local service: answers the verdict route with whatever ``state["answer"]`` holds,
+    and remembers what it was asked and every GET (the plugin reads no session token: one connection rule).
+    ``check_tokens``: an older service that refuses a verdict ask without its token."""
     import http.server
     import threading
 
@@ -271,7 +272,8 @@ def service():
             self.wfile.write(raw)
 
         def do_GET(self):
-            self._send(200, {"token": state.get("token", "session-token")}) if self.path == "/api/session" else self._send(404, {})
+            state.setdefault("gets", []).append(self.path)
+            self._send(200, {"token": "", "pair": "needed"}) if self.path == "/api/session" else self._send(404, {})
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
@@ -282,8 +284,6 @@ def service():
             if body["args"].get("command") in state["never_answers"]:
                 over.wait(60)   # until the test is done with it
             if body["args"].get("command") in state.get("errors_for", ()):
-                if state.get("restarts_on_error"):   # the service restarted with a new session token
-                    state["token"] = "token-after-restart"
                 return self._send(500, {"error": "failed on this call"})
             if body["args"].get("command") in state.get("garbage_for", ()):   # 200, and not JSON at all
                 self.send_response(200)
@@ -309,7 +309,7 @@ def test_what_blackbox_says_is_what_the_openclaw_agent_gets(node, tmp_path, serv
     verdicts = _blocked(node, tmp_path, {"mode": "audit"}, commands=[MALWARE_INSTALL], service=service["url"])
     assert verdicts == {MALWARE_INSTALL: True}
     assert service["asked"] == [{"tool_name": "exec", "args": {"command": MALWARE_INSTALL}}]
-    assert service["tokens"] == ["session-token"]   # asked as a local process, with the session token
+    assert service["tokens"] == [None] and "/api/session" not in service.get("gets", [])   # no token: one connection rule
     row = json.loads((tmp_path / "blackbox" / "findings.openclaw.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert row["framework"] == "openclaw" and row["finding"]["identifier"] == SERVICE_VERDICT["blocked"][0]
     assert row["detail"]["decision"] == "block" and row["detail"]["agent"] == "research"   # which agent, and what was done
@@ -417,11 +417,10 @@ def test_a_call_nested_deeper_than_node_can_write_out_is_refused_never_judged_by
     assert verdicts == {"echo other": False, "deep": True}
 
 
-def test_a_plain_call_refused_for_an_old_token_asks_again_with_a_new_one(node, tmp_path, service):
-    """A service that restarted between the call and the plain question answers the old token with 403: that is not
-    'broken for every call' (fail-open); the plain call is asked again with a fresh token, as every call is."""
-    service.update(check_tokens=True, restarts_on_error=True, errors_for=("echo this-one",))
-    service["answer"] = (200, {"findings": [], "blocked": [], "decision": "", "message": ""})
+def test_a_service_that_still_wants_a_token_leaves_the_plugins_own_checks_to_decide(node, tmp_path, service):
+    """An older Blackbox refuses every token-less verdict ask (403): broken for every call, so the plugin's own checks
+    decide (fail-open, as when the service is down) — and the plugin never reads /api/session for a token."""
+    service.update(check_tokens=True)
     verdicts = _blocked(node, tmp_path, {"mode": "audit"}, commands=["echo this-one"], service=service["url"])
-    assert verdicts == {"echo this-one": True}
-    assert {"tool_name": "exec", "args": {"command": "ls"}} in service["asked"]   # the plain call, with the new token
+    assert verdicts == {"echo this-one": False} and service["asked"] == []
+    assert "/api/session" not in service.get("gets", [])

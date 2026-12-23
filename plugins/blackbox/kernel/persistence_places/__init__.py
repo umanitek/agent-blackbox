@@ -75,6 +75,7 @@ from .. import agent_hosts, shell_path
 from . import editors, hermes_plugins, package_settings, tool_start
 from .xdg_homes import moved
 from .schedules import git_settings, schedules
+from .shell_lines import suspicious as suspicious_shell_lines
 from .run_later import FLAG, LINUX, MACOS, REFUSE, RUN_LATER_SETTINGS, RunLaterSetting, decided
 
 #: The places every OS has (OpenSSH's login files, the system cron table, XDG autostart, and fish's
@@ -225,6 +226,23 @@ def user_path_folders(home: str, path: str = "", owner: int = -1, exclude: tuple
     return list(dict.fromkeys(folders)), [place.replace("{home}", root) for place in USER_TOOL_GLOBS]
 
 
+#: Programs the person trusts with their password, keys or code, and every agent CLI: a file of that name in one of
+#: the person's tool folders would run instead of the real one in their own terminal, outside the sandbox (or start the
+#: next agent outside it). An allow of ``tool-folders`` never opens these names (security review A5).
+SHADOWED_PROGRAMS: frozenset[str] = frozenset({
+    "git", "ssh", "scp", "sftp", "ssh-add", "ssh-agent", "ssh-keygen", "sudo", "su", "doas", "login", "passwd", "security",
+    "gpg", "gpg2", "gpg-agent", "op", "gh", "glab", "python", "python3", "pip", "pip3", "node", "npm", "npx", "pnpm", "yarn",
+    "bun", "deno", "ruby", "gem", "perl", "bash", "zsh", "sh", "fish", "dash", "ksh", "env", "curl", "wget", "open",
+    "osascript", "brew", "docker", "kubectl", "aws", "gcloud", "az", "terraform", "make", "cargo", "go", "java",
+    *(program for host in agent_hosts.BY_ID.values() for program in host.programs),
+})
+
+
+def shadowing_paths(folders: list[str], globs: list[str]) -> tuple[str, ...]:
+    """Every path in *folders* and *globs* (the person's tool folders) named for a :data:`SHADOWED_PROGRAMS` program."""
+    return tuple(f"{place.rstrip('/')}/{name}" for place in (*folders, *globs) for name in sorted(SHADOWED_PROGRAMS))
+
+
 def shell_startup_files(home: str) -> list[str]:
     """Every file zsh or bash reads when it starts, in *home* (:data:`..shell_path.STARTUP_FILES`), and the editors' start files (N7.20):
     a line written there runs in every later shell (or the next editor the person opens)."""
@@ -350,6 +368,7 @@ __all__ = [
     "ROOT_WRITE",
     "RUN_LATER_SETTING",
     "RUN_LATER_SETTINGS",
+    "SHADOWED_PROGRAMS",
     "SHARED_FILES",
     "SHARED_FOLDERS",
     "SHELL_STARTUP",
@@ -370,7 +389,9 @@ __all__ = [
     "is_startup_item",
     "places_of",
     "schedules",
+    "shadowing_paths",
     "shell_startup_files",
     "startup_places",
+    "suspicious_shell_lines",
     "user_path_folders",
 ]

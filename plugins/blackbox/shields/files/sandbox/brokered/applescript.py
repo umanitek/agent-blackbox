@@ -61,7 +61,7 @@ def run(context: ShieldContext, body: Mapping[str, Any]) -> Planned:
     asked = Asking.of(context, body)
     if permissions.decide(PERMISSION, asked.agent, asked.folder) is permissions.Mode.BLOCK:
         decide(PERMISSION, asked, "osascript")   # refused naming the permission, before any file the agent names is touched
-    script = parse(body.get("argv"), asked.folder)
+    script = parse(body.get("argv"), asked.cwd)   # a script file named relatively: where the agent works
     decide(PERMISSION, asked, script, show_whole=True)
 
     def work() -> tuple[int, str]:

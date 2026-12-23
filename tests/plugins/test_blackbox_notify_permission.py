@@ -21,6 +21,7 @@ import argparse
 import sys
 
 import pytest
+from _dashboard_token import NO_TOKEN, dashboard_client
 
 from plugins.blackbox import notify
 from plugins.blackbox.notify import deliver, feed, policy
@@ -187,7 +188,6 @@ def test_the_test_command_never_says_shown_when_macos_did_not_show_it(monkeypatc
 
 
 def test_the_routes_ask_open_settings_and_report_the_delivery(monkeypatch):
-    from fastapi.testclient import TestClient
 
     from plugins.blackbox.dashboard import server
     asked = []
@@ -195,14 +195,14 @@ def test_the_routes_ask_open_settings_and_report_the_delivery(monkeypatch):
     monkeypatch.setattr(notify, "open_notification_settings", lambda: asked.append("settings") or True)
     monkeypatch.setattr(notify, "send_test", lambda: Delivery("not-shown", "macOS did not show it."))
     monkeypatch.setattr(notify, "notifier_status", lambda: NotifierStatus("app", True, "denied", "off", "x-apple:s", "Open"))
-    client = TestClient(server.create_app(), base_url="http://127.0.0.1:9700")
+    client = dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700")
     token = client.get("/api/session").json()["token"]
     headers = {"X-Blackbox-Token": token}
     assert client.post("/api/notifications/allow", headers=headers).json()["notifier"]["detail"] == "asking"
     assert client.post("/api/notifications/settings", headers=headers).json() == {"opened": True}
     test = client.post("/api/notifications/test", headers=headers).json()
     assert test["sent"] is False and test["delivery"]["outcome"] == "not-shown"
-    assert client.post("/api/notifications/allow").status_code == 403        # a web page cannot ask
+    assert client.post("/api/notifications/allow", headers=NO_TOKEN).status_code == 403   # a web page cannot ask
     policy_view = client.get("/api/notifications/policy").json()["notifier"]
     assert (policy_view["settings"], policy_view["settings_label"]) == ("x-apple:s", "Open")
     assert asked == ["ask", "settings"]
@@ -236,10 +236,9 @@ def test_the_notifier_icon_is_the_blackbox_mark_on_a_transparent_ground(tmp_path
 
 
 def test_the_dashboard_serves_the_blackbox_mark():
-    from fastapi.testclient import TestClient
 
     from plugins.blackbox.dashboard import server
-    client = TestClient(server.create_app(), base_url="http://127.0.0.1:9700")
+    client = dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700")
     answer = client.get("/assets/blackbox-mark.svg")
     assert answer.status_code == 200 and answer.headers["content-type"].startswith("image/svg+xml")
     assert "#FF4F00" in answer.text

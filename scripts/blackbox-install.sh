@@ -2221,8 +2221,10 @@ ensure_node() {
             return 0
         fi
     fi
+    # --no-use: sourced plainly, nvm runs `nvm use` against the .nvmrc of the folder it is in (a clone's: Hermes', naming
+    # a Node not installed yet), returns 3 and `set -e` ends the install with no reason shown; the lines below choose Node.
     # shellcheck disable=SC1091
-    . "$NVM_DIR/nvm.sh"
+    . "$NVM_DIR/nvm.sh" --no-use
     step "Installing Node $NODE_MAJOR (nvm install $NODE_MAJOR) …"
     if nvm install "$NODE_MAJOR" >/dev/null 2>&1 && nvm use "$NODE_MAJOR" >/dev/null 2>&1 && _node_ok; then
         ok "Node.js $(node -v) installed via nvm"
@@ -3866,6 +3868,61 @@ blackbox_dashboard_control() {
     esac
 }
 
+# The dashboard's session token, as Blackbox's own programs read it (kernel/session_token: the key file the running
+# dashboard writes in Blackbox's home, owner-only); "" when there is none (an engine older than the read gate) or the
+# file does not hold exactly one token (secrets.token_urlsafe: letters, digits, - and _). WHY so strict: the token goes
+# into a curl config line, where a quote or a new line could add curl options. Read again on every ask: a restarted
+# dashboard writes a new one.
+BLACKBOX_DASHBOARD_KEY_FILE="dashboard-change.key"
+blackbox_dashboard_token() {
+    local file="$BLACKBOX_HOME/$BLACKBOX_DASHBOARD_KEY_FILE" token="" extra=""
+    [ -f "$file" ] && [ ! -L "$file" ] || return 0
+    { IFS= read -r token && IFS= read -r extra; } <"$file" 2>/dev/null || true
+    token="${token#$'\xef\xbb\xbf'}"
+    token="${token%$'\r'}"
+    case "$token" in ""|*[!A-Za-z0-9_-]*) return 0 ;; esac
+    [ -z "$extra" ] || return 0
+    printf '%s' "$token"
+}
+
+# GET PATH from the dashboard at URL (ending in /) with its session token (every /api read but a few needs it since
+# the read gate, BB-119), on stdout. WHY the token goes in on stdin (curl --config -, written by the shell's own
+# printf): an argument would show in the process list, which a sandboxed agent can read. No token (an engine older
+# than the gate): asked without one, as before.
+blackbox_dashboard_read() {
+    local url="${1%/}$2" token
+    token="$(blackbox_dashboard_token)"
+    if [ -n "$token" ]; then
+        printf 'header = "X-Blackbox-Token: %s"\n' "$token" | curl -fsS --max-time 10 --config - "$url" 2>/dev/null
+    else
+        curl -fsS --max-time 10 "$url" 2>/dev/null
+    fi
+}
+
+# Whether the dashboard at URL (ending in /) runs the Blackbox code installed now: its own report of the code it
+# loaded against the code on disk (GET /api/protection/running-code, kernel/code_identity, BB-112), read with the
+# session token (BB-119). A dashboard that does not answer, refuses the read, or is too old to have the route, is not.
+blackbox_dashboard_code_current() {
+    blackbox_dashboard_read "$1" /api/protection/running-code | grep -Eq '"current" *: *true'
+}
+
+# Whether the dashboard at URL runs the code just installed, restarting it once through its service when it does
+# not (an upgrade that wrote new code under a running dashboard, BB-112), waiting WAIT seconds for the new one.
+# Fails when it still runs other code: the install then says so and is not kept.
+blackbox_dashboard_runs_installed_code() {
+    local url="$1" wait="$2" supervisor waited=0
+    blackbox_dashboard_code_current "$url" && return 0
+    supervisor="$(blackbox_dashboard_supervisor)"
+    [ -n "$supervisor" ] || return 1
+    blackbox_dashboard_control restart "$supervisor" >/dev/null 2>&1 || return 1
+    while [ "$waited" -lt "$wait" ]; do
+        sleep 2
+        waited=$((waited + 2))
+        blackbox_dashboard_code_current "$url" && return 0
+    done
+    return 1
+}
+
 # Whether the dashboard at URL answers within WAIT seconds (polled every 2 s).
 blackbox_dashboard_answers_within() {
     local url="$1" wait="$2" waited=0
@@ -4480,7 +4537,11 @@ verify_install() {
     case "$BLACKBOX_AUTO_DASHBOARD" in
         0|false|never|no) ;;
         *) verify_part "Dashboard answers at $dashboard_url" \
-            blackbox_dashboard_answers_within "$dashboard_url" "$BLACKBOX_DASHBOARD_ANSWER_WAIT_SECONDS" ;;
+            blackbox_dashboard_answers_within "$dashboard_url" "$BLACKBOX_DASHBOARD_ANSWER_WAIT_SECONDS"
+            # An upgrade must leave the dashboard running the NEW code (BB-112): a dashboard still on the old code
+            # gives the person the old protection while the installer says they upgraded.
+            [ "$part_ok" = true ] && verify_part "Dashboard runs the Blackbox code just installed" \
+                blackbox_dashboard_runs_installed_code "$dashboard_url" "$BLACKBOX_DASHBOARD_ANSWER_WAIT_SECONDS" ;;
     esac
     unset -f verify_part
     if [ "$failed" = true ]; then
@@ -5765,10 +5826,13 @@ register_read_front_service() {
   <key>KeepAlive</key><true/>
 </dict></plist>
 FRONTPLIST
-        # An unchanged definition launchd already holds is left alone (as the node's, KI-533); a new or
+        # An unchanged definition launchd already holds is not reloaded (as the node's, KI-533), but the job is
+        # restarted: it keeps the code it imported, and this run may have written new code (BB-112). A new or
         # changed one is (re)loaded through blackbox_launchd_reload, which waits for the old job to go.
         if [ -f "$plist" ] && cmp -s "$written" "$plist" && launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
             rm -f "$written"
+            launchctl kickstart -k "gui/$(id -u)/$label" >/dev/null 2>&1 ||
+                warn "could not restart the store read front; it runs its old code until it restarts (launchctl kickstart -k gui/$(id -u)/$label)"
         else
             mv -f "$written" "$plist"
             if ! blackbox_launchd_reload "$label" >/dev/null 2>&1; then
@@ -5905,6 +5969,9 @@ FRONTUNIT
     if [ -f "$unit_dir/$name.service" ] && cmp -s "$written" "$unit_dir/$name.service" \
             && "${ctl[@]}" is-active --quiet "$name" 2>/dev/null; then
         rm -f "$written"
+        # Unchanged and running: restarted all the same, so it runs the code this run may have written (BB-112).
+        "${ctl[@]}" restart "$name" >/dev/null 2>&1 ||
+            warn "could not restart the store read front; it runs its old code until it restarts (${ctl[*]} restart $name)" >&2
     else
         mv -f "$written" "$unit_dir/$name.service"
         if ! { "${ctl[@]}" daemon-reload && "${ctl[@]}" enable "$name" && "${ctl[@]}" restart "$name"; } >/dev/null 2>&1; then

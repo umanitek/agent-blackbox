@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 
 import pytest
-from fastapi.testclient import TestClient
+from _dashboard_token import dashboard_client
 
 from plugins.blackbox import attach, audit
 from plugins.blackbox.community import graph_stats
@@ -97,7 +97,7 @@ def wired(monkeypatch, tmp_path):
     monkeypatch.setattr(dkg_client.DkgClient, "query", query)
     monkeypatch.setattr(audit, "local_active_frameworks", lambda: ["hermes"])
     monkeypatch.setattr(attach, "attach_all", lambda **kwargs: {"hermes": [], "openclaw": []})
-    with TestClient(server.create_app(), base_url="http://127.0.0.1") as client:
+    with dashboard_client(server.create_app(), base_url="http://127.0.0.1") as client:
         yield client
 
 
