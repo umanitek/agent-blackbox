@@ -87,7 +87,7 @@ def test_a_too_old_engine_is_asked_on_its_old_route_and_an_upgrade_takes(tmp_pat
         assert line, child.stderr.read()[-2000:] if child.poll() is not None else "no answer from the harness"
         first = json.loads(line)
         assert first == ["legacy", "legacy"], first   # too old: its old route, every call, never refused
-        engine.version = "1.9.1"                       # the engine upgraded
+        engine.version = "1.10.0"                      # the engine upgraded to the oldest the SDK accepts
         child.stdin.write("go\n")
         child.stdin.flush()
         second = json.loads(child.stdout.readline())
