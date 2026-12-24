@@ -1,5 +1,5 @@
 # blackbox-netd release binaries — the installer checks each download against these SHA-256 values.
-# Release tag: blackbox-helper-v0.2.0 (assets named as below). Regenerate this file with every new build.
+# Release tag: blackbox-helper-v0.3.0 (assets named as below). Regenerate this file with every new build.
 #
 # HOW IT IS REGENERATED. No script writes it: this file is the installer's trust anchor (the
 # repository, not the download server), so it changes only together with a release the owner
@@ -30,7 +30,7 @@
 # Step 4 holds for all four: the owner uploads them to blackbox-helper-v0.2.0 before this file
 # reaches anyone who installs. A locally built helper is installed with
 # BLACKBOX_HELPER_PATH + BLACKBOX_HELPER_SHA256.
-version 0.2.0
+version 0.3.0
 6e5a2364d82c3a69548f655ea918e399cd80de3336c21af98bfeaf1c9fbed7dc  blackbox-netd-darwin-arm64
 faf1f26fdd36461812beef4f1f94083c0f89f14da5bd320fdede71fc24b6e765  blackbox-netd-darwin-x86_64
 652e9043b36eaaeb1b13496b0c1d3c89fae9fab02850a036c6fecde600b98bfa  blackbox-netd-linux-arm64
