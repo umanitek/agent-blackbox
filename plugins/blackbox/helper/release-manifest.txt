@@ -24,14 +24,14 @@
 #      this file. That one program is also the sandbox launcher and the collector (installed under
 #      those names by the helper's own install), so there is no other Linux asset. Blackbox CI builds
 #      both targets on every helper change and uploads nothing.
-# STATE (2026-12-18): the four files below are 0.2.0's, built from one release commit. The Mac files
+# STATE (2026-12-24): the four files below are 0.3.0's, built from one release commit. The Mac files
 # carry an ad-hoc signature (no Developer ID yet). Signing changes a file's bytes, so if the published
 # Mac files are ever Developer-ID signed, these lines are rebuilt from the signed files with --sign.
-# Step 4 holds for all four: the owner uploads them to blackbox-helper-v0.2.0 before this file
+# Step 4 holds for all four: the owner uploads them to blackbox-helper-v0.3.0 before this file
 # reaches anyone who installs. A locally built helper is installed with
 # BLACKBOX_HELPER_PATH + BLACKBOX_HELPER_SHA256.
 version 0.3.0
-6e5a2364d82c3a69548f655ea918e399cd80de3336c21af98bfeaf1c9fbed7dc  blackbox-netd-darwin-arm64
-faf1f26fdd36461812beef4f1f94083c0f89f14da5bd320fdede71fc24b6e765  blackbox-netd-darwin-x86_64
-652e9043b36eaaeb1b13496b0c1d3c89fae9fab02850a036c6fecde600b98bfa  blackbox-netd-linux-arm64
-37f718541fbd5c336a23d0de106e141ac5249b933b209cffa60f63702289e40d  blackbox-netd-linux-x86_64
+dc51688b155af9d255e90762dd8bf6ef0953d0a9c3dffe5fab812736f087de3d  blackbox-netd-darwin-arm64
+f471ca230f534f15a43db6fb45027847c5599eb8ab326cb47135583a9b19e6fb  blackbox-netd-darwin-x86_64
+59ca12328d6aba208a2b7af64b170b08900db1af10ff38f1d32dc8cdb0f5dfdf  blackbox-netd-linux-arm64
+704dc1f990cafd42fccbb8fbc15822eae3caa85f901e34c14a12aa023ce3d7ce  blackbox-netd-linux-x86_64
