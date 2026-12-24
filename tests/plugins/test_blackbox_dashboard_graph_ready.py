@@ -45,7 +45,7 @@ def _listing(monkeypatch, rows):
 
 
 def _settle(monkeypatch, seconds):
-    from plugins.blackbox.dashboard import node_probe
+    from plugins.blackbox.kernel import node_probe
     monkeypatch.setattr(node_probe, "GRAPH_SETTLE_SECONDS", seconds, raising=False)
 
 
@@ -78,11 +78,11 @@ def test_once_ready_the_community_read_runs_and_is_reused_for_fifteen_minutes(mo
 
 def test_the_graph_totals_are_not_read_while_the_node_does_not_list_the_graph_subscribed(monkeypatch):
     from plugins.blackbox import ruleset
-    from plugins.blackbox.dashboard import sync_meter
-    from plugins.blackbox.dashboard.sync_meter.download_counts import DownloadCountReader
+    from plugins.blackbox.sync import meter as the_meter
+    from plugins.blackbox.sync.meter.download_counts import DownloadCountReader
     totals: list = []
     monkeypatch.setattr(ruleset, "verified_download_totals", lambda *args, **kwargs: totals.append(1))
-    monkeypatch.setattr(sync_meter, "DownloadCountReader", lambda: DownloadCountReader(start=lambda work: work()))
+    monkeypatch.setattr(the_meter, "DownloadCountReader", lambda: DownloadCountReader(start=lambda work: work()))
     app, _asked = _app_with_a_synchronous_cache(monkeypatch, [])
     _listing(monkeypatch, [{"id": GRAPH, "subscribed": False}])
     dashboard_client(app, base_url="http://127.0.0.1:9700").get("/api/verified-sync")
@@ -98,7 +98,7 @@ class _Clock:
 
 
 def _reader(read):
-    from plugins.blackbox.dashboard.sync_meter.download_counts import DownloadCountReader
+    from plugins.blackbox.sync.meter.download_counts import DownloadCountReader
     clock = _Clock()
     return DownloadCountReader(clock=clock, start=lambda work: work(), read=read), clock
 
@@ -118,7 +118,7 @@ def test_the_totals_are_read_at_most_every_ten_minutes():
 
 
 def test_a_failed_totals_read_backs_off():
-    from plugins.blackbox.dashboard.sync_meter import download_counts
+    from plugins.blackbox.sync.meter import download_counts
     reads: list = []
     reader, clock = _reader(lambda cfg: reads.append(1))   # every read fails (no count)
     reader.reading(_cfg(), reachable=True)
@@ -131,7 +131,7 @@ def test_a_failed_totals_read_backs_off():
 
 
 def test_a_failed_node_read_is_not_sent_again_at_the_next_poll():
-    from plugins.blackbox.dashboard.node_probe import NodeReadCache, RepeatGate
+    from plugins.blackbox.kernel.node_probe import NodeReadCache, RepeatGate
     cache = NodeReadCache(default_ttl=20.0, slow_seconds=10.0, log_gate=RepeatGate())
     calls: list = []
     cache.get("community:verified", lambda: calls.append(1), None, ttl=900.0)   # the producer answers None: failed
@@ -144,7 +144,7 @@ def test_a_failed_node_read_is_not_sent_again_at_the_next_poll():
 def test_a_poll_a_gate_held_back_is_tried_again_at_the_next_poll():
     """Only a read that was sent and failed backs off: one the readiness gate held back (``NOT_ASKED``) waits for
     nothing, so the first read after the graph turns ready is not delayed."""
-    from plugins.blackbox.dashboard.node_probe import NOT_ASKED, NodeReadCache, RepeatGate
+    from plugins.blackbox.kernel.node_probe import NOT_ASKED, NodeReadCache, RepeatGate
     cache = NodeReadCache(default_ttl=20.0, slow_seconds=10.0, log_gate=RepeatGate())
     calls: list = []
     cache.get("community:verified", lambda: calls.append(1) or NOT_ASKED, None, ttl=900.0)

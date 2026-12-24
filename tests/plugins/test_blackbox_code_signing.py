@@ -3,7 +3,7 @@
 Contracts: a program's signer is believed only when its signature verifies; one that names a
 signer and does not verify is ``invalid``; a script has nothing to sign; a link is followed to the
 program it names; a tool that cannot run leaves the answer ``unknown`` — never "verified".
-Amos, 2026-11-22: an agent profile shows facts read from the system, "nothing made up".
+Product decision, 2026-11-22: an agent profile shows facts read from the system, "nothing made up".
 """
 
 from __future__ import annotations

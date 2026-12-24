@@ -52,9 +52,9 @@ def proc(tmp_path):
     _process(root, 2, 0, name="kthreadd", argv=[], uid=(0, 0), start_seconds=1)
     _process(root, 400, 1, name="bash", argv=["-bash"], start_seconds=20)
     _process(root, 500, 400, name="node (claude) x", argv=["node", "/usr/lib/claude/cli.js", "--settings", '{"a": 1}'],
-             start_seconds=30, environ=["HOME=/home/amos", "CLAUDE_CONFIG_DIR=/home/amos/my claude"])
+             start_seconds=30, environ=["HOME=/home/alex", "CLAUDE_CONFIG_DIR=/home/alex/my claude"])
     _process(root, 600, 400, name="sudo", argv=["sudo", "ls"], uid=(501, 0), start_seconds=40)
-    os.symlink("/home/amos/project", root / "500" / "cwd")
+    os.symlink("/home/alex/project", root / "500" / "cwd")
     os.symlink("/usr/bin/node (deleted)", root / "500" / "exe")
     return str(root)
 
@@ -77,9 +77,9 @@ def test_real_and_effective_uids_are_read_per_process(proc, monkeypatch):
 
 def test_argv_and_a_variable_keep_their_spaces_and_an_unreadable_environment_is_empty(proc):
     assert linux.process_argv(500, proc_root=proc) == ["node", "/usr/lib/claude/cli.js", "--settings", '{"a": 1}']
-    assert linux.process_variable(500, "CLAUDE_CONFIG_DIR", proc_root=proc) == "/home/amos/my claude"
+    assert linux.process_variable(500, "CLAUDE_CONFIG_DIR", proc_root=proc) == "/home/alex/my claude"
     assert linux.process_variable(500, "MISSING", proc_root=proc) == ""
-    assert "CLAUDE_CONFIG_DIR=/home/amos/my" in linux.process_environment(500, proc_root=proc)
+    assert "CLAUDE_CONFIG_DIR=/home/alex/my" in linux.process_environment(500, proc_root=proc)
     assert linux.process_environment(600, proc_root=proc) == "", "no environ (another user's) reads as nothing"
     assert linux.process_argv(9999, proc_root=proc) == []
 
@@ -93,7 +93,7 @@ def test_the_ancestry_walks_up_nearest_first_and_says_when_it_cannot_ask(proc, t
 
 
 def test_cwd_and_executable_read_from_their_links(proc):
-    assert linux.process_cwd(500, proc_root=proc) == "/home/amos/project"
+    assert linux.process_cwd(500, proc_root=proc) == "/home/alex/project"
     assert linux.process_path(500, proc_root=proc) == "/usr/bin/node", "a replaced binary still names its path"
     assert linux.process_path(600, proc_root=proc) == ""
 

@@ -27,6 +27,9 @@ MAY_REPLACE = {
     "kernel/bounded_files/atomic_write.py",
     "sync/process_limits.py",
     "sync/store_port/port.py",   # the installer runs it by path too, before the plugin can be imported
+    # a claim, not a write: take() renames the one-time Set up ticket away BEFORE reading it, so a second run or a
+    # retry finds none; atomic_write writes a file and can not claim one.
+    "kernel/root_ticket/__init__.py",
     "setup/blackbox-dkg-runtime-fingerprint.py",
     # The hook runner's own copy is standard library only (it runs before, or without, the plugin
     # loading): its spool file is written whole by O_EXCL + rename there (L8, BB-LINUX-PENDING-e6e905).

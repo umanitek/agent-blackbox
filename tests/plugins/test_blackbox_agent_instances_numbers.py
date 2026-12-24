@@ -8,7 +8,10 @@ finite now reads as the route's default:
 - ``/live`` with ``wait=nan`` / ``inf`` never waits on a non-finite or over-long time;
 - ``/detail`` and ``/history`` with ``inf`` / ``nan`` answer normally, never 500;
 - the same audit of the notification routes: a non-finite lease is refused (400) and an
-  overflowing cursor reads as the default, never a 500.
+  overflowing cursor reads as the default, never a 500;
+- ``/live`` reads its cursor with the kernel's one cursor reader (``kernel.query_values.page_offset``, as the v1 routes
+  do): a cursor ``str.isdigit`` takes but ``int`` refuses (``"²"``, more than 4,300 digits) never raises a 500; one
+  that is not a cursor waits for nothing and answers the view.
 """
 
 from __future__ import annotations
@@ -41,6 +44,14 @@ def test_the_live_long_poll_never_waits_on_a_non_finite_time(client, wait):
     test_client, waits = client
     assert test_client.get(f"/api/agent-instances/live?cursor=1&wait={wait}").status_code == 200
     assert all(math.isfinite(seconds) and 0 <= seconds <= instances.MAX_WAIT_SECONDS for seconds in waits)
+
+
+@pytest.mark.parametrize("cursor", ["%C2%B2", "1" * 5000, "%D9%A3"], ids=["superscript-two", "5000-digits", "arabic-three"])
+def test_the_live_long_poll_reads_a_cursor_isdigit_takes_but_int_refuses_without_a_500(client, cursor):
+    test_client, waits = client
+    answer = test_client.get(f"/api/agent-instances/live?cursor={cursor}&wait=1")
+    assert answer.status_code == 200 and answer.json() == {"cursor": 1}
+    assert all(math.isfinite(seconds) for seconds in waits)
 
 
 @pytest.mark.parametrize("value", ["inf", "nan", "-inf"])

@@ -155,6 +155,18 @@ def _unplugged(text: str) -> bool:
     return bool(guard_commands._SWITCH_OFF.search(text) or guard_commands._PLUGIN_OFF.search(text))
 
 
+_ARGV_BEFORE = r"""\b(?:run|call|check_call|check_output|Popen|getoutput|exec[lv]p?e?|spawn[lv]p?e?)\s*\(\s*\[(?P<items>[^\]]{1,2000})\]"""
+_SPAWN_BEFORE = r"""\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?P<first>(['"`])(?:\\.|(?!\2)[^\\]){1,256}\2)\s*,\s*\[(?P<items>[^\]]{0,2000})\]"""
+
+
+def _argv_before(text: str) -> Any:
+    return [(match.groupdict().get("first"), match["items"]) for source in (_ARGV_BEFORE, _SPAWN_BEFORE) for match in re.finditer(source, text)]
+
+
+def _argv_now(text: str) -> Any:
+    return [(match.groupdict().get("first"), listed) for match, listed in hidden_commands._argv_lists(text)]
+
+
 GROUPS: tuple[Same, ...] = (
     Same("profile flag", lambda t: found(r"(?:^|\s)(--user-data-dir|--profile|-profile|-P)(?:=|\s+)(.+?)(?=\s+--?[A-Za-z]|$)")(t.rstrip()),
          lambda t: found(asker._PROFILE)(t.rstrip()), " ¦  ¦=¦--profile¦-P¦a¦-x¦/b c"),
@@ -181,6 +193,7 @@ GROUPS: tuple[Same, ...] = (
                                 r"[^|;&\n]*(?:/Library/LaunchDaemons/|/etc/systemd/system/)"), asks(elevation._SYSTEM_SERVICE),
          "launchctl¦ load¦ -w¦ system¦>¦cp¦ ¦/etc/systemd/system/¦/Library/LaunchDaemons/¦;¦\n¦x"),
     Same("sudo rules", held(r"(?:>|>>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\bsed\b[^|;&\n]*\s-i|\bchmod\b|\bln\b)"), asks(elevation._SUDOERS_WRITE), "sed¦ ¦-i¦-n¦;¦tee¦x¦\n"),
+    Same("argv lists", _argv_before, _argv_now, "run(¦[¦]¦spawn(¦'a'¦\\¦'¦,¦ ¦a¦execv(p, ¦spawnSync(\"b\",¦x"),
     Same("decode at run time", held(r"\bopenssl\s+(?:enc|base64)\b[^|;&]*\s-d\b|\brev\b|\bxxd\s+-r"), asks(hidden_commands._DYNAMIC_DECODE), "openssl¦ enc¦ ¦-d¦-a¦;¦\n¦xxd¦ -r¦x"),
     Same("env -C", lambda t: re.sub(r"\benv\b((?:\s+-[^C\s-]\S*)*)\s+(?:-C\s*|--chdir[=\s]\s*)(\S+)", lambda m: f"cd {m[2]} && env{m[1]}", t),
          hook_switches._with_env_chdir_as_cd, "env¦ ¦-C¦-a¦-i¦--chdir=¦/d¦\n¦x"),

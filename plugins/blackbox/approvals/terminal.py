@@ -40,7 +40,6 @@ Usage::
 
 from __future__ import annotations
 
-import hmac
 import logging
 import os
 import platform
@@ -49,6 +48,7 @@ import stat
 from pathlib import Path
 
 from . import system_prompt
+from ..kernel.secret_compare import same_secret
 
 logger = logging.getLogger(__name__)
 
@@ -107,4 +107,4 @@ def proved(base: Path, request_id: str, nonce: str, uid: int | None = None) -> b
         return False
     except OSError:
         return False
-    return hmac.compare_digest(written, nonce)
+    return same_secret(written, nonce)

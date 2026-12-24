@@ -1,7 +1,7 @@
 """The security posture check and its fixes (plugins/blackbox/shields/network/{monitor/posture.py,
 protect/posture_fix.py, protect/tamper_guard.py, system_api.py}).
 
-Founder direction (Amos, 2026-11-21): a posture score with one-click fixes where a fix is safe,
+Product decision (2026-11-21): a posture score with one-click fixes where a fix is safe,
 asked first, with Undo; tampering with DNS can be put back (opt-in).
 
 Contracts: every fact maps to a check with a reason and a fix or a System Settings link (SIP only
@@ -103,7 +103,7 @@ def test_the_posture_read_scores_the_helpers_facts(monkeypatch):
 
 
 def test_sudo_without_a_password_fails_its_check_and_is_told_once(home):
-    """Amos 2026-11-22: an agent that can become root without a password is a standing risk.
+    """Product decision, 2026-11-22: an agent that can become root without a password is a standing risk.
     Only the root helper can read the sudo rules; an older helper says nothing ("unknown")."""
     from plugins.blackbox.shields.network import notices
     from plugins.blackbox.shields.network.monitor import system_report

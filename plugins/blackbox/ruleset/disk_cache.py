@@ -11,7 +11,7 @@ import logging
 import re
 from pathlib import Path
 from typing import Any, Optional
-from ..kernel import constants
+from ..kernel import constants, protected_defaults
 from ..kernel.bounded_files import atomic_write
 from . import compiler
 from . import safe_regex
@@ -26,7 +26,19 @@ logger = logging.getLogger(__name__)
 
 
 def _cache_path() -> Path:
-    return constants.blackbox_home() / "ruleset.json"
+    return constants.blackbox_home().joinpath(*protected_defaults.AGENT_RULESET)   # a closed record: one definition
+
+
+def map_readable() -> bool:
+    """False when the rule map is there but this process may not read it: inside an agent's sandbox (it is closed to
+    agents, ``kernel.protected_defaults.AGENT_RULESET``). No map yet is readable (a first sync writes it)."""
+    try:
+        with open(_cache_path(), "rb"):   # windows-footgun: ok — binary, opened only to see it may be read
+            return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def _lock_path() -> Path:

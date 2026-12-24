@@ -1,5 +1,5 @@
 """The first graph sync yields the machine to the person's work — and nothing on the guard path
-is lowered (``dashboard.network_sync``, the DKG node's boot unit, ``kernel.config_values.saved_entry``).
+is lowered (``sync.background.argv``, the DKG node's boot unit, ``kernel.config_values.saved_entry``).
 
 Linux round L7 (BB-LINUX-PENDING-88f30f, Medium): after an install the first graph sync, the DKG
 node, its store and the dashboard held 2 of 4 cores for 1-3 hours. Profiled on the VM (py-spy,
@@ -14,7 +14,7 @@ from _blackbox_loader import load_blackbox
 
 from test_blackbox_installer_boot import _register_boot_service
 
-network_sync = load_blackbox("dashboard.network_sync")
+network_sync = load_blackbox("sync.background.argv")
 saved_entry = load_blackbox("kernel.config_values.saved_entry")
 
 
@@ -23,10 +23,10 @@ def test_the_sync_child_runs_lowered_where_the_tools_exist(monkeypatch):
     monkeypatch.setattr(network_sync.shutil, "which", tools.get)
     argv = network_sync.network_sync_argv(60)
     assert argv[:7] == ["/usr/bin/ionice", "-c", "2", "-n", "7", "/usr/bin/nice", "-n"] and argv[7] == "10"
-    assert argv[-5:] == ["sync", "--wait", "--timeout", "60", "--require-rules"]
+    assert argv[-6:] == ["sync", "--wait", "--timeout", "60", "--require-rules", "--worker"]   # DEC-295
     monkeypatch.setattr(network_sync.shutil, "which", lambda name: None)
     plain = network_sync.network_sync_argv(60)
-    assert plain[0] != "/usr/bin/nice" and plain[-5:] == ["sync", "--wait", "--timeout", "60", "--require-rules"]
+    assert plain[0] != "/usr/bin/nice" and plain[-6:] == ["sync", "--wait", "--timeout", "60", "--require-rules", "--worker"]
 
 
 def test_the_node_is_not_lowered_and_survives_a_slow_start(tmp_path):

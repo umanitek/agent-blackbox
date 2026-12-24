@@ -69,16 +69,25 @@ def _standalone(relative: str):
     return module
 
 
+def _sdk_transport(url: str):
+    """The bundled engine SDK client's transport to *url*'s port (``kernel.bundled_sdk``)."""
+    import importlib
+    from urllib.parse import urlsplit
+
+    from plugins.blackbox.kernel import bundled_sdk
+    transport = importlib.import_module(bundled_sdk.client().__name__ + ".transport")
+    return transport.Transport("127.0.0.1", urlsplit(url).port)
+
+
 def _clients(url: str) -> dict:
     from plugins.blackbox.agent_hooks.protect import judge_here
-    from plugins.blackbox.approvals import approve_command, stop_command
     from plugins.blackbox.kernel import dkg_client, local_http
     import urllib.request
     return {
         "kernel.local_http": lambda: local_http.open_direct(urllib.request.Request(url + "/status"), timeout=5).read(),
         "the DKG node client": lambda: dkg_client.DkgClient(url=url, token="t").status(timeout=5),
-        "blackbox approve": lambda: approve_command._call(url, "/api/approvals", "t"),
-        "blackbox stop": lambda: stop_command._send(url, "t", True),
+        # blackbox approve speaks through the bundled engine SDK client (I4): its transport, as the command uses it
+        "blackbox approve (the engine SDK client)": lambda: _sdk_transport(url).send("GET", "/api/v1/health"),
         "the hook runner": lambda: judge_here._direct().open(urllib.request.Request(url + "/api/agent-hooks/event"), timeout=5).read(),
         "the sandbox package client": lambda: _standalone("shields/files/sandbox/packages/client.py")._call(url, "/api/x", "t"),
         "the installer's node check": lambda: _standalone("setup/blackbox-dkg-runtime-fingerprint.py").wait_for_runtime(url, "abcdef1", 5),

@@ -1,0 +1,104 @@
+/**
+ * Who listens on a loopback TCP port, on Linux — the TypeScript twin of the hook runner's lookup
+ * (`agent_hooks/protect/platform/linux.py`), for an agent connection that holds no key to prove the engine with.
+ *
+ *   listeningOwner(9700)        // -> the pid of the one process listening on 127.0.0.1/::1/any:9700, or null
+ *   startedAt(pid)              // -> when it started (unix seconds), or null
+ *
+ * How: the LISTEN rows of `/proc/net/tcp` and `/proc/net/tcp6` (state 0A) on that port give each socket's inode; the
+ * owner is the process whose `/proc/<pid>/fd` holds `socket:[inode]`, among this user's processes (no one else's
+ * descriptors are readable), at most MAX_PROCESSES of them. WHY not netlink like the runner: Node has no NETLINK socket;
+ * the /proc tables grow with every connection, so only LISTEN rows are kept and the reads are bounded.
+ * null means COULD NOT TELL, never "nobody": no listener, two owners, another user's listener, a cut read.
+ */
+
+import * as fs from "node:fs";
+
+export const PROC_ROOT = "/proc";
+/** The most processes looked through, and the most of a /proc/net table read (a busy machine's connections). */
+export const MAX_PROCESSES = 4096;
+export const MAX_TABLE_BYTES = 8 * 1024 * 1024;
+const LISTEN = "0A";
+/** A listener bound to loopback, every address, or v4-mapped of either answers on 127.0.0.1 / ::1. */
+const LOOPBACK_OR_ANY = new Set(["0100007F", "00000000", "00000000000000000000000001000000", "00000000000000000000000000000000",
+  "0000000000000000FFFF00000100007F", "0000000000000000FFFF000000000000"]);
+
+/** The inodes of the LISTEN sockets on *port* in one /proc/net table's text. */
+export function listenerInodes(table: string, port: number): Set<string> {
+  const inodes = new Set<string>();
+  for (const line of table.split("\n").slice(1)) {
+    const columns = line.trim().split(/\s+/);
+    if (columns.length < 10) continue;
+    const [address, portHex] = (columns[1] ?? "").split(":");
+    if (columns[3] !== LISTEN || parseInt(portHex ?? "", 16) !== port || !LOOPBACK_OR_ANY.has((address ?? "").toUpperCase())) continue;
+    if (columns[9] && columns[9] !== "0") inodes.add(columns[9]);
+  }
+  return inodes;
+}
+
+function readBounded(path: string): string | null {
+  try {
+    if (fs.statSync(path).size > MAX_TABLE_BYTES) return null;   // /proc reports 0; a real cap is the read below
+    const text = fs.readFileSync(path, "latin1");
+    return text.length > MAX_TABLE_BYTES ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+export function listeningOwner(port: number, root: string = PROC_ROOT): number | null {
+  const inodes = new Set<string>();
+  for (const table of ["net/tcp", "net/tcp6"]) {
+    const text = readBounded(`${root}/${table}`);
+    if (text === null) return null;
+    for (const inode of listenerInodes(text, port)) inodes.add(inode);
+  }
+  if (inodes.size === 0) return null;
+  const wanted = new Set([...inodes].map((inode) => `socket:[${inode}]`));
+  const owners = new Set<number>();
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)).slice(0, MAX_PROCESSES);
+  } catch {
+    return null;
+  }
+  for (const pid of entries) {
+    let fds: string[];
+    try {
+      fds = fs.readdirSync(`${root}/${pid}/fd`);
+    } catch {
+      continue;   // another user's process, or gone: its descriptors are not ours to read
+    }
+    for (const fd of fds) {
+      try {
+        if (wanted.has(fs.readlinkSync(`${root}/${pid}/fd/${fd}`))) owners.add(Number(pid));
+      } catch {
+        // a descriptor closed while we looked
+      }
+    }
+  }
+  return owners.size === 1 ? [...owners][0]! : null;
+}
+
+/** When *pid* started, in clock ticks after boot (`stat` field 22): the value the hook runner compares and the dashboard
+ * records (`agent-hooks/dashboard.json`); null when it can not be read. */
+export function startTicks(pid: number, root: string = PROC_ROOT): number | null {
+  try {
+    const stat = fs.readFileSync(`${root}/${pid}/stat`, "latin1");
+    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isInteger(ticks) ? ticks : null;
+  } catch {
+    return null;
+  }
+}
+
+/** When *pid* started (unix seconds): its start in clock ticks after boot (`stat` field 22) and the boot time. */
+export function startedAt(pid: number, root: string = PROC_ROOT, ticksPerSecond = 100): number | null {
+  const ticks = startTicks(pid, root);
+  try {
+    const boot = Number(/^btime (\d+)$/m.exec(fs.readFileSync(`${root}/stat`, "latin1"))?.[1]);
+    return ticks !== null && Number.isFinite(boot) && boot > 0 ? boot + ticks / ticksPerSecond : null;
+  } catch {
+    return null;
+  }
+}

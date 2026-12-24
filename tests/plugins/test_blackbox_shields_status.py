@@ -212,7 +212,7 @@ def test_wallets_the_operator_left_unticked_stay_off(home, monkeypatch):
 
 
 def test_a_wallet_added_after_the_save_is_guarded_without_a_new_save(home, monkeypatch):
-    # KI-411 / LES-053, settled 2026-11-19 (Amos: "always protected moving forward").
+    # KI-411 / LES-053, settled 2026-11-19 (product decision: "always protected moving forward").
     _config(monkeypatch)
     _with_extra_supported_pack(monkeypatch, home)
     guarded = _guarded_after_save(monkeypatch, wallets=["metamask"],
@@ -259,8 +259,8 @@ def test_the_route_sanitises_every_text_once(monkeypatch):
                                                                   StatusRow("✓", "ok", "x", "", "/shields/trader/packs/metamask/logo.svg"))),))
     monkeypatch.setattr(shields, "statuses", lambda: [hostile])
     calls = []
-    real = shields_routes.safe_text
-    monkeypatch.setattr(shields_routes, "safe_text", lambda value, limit: calls.append(value) or real(value, limit))
+    real = shields_routes.browse_page.safe_text   # the name the route looks up at the call
+    monkeypatch.setattr(shields_routes.browse_page, "safe_text", lambda value, limit: calls.append(value) or real(value, limit))
     [card] = shields_routes.statuses_payload()
     section = card["sections"][0]
     assert "\x1b" not in section["title"] and "evil[.]example" in section["help"] and "hxxp" in section["help"]

@@ -148,6 +148,11 @@ NOT_READ = "Blackbox could not read this action in full (it is too large or malf
 RECORD_SECONDS = 120
 
 
+#: Where the runner sends an event: the v1 contract (``hooks.event``, DEC-283); the older route only when an engine
+#: older than v1 answers 404 (an upgrade can leave the older engine running for a moment).
+EVENT_ROUTE, OLD_EVENT_ROUTE = "/api/v1/hooks/event", "/api/agent-hooks/event"
+
+
 def _left(deadline: float) -> float:
     """Seconds until *deadline*; raises TimeoutError once it passed (no request is started late)."""
     left = deadline - time.time()
@@ -178,8 +183,19 @@ def ask(url: str, body: dict, deadline: float = 0.0) -> dict:
     # dashboard records it as decided too late, never as stopped (KI-PENDING-f5765e).
     body = {**body, "answer_by": round(deadline, 3)}
     # UTF-8 as read (never ASCII-escaped, which is up to 6x larger): an event within the payload limit stays within the route's.
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    import urllib.error
+    try:
+        return _post(f"{url}{EVENT_ROUTE}", data, deadline)
+    except urllib.error.HTTPError as answered:
+        if answered.code != 404:
+            raise
+    return _post(f"{url}{OLD_EVENT_ROUTE}", data, deadline)   # an engine older than v1 (an upgrade in progress)
+
+
+def _post(where: str, data: bytes, deadline: float) -> dict:
     import urllib.request
-    request = urllib.request.Request(f"{url}/api/agent-hooks/event", data=json.dumps(body, ensure_ascii=False).encode("utf-8"), method="POST",
+    request = urllib.request.Request(where, data=data, method="POST",
                                      headers={"content-type": "application/json"})   # no token: DEC-144 proves the sender
     with _direct().open(request, timeout=_left(deadline)) as response:
         answer = json.loads(response.read(65536))
@@ -359,14 +375,14 @@ def record_detached(record) -> None:
 __all__ = [
     "BLOCKING_EVENTS",
     "BUDGET_SECONDS",
-    "DEFAULT_PAYLOAD_LIMIT_MB",
+    "DEFAULT_PAYLOAD_LIMIT_MB", "EVENT_ROUTE",
     "JOURNAL_SOCKET",
     "JOURNAL_TAG",
     "JUDGE_HERE_FILE",
     "LIMIT_KEY",
     "MAX_SPOOLED",
     "NOT_CHECKED_IN_TIME",
-    "NOT_READ",
+    "NOT_READ", "OLD_EVENT_ROUTE",
     "PAYLOAD_LIMITS_MB",
     "RECORD_SECONDS",
     "SPOOL_KEY",

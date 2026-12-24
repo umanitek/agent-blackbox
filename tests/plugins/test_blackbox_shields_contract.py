@@ -598,7 +598,8 @@ def test_snapshot_reads_each_mode_once_and_keeps_an_unsupported_choice(tmp_path,
     broken = _shield(tmp_path / "b", id="broken", mode=lambda: 1 / 0)
     monkeypatch.setitem(shields._registry(), "shields", (shield, broken))
     active = shields.snapshot()
-    assert calls == ["read"] and active.mode("trader") == chosen and active.mode("broken") == ShieldMode(False)
+    assert calls == ["read"] and active.mode("trader") == chosen
+    assert active.mode("broken") == ShieldMode(True, unreadable=True)   # never off: its protective default, marked
     _pack(shield, "metamask", EXTENSION)
     lines = packs.chosen_but_unavailable(packs.load_packs(shield), chosen.options["wallets"])
     assert lines == ("ghost: chosen but unavailable — no such pack",)

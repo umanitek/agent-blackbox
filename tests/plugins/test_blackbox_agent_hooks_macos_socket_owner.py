@@ -1,5 +1,5 @@
 """Who holds a loopback socket on macOS: ``listening_owner(port)`` and ``connection_owner(client_port,
-server_port)`` in the agent observer's macOS module (LOOP-001 cycle 28, DEC-176 for the Engine Lead:
+server_port)`` in the hook runner's macOS lookup (the observer's macOS module imports it) (LOOP-001 cycle 28, DEC-176 for the Engine Lead:
 the hook runner takes a verdict only from Blackbox's own dashboard, and the dashboard names the
 process that asks). libproc over this user's processes; None means could not tell.
 """
@@ -14,7 +14,7 @@ import sys
 
 import pytest
 
-from plugins.blackbox.agent_hooks.observe.platform import macos as observe_macos
+from plugins.blackbox.agent_hooks.protect.platform import macos as lookup_macos   # the one implementation
 
 MAC = pytest.mark.skipif(sys.platform != "darwin", reason="libproc is macOS's")
 CLIENT = """import socket, sys, time
@@ -49,14 +49,14 @@ def listener():
 
 @MAC
 def test_the_listening_process_of_this_user_is_named(listener):
-    assert observe_macos.listening_owner(listener.getsockname()[1]) == os.getpid()
+    assert lookup_macos.listening_owner(listener.getsockname()[1]) == os.getpid()
 
 
 @MAC
 def test_a_port_nobody_listens_on_names_no_one(listener):
     port = listener.getsockname()[1]
     listener.close()
-    assert observe_macos.listening_owner(port) is None
+    assert lookup_macos.listening_owner(port) is None
 
 
 @MAC
@@ -66,8 +66,8 @@ def test_the_client_end_of_a_connection_is_named_not_the_server(listener):
     try:
         accepted, _ = listener.accept()
         client_port = int(client.stdout.readline())
-        assert observe_macos.connection_owner(client_port, port) == client.pid
-        assert observe_macos.connection_owner(client_port, port + 1 if port < 65535 else port - 1) is None
+        assert lookup_macos.connection_owner(client_port, port) == client.pid
+        assert lookup_macos.connection_owner(client_port, port + 1 if port < 65535 else port - 1) is None
         accepted.close()
     finally:
         client.kill()
@@ -84,8 +84,8 @@ def test_the_struct_layout_matches_this_mac_s_sdk(tmp_path):
     if built.returncode != 0:
         pytest.skip("the SDK headers are not installed")
     measured = [int(word) for word in subprocess.run([str(tmp_path / "probe")], capture_output=True, text=True, check=True).stdout.split()]
-    assert measured == [observe_macos._SOCKET_FDINFO_SIZE, observe_macos._PROC_FDINFO_SIZE, observe_macos._SOI_KIND_AT,
-                        observe_macos._LPORT_AT, observe_macos._FPORT_AT, observe_macos._TCP_STATE_AT]
+    assert measured == [lookup_macos._SOCKET_FDINFO_SIZE, lookup_macos._PROC_FDINFO_SIZE, lookup_macos._SOI_KIND_AT,
+                        lookup_macos._LPORT_AT, lookup_macos._FPORT_AT, lookup_macos._TCP_STATE_AT]
 
 
 LISTEN6 = """import socket, sys, time
@@ -104,7 +104,7 @@ def test_two_listeners_on_the_same_port_name_no_one(listener):
     try:
         if other.stdout.readline().strip() != "up":
             pytest.skip("::1 is not available here")
-        assert observe_macos.listening_owner(port) is None
+        assert lookup_macos.listening_owner(port) is None
     finally:
         other.kill()
         other.wait()
@@ -127,8 +127,8 @@ class _FakeLibc:
         import struct
         number = int(pid.value)
         if number in self.holders:
-            ctypes.memmove(buffer, struct.pack("<iI", 3, observe_macos._PROX_FDTYPE_SOCKET), observe_macos._PROC_FDINFO_SIZE)
-            return observe_macos._PROC_FDINFO_SIZE
+            ctypes.memmove(buffer, struct.pack("<iI", 3, lookup_macos._PROX_FDTYPE_SOCKET), lookup_macos._PROC_FDINFO_SIZE)
+            return lookup_macos._PROC_FDINFO_SIZE
         size, error = self.listing(number)
         ctypes.set_errno(error)
         return size
@@ -137,33 +137,64 @@ class _FakeLibc:
         import ctypes
         import struct
         raw = bytearray(size)
-        struct.pack_into("<i", raw, observe_macos._SOI_KIND_AT, observe_macos._SOCKINFO_TCP)
-        raw[observe_macos._LPORT_AT:observe_macos._LPORT_AT + 2] = (8080).to_bytes(2, "big")
-        struct.pack_into("<i", raw, observe_macos._TCP_STATE_AT, observe_macos._TSI_S_LISTEN)
+        struct.pack_into("<i", raw, lookup_macos._SOI_KIND_AT, lookup_macos._SOCKINFO_TCP)
+        raw[lookup_macos._LPORT_AT:lookup_macos._LPORT_AT + 2] = (8080).to_bytes(2, "big")
+        struct.pack_into("<i", raw, lookup_macos._TCP_STATE_AT, lookup_macos._TSI_S_LISTEN)
         ctypes.memmove(buffer, bytes(raw), size)
         return size
 
 
-LISTENING_8080 = staticmethod(lambda state, local, _foreign: state == observe_macos._TSI_S_LISTEN and local == 8080)
+LISTENING_8080 = staticmethod(lambda state, local, _foreign: state == lookup_macos._TSI_S_LISTEN and local == 8080)
 
 
 def test_the_fake_holder_is_named_when_everything_reads(monkeypatch):
-    monkeypatch.setattr(observe_macos, "_libc", lambda: _FakeLibc([10, 11], lambda _pid: (0, 0), holders=[10]))
-    assert observe_macos._socket_owner(LISTENING_8080) == 10
+    monkeypatch.setattr(lookup_macos, "_libc", lambda: _FakeLibc([10, 11], lambda _pid: (0, 0), holders=[10]))
+    assert lookup_macos._socket_owner(LISTENING_8080) == 10
 
 
 def test_a_process_list_that_fills_every_slot_is_could_not_tell(monkeypatch):
     """The follow-up (Linux's rule): the real owner could be past a full list, so a holder found in
     it is not proof."""
-    full = list(range(1, observe_macos.MAX_PIDS + 1))
-    monkeypatch.setattr(observe_macos, "_libc", lambda: _FakeLibc(full, lambda _pid: (0, 0), holders=[5]))
-    assert observe_macos._socket_owner(LISTENING_8080) is None
+    full = list(range(1, lookup_macos.MAX_PIDS + 1))
+    monkeypatch.setattr(lookup_macos, "_libc", lambda: _FakeLibc(full, lambda _pid: (0, 0), holders=[5]))
+    assert lookup_macos._socket_owner(LISTENING_8080) is None
 
 
 def test_a_process_whose_sockets_can_not_be_listed_is_could_not_tell_but_a_gone_one_is_not(monkeypatch):
     """The follow-up: another process failing PIDLISTFDS (not ESRCH) might hold a second listener."""
     import errno
-    monkeypatch.setattr(observe_macos, "_libc", lambda: _FakeLibc([10, 11], lambda pid: (0, errno.EPERM), holders=[10]))
-    assert observe_macos._socket_owner(LISTENING_8080) is None, "an unreadable process: could not tell"
-    monkeypatch.setattr(observe_macos, "_libc", lambda: _FakeLibc([10, 11], lambda pid: (0, errno.ESRCH), holders=[10]))
-    assert observe_macos._socket_owner(LISTENING_8080) == 10, "a process gone since holds nothing"
+    monkeypatch.setattr(lookup_macos, "_libc", lambda: _FakeLibc([10, 11], lambda pid: (0, errno.EPERM), holders=[10]))
+    assert lookup_macos._socket_owner(LISTENING_8080) is None, "an unreadable process: could not tell"
+    monkeypatch.setattr(lookup_macos, "_libc", lambda: _FakeLibc([10, 11], lambda pid: (0, errno.ESRCH), holders=[10]))
+    assert lookup_macos._socket_owner(LISTENING_8080) == 10, "a process gone since holds nothing"
+
+
+
+# -- U3: the same file is the hook runner's macOS lookup (copied as dashboard_lookup.py) ------------------------------
+
+def test_the_lookup_stands_alone_the_runner_imports_nothing_else():
+    """The runner copies this ONE file beside itself: it may import the standard library only, never the plugin."""
+    import ast
+    tree = ast.parse(open(lookup_macos.__file__, encoding="utf-8").read())
+    names = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+    names |= {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level == 0}
+    assert not any(isinstance(node, ast.ImportFrom) and node.level for node in ast.walk(tree)), "a relative import"
+    assert names <= set(sys.stdlib_module_names) | {"__future__"}, names - set(sys.stdlib_module_names)
+
+
+def test_the_lookups_command_refuses_a_port_that_is_not_one(capsys):
+    assert lookup_macos.main(["dashboard_lookup.py", "x"]) == 2 and capsys.readouterr().out.strip() == "{}"
+
+
+@MAC
+def test_the_lookups_command_names_this_listener_and_when_it_started(capsys):
+    """What OpenClaw's verdict client reads (the TS SDK runs this file): this process, and the kernel's start time."""
+    import json
+    import time
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        assert lookup_macos.main(["dashboard_lookup.py", str(listener.getsockname()[1])]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["pid"] == os.getpid() and answer["start"] == lookup_macos.started(os.getpid())
+    assert 0 < answer["start"] <= time.time()

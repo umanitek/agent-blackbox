@@ -24,6 +24,7 @@ Usage::
 
     remember(key, fingerprint(host, home))      # after Blackbox's own install
     lost = changed(key, fingerprint(host, home))  # paths gone or changed since ([] = intact)
+    lost = lost or cut_off(host, home)           # or Blackbox's hook waits below the one floor
     finding(host.name, lost, restored=True)     # the HIGH finding the notifications show
 """
 
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -38,8 +40,8 @@ from typing import Any, Mapping
 
 from ...kernel import constants
 from ...kernel.agent_hosts import Host
-from ...kernel.bounded_files import read_json_object, write_json_object
-from .config_edit import MARK
+from ...kernel.bounded_files import atomic_write, read_json_object, write_json_object
+from .config_edit import HOOK_WAIT_FLOOR_SECONDS, MARK, invalid_entries
 
 #: The finding every restoration (or failed one) is recorded as; never shared (source ``custom``).
 HOOK_CHANGED_ID = "self-protection:agent-hook-changed"
@@ -74,6 +76,39 @@ def _sha(path: Path) -> str:
         return ""
 
 
+#: A Blackbox plugin's wait for the runner: the ``timeout`` of the runner call itself, as ``own_files``' templates
+#: write it (``spawnSync(argv[0], argv.slice(1), { …, timeout: <ms> })``). WHY only that call: any other timeout in
+#: the file is not the wait, and a shorter one would be rewritten and said on every look. A template whose call
+#: changes shape stops matching, and the upgrade test of ``test_blackbox_hook_wait_floor`` fails.
+_PLUGIN_WAIT = re.compile(r"spawnSync\(argv\[0\], argv\.slice\(1\), \{[^{}\n]{0,200}?\btimeout: (\d{1,9}) \}\)")
+#: The most of one of Blackbox's hook files read for its wait (they are a few KiB).
+MAX_WAIT_READ_BYTES = 256 * 1024
+#: The agent styles whose hook files are Blackbox's own (the rest: a config Blackbox adds entries to).
+_OWN_FILE_STYLES = ("scripts", "plugin", "own-json")
+
+
+def cut_off(host: Host, home: Path) -> list[str]:
+    """What of Blackbox's hook for *host* waits below the one floor (``config_edit.HOOK_WAIT_FLOOR_SECONDS``),
+    in :func:`changed`'s terms ([] = none): each of Blackbox's own plugin files with a shorter wait for the
+    runner, or ``commands`` when the agent's own loader would cut Blackbox's config entries short or skip
+    them (``config_edit.invalid_entries``). WHY (a fail-open window): an agent or plugin that stops waiting
+    RUNS the call, and neither a wait an agent wrote into its config nor a plugin an older Blackbox wrote
+    changes :func:`fingerprint` — so the watch asks this too, whatever the sweep's opt-in says."""
+    if host.style not in _OWN_FILE_STYLES:
+        return [COMMANDS_KEY] if invalid_entries(host, home) else []
+    floor_ms = HOOK_WAIT_FLOOR_SECONDS * 1000
+    return [str(path) for path in own_paths(host, home)
+            if not path.is_symlink() and _ours(path) and any(int(ms) < floor_ms for ms in _PLUGIN_WAIT.findall(_head(path)))]
+
+
+def _head(path: Path) -> str:
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as handle:
+            return handle.read(MAX_WAIT_READ_BYTES)
+    except OSError:
+        return ""
+
+
 def _ours(path: Path) -> bool:
     try:
         with open(path, encoding="utf-8-sig", errors="replace") as handle:
@@ -101,7 +136,7 @@ def fingerprint(host: Host, home: Path, commands: list[str]) -> dict[str, str]:
     *commands* (Blackbox's entries in the agent's config, ``installed_commands``) for an agent
     config Blackbox only adds to. {} when nothing of Blackbox's is installed."""
     found = {str(path): _sha(path) for path in own_paths(host, home) if _ours(path) and not path.is_symlink()}
-    if host.style not in ("scripts", "plugin", "own-json") and commands:
+    if host.style not in _OWN_FILE_STYLES and commands:
         found[COMMANDS_KEY] = hashlib.sha256("\n".join(sorted(commands)).encode("utf-8")).hexdigest()
     return {path: sha for path, sha in found.items() if sha}
 
@@ -229,8 +264,7 @@ def take_interpreter_changed_finding() -> dict[str, Any] | None:
     seen = seen_path.read_text(encoding="utf-8-sig").strip() if seen_path.exists() else ""
     if not changed or now == seen:
         return None
-    seen_path.parent.mkdir(parents=True, exist_ok=True)
-    seen_path.write_text(now, encoding="utf-8")
+    atomic_write(seen_path, now)
     return {"identifier": INTERPRETER_CHANGED_ID, "category": "self-protection", "severity": "high",
             "title": "The program that runs the agents' hooks changed", "tool_name": "",
             "evidence": f"{', '.join(changed)[:200]} is not the binary Blackbox recorded: the hook events it sends are "
@@ -238,6 +272,6 @@ def take_interpreter_changed_finding() -> dict[str, Any] | None:
             "confirmed": False, "source": "custom", "fields": {"interpreters": changed}}
 
 
-__all__ = ["COMMANDS_KEY", "HOOK_CHANGED_ID", "INTERPRETER_CHANGED_ID", "NO_PYTHON_FILE", "NO_PYTHON_ID", "TITLE", "changed", "finding",
+__all__ = ["COMMANDS_KEY", "HOOK_CHANGED_ID", "INTERPRETER_CHANGED_ID", "MAX_WAIT_READ_BYTES", "NO_PYTHON_FILE", "NO_PYTHON_ID", "TITLE", "changed", "cut_off", "finding",
            "fingerprint", "known", "no_python_mark", "own_paths", "quarantine", "remember", "safe",
            "take_interpreter_changed_finding", "take_no_python_finding"]

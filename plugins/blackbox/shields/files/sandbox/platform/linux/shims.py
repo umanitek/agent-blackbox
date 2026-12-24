@@ -80,7 +80,7 @@ def osascript_shim(_tools: str, _python: str, _dashboard_url: str) -> str:
 
 def sudo_shim(tools: str, python: str, dashboard_url: str) -> str:
     """The stand-in for ``sudo`` (DEC-257): the whole command goes to the admin broker, word for word, which shows it
-    in the system's password dialog (``platform.run_as_admin``: pkexec) and runs it once outside the sandbox. WHY a
+    in the system's password dialog (``kernel.admin_prompt.run_as_admin``: pkexec) and runs it once outside the sandbox. WHY a
     stand-in: inside, no_new_privs makes the real sudo fail. The broker refuses sudo's own options, hidden characters
     and a line too long to show, and answers per the sandbox permission ``admin-commands``."""
     return f"""#!/bin/sh

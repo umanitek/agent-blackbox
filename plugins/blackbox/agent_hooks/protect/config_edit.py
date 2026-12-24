@@ -28,12 +28,22 @@ from typing import Any, Optional
 
 from ...kernel.bounded_files import atomic_write
 from ...kernel.agent_hosts import TOOL_KINDS, Host
+from .judge_here import BUDGET_SECONDS
 
 #: In every command Blackbox writes, and in nothing a user writes.
 MARK = "agent-hooks/runner.py"
 BACKUP_SUFFIX = ".blackbox-backup"
 #: The largest config read (an agent's settings file).
 MAX_CONFIG_BYTES = 2 * 1024 * 1024
+#: What a hook run takes beyond the runner's budget: its interpreter's start and exit (up to 2.5 s
+#: at load 12 on the Linux round L7 VM, ``judge_here.BUDGET_SECONDS``).
+RUNNER_OVERHEAD_SECONDS = 2.5
+#: The least wait, in seconds, an agent may be told to give Blackbox's hook: an entry below it is
+#: reported as cut off (:func:`invalid_entries`) and rewritten (the sweep; the hook watch, whatever
+#: the sweep's opt-in says). WHY derived: an agent that stops waiting RUNS the call, so the floor
+#: covers the runner's WHOLE budget — a floor of 3 s let a 3-6.5 s wait pass as fine while a local
+#: verdict (the dashboard down) could never reach the agent. One definition: it moves with the budget.
+HOOK_WAIT_FLOOR_SECONDS = BUDGET_SECONDS + RUNNER_OVERHEAD_SECONDS
 
 
 @dataclass(frozen=True)
@@ -212,7 +222,7 @@ def _hook_problem(host: Host, event: str, group: dict[str, Any], hook: dict[str,
     seconds = limit.seconds(hook.get(limit.key))
     if seconds is None:
         return f"{event}: {limit.key} is not a number"
-    if seconds < limit.floor(event):
+    if seconds < limit.floor(HOOK_WAIT_FLOOR_SECONDS, event):
         unit = "milliseconds" if limit.per_second == 1000 else "seconds"
         return (f"{event}: {limit.key} is {hook.get(limit.key)} — {host.name} reads it in {unit}, so the hook is cut off "
                 f"after {seconds:g} s, before Blackbox can answer")

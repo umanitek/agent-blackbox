@@ -57,6 +57,9 @@ def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = Fa
       with ``auto_attach`` off (the default) only targets already attached are refreshed and
       nothing new is joined (KI-492: ``blackbox dashboard`` runs at every login and used to
       attach every agent on the machine). *auto_attach* defaults to the saved setting.
+
+    Each target is tried on its own: one whose attach raises is reported as its own row with ``ok`` False and
+    ``error``, and the rest still run.
     """
     report: dict[str, Any] = {"hermes": [], "openclaw": [], "dry_run": dry_run}
     targets: list[Target] = []
@@ -75,7 +78,10 @@ def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = Fa
         chosen = [target for target in targets if target in allowed]
     attach_one = {"hermes": hermes_homes.attach_hermes, "openclaw": openclaw_bridge.attach_openclaw}
     for kind, path in chosen:
-        row = attach_one[kind](path, dry_run=dry_run)
+        try:
+            row = attach_one[kind](path, dry_run=dry_run)
+        except Exception as exc:   # health: allow BLE001 -- one agent's broken folder never stops the others
+            row = AttachReport(target=str(path), kind=kind, ok=False, error=str(exc))
         if dry_run and include_declined:
             row["declined"] = declined.is_declined(kind, path)
         report[kind].append(row)

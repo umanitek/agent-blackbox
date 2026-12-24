@@ -1,6 +1,6 @@
 """An AI agent asking for root is flagged, never refused (process-level file protection, D7).
 
-Amos 2026-11-22: "Blackbox needs to alert when an agent has obtained sudo access". These tests
+Product decision, 2026-11-22: "Blackbox needs to alert when an agent has obtained sudo access". These tests
 cover the REQUEST (``detection.detect_elevation``, the ``agent:elevation-request`` finding) and
 that the guard never refuses a call because of it.
 """

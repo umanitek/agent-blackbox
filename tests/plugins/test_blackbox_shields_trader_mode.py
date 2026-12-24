@@ -99,7 +99,7 @@ def test_only_the_settings_editor_view_carries_an_address():
     mode = TRADER.mode()
     elsewhere = {
         "dashboard cards": shields_routes.statuses_payload(),
-        "events report": shields_routes.events_payload("trader"),
+        "events report": shields_routes.events_payload("trader", load_blackbox("kernel.config").load_blackbox_config),
         "shield statuses": [status.as_json() for status in shields.statuses()],
         "shield card": TRADER.status(mode).as_json(),
         "snapshot": shields.snapshot().as_json(),

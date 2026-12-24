@@ -42,7 +42,7 @@ from ...kernel import constants
 from ...kernel.agent_hosts import runner_record
 from . import platform
 
-#: The installed runner every hook command names (``agent_hooks._runner`` copies it there).
+#: The installed runner every hook command names (``agent_hooks.install_runner`` copies it there).
 RUNNER = ("agent-hooks", "runner.py")
 
 

@@ -8,13 +8,12 @@ Split out of :mod:`.uninstall` (size guard); :func:`.uninstall.execute` calls th
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Sequence
 
-from ..kernel import system_helper, yaml_files
+from ..kernel import admin_prompt, system_helper, yaml_files
 
 if TYPE_CHECKING:   # the plan type, for the annotations only (uninstall imports this module)
     from .uninstall import UninstallPlan
@@ -60,16 +59,6 @@ def _run_at_terminal(command: Sequence[str]) -> int:
         return 127
 
 
-#: The system's own sudo by its fixed place, never one found on PATH: an AI agent running as the
-#: person can leave a "sudo" in a folder of theirs that is on PATH (security review 2026-12-03).
-SUDO_PLACES = ("/usr/bin/sudo", "/bin/sudo", "/run/wrappers/bin/sudo", "/usr/sbin/sudo")
-
-
-def system_sudo() -> str:
-    """The sudo to run: the first of :data:`SUDO_PLACES` on this machine ("sudo" when none is)."""
-    return next((place for place in SUDO_PLACES if os.access(place, os.X_OK)), "sudo")
-
-
 def _remove_system_helper(plan: UninstallPlan, run_as_admin: Runner, report: list[str]) -> None:
     """The helper puts DNS and the firewall back from its own saved state, then removes itself
     (its own `uninstall`, as the installer's --remove-system-protection does). Posture hardening
@@ -80,10 +69,12 @@ def _remove_system_helper(plan: UninstallPlan, run_as_admin: Runner, report: lis
     if not plan.system_helper:
         _remove_helper_key(report)   # no helper left to pair with: its key is a leftover secret
         return
-    removed = run_as_admin([system_sudo(), str(plan.system_helper), "uninstall"]) == 0
+    sudo = admin_prompt.system_sudo()   # the system's own by its fixed place, never one found on PATH
+    removed = bool(sudo) and run_as_admin([sudo, str(plan.system_helper), "uninstall"]) == 0
     # Forget the password sudo just took: Blackbox is going away, and an agent started from this
     # terminal next must not inherit root (the installer does the same after every sudo).
-    run_as_admin([system_sudo(), "-k"])
+    if sudo:
+        run_as_admin([sudo, "-k"])
     if removed:
         report.append("removed the system protection helper; DNS and the firewall are as they were")
         _remove_helper_key(report)

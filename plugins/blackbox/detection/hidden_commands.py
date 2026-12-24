@@ -42,6 +42,7 @@ Pure and deterministic; reads no files.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from itertools import islice
 
 from .paths.shell_scripts import MAX_DECODED_CHARS, _INTERPRETERS, _decode_bytes, _resolved, _unescape
@@ -195,8 +196,31 @@ def _shell_decodes(command: str) -> list[str]:
 
 #: A program started from an argv list in code: Python's ``subprocess.run([…])`` / ``Popen([…])`` /
 #: ``os.execv(p, […])``, and node's ``spawn('x', […])`` / ``execFile`` (the program first, then its list).
-_ARGV_LIST = re.compile(r"""\b(?:run|call|check_call|check_output|Popen|getoutput|exec[lv]p?e?|spawn[lv]p?e?)\s*\(\s*\[(?P<items>[^\]]{1,2000})\]""")
-_NODE_SPAWN = re.compile(r"""\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?P<first>(['"`])(?:\\.|(?!\2)[^\\]){1,256}\2)\s*,\s*\[(?P<items>[^\]]{0,2000})\]""")
+#: Each is a call's head up to its list's ``[``; :func:`_argv_lists` finds where the list ends.
+_ARGV_LIST = re.compile(r"""\b(?:run|call|check_call|check_output|Popen|getoutput|exec[lv]p?e?|spawn[lv]p?e?)\s*\(\s*\[""")
+_NODE_SPAWN = re.compile(r"""\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?P<first>(['"`])(?:\\.|(?!\2)[^\\]){1,256}\2)\s*,\s*\[""")
+_LONGEST_LIST = 2000
+_HEADS = ((_ARGV_LIST, 1), (_NODE_SPAWN, 0))   # (head, fewest characters in its list)
+
+
+def _argv_lists(code: str) -> list[tuple[re.Match[str], str]]:
+    """(the head, its list's text) for every argv list in *code*: what ``head[^\\]]{fewest,2000}\\]`` finds.
+
+    WHY the end is looked up: as one expression the list was read again from every head, so ``spawn('x',[``
+    repeated with no ``]`` cost the square of the text; each ``]`` is found once, and taken by bisection."""
+    closes = [at for at, char in enumerate(code) if char == "]"]
+    found = []
+    for head, fewest in _HEADS:
+        match = head.search(code)
+        while match:
+            after = bisect_left(closes, match.end())
+            close = closes[after] if after < len(closes) else -1
+            if fewest <= close - match.end() <= _LONGEST_LIST:
+                found.append((match, code[match.end():close]))
+                match = head.search(code, close + 1)
+            else:
+                match = head.search(code, match.start() + 1)
+    return found
 
 
 def _argv_commands(code: str) -> list[str]:
@@ -204,8 +228,8 @@ def _argv_commands(code: str) -> list[str]:
     'tab', 'c.txt'])`` wrote a cron job; *code* is read after :func:`_resolved` joined its literals):
     each literal item a word, any other item a ``_`` placeholder."""
     out = []
-    for match in list(_ARGV_LIST.finditer(code)) + list(_NODE_SPAWN.finditer(code)):
-        items = ([match.group("first")] if "first" in match.re.groupindex else []) + match.group("items").split(",")
+    for match, listed in _argv_lists(code):
+        items = ([match.group("first")] if "first" in match.re.groupindex else []) + listed.split(",")
         words = []
         for item in items:
             literal = _ONE_LITERAL.fullmatch(item.strip())

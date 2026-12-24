@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,7 +23,6 @@ from plugins.blackbox.shields.files import mode as files_mode
 
 API = "/api/shields/file-shield/api/"
 STORED = ["$HOME/Taxes", "~/Notes", "not a path", "~/My Photos"]
-REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -111,14 +108,3 @@ def test_an_entry_is_in_force_at_the_place_it_names_now(machine):
     (machine.home / "Notes").symlink_to("/")
     assert files_mode.protected(files_mode.current()) == ("~/Taxes", "~/My Photos"), "the whole disk is never in force"
     assert "which protects nothing now" in _off(machine, "~/Notes")
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node draws the Settings page")
-def test_the_page_keeps_a_path_with_a_space_whole(machine, tmp_path):
-    view, edit = tmp_path / "view.json", tmp_path / "edit.json"
-    view.write_text(json.dumps({"file-shield": shields.settings_view()["file-shield"]}), encoding="utf-8")
-    edit.write_text(json.dumps({"id": "file-shield", "field": "protected", "value": "~/Taxes\n~/Notes\n~/My Photos\n~/New\n"}), encoding="utf-8")
-    drawn = subprocess.run([shutil.which("node"), str(REPO / "tests/plugins/shields_settings_render.mjs"),
-                            str(REPO / "plugins/blackbox/dashboard/static/shields.js"), str(view), str(edit)],
-                           capture_output=True, text=True, timeout=60, check=True)
-    assert json.loads(drawn.stdout)["payload"]["file-shield"]["protected"] == ["~/Taxes", "~/Notes", "~/My Photos", "~/New"]

@@ -54,7 +54,7 @@ MAX_REPORT_EVENTS = 100
 #: Steps shown per session; a long session keeps the steps nearest the event.
 MAX_TIMELINE_STEPS = 40
 SESSIONS_SCANNED = 200
-#: The ingest cap on an identifier (the dashboard's ``safe_payloads.MAX_IDENTIFIER_CHARS``).
+#: The ingest cap on an identifier (``ruleset.browse_page.MAX_IDENTIFIER_CHARS``).
 MAX_IDENTIFIER_CHARS = 512
 #: Earlier threats named in the story and the facts ("Warning signs before it").
 MAX_WARNINGS = 3
@@ -101,7 +101,7 @@ _WORDED = {"What it's after", "At risk", "Agent action", "Found in"}   # hyphens
 def local_text(value: Any, limit: int) -> str:
     """Text from this machine's own logs, for the page: controls stripped and clamped.
 
-    Not :func:`..safe_payloads.safe_text`: that one defangs indicators for community-written
+    Not ``ruleset.browse_page.safe_text``: that one defangs indicators for community-written
     text, and would show the operator's own ``backup.tgz`` as ``backup[.]tgz``. These values
     were redacted when they were logged, and the page escapes them when it inserts them."""
     return log_safe(value if value is not None else "", limit)

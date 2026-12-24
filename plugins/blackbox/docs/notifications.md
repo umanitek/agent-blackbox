@@ -84,6 +84,10 @@ tree is no longer attributed to it.
 One deliverer at a time, from one feed, so nothing is shown twice and nothing is lost:
 
 - **A companion app**, while it runs, delivers instead (it already has your permission and opens the agent on a click).
+  The app you paired does so at once. Any other program that wants to show the notifications, or to mark ones nobody has
+  shown as shown, waits for your confirmation first, because Blackbox itself is silent while another program shows them.
+  Your answer covers that one running program: started again, it asks again. Until you confirm, Blackbox goes on
+  showing them.
 - Otherwise **the plugin's own notifier**:
   - macOS: Blackbox's notifier app, so notifications appear under Blackbox's name and can be
     styled or silenced in System Settings → Notifications. macOS asks once whether to allow it.

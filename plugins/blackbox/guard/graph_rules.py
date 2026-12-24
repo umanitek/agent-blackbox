@@ -33,8 +33,15 @@ from ..kernel.config import reads_graph_directly
 logger = logging.getLogger(__name__)
 
 
+#: The note on a verdict judged where the rule map can not be read (an agent's sandbox: the map is closed to agents,
+#: and the hook judges a call itself only while the engine does not answer): the local checks alone ran.
+JUDGED_WITHOUT_GRAPH = "judged without the threat graph: the rule map can not be read here (the local checks ran)"
+
+
 def detection_rules(cfg, tool_name, args):
     if getattr(cfg, 'detection_backend', 'legacy-cache') == "legacy-cache":
+        if not ruleset.map_readable():   # never read as "no rules", and no refresh started from inside a sandbox
+            return ruleset.Ruleset(), {"backend": "legacy-cache", "unread": JUDGED_WITHOUT_GRAPH}
         return ruleset.get(cfg), {"backend": "legacy-cache"}
     from ..ruleset import read_for_action
     from .. import killlist

@@ -112,22 +112,24 @@ def _scope_of(settings: Settings, permission: str, agent: str, folder: str, targ
 
 
 def _open(permission: str, scope: Scope, instance: str, what: str, pid: int, detail: str = "", target: str = "",
-          waiting: bool = False) -> bool:
+          waiting: bool = False, claim: str = "") -> bool:
     opened = requests.raise_request(permission, scope.agent, instance, scope.project, what, pid, detail=detail, target=target,
-                                    waiting=waiting)
+                                    waiting=waiting, claim=claim)
     if opened is not None:
         answers.requested(opened)
     return opened is not None
 
 
-def ask(permission: str, agent: str, instance: str, folder: str, what: str, pid: int = 0, even_on_allow: bool = False) -> bool:
+def ask(permission: str, agent: str, instance: str, folder: str, what: str, pid: int = 0, even_on_allow: bool = False,
+        claim: str = "") -> bool:
     """Opens a request for *permission* when it is on "ask" for *agent* in *folder* (*even_on_allow*:
-    on "allow" too — a broker that must not act unasked); True when one was opened."""
+    on "allow" too — a broker that must not act unasked); True when one was opened. *claim*: the agent's own words
+    when it wrote the ask itself (shown marked as its claim, limited per agent: ``requests``)."""
     settings = current()
     mode = settings.mode(BY_ID[permission], agent, folder)
     if permission in NOT_ASKED_WHOLE or (mode is not Mode.ASK and not (even_on_allow and mode is Mode.ALLOW)):
         return False
-    return _open(permission, _scope_of(settings, permission, agent, folder), instance, what, pid)
+    return _open(permission, _scope_of(settings, permission, agent, folder), instance, what, pid, claim=claim)
 
 
 #: What a broker does with a request (:func:`broker_decision`).

@@ -15,8 +15,9 @@ from plugins.blackbox import approvals, attach, shields
 from plugins.blackbox.approvals import approve_command, system_prompt
 from plugins.blackbox.dashboard import server
 from plugins.blackbox.dashboard.approval_routes import HELD_STATUS
-from plugins.blackbox.kernel import display_safety, session_token, settings
+from plugins.blackbox.kernel import display_safety, settings
 from plugins.blackbox.shields.files import mode as files_mode
+from _fake_approvals import FakeApprovals
 
 API = "/api/shields/file-shield/api/"
 NAMES = {"quotes": "~/" + '"' * 132, "longest": "~/" + "/".join(["d" * 200] * 5), "longest-of-quotes": "~/" + "/".join(['"' * 200] * 5)}
@@ -84,9 +85,7 @@ def test_approve_asks_about_a_long_name_too(machine, monkeypatch):
     reasons = machine.client.post(API + "unprotect", json={"path": name}).json()["approval"]["reasons"]
     tty = io.StringIO()
     tty.readline = lambda: "n\n"
-    monkeypatch.setattr(session_token, "read", lambda: "token")
-    monkeypatch.setattr(approve_command, "_call", lambda *_a, **_k: {"waiting": [{"id": "a" * 24, "reasons": reasons}]})
-    assert approve_command.approve("http://127.0.0.1:9", tty, run=lambda *_a: 1) == 0
+    assert approve_command.approve(FakeApprovals([("a" * 24, reasons)]), tty, run=lambda *_a: 1) == 0
     assert f"({len(name)} characters long)" in tty.getvalue()
 
 

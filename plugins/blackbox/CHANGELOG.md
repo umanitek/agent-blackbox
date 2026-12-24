@@ -38,6 +38,12 @@ that the two version fields agree.
 
 ## [Unreleased]
 
+### Security
+
+- **Notifications.** Another program can no longer show Blackbox's notifications in its place, or mark
+  ones nobody has shown as shown, without your confirmation. The companion app you paired is not asked
+  again, and Blackbox goes on showing them until you confirm.
+
 ## [1.9.2] - 2026-12-22
 
 A fixes release for 1.9.1. It closes more of macOS's private app data to agents, reads two more

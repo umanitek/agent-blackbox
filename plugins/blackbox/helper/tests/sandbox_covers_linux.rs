@@ -11,10 +11,21 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use blackbox_helper::platform::linux::sandbox::scope;
+
 const SANDBOX: &str = env!("CARGO_BIN_EXE_blackbox-sandbox");
 const HEADER: &str = "# blackbox-sandbox policy 1\n# test. sha256:0123456789abcdef\n";
 /// How long a repair may take here before the test says the cover is lost (a loaded test machine).
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How long an agent may take to start: the launcher's longest designed wait for its network rules, then a margin
+/// for a loaded machine. WHY the launcher's wait (BB-LINUX-128): on a machine where the system protection helper
+/// is installed and alive, a scoped launcher waits for the helper's rules for its policy before it starts the agent,
+/// at most the longer of `scope::READY_WAIT` and `scope::ALIVE_WAIT` (both measured from the start, `scope::wait_ready`;
+/// 15 s today), and the helper never binds a test policy's digest, so every scoped test agent there starts that late.
+/// A 10 s deadline failed every such test with "did not start".
+fn start_patience() -> Duration {
+    scope::READY_WAIT.max(scope::ALIVE_WAIT) + Duration::from_secs(10)
+}
 
 fn namespaces_work() -> bool {
     let out = Command::new(SANDBOX).arg("probe").output().expect("probe runs");
@@ -27,11 +38,74 @@ fn namespaces_work() -> bool {
     false
 }
 
+/// What a test leaves running is stopped when it ends, passed or failed (BB-LINUX-128): every launcher of *policy*
+/// is killed, and every agent scope they ran in is stopped. WHY the scope: the agent's own programs (a `setsid`
+/// loop) are in no process group the test can signal, so a test that panicked before its own clean-up left them
+/// running for good, in the same slice every later agent shares (they had loaded the test machine to 28).
+struct Kept {
+    policy: PathBuf,
+}
+
+impl Kept {
+    fn new(policy: &Path) -> Kept {
+        Kept { policy: policy.to_path_buf() }
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        stop_everything_of(&self.policy);
+    }
+}
+
+/// The test policy's digest as a scope name carries it ([`HEADER`]'s sha256, cut as `scope::unit_name` cuts it).
+const TEST_DIGEST: &str = "0123456789ab";
+
+/// Kills every launcher of *policy* and stops each agent scope they are in (the scope's unit, from the
+/// launcher's cgroup), then every EMPTY scope of the test policy's digest: a test that ended its launchers itself
+/// leaves its scope empty but listed as active, and with no launcher left there is no other way to it. WHY empty
+/// only: an empty scope runs nothing, so a parallel test's agent or another run's is never touched. Answers how
+/// many scopes it stopped.
+fn stop_everything_of(policy: &Path) -> usize {
+    let launchers = launchers(policy);
+    let mut units: Vec<String> = launchers.iter().filter_map(|pid| {
+        let cgroup = fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+        let unit = cgroup.trim().rsplit('/').next()?.to_string();
+        (unit.starts_with(scope::UNIT_PREFIX) && unit.ends_with(".scope")).then_some(unit)
+    }).collect();
+    units.sort();
+    units.dedup();
+    for pid in launchers {
+        // SAFETY: a launcher this test started (its command line names this test's policy).
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    units.extend(empty_test_scopes());
+    units.sort();
+    units.dedup();
+    for unit in &units {
+        let _ = Command::new("systemctl").args(["--user", "stop", unit]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    units.len()
+}
+
+/// Every scope of the test policy's digest that holds no process (its cgroup says `populated 0`).
+fn empty_test_scopes() -> Vec<String> {
+    let pattern = format!("{}{TEST_DIGEST}-*.scope", scope::UNIT_PREFIX);
+    let Ok(listed) = Command::new("systemctl").args(["--user", "list-units", "--type=scope", "--no-legend", "--plain", &pattern]).output()
+    else { return Vec::new() };
+    String::from_utf8_lossy(&listed.stdout).lines().filter_map(|line| line.split_whitespace().next()).filter(|unit| {
+        let group = Command::new("systemctl").args(["--user", "show", "-p", "ControlGroup", "--value", unit]).output();
+        let events = group.ok().and_then(|out| fs::read_to_string(format!("/sys/fs/cgroup{}/cgroup.events", String::from_utf8_lossy(&out.stdout).trim())).ok());
+        events.is_some_and(|events| events.lines().any(|line| line == "populated 0"))
+    }).map(str::to_string).collect()
+}
+
 /// A sandboxed agent that runs one shell script after another, as told.
 struct Agent {
     root: PathBuf,
     process: Child,
     asked: Cell<usize>,
+    _kept: Kept,
 }
 
 impl Agent {
@@ -59,7 +133,7 @@ impl Agent {
         let obey = &format!("setsid sh -c '{obey}' & while [ ! -e work/stop-the-group ]; do sleep 0.02; done; kill -STOP 0; wait");
         let process = Command::new(SANDBOX).arg("run").arg("--policy").arg(&policy).arg("--").args(["/bin/sh", "-c", obey])
             .current_dir(&root).stdin(Stdio::null()).process_group(0).spawn().unwrap();
-        Agent { root, process, asked: Cell::new(0) }
+        Agent { root, process, asked: Cell::new(0), _kept: Kept::new(&policy) }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -396,6 +470,7 @@ fn ctrl_z_in_the_terminal_does_not_stop_the_keeping() {
     fs::write(root.join("rc"), "old\n").unwrap();
     let policy = root.join("sandbox/agent.policy");
     fs::write(&policy, format!("{HEADER}ro-file {}/rc\n", root.display())).unwrap();
+    let _kept = Kept::new(&policy);
     // The agent in front of the terminal, and a program of its own session that tries the file for ever. An
     // interactive shell starts it: only a job of one is stopped by the terminal.
     fs::write(root.join("agent.sh"), "setsid sh -c 'while :; do (echo AGENT >> rc) 2>/dev/null && touch wrote; touch tried; sleep 0.01; done' & sleep 60\n").unwrap();
@@ -416,7 +491,7 @@ fn ctrl_z_in_the_terminal_does_not_stop_the_keeping() {
     let line = format!("{SANDBOX} run --policy {} -- /bin/sh agent.sh\n", policy.display());
     // SAFETY: bytes into the terminal this test made.
     unsafe { libc::write(master, line.as_ptr().cast(), line.len()) };
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + start_patience();
     while !root.join("tried").exists() {
         assert!(Instant::now() < end, "the agent did not start");
         std::thread::sleep(Duration::from_millis(10));
@@ -534,6 +609,7 @@ fn a_launcher_killed_while_it_starts_leaves_no_agent_behind() {
     fs::write(root.join("rc"), "old\n").unwrap();
     let policy = root.join("sandbox/agent.policy");
     fs::write(&policy, format!("{HEADER}ro-file {}/rc\n", root.display())).unwrap();
+    let _kept = Kept::new(&policy);
     let mark = format!("86{}", std::process::id());
     for round in 0..80u64 {
         let mut child = Command::new(SANDBOX).arg("run").arg("--policy").arg(&policy).arg("--").args(["/bin/sleep", &mark])
@@ -568,6 +644,7 @@ fn after_the_end(name: &str, scoped: bool, end: impl FnOnce(&mut Child, &Path)) 
     fs::write(root.join("rc"), "old\n").unwrap();
     let policy = root.join("sandbox/agent.policy");
     fs::write(&policy, format!("{HEADER}ro-file {}/rc\n", root.display())).unwrap();
+    let _kept = Kept::new(&policy);
     let script = "setsid sh -c 'while :; do touch alive; sleep 0.02; done' & while [ ! -e go ]; do sleep 0.02; done; (sleep 0.2; kill -KILL 0) & exec setsid sleep 60";
     let mut command = Command::new(SANDBOX);
     command.arg("run").arg("--policy").arg(&policy).arg("--").args(["/bin/sh", "-c", script]).current_dir(&root).process_group(0);
@@ -575,7 +652,7 @@ fn after_the_end(name: &str, scoped: bool, end: impl FnOnce(&mut Child, &Path)) 
         command.env("XDG_RUNTIME_DIR", root.join("no-runtime")).env_remove("DBUS_SESSION_BUS_ADDRESS");
     }
     let mut front = command.spawn().unwrap();
-    let started = Instant::now() + Duration::from_secs(10);
+    let started = Instant::now() + start_patience();
     while !root.join("alive").exists() {
         assert!(Instant::now() < started, "the agent did not start");
         std::thread::sleep(Duration::from_millis(10));

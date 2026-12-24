@@ -12,6 +12,8 @@ pub mod enforce;
 mod enforcer;
 pub mod inspect;
 pub mod install;
+pub mod polkit_action;
+pub mod setup_step;
 pub mod observe;
 mod observer;
 pub mod procfs;

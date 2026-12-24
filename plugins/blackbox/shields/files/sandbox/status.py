@@ -5,7 +5,7 @@ Usage::
 
     status(mode)["agents"]          # [{"id": "claude-code", "sandboxed": True, ...}]
     offer("codex")                  # ("supported", "")
-    protection("hermes", True)      # {"protection": "sandboxed", "protection_note": "..."}
+    protection("hermes", True)      # {"protection": "sandboxed", "protection_label": "sandboxed (kernel-enforced)", "protection_note": "..."}
 """
 
 from __future__ import annotations
@@ -26,9 +26,8 @@ APP_NOTE = ("Quit the editor first. Inside Blackbox's sandbox the editor runs wi
             "(two sandboxes can not nest): Blackbox's covers the whole editor and your protected items instead.")
 
 #: What each protection level means, in the words the dashboard shows.
-SANDBOXED = agent_hosts.PROTECTION_SANDBOXED
-HOOKS_ONLY = agent_hosts.PROTECTION_HOOKS
-SHELLS_ONLY = agent_hosts.PROTECTION_SHELLS
+#: The protection levels (``kernel.agent_hosts.PROTECTION_LABELS`` gives each one's words).
+SANDBOXED, SHELLS_ONLY, HOOKS_ONLY = "sandboxed", "shells", "hooks"
 _HERMES_NOTE = ("its terminal tool's shells and its execute_code Python run inside the sandbox; its file tools run in "
                 "Hermes itself and stay on hooks")
 _HERMES_SHELLS_NOTE = "its terminal tool's shells run inside the sandbox; its execute_code tool stays on hooks: "
@@ -81,15 +80,19 @@ def offer(agent: str) -> tuple[str, str]:
 
 
 def protection(agent: str, picked: bool) -> dict[str, str]:
-    """``{"protection", "protection_note"}`` for *agent*: kernel-enforced only when it is picked
-    and this OS can sandbox it; otherwise hooks only, said plainly."""
+    """``{"protection", "protection_label", "protection_note"}`` for *agent*: its level (sandboxed, shells or hooks: what
+    a program branches on), the level's words (what a page shows) and why. Kernel-enforced only when it is picked and
+    this OS can sandbox it; otherwise hooks only, said plainly."""
     if not picked or platform.unavailable() is not None:
-        return {"protection": HOOKS_ONLY, "protection_note": platform.unavailable() or "not picked for the sandbox"}
+        return _level(HOOKS_ONLY, platform.unavailable() or "not picked for the sandbox")
     if agent == agent_hosts.HERMES_ID:
         note = code_note(True)
-        return {"protection": SHELLS_ONLY, "protection_note": _HERMES_SHELLS_NOTE + note} if note else \
-            {"protection": SANDBOXED, "protection_note": _HERMES_NOTE}
-    return {"protection": SANDBOXED, "protection_note": _LAUNCH_NOTE}
+        return _level(SHELLS_ONLY, _HERMES_SHELLS_NOTE + note) if note else _level(SANDBOXED, _HERMES_NOTE)
+    return _level(SANDBOXED, _LAUNCH_NOTE)
+
+
+def _level(level: str, note: str) -> dict[str, str]:
+    return {"protection": level, "protection_label": agent_hosts.PROTECTION_LABELS[level], "protection_note": note}
 
 
 __all__ = ["APP_NOTE", "HOOKS_ONLY", "NOT_INSTALLED_NOTE", "SANDBOXED", "SHELLS_ONLY", "offer", "protection", "status"]

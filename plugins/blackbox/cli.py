@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import argparse
 import logging
-from typing import Any
+from typing import Any, Optional
 import time
 from . import attach, audit, community, ruleset, shields, sync
 from .approvals import add_terminal_parsers
@@ -20,14 +20,13 @@ from .kernel import agent_hosts, health, system_helper
 from .kernel.config import load_blackbox_config, reads_graph_directly
 from .kernel.dkg_client import DkgClient, DkgError
 from .attach import add_attach_parsers
-from .chat import add_blackbox_chat_args, cmd_chat
+from .chat import add_blackbox_chat_args, add_lookup_parser, cmd_chat, rules_from_engine
 from .community import add_report_parser, print_community_status
 from .curate import add_curate_parser, status_health_items
 from .dashboard import cmd_dashboard
 from .detection import cmd_setup_llm
 from .overrides import add_rules_parser
 from .setup import add_setup_parser
-from .sync import cmd_sync
 from .semantic import add_semantic_parser
 
 logger = logging.getLogger(__name__)
@@ -56,11 +55,11 @@ def setup_cli(parser: argparse.ArgumentParser) -> None:
     chat.set_defaults(func=cmd_chat)
 
     sub.add_parser("status", help="Show config, node reachability, ruleset + findings counts").set_defaults(func=_cmd_status)
+    add_lookup_parser(sub)   # one value through the engine's threat lookup (the rule map is closed to agents)
     add_semantic_parser(sub)
     add_rules_parser(sub)   # R7b: local overrides (unblock / reblock / list)
     add_setup_parser(sub)   # the full install after a Hermes plugin-catalog install
     _add_sync_parser(sub)
-
     _add_attach_parsers(sub)
     add_terminal_parsers(sub)   # approve held changes (KI-659), the person's Stop and Start (FIX-0617)
     add_report_parser(sub, compiled_community=lambda cfg: ruleset.peek(cfg).community)
@@ -117,43 +116,42 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
 
 
 def _add_sync_parser(sub) -> None:
-    sync = sub.add_parser("sync", help="Force a ruleset refresh from the DKG node")
-    sync.add_argument(
+    parser = sub.add_parser("sync", help="Force a ruleset refresh from the DKG node")
+    parser.add_argument(
         "--rebuild-store",
         action="store_true",
         help="When the node's graph store is damaged (it will not open): set it aside and start the node empty to download the graph again",
     )
-    sync.add_argument(
-        "--wait",
-        action="store_true",
-        help="Wait for DKG catch-up before refreshing the Blackbox cache",
-    )
-    sync.add_argument(
+    parser.add_argument("--wait", action="store_true", help="Wait for DKG catch-up before refreshing the Blackbox cache")
+    parser.add_argument(
         "--timeout",
         type=int,
         default=3600,
         help="Seconds to wait for complete curator catch-up with --wait (default: 3600)",
     )
-    sync.add_argument(
+    parser.add_argument(
         "--require-rules",
         action="store_true",
         help="Return non-zero if the refreshed ruleset is empty (used by installers)",
     )
-    sync.add_argument(
+    parser.add_argument(
         "--node-profile-only",
         action="store_true",
         help="Write the managed DKG node's sync profile into its config.json and exit: no transfer, "
              "no restart (used by installers before the node's service first starts it)",
     )
-    sync.set_defaults(func=cmd_sync)
+    parser.add_argument("--worker", action="store_true",
+                      help="Sync in this process, never through the running engine (the engine's own sync passes it)")
+    parser.set_defaults(func=sync.person_sync)   # through the running engine when there is one (DEC-295)
+    sync.add_read_front_parser(sub)   # the store read front's service and proof, as the installer starts them (BBD-025)
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
     cfg = load_blackbox_config()
     client = DkgClient.for_config(cfg)
     reachable = client.reachable()
-    try:
-        rs = ruleset.get(cfg)
+    try:   # WHY readable: the rule map is closed to agents; an agent's program (the assistant) asks the engine instead
+        rs = ruleset.get(cfg) if (readable := ruleset.map_readable()) else ruleset.Ruleset()
         counts = rs.counts()
     except DkgError as exc:
         print(f"Graph protection unavailable: {exc}")
@@ -165,12 +163,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if reads_graph_directly(cfg):
         print("  protection source: live local graph queries (no ruleset export)")
         print("  counts below:      confirmed graph entities; not a full-coverage proof")
-    print(f"  mode:              {cfg.mode}")
-    print(f"  block severity:    {cfg.block_severity}")
-    print(f"  context graph:     {cfg.context_graph_id}")
-    print(f"  DKG node:          {cfg.dkg_url}  [{'reachable' if reachable else 'unreachable'}]")
-    print(f"  DKG home:          {cfg.dkg_home}")
-    print(f"  DKG CLI:           {cfg.dkg_bin}")
+    settings = _engine_settings(engine := _print_engine()) or cfg   # the engine's own (and its section) when it answers
+    print(f"  mode:              {settings.mode}")
+    print(f"  block severity:    {settings.block_severity}")
+    _print_node(cfg, reachable)
     print_community_status(cfg)
     print(f"  sync interval:     {cfg.sync_interval}s")
     synced_at = getattr(rs, "synced_at", 0)
@@ -179,33 +175,103 @@ def _cmd_status(args: argparse.Namespace) -> int:
         print("  community ingest:  PAUSED by the curator")
     if getattr(rs, "curator_manifest_state", ""):
         print(f"  curator keys:      {rs.curator_manifest_state}")
-    print(f"  verified lookups:  {_verified_lookups_text(rs)}")
-    _print_health(cfg, rs, client, reachable)
-    print(f"  ruleset:           {counts['injection']} injection, "
-          f"{counts['escalation']} escalation, {counts['dependency']} dependency, "
-          f"{counts['fileaccess']} fileaccess, {counts['skill']} skill, {counts['ioc']} ioc")
-    if not reads_graph_directly(cfg):
+    if readable:   # the health items read the rules (and the findings log, closed to agents too)
+        print(f"  verified lookups:  {_verified_lookups_text(rs)}")
+        _print_health(cfg, rs, client, reachable)
+    print(f"  ruleset:           {_counts_text(counts) if readable else rules_from_engine(engine)}")
+    if readable and not reads_graph_directly(cfg):
         _print_verified_progress(cfg, rs)
-    if not any(counts.values()) and not health.node_installed(cfg, reachable):
+    if readable and not any(counts.values()) and not health.node_installed(cfg, reachable):   # unread: never "empty"
         print("  !! SETUP NEEDED:   Blackbox setup has not run — no DKG node, so the verified threat graph is not loaded.")
         print(f"                     To {health.NODE_INSTALL_HINT}.")
-    elif not any(counts.values()):
+    elif readable and not any(counts.values()):
         # KI-023: an empty ruleset is a LOUD state, never a quiet day.
         print("  !! UNPROTECTED:    threat ruleset is EMPTY — detection has no rules.")
         print("                     Run 'hermes blackbox sync --wait' to load the threat graph.")
-    _print_this_machine(cfg)
+    _print_this_machine(cfg, engine)
     _print_attached_targets()
     _print_coding_agents()
     return 0
 
 
-def _print_this_machine(cfg: Any) -> None:
+def _counts_text(counts: dict[str, int]) -> str:
+    return ", ".join(f"{counts[kind]} {kind}" for kind in ("injection", "escalation", "dependency", "fileaccess", "skill", "ioc"))
+
+
+def _print_node(cfg: Any, reachable: bool) -> None:
+    """The threat graph's node: the context graph, the node's address (and whether it answers), its home and CLI."""
+    print(f"  context graph:     {cfg.context_graph_id}")
+    print(f"  DKG node:          {cfg.dkg_url}  [{'reachable' if reachable else 'unreachable'}]")
+    print(f"  DKG home:          {cfg.dkg_home}")
+    print(f"  DKG CLI:           {cfg.dkg_bin}")
+
+
+def _print_engine() -> Any:
+    """The engine's own state, read through the bundled engine SDK client (I4, DEC-PENDING-a8f472): running or not
+    in plain words, its version, the person's Stop and the changes waiting for them. The owner client when it
+    answers as the owner's, else None — the installation checks that follow read this install directly either way."""
+    from .kernel import bundled_sdk
+    sdk = bundled_sdk.client()
+    try:
+        bb = bundled_sdk.connect()
+    except sdk.errors.EngineTooOld as old:
+        print(f"  engine:            running, but older than this command ({old.message}); restart it after an upgrade")
+        return None
+    if not bb.running:
+        state = ("starting — run `blackbox status` again in a moment" if bb.why_not_running == "starting"   # WHY not health():
+                 else "not running — start it with `blackbox dashboard`")   # no second request to an engine that did not answer
+        print(f"  engine:            {state} (the checks below read this install)")
+        return None
+    if bb.scope != "owner":   # a Client without a key this program may use: its owner calls would be refused
+        print("  engine:            running (this program does not hold Blackbox's owner key: its state is not shown)")
+        return None
+    try:
+        health, stop, waiting = bb.health(), bb.protection.get(), bb.approvals.waiting().items
+    except sdk.errors.BlackboxError as refused:
+        print(f"  engine:            running, but it did not answer ({refused.message})")
+        return None
+    print(f"  engine:            running, version {health.engine_version} ({health.state})")
+    print("  protection:        STOPPED — `blackbox start` turns it back on" if stop.stopped else "  protection:        on")
+    if waiting:
+        print(f"  waiting for you:   {len(waiting)} change(s) that turn protection down — confirm with `blackbox approve`")
+    return bb
+
+
+def _engine_settings(bb: Any) -> Any:
+    """The engine's settings (mode, block severity), or None when there is no engine or it can not answer yet (it
+    answers 503 engine_starting while it is still reading them): status never fails on the engine it diagnoses."""
+    if bb is None:
+        return None
+    from .kernel import bundled_sdk
+    try:
+        return bb.settings.get()
+    except bundled_sdk.client().errors.BlackboxError:
+        return None
+
+
+def _print_this_machine(cfg: Any, engine: Any = None) -> None:
     """The system protection helper (where installs carry it), the findings logged and the dashboard's address."""
     helper = system_helper.status_text()
     if helper:
         print(f"  system protection: {helper}")
-    print(f"  findings logged:   {audit.count_findings()}")
+    count = _findings_count(engine)
+    print(f"  findings logged:   {'could not tell (the findings log can not be read here)' if count is None else count}")
     print(f"  dashboard:         http://127.0.0.1:{cfg.dashboard_port}")
+
+
+def _findings_count(engine: Any) -> Optional[int]:
+    """The findings count: the engine's own (the owner's total, the dashboard's figure) when *engine* answers, else
+    the log's when it can be read, else None. WHY (DEC-385): the log is closed to agents, and status may run inside
+    an agent's sandbox, where reading it gives a 0 nobody read."""
+    if engine is not None:
+        from .kernel import bundled_sdk
+        try:
+            total = engine.findings.recent(limit=1).total
+        except bundled_sdk.client().errors.BlackboxError:
+            total = None
+        if isinstance(total, int) and not isinstance(total, bool):
+            return total
+    return audit.readable_findings_count()
 
 
 def _verified_lookups_text(rs: Any) -> str:

@@ -81,7 +81,7 @@ def _no_real_dashboard_pulse(monkeypatch):
     in three full runs on 2026-10-07: "assert 3 == 0" community threats). Real
     beats stay out of tests unless a test injects its own beat."""
     from plugins.blackbox.dashboard import pulse_driver
-    monkeypatch.setattr(pulse_driver, "beat_once", lambda: None)
+    monkeypatch.setattr(pulse_driver, "beat_once", lambda *_: None)
     yield
 
 

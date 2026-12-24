@@ -14,6 +14,7 @@ from plugins.blackbox.kernel.config import BlackboxConfig
 from plugins.blackbox.ruleset import community_tier, compiler, refresh_cycle
 from plugins.blackbox.ruleset import pulse_beat
 from _blackbox_fakes import dkg_client_fake
+from tests.waiting import wait_until
 
 VM_GRAPH = GRAPH   # one graph (2026-10-16): the community lives in the verified graph's shared memory
 THREAT = "ioc:domain:fresh.example"
@@ -182,11 +183,7 @@ def test_a_process_that_starts_with_an_empty_tier_applies_the_reports_already_th
     rs.synced_at = time.time()
     refresh_cycle._memory.store(rs)                                   # no community tier yet
     assert pulse_beat.pulse(cfg) is True                              # first beat = baseline probe
-    for _ in range(100):
-        if THREAT in refresh_cycle.peek(cfg).community:
-            break
-        time.sleep(0.05)
-    assert THREAT in refresh_cycle.peek(cfg).community
+    wait_until(lambda: THREAT in refresh_cycle.peek(cfg).community, timeout=5.0, what="the report already there applied")
     assert refresh_cycle.peek(cfg).community_fingerprint == pulse_module.fingerprint(graph, cfg)   # KI-208: travels with the tier
     # KI-208: a NEW process (no probe yet) whose cached tier was applied at a different
     # fingerprint applies the change on its first beat instead of baselining blind …
@@ -195,17 +192,17 @@ def test_a_process_that_starts_with_an_empty_tier_applies_the_reports_already_th
     graph.reports.append(signed_row("ioc:domain:other.example", Reporter("0xb")))
     community.PULSE._last_probe = 0.0
     assert pulse_beat.pulse(cfg) is True
-    for _ in range(100):
-        if "ioc:domain:other.example" in refresh_cycle.peek(cfg).community:
-            break
-        time.sleep(0.05)
-    assert "ioc:domain:other.example" in refresh_cycle.peek(cfg).community
-    # … and a new process whose cached tier matches the graph does not re-read it
+    wait_until(lambda: "ioc:domain:other.example" in refresh_cycle.peek(cfg).community, timeout=5.0,
+               what="the change applied on the new process's first beat")
+    # … and a new process whose cached tier matches the graph does not re-read it. WHY _beat_finished first: the
+    # beat clears its running flag only AFTER its tier is visible, so a beat started on seeing the tier alone was
+    # refused (pulse() is False) whenever the last one had not yet let go (BB-PENDING-8b0a60, the bench flake).
+    _beat_finished()
     reads_before, probes_before = graph.reads, graph.probes
     community.PULSE.reset()
     community.PULSE._last_probe = 0.0
     assert pulse_beat.pulse(cfg) is True
-    time.sleep(0.5)
+    _beat_finished()
     assert graph.probes == probes_before + 1 and graph.reads == reads_before   # the probe only, no report read
 
 

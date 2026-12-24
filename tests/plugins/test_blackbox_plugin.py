@@ -183,7 +183,7 @@ def test_blackbox_sync_parser_accepts_wait_timeout():
     parser = argparse.ArgumentParser()
     cli_mod.setup_cli(parser)
     args = parser.parse_args(["sync", "--wait", "--timeout", "45", "--require-rules"])
-    assert args.func is load_blackbox("sync").cmd_sync   # the package entry: it checks a node exists first
+    assert args.func is load_blackbox("sync").person_sync and args.worker is False   # DEC-295: engine first, else here
     assert args.wait is True
     assert args.timeout == 45
     assert args.require_rules is True
@@ -2753,7 +2753,7 @@ def test_blackbox_chat_profile_writes_identity_and_attaches(tmp_path, monkeypatc
     assert "You are Agent Blackbox" in soul
     assert "connected agents" in soul
     assert "do not call it" in soul         # the dashboard API needs the session token, which no agent holds (W1)
-    assert "findings.jsonl" in soul         # the local state files it reads instead
+    assert "hermes blackbox lookup" in soul and "ruleset.json" not in soul and "findings.jsonl" not in soul   # never a file closed to agents
     assert "Before naming any threat" in soul
     assert "never fill" in soul
     assert "Hermes default identity" in (profile_dir / "SOUL.md.before-blackbox-chat").read_text(

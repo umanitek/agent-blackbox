@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from plugins.blackbox import detection, ruleset
-from plugins.blackbox.dashboard import sync_meter
+from plugins.blackbox.sync import meter as the_meter
 from plugins.blackbox.guard import hooks as guard_hooks
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.kernel import constants, store
@@ -126,14 +126,14 @@ def test_the_sync_meter_records_what_it_sees(home, monkeypatch):
     totals = ruleset.DownloadTotals(assets=353, triples=9_000_000)
     monkeypatch.setattr(ruleset, "verified_download_totals", lambda client, cg, timeout=None: totals)
     monkeypatch.setattr(ruleset, "verified_progress", lambda cg: None)
-    monkeypatch.setattr(sync_meter, "read_recovery_backlog",
+    monkeypatch.setattr(the_meter, "read_recovery_backlog",
                         lambda dkg_home, cg: RecoveryBacklog(pending=212, logged_at="2026-12-04 01:00:00", head=565))
     cfg = SimpleNamespace(context_graph_id=GRAPH, dkg_url="http://127.0.0.1:9320", dkg_home=str(home))
-    sync_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=0)
+    the_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=0)
     assert first_load.still_loading(GRAPH)
-    monkeypatch.setattr(sync_meter, "read_recovery_backlog",
+    monkeypatch.setattr(the_meter, "read_recovery_backlog",
                         lambda dkg_home, cg: RecoveryBacklog(pending=0, logged_at="2026-12-04 09:00:00", head=353))
-    sync_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=0)
+    the_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=0)
     assert not first_load.still_loading(GRAPH)
 
 
@@ -156,10 +156,10 @@ def _meter_cannot_tell(home, monkeypatch, held: int):
     totals = ruleset.DownloadTotals(assets=held, triples=held * 3000)
     monkeypatch.setattr(ruleset, "verified_download_totals", lambda client, cg, timeout=None: totals)
     monkeypatch.setattr(ruleset, "verified_progress", lambda cg: None)
-    monkeypatch.setattr(sync_meter, "read_recovery_backlog", lambda dkg_home, cg: None)
+    monkeypatch.setattr(the_meter, "read_recovery_backlog", lambda dkg_home, cg: None)
     monkeypatch.setattr(ruleset, "peek", lambda cfg=None: SimpleNamespace(verified_scope=SimpleNamespace(ready=True, fallback="off")))
     cfg = SimpleNamespace(context_graph_id=GRAPH, dkg_url="http://127.0.0.1:9320", dkg_home=str(home))
-    return sync_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=5000)
+    return the_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=5000)
 
 
 def test_a_fresh_install_refuses_the_package_while_sync_reads_unknown_and_never_says_live(home, monkeypatch):
@@ -221,8 +221,8 @@ def test_status_says_the_first_download_is_not_complete_instead_of_live(home, mo
 
     ready = SimpleNamespace(ready=True, fallback="off", store_url="http://127.0.0.1:7878", assertion_graphs=("a",) * 25)
     healthy = SimpleNamespace(degraded=False)
-    assert sync_meter.lookup_status(ready, healthy)["state"] == "live"
-    loading = sync_meter.lookup_status(ready, healthy, loading=True)
+    assert the_meter.lookup_status(ready, healthy)["state"] == "live"
+    loading = the_meter.lookup_status(ready, healthy, loading=True)
     assert loading["state"] == "loading" and "not complete" in loading["text"]
     first_load.mark_fresh(GRAPH)
     line = cli._verified_lookups_text(SimpleNamespace(verified_scope=ready, context_graph_id=GRAPH))

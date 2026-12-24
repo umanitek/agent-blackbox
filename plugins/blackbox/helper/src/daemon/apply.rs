@@ -4,17 +4,27 @@
 use super::*;
 use super::filter_keeper::{FilterKeeper, Kept};
 
+/// One plan read: what came back, and the exact bytes of an accepted plan (saved for the next start).
+pub(super) struct PlanRead {
+    fetched: link::Fetched<Plan>,
+    body: Option<Vec<u8>>,
+}
+
 impl Helper {
-    /// Pulls the plan and applies it when it changed. Keeps the last plan when the plugin is away
-    /// or cannot prove it is Blackbox's plugin ([`link`]): nothing is ever undone for that.
-    pub(super) fn follow_plan(&self) {
+    /// Reads the plan (it may wait up to `PLAN_TIMEOUT` on a busy dashboard): the main loop runs
+    /// this on its own thread ([`super::plan_read`]) and hands the answer to [`Helper::take_plan`].
+    pub(super) fn read_plan(&self) -> PlanRead {
         let have: String = self.applied.lock().map(|applied| applied.clone()).unwrap_or_default()
             .chars().filter(char::is_ascii_alphanumeric).collect();
-        let (fetched, body) = {
-            let mut link = self.link.lock().unwrap();
-            let fetched = link.plan::<Plan>(PLAN_PATH, &format!("have={have}"), PLAN_TIMEOUT);
-            (fetched, link.take_body())
-        };
+        let mut link = self.link.lock().unwrap();
+        let fetched = link.plan::<Plan>(PLAN_PATH, &format!("have={have}"), PLAN_TIMEOUT);
+        PlanRead { fetched, body: link.take_body() }
+    }
+
+    /// Applies a plan [`Helper::read_plan`] read, when it changed. Keeps the last plan when the plugin
+    /// is away or cannot prove it is Blackbox's plugin ([`link`]): nothing is ever undone for that.
+    pub(super) fn take_plan(&self, read: PlanRead) {
+        let PlanRead { fetched, body } = read;
         let plan = match fetched {
             link::Fetched::Plan(plan) => plan,
             link::Fetched::Refused(why) => {

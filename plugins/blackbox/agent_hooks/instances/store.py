@@ -22,7 +22,7 @@ from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Iterable, Optional
 
-from ...kernel import constants
+from ...kernel import constants, protected_defaults
 from ...kernel.bounded_files import atomic_write, read_small_text
 from ...kernel.config import agent_activity
 from .model import Action, Instance, SeenRefusal
@@ -50,7 +50,9 @@ _FIELDS = {item.name for item in fields(Instance)}
 
 
 def folder() -> Path:
-    return constants.blackbox_home() / "agent-hooks" / "instances"
+    """The agent records folder: the kernel's one definition (``protected_defaults.AGENT_TIMELINES``), which the
+    hooks and every sandbox profile close to agents."""
+    return constants.blackbox_home().joinpath(*protected_defaults.AGENT_TIMELINES)
 
 
 def _action(row: object) -> Optional[Action]:
@@ -216,10 +218,24 @@ def append_action(key: str, action: Action, count: int) -> None:
 
 
 def actions(key: str, *, offset: int = 0, limit: int = 200) -> list[Action]:
-    """*key*'s timeline, oldest first."""
-    text = read_small_text(str(_actions_path(key)), MAX_ACTIONS_BYTES) or ""
+    """*key*'s timeline, oldest first: lines *offset* to *offset* + *limit* (at most 500) of its file; a line that
+    can not be read is skipped, so a page may come back shorter than *limit* while more follow."""
+    return _readable(_timeline_lines(key)[offset:offset + max(1, min(limit, 500))])
+
+
+def timeline(key: str) -> list[Action]:
+    """Every readable entry of *key*'s timeline, oldest first, in one read of its capped file
+    (:data:`MAX_ACTIONS_BYTES`). For a search by entry (the kept-prompt read): no page can end it early."""
+    return _readable(_timeline_lines(key))
+
+
+def _timeline_lines(key: str) -> list[str]:
+    return (read_small_text(str(_actions_path(key)), MAX_ACTIONS_BYTES) or "").splitlines()
+
+
+def _readable(lines: list[str]) -> list[Action]:
     out = []
-    for line in text.splitlines()[offset:offset + max(1, min(limit, 500))]:
+    for line in lines:
         try:
             found = _action(json.loads(line))
         except ValueError:

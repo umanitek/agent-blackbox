@@ -18,17 +18,17 @@ from .snapshot_config import SnapshotSyncConfig, snapshot_fields
 from dataclasses import dataclass, field
 from typing import Any, Iterator, Mapping, Optional
 
-from . import constants, yaml_files
-from .config_values import node_home, saved_entry, schema
-from .config_values.install_roots import source_roots  # re-exported: the one install-root rule
+from . import constants, protected_defaults
+from .config_values import install_roots, node_home, saved_entry, schema
 from .config_values import (_as_bool, _as_int, _as_float, _env_or, _first_env,
                             _default_dkg_url, _is_default_dkg_home, _fallback_mode)
 from .config_values.semantic import SemanticConfig, semantic_config
 from .host_secrets import read_host_secret
-from .protected_defaults import DEFAULT_PROTECTED_PATHS, default_protected_paths   # re-exported: callers read them here
+from .protected_defaults import default_protected_paths
 
-#: Re-exported: callers read the category list from here.
+#: Re-exported: callers (and tests) read these here: the category list, the one install-root rule, the default protected paths.
 DETECTION_CATEGORIES = schema.DETECTION_CATEGORIES
+source_roots, DEFAULT_PROTECTED_PATHS = install_roots.source_roots, protected_defaults.DEFAULT_PROTECTED_PATHS
 
 logger = logging.getLogger(__name__)
 
@@ -167,13 +167,14 @@ class BlackboxConfig:
 
 
 def _blackbox_entry() -> dict[str, Any]:
-    """Return the ``plugins.entries.blackbox`` mapping (:mod:`.config_values.saved_entry`: the last
-    good one while the file cannot be read; empty before any good read)."""
+    """The ``plugins.entries.blackbox`` mapping, as :func:`.config_values.saved_entry.read` answers it."""
     return saved_entry.read()
 
 
 #: What a status route says for the mode before the saved settings were ever read in this process.
 MODE_STARTING = "starting"
+#: Why the saved settings were never readable here, in plain words ("" once read, and while no read failed: starting).
+settings_unread_reason = saved_entry.unread_reason
 
 
 def settings_known() -> bool:

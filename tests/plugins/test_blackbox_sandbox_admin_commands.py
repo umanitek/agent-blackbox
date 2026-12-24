@@ -325,14 +325,14 @@ def test_a_claim_whose_job_never_starts_lapses(monkeypatch):
 
 
 def test_sandbox_exec_and_script_run_the_words_after_them():
-    """Max's macOS half follows a pass-through program to the real one: both are pass-through programs too."""
+    """The macOS half follows a pass-through program to the real one: both are pass-through programs too."""
     from plugins.blackbox.kernel import admin_programs
     assert {"sandbox-exec", "script"} <= admin_programs.PASS_THROUGH
     assert admin_programs.refused_program(["script", "-q", "/dev/null", "su"]) in ("script", "su")
 
 
 def test_admin_commands_is_offered_with_ask_by_default_and_an_ask_reaches_the_go_between(shown, monkeypatch):
-    """Sara's final gate (1.9.1): every administrator finding is fixed, so the person may set it, Ask by default; no
+    """The security review's final gate (1.9.1): every administrator finding is fixed, so the person may set it, Ask by default; no
     "arrives with the next release" note. The catalogue as shipped, not this file's stand-in."""
     shipped = next(each for each in permissions.PERMISSIONS if each.id == admin.PERMISSION)
     assert shipped.controllable and shipped.default is permissions.Mode.ASK and not shipped.note

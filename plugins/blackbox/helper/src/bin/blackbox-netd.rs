@@ -12,8 +12,14 @@
 const SANDBOX_NAME: &str = "blackbox-sandbox";
 
 fn main() {
-    // Started as the agent sandbox launcher (the install's copy of this program, unprivileged).
     let called = std::env::args_os().next().unwrap_or_default();
+    // Through the password dialog (pkexec), Set up only: asked before ANY other dispatch, so no other call — under
+    // any of this program's names — runs with Blackbox's dialog (review A2).
+    let all: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(code) = blackbox_helper::platform::elevated(&called.to_string_lossy(), &all) {
+        std::process::exit(code);
+    }
+    // Started as the agent sandbox launcher (the install's copy of this program, unprivileged).
     if std::path::Path::new(&called).file_name().is_some_and(|name| name == SANDBOX_NAME) {
         std::process::exit(blackbox_helper::platform::sandbox_main(std::env::args_os().skip(1).collect()));
     }

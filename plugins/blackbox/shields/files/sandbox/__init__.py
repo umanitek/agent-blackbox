@@ -9,7 +9,7 @@ launcher starts the real program inside the profile. GUI editors (Cursor, Windsu
 inside it on request (:func:`open_app`, decision D10). An agent started any other way keeps
 Layer 1 only (the hooks) — and the dashboard shows which sessions are sandboxed (:func:`proven`).
 
-Choice per agent (decision D7, Amos 2026-11-21: agents keep ``sudo``): a sandbox can not run
+Choice per agent (decision D7, 2026-11-21: agents keep ``sudo``): a sandbox can not run
 setuid programs, so sandboxing is OFF until the person picks agents (``shields.file-shield.
 sandboxed``). Adding an agent applies at once; removing one turns protection down and waits for
 the person (it is a protecting list).

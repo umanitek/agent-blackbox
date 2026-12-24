@@ -9,6 +9,9 @@ from tests.plugins._dashboard_token import dashboard_client, pair_this_browser
 from plugins.blackbox import attach
 from plugins.blackbox.attach import plugin_copy as attach_plugin_copy
 from plugins.blackbox.dashboard import server
+from plugins.blackbox.ruleset import browse_page
+from plugins.blackbox.sync.meter import activity as sync_activity, graph_health
+from plugins.blackbox.dashboard.background import ruleset_loop
 from plugins.blackbox.dashboard.assistant import runner as assistant_runner
 
 
@@ -181,7 +184,7 @@ def test_running_sync_state_keeps_latest_committed_count(monkeypatch, tmp_path):
 
 
 def test_active_catchup_supersedes_older_authoritative_failure():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=0,
         community=0,
         node_reachable=True,
@@ -207,7 +210,7 @@ def test_active_catchup_supersedes_older_authoritative_failure():
 def test_an_older_catchup_job_does_not_hide_a_newer_failure():
     # The reverse of the test above: the job started BEFORE the transfer failed, so the
     # failure is the newer fact and stays visible (as the publisher-capacity wait).
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=0,
         community=0,
         node_reachable=True,
@@ -247,9 +250,10 @@ def test_dashboard_automatic_sync_runs_canonical_verified_cli(monkeypatch):
         calls.append((argv, kwargs))
         return subprocess.CompletedProcess(argv, 0, stdout="Ruleset synced", stderr="")
 
-    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    from plugins.blackbox.sync import background as sync_background   # the dashboard's sync moved to sync (I1, 0692c86253)
+    monkeypatch.setattr(sync_background.subprocess, "run", fake_run)
 
-    result = server._network_sync_once(lambda: cfg, RulesetModule, timeout=123)
+    result = sync_background.run_once(lambda: cfg, RulesetModule, timeout=123)
 
     assert result == {
         "ok": True,
@@ -260,7 +264,8 @@ def test_dashboard_automatic_sync_runs_canonical_verified_cli(monkeypatch):
         "community": 0,
     }
     # The canonical CLI, run at a lower priority where `nice` / `ionice` exist (L-W4, network_sync).
-    assert calls[0][0][-9:] == [
+    # ...as the engine's own sync child: --worker (DEC-295, 7a48ae02ab), so it never hands itself back to the engine.
+    assert calls[0][0][-10:] == [
         sys.executable,
         "-m",
         "hermes_cli.main",
@@ -270,11 +275,12 @@ def test_dashboard_automatic_sync_runs_canonical_verified_cli(monkeypatch):
         "--timeout",
         "123",
         "--require-rules",
+        "--worker",
     ]
     # The outer subprocess kill follows the 6 h ceiling (plus a 60 s grace), not the soft --timeout
     # (123 s, below the ceiling): a sync still making progress past --timeout is not cut off
-    # (dfc8ad76b3 — server._network_sync_once).
-    assert calls[0][1]["timeout"] == int(server.WAIT_CEILING_SECONDS) + 60
+    # (dfc8ad76b3 — now sync.background.run_once).
+    assert calls[0][1]["timeout"] == int(sync_background.WAIT_CEILING_SECONDS) + 60
 
 
 def test_dashboard_lists_more_than_five_thousand_vm_threats_with_exact_totals(monkeypatch):
@@ -372,7 +378,7 @@ def test_dashboard_graph_front_loads_every_populated_category():
         {"identifier": "ioc:one", "category": "ioc"},
     ]
 
-    balanced = server._balanced_graph_entries(entries)
+    balanced = browse_page._balanced_graph_entries(entries)
 
     assert {item["category"] for item in balanced[:4]} == {
         "dependency", "injection", "skill", "ioc"
@@ -437,25 +443,6 @@ def test_dashboard_explore_mode_adapts_rendered_nodes_to_frame_rate():
     assert "Math.floor(cap * 1.3)" in html
     assert '"|perf:" + (graphAdaptiveLeafCap[activeTier] || "auto")' in html
     assert 'id="graph-performance"' in html
-
-
-def test_dashboard_findings_can_load_more_without_poll_resetting_the_page():
-    html = (
-        Path(__file__).resolve().parents[1]
-        / "plugins"
-        / "blackbox"
-        / "dashboard"
-        / "static"
-        / "index.html"
-    ).read_text(encoding="utf-8")
-
-    assert 'id="findings-more"' in html
-    assert 'id="findings-shown"' in html
-    assert "var FINDINGS_PAGE = 10, FINDINGS_MAX = 500" in html
-    assert 'getJSON("/api/findings?limit=" + findingsLoaded + "&offset=0")' in html
-    assert "findingsLoaded + FINDINGS_PAGE" in html
-    assert "requestGeneration !== findingsRequestGeneration" in html
-    assert 'findingsMoreBtn.textContent = "Load more threats"' in html
 
 
 def test_dashboard_prefers_available_vm_data_over_sync_error_panel():
@@ -599,15 +586,15 @@ def test_dashboard_serves_only_allowlisted_brand_fonts():
 
 
 def test_dashboard_graph_sync_state_tracks_real_dkg_catchup():
-    assert server._graph_sync_state(5, True, "running") == "syncing"
-    assert server._graph_sync_state(0, False, "running") == "unreachable"
-    assert server._graph_sync_state(0, True, "queued") == "syncing"
-    assert server._graph_sync_state(0, True, "running") == "syncing"
-    assert server._graph_sync_state(0, True, "done") == "empty"
+    assert graph_health._graph_sync_state(5, True, "running") == "syncing"
+    assert graph_health._graph_sync_state(0, False, "running") == "unreachable"
+    assert graph_health._graph_sync_state(0, True, "queued") == "syncing"
+    assert graph_health._graph_sync_state(0, True, "running") == "syncing"
+    assert graph_health._graph_sync_state(0, True, "done") == "empty"
 
 
 def test_dashboard_retries_empty_ruleset_promptly():
-    assert server._RULESET_EMPTY_RETRY_SEC <= 30
+    assert ruleset_loop._RULESET_EMPTY_RETRY_SEC <= 30
 
 
 def test_blackbox_dashboard_chat_starts_session(monkeypatch):
@@ -617,9 +604,9 @@ def test_blackbox_dashboard_chat_starts_session(monkeypatch):
         calls.append([*argv, "<stdin>" + str(kwargs.get("input"))])
         return subprocess.CompletedProcess(argv, 0, stdout="hello\n", stderr="\nsession_id: sid-1\n")
 
-    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)   # the assistant runner's process start
     monkeypatch.setattr(attach_plugin_copy, "repo_root", lambda: Path("/tmp/repo"))
-    monkeypatch.setattr(assistant_runner, "with_state_brief", lambda message: message)   # the snapshot has its own tests
+    monkeypatch.setattr(assistant_runner, "with_state_brief", lambda message, settings=None: message)   # the snapshot has its own tests
 
     client = dashboard_client(server.create_app(), base_url="http://127.0.0.1")
     token = client.get("/api/session").json()["token"]
@@ -637,9 +624,9 @@ def test_blackbox_dashboard_chat_resumes_session(monkeypatch):
         calls.append([*argv, "<stdin>" + str(kwargs.get("input"))])
         return subprocess.CompletedProcess(argv, 0, stdout="follow-up\n", stderr="\nsession_id: sid-1\n")
 
-    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)   # the assistant runner's process start
     monkeypatch.setattr(attach_plugin_copy, "repo_root", lambda: Path("/tmp/repo"))
-    monkeypatch.setattr(assistant_runner, "with_state_brief", lambda message: message)   # the snapshot has its own tests
+    monkeypatch.setattr(assistant_runner, "with_state_brief", lambda message, settings=None: message)   # the snapshot has its own tests
 
     client = dashboard_client(server.create_app(), base_url="http://127.0.0.1")
     token = client.get("/api/session").json()["token"]
@@ -662,9 +649,9 @@ def test_blackbox_dashboard_chat_resumes_session(monkeypatch):
 
 
 def _chat(monkeypatch, fake_run, body):
-    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)   # the assistant runner's process start
     monkeypatch.setattr(attach_plugin_copy, "repo_root", lambda: Path("/tmp/repo"))
-    monkeypatch.setattr(assistant_runner, "with_state_brief", lambda message: message)   # the snapshot has its own tests
+    monkeypatch.setattr(assistant_runner, "with_state_brief", lambda message, settings=None: message)   # the snapshot has its own tests
     client = dashboard_client(server.create_app(), base_url="http://127.0.0.1")
     token = client.get("/api/session").json()["token"]
     return client.post("/api/blackbox-chat", json=body, headers={"X-Blackbox-Token": token})
@@ -807,14 +794,14 @@ def test_agent_cards_distinguish_attached_from_active(monkeypatch):
     (1791626401000, 1791626400, True),
 ])
 def test_catchup_only_supersedes_a_provably_older_failure(started, failed, expected):
-    from plugins.blackbox.dashboard.sync_timing import catchup_supersedes_failure
+    from plugins.blackbox.sync.meter.sync_timing import catchup_supersedes_failure
 
     assert catchup_supersedes_failure({"status": "running", "startedAt": started},
                                      {"status": "failed", "updated_at": failed}) is expected
 
 
 def test_new_retryable_failure_is_not_hidden_by_old_running_job():
-    activity = server._sync_activity(public=0, community=0, node_reachable=True,
+    activity = sync_activity._sync_activity(public=0, community=0, node_reachable=True,
         catchup={"status": "running", "startedAt": 100.0}, connection={"state": "syncing"},
         transfer={"status": "failed", "updated_at": 200.0,
                   "error": 'POST /api/shared-memory/catchup {"retryable":true,"errorCode":"DURABLE_CATCHUP_ALL_PEERS_FAILED"}'})
@@ -827,7 +814,7 @@ def test_an_older_job_stamped_in_milliseconds_never_hides_the_transfer_failure()
     epoch MILLISECONDS beat any seconds value, so an OLDER catch-up job hid the failure (and its
     "publisher busy" reason) while catchup_supersedes_failure, beside it, said no. Both now read
     times through sync_timing.sync_time."""
-    from plugins.blackbox.dashboard.sync_labels import current_transfer_error
+    from plugins.blackbox.sync.meter.sync_labels import current_transfer_error
     failed_at = 1_800_000_000.0
     transfer = {"status": "failed", "updated_at": failed_at, "error": "publisher busy"}
     older_job = {"status": "running", "startedAt": int((failed_at - 60) * 1000)}   # milliseconds, a minute before

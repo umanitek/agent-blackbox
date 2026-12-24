@@ -68,16 +68,18 @@ def test_a_linux_notice_never_calls_the_machine_a_mac(monkeypatch):
     import importlib
     import sys
 
-    from plugins.blackbox.shields.network import notices
+    from plugins.blackbox.shields.network import alert_words, notices
     monkeypatch.setattr(sys, "platform", "linux")
-    linux = importlib.reload(notices)
+    words = importlib.reload(alert_words)   # the machine's words (HERE) are worked out where the table lives
+    linux = importlib.reload(notices)      # and the notifier takes them from it
     try:
         monkeypatch.setattr(linux.system_report, "snapshot", lambda: {"posture": {"passwordless_sudo": "yes"}, "at": 1})
         monkeypatch.setattr(linux.api, "alerts", list)
         [sudo] = linux.shield_alerts()
         assert "this computer" in sudo.text and "this computer" in sudo.detail
-        said = [sudo.text, sudo.detail] + [text for kind, (_title, text) in linux.WORDS.items() if kind != "firewall-changed"]
+        said = [sudo.text, sudo.detail] + [text for kind, (_title, text) in words.WORDS.items() if kind != "firewall-changed"]
         assert not [text for text in said if "Mac" in text]
     finally:
         monkeypatch.undo()
+        importlib.reload(alert_words)
         importlib.reload(notices)

@@ -28,7 +28,7 @@ from types import SimpleNamespace
 import pytest
 
 from _trader_attack_table import ATTACKS, TABLES
-from test_blackbox_trader_shield_attacks import _scenario_setting, shield   # shield: the attack-table fixture
+from _trader_attack_support import _scenario_setting, shield   # shield: the attack-table fixture
 from plugins.blackbox import detection, shields
 from plugins.blackbox.community import sharing as community_sharing
 from plugins.blackbox.community.report_cli import report_command

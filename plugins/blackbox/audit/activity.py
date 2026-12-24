@@ -1,14 +1,16 @@
 """The merged local activity timeline the dashboard shows.
 
 Reads the audit and findings logs back into one severity-tagged event stream
-(:func:`read_audit`, :func:`count_audit`, :func:`read_local_activity`).
+(:func:`read_audit`, :func:`count_audit`, :func:`read_local_activity`), and one
+row of it as a typed record (:class:`ActivityRow`, what the engine maps).
 """
 
 from __future__ import annotations
 
 import json
-from typing import Any, Optional
-from ..kernel import constants
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional
+from ..kernel import constants, protected_defaults
 from ..kernel.bounded_files import read_jsonl
 from . import log_store
 from .findings import _bounded_context, finding_of, is_confirmed
@@ -25,6 +27,9 @@ _EVENT_SEVERITY = {
     "file_access": "info",
     "dependency_install": "info",
 }
+#: The event of the row the merged feed adds for each finding, beside the row of the action it was met in: a
+#: finding's own row, never an action of its own (:func:`count_actions_since`).
+FINDING_EVENT = "flagged"
 
 
 def _finding_event_rows() -> list[dict[str, Any]]:
@@ -40,7 +45,7 @@ def _finding_event_rows() -> list[dict[str, Any]]:
             out.append({
                 "ts": rec.get("ts") or 0,
                 "iso": rec.get("iso") or "",
-                "event": "flagged",
+                "event": FINDING_EVENT,
                 "framework": finding.get("framework") or rec.get("framework") or default_fw,
                 "workspace": finding.get("workspace") or rec.get("workspace") or (rec.get("detail") or {}).get("workspace"),
                 "severity": finding.get("severity") or "warning",
@@ -81,21 +86,20 @@ def read_audit(limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
 
 def _activity_log_paths() -> list[Any]:
     """Every log the activity readers merge — the cache key's files."""
-    home = log_store._home()
     paths = [path for path, _ in log_store._audit_files()]
-    paths += [home / "file_access.jsonl", home / "dependencies.jsonl"]
+    paths += [log_store.log_file(place) for place in (protected_defaults.AGENT_FILE_ACCESS, protected_defaults.AGENT_DEPENDENCIES)]
     return paths + [path for path, _ in log_store._findings_files()]
 
 
 def _raw_activity() -> list[dict[str, Any]]:
     """Every audit, file-access and dependency row on disk, each tagged with its event and
     framework (fresh rows, unsorted) — what both activity builders start from."""
-    home = log_store._home()
     raw: list[dict[str, Any]] = []
     for path, framework in log_store._audit_files():
         raw.extend(_tag_events(log_store._load_jsonl(path, "event"), "event", framework))
-    raw.extend(_tag_events(log_store._load_jsonl(home / "file_access.jsonl", "file_access"), "file_access"))
-    raw.extend(_tag_events(log_store._load_jsonl(home / "dependencies.jsonl", "dependency_install"), "dependency_install"))
+    for place, event in ((protected_defaults.AGENT_FILE_ACCESS, "file_access"),
+                         (protected_defaults.AGENT_DEPENDENCIES, "dependency_install")):
+        raw.extend(_tag_events(log_store._load_jsonl(log_store.log_file(place), event), event))
     return raw
 
 
@@ -109,6 +113,58 @@ def count_audit() -> int:
     """How many rows the activity feed holds (:func:`read_audit`'s pager total) — the same
     cached list, so a dashboard poll re-reads no log that has not changed."""
     return len(log_store.cached(f"audit:{log_store._home()}", _activity_log_paths(), _load_merged_audit))
+
+
+def count_actions_since(since: float) -> int:
+    """How many agent actions the activity feed (:func:`read_audit`'s rows) holds from *since* on (unix seconds):
+    every row but a finding's own (:data:`FINDING_EVENT`). Exact, from the same cached list, read newest first up to
+    the first older row. WHY not a page's length: a client that counted one page of the feed read "500+" on a busy
+    day, and counted each finding's row as one more action."""
+    count = 0
+    for row in log_store.cached(f"audit:{log_store._home()}", _activity_log_paths(), _load_merged_audit):
+        if (row.get("ts") or 0) < since:
+            break   # the list is newest first: every row after this one is older too
+        if row.get("event") != FINDING_EVENT:
+            count += 1
+    return count
+
+
+@dataclass(frozen=True)
+class ActivityRow:
+    """One row of :func:`read_audit` as a typed record (engine SDK I1, as ``FindingRow`` for a finding): only what an
+    activity list shows of it — when, which event and agent, the tool, its call id, the hook's decision and its
+    findings' titles. Never the row's arguments, result or conversation snapshot: they have no field. Plain values
+    as the log holds them; sanitising and caps stay the caller's.
+
+    Usage::
+
+        rows = [audit.ActivityRow.of(row) for row in audit.read_audit(limit=20)]
+    """
+
+    at: float = 0.0
+    event: str = ""
+    framework: str = ""
+    tool_name: str = ""
+    tool_call_id: str = ""
+    decision: str = ""
+    finding_count: int = 0
+    finding_titles: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, row: Mapping[str, Any]) -> ActivityRow:
+        """*row* (an audit row, or a flagged row of the merged feed that holds one ``finding``) as a record."""
+        detail = row.get("detail") if isinstance(row.get("detail"), Mapping) else {}
+        found = row.get("findings") if isinstance(row.get("findings"), list) else [row.get("finding")]
+        titles = tuple(str(each.get("title") or "") for each in found if isinstance(each, Mapping))
+        count = row.get("findingCount")
+        ts = row.get("ts")
+        return cls(at=float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0.0,
+                   event=str(row.get("event") or ""), framework=str(row.get("framework") or ""),
+                   tool_name=str(detail.get("tool_name") or ""), tool_call_id=str(detail.get("tool_call_id") or ""),
+                   decision=str(detail.get("decision") or ""),
+                   finding_count=count if isinstance(count, int) and not isinstance(count, bool) and count >= 0
+                   else len(titles),
+                   finding_titles=titles)
 
 
 def _tool_action(tool_name: Any, args: Any) -> str:
@@ -184,6 +240,7 @@ def _threat_row(row: dict[str, Any], finding: dict[str, Any], detail: dict[str, 
         "found_in": finding.get("found_in") or "",  # where an injection was met (a closed word)
         "evidence": finding.get("evidence") or "",
         "decision": detail.get("decision") or "",
+        "occurrence": finding.get("occurrence") or "",   # this meeting: the id v1's gated conversation read takes
         # What led to it (the turn that asked), redacted and size-capped; local only.
         "context": _bounded_context(detail.get("context")),
     }

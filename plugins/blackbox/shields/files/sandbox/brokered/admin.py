@@ -12,7 +12,7 @@ own dialog and its own run: no password, grant or sudo timestamp is kept between
   this go-between adds the person's own yes, never a way round those.
 * The run is a job (the dialog waits for the person); the audit row names the program and the exit code, never the
   command line (an argument may be a token).
-* Running a command as an administrator is the platform's (``platform.run_as_admin(argv, prompt, folder) -> (code, output)``, run in "/" on every OS (K3: never a folder
+* Running a command as an administrator is the platform's (``kernel.admin_prompt.run_as_admin(argv, prompt, folder) -> (code, output)``, run in "/" on every OS (K3: never a folder
   the agent can write; *folder* is the asker's, for the platform's checks only), which the dialog says,
   macOS: AppleScript ``do shell script … with administrator privileges``; Linux: ``pkexec``). A machine whose
   platform has none yet answers 501, saying so (LES-160).
@@ -31,14 +31,19 @@ import os
 import shlex
 import threading
 import time
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Mapping
 
 from ..... import audit
 from .....kernel import admin_programs
-from .....kernel.agent_hosts import product_name
+# The system's own administrator dialog, one runner per OS (``kernel.admin_prompt``): the runner (None on an OS without
+# one: the door answers 501, LES-160); whether the person cancelled the dialog; its own checks of the command, run BEFORE
+# anyone is asked (security review K4); and where the system writes the command line (security review C7).
+from .....kernel.admin_prompt import (ADMIN_LOG_NOTE as LOG_NOTE, admin_dialog_cancelled as dialog_cancelled,
+                                      admin_refusal as platform_refusal, run_as_admin)
+from .....kernel.agent_hosts import UNKNOWN_AGENT, product_name
 from .....kernel.display_safety import show_hidden
 from ....shield_api import ShieldApiError, ShieldContext
-from .. import permissions, platform
+from .. import permissions
 from ..permissions import Mode
 from .asking import Asking, Planned, decide
 
@@ -47,16 +52,6 @@ MAX_ARGS = 64
 #: The most characters the command may take in the dialog, so it is always shown whole.
 MAX_COMMAND_CHARS = 600
 NOT_HERE = "Running a command as an administrator for an agent is not supported on this machine yet; run it yourself."
-#: The platform's runner (None while this machine's platform has none).
-run_as_admin: Optional[Callable[[list[str], str, str], tuple[int, str]]] = getattr(platform, "run_as_admin", None)
-#: ``(exit code, output) -> bool``: whether the person cancelled the system's dialog (each OS's own signal: osascript's
-#: -128, pkexec's dismissed dialog); an OS without one never says so.
-dialog_cancelled: Callable[[int, str], bool] = getattr(platform, "admin_dialog_cancelled", lambda code, output: False)
-#: ``(argv, prompt, folder) -> refusal``: the platform's own checks of the command (a file the agent can change, a word
-#: relative to no folder …), run BEFORE anyone is asked (security review K4); "" = none. An OS without one has none.
-platform_refusal: Callable[[list[str], str, str], str] = getattr(platform, "admin_refusal", lambda argv, prompt, folder: "")
-#: What the person is told about where the command line is written (Linux: pkexec logs it, security review C7).
-LOG_NOTE: str = getattr(platform, "ADMIN_LOG_NOTE", "")
 #: Programs never run as an administrator for an agent, and the rule that finds them behind a pass-through program: ONE
 #: kernel list every layer reads (security review C4b/c, K2; LES-137).
 NOT_RUN_AS_ADMIN = admin_programs.NOT_RUN_AS_ADMIN
@@ -132,7 +127,7 @@ def run(context: ShieldContext, body: Mapping[str, Any]) -> Planned:
     argv = list(body["argv"])
     # Every OS runs the command in "/" (K3: never a folder the agent can write); the dialog and the question say so, so a
     # relative path means what the person reads. The asker's folder goes to the platform for its checks only.
-    text = prompt(product_name(asked.agent) if asked.agent else "An AI agent", line, asked.folder)
+    text = prompt(product_name(asked.agent) if asked.agent else UNKNOWN_AGENT, line, asked.folder)
     if refusal := platform_refusal(argv, text, asked.folder):   # K4: before the question, never after the person's yes
         raise ShieldApiError(403, f"Blackbox does not run this as an administrator: {refusal}")
     _admitted(session)

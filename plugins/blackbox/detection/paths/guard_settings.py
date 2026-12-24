@@ -359,12 +359,12 @@ def tampering(tool_name: str, args: Any) -> tuple[str, str]:
         real = path_spelling.resolved(path_spelling.absolute(access["path"], action_context.working_folder()) or access["path"])   # through a link
         return access["tool"], "write" if any(_file_tool_tampers({**access, "path": spelling}, args) for spelling in dict.fromkeys((access["path"], real))) else ""
     if tool in protected.CODE_TOOLS and isinstance(args, dict) and isinstance(args.get("code"), str):
-        return tool, "code" if _code_tampers(args["code"]) else ""
+        return tool, "code" if _code_tampers(args["code"]) or guard_commands.imports_root_step(args["code"]) else ""
     if tool in shell_shapes.SHELL_TOOLS:
         # Read WHOLE, not by the first and last part as the other checks read a long command:
         # a change in the middle of a long one must not pass.
         command = shell_shapes.whole_command_from_args(tool_name, args)
-        return tool, "long" if len(command) > MAX_COMMAND_CHARS else "command" if _text_tampers(command) else ""
+        return tool, "long" if len(command) > MAX_COMMAND_CHARS else "command" if _text_tampers(command) or any(guard_commands.imports_root_step(code) for code, _ in shell_files.inline_runs(command)) else ""
     return tool, "page" if _other_tool_tampers(tool, args) else ""
 
 
@@ -376,7 +376,7 @@ def _run_tampers(run: script_files.ScriptRun, call: dict[str, str]) -> str:
     text = run.text or ""
     runs_commands = bool(_RUNS_COMMANDS.search(text)) and any(
         " " in literal.group(2) and _text_tampers(literal.group(2)) for literal in _LITERAL.finditer(text))
-    return "code" if _code_tampers(text, run.argv) or runs_commands else ""
+    return "code" if _code_tampers(text, run.argv) or runs_commands or guard_commands.imports_root_step(text) else ""
 
 
 def _script_tampering(tool: str, args: Any) -> str:
@@ -397,4 +397,4 @@ def detect_guard_tamper(tool_name: str, args: Any, cfg: Optional[BlackboxConfig]
     tool, how = tampering(tool_name, args)
     how = "firewall" if how == "command" and firewall.takes_firewall_down(shell_shapes.whole_command_from_args(tool_name, args)) else how
     evidence = _EVIDENCE[how] if how else _script_tampering(tool, args)
-    return [_finding(tool, evidence)] if evidence else []
+    return [_finding(tool, evidence)] if evidence else guard_commands.root_step_flag(tool, action_parsing.file_access_arg(tool_name, args), _written_text(args))

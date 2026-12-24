@@ -41,6 +41,8 @@ Public surface:
 * :func:`stage_for` (+ :class:`Stage`, :class:`Enforcement`, :class:`StageResult`) —
   a community threat's local stage from the counted-author list (R3); :func:`clusters_for`
   (+ :class:`Clusters`) — the partner and established clusters behind it (the lab trigger reads them).
+* :func:`canonical_tool` — a tool's name as a report may carry it (a host tool verbatim, else ``mcp-tool`` or
+  ``other``): the dashboard's read-only view names tools by the same rule (DEC-332).
 * :func:`record_verified_sighting` / :func:`publish_due_digests` — the
   seen-again counter: tally verified matches, publish one weekly digest (R2b).
 * :mod:`shadow` — the shadow phase (R15): the MONITOR clamp and the §12 metrics log.
@@ -69,12 +71,14 @@ Usage::
 from __future__ import annotations
 
 from .report_builder import build_false_positive_quads, build_report_quads, build_retraction_quads
-from .sighting import injection_host_identifier, sighting_fields
+from .sighting import canonical_tool, injection_host_identifier, sighting_fields
 from .membership import (ADMISSION_TEXT, JOIN_STATE_TEXT, Admission, JoinState, MembershipStatus,
                          ensure_community_subscription, ensure_report_lane, read_join_state,
                          read_membership_status)
 from .sharing import ALREADY_SEALED_REPLY, NEVER_SHARED_SOURCES, CommunitySharePolicy, spawn_community_share
 from .graph_stats import community_agents, contributing_agent_count, most_reported_threats, reports_signed_by
+from . import page   # the community page's counts and their reads (dashboard and v1)
+from .page import MEMBERSHIP_STATUS, MembershipStatusCache, ReportsReader, page_counts, reports_reader, use_reports_reader
 from .verification import ReportVerifier, VerifiedReport, verify_report_rows
 from .report_signer import network_environment
 from .aggregation import CommunityRule, aggregate_community_reports
@@ -123,6 +127,7 @@ __all__ = [
     "COMMUNITY_PAUSE_SUBJECT",
     "EVIDENCE_REFERENCE",
     "JOIN_STATE_TEXT",
+    "MEMBERSHIP_STATUS",
     "NEVER_SHARED_SOURCES",
     "PULSE",
     "VERIFIED_GRAPH_KINDS",
@@ -136,8 +141,10 @@ __all__ = [
     "Enforcement",
     "JoinState",
     "MembershipStatus",
+    "MembershipStatusCache",
     "ReadState",
     "ReportVerifier",
+    "ReportsReader",
     "Stage",
     "StageResult",
     "VerifiedReport",
@@ -148,6 +155,7 @@ __all__ = [
     "build_false_positive_quads",
     "build_report_quads",
     "build_retraction_quads",
+    "canonical_tool",
     "clusters_for",
     "cmd_report",
     "community_agents",
@@ -171,6 +179,8 @@ __all__ = [
     "manifest_on_day",
     "most_reported_threats",
     "network_environment",
+    "page",
+    "page_counts",
     "pool",
     "print_community_status",
     "publish_due_copies",
@@ -180,6 +190,7 @@ __all__ = [
     "read_membership_status",
     "read_verified_reports",
     "record_verified_sighting",
+    "reports_reader",
     "reports_signed_by",
     "reputation",
     "retry_due_shares",
@@ -191,6 +202,7 @@ __all__ = [
     "stage_for",
     "trust_panel",
     "trust_status_lines",
+    "use_reports_reader",
     "verified_manifest_history",
     "verify_report_rows",
 ]

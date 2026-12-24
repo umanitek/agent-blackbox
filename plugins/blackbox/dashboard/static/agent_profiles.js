@@ -1,9 +1,11 @@
 /*
- * The agent profiles pages, drawn by agent_pages.js's window:
+ * The agent profiles pages, drawn by agent_pages.js's window, from the engine's v1 API through the page's v1 client
+ * (`/v1-client.js`, loaded on first use with a dynamic import, so this stays a classic script beside agent_pages.js):
  *
- *   #agents/profiles                          GET /api/agent-instances/profiles
+ *   #agents/profiles                          engine().agents.profiles()         GET /api/v1/agents/profiles
  *       every config home of every agent: hooked or not, and what keeps the hooks from running
- *   #agents/profile?agent=&home=&project=     GET /api/agent-instances/profile (+ the profiles row)
+ *   #agents/profile?agent=&home=&project=     engine().agents.profile(agent, home, project)
+ *                                             GET /api/v1/agents/profiles/detail (+ the profiles row)
  *       what that profile operates under, read by the core from the real files: the program and
  *       its signer, the instruction files in effect with their text AS SERVED (redacted by the
  *       core), the settings per scope (permission mode, allow / deny, model, environment names),
@@ -11,7 +13,8 @@
  *       problems. An empty *home* means the agent's default config home.
  *
  * Views only: nothing here derives a fact. Text is set with textContent (an instruction file's
- * text is shown inside <pre>, never as markup).
+ * text is shown inside <pre>, never as markup). An error the v1 client throws is shown as a failed read
+ * (V.failed), as a failed fetch was.
  */
 (function (global) {
   "use strict";
@@ -34,11 +37,16 @@
     return holder;
   }
   function profileHref(row) { return V.href("profile", { agent: row.agent, home: row.home }); }
+  /** The v1 client's agents namespace (AgentProfile list, AgentProfileDetail): imported once, on the first page drawn. */
+  function agents() { return window.blackboxV1().then(function (engine) { return engine.agents; }); }   // /v1-loader.js
+  function profileRows() {
+    return agents().then(function (api) { return api.profiles(); }).then(function (page) { return list(obj(page).items).map(obj); });
+  }
 
   V.pages.profiles = function (_params, target, setTitle) {
     setTitle("Profiles", "Agents");
-    V.getJSON("/api/agent-instances/profiles").then(function (answer) {
-      var rows = list(obj(answer).profiles).map(obj), parts = V.table(["Agent", "Config home", "Hooks", "Problems", ""]);
+    profileRows().then(function (rows) {
+      var parts = V.table(["Agent", "Config home", "Hooks", "Problems", ""]);
       rows.forEach(function (row) {
         var problems = list(row.problems).map(function (problem) { return PROBLEM_WORDS[obj(problem).kind] || str(obj(problem).kind); });
         var line = el("tr", problems.length ? "ai-late" : "");
@@ -95,16 +103,17 @@
     return holder;
   }
   function programGrid(detail, problemsRow) {
-    var grid = el("div", "wev-facts"), signer = obj(detail.signer);
+    var grid = el("div", "wev-facts");
     V.fact(grid, "Agent", str(detail.name) || str(detail.agent));
     V.fact(grid, "Config home", str(detail.home), true);
     V.fact(grid, "Project", str(detail.project), true);
     V.fact(grid, "Hooks", problemsRow ? (problemsRow.hooked ? "Blackbox's hooks in" : "not hooked") : "");
     V.fact(grid, "Program", [str(detail.program), str(detail.version)].filter(Boolean).join(" — "), true);
     V.fact(grid, "Signer", str(detail.signature));
-    if (signer.kind) V.fact(grid, "Signature", [str(signer.kind), str(signer.signer), str(signer.team) ? "team " + signer.team : "",
-                                                 signer.verified === true ? "verified" : signer.verified === false ? "does not verify" : "not checked",
-                                                 signer.notarised ? "notarised" : ""].filter(Boolean).join(" · "));
+    // v1 carries the code signature flat on the detail (signer_kind, signer, team, verified, notarised).
+    if (detail.signer_kind) V.fact(grid, "Signature", [str(detail.signer_kind), str(detail.signer), str(detail.team) ? "team " + detail.team : "",
+                                                       detail.verified === true ? "verified" : detail.verified === false ? "does not verify" : "not checked",
+                                                       detail.notarised ? "notarised" : ""].filter(Boolean).join(" · "));
     V.fact(grid, "Sessions kept in", str(detail.sessions_path) + (detail.sessions_path && !detail.sessions_exist ? " (none yet)" : ""), true);
     V.fact(grid, "Running with", names(detail.running_flags));
     return grid;
@@ -113,12 +122,10 @@
   var SIGNATURE_RECHECK_MS = 4000;
   V.pages.profile = function (params, target, setTitle) {
     var agent = str(params.get("agent")), home = str(params.get("home")), project = str(params.get("project"));
-    V.getJSON("/api/agent-instances/profiles").then(function (answer) {
-      var rows = list(obj(answer).profiles).map(obj);
+    profileRows().then(function (rows) {
       // An empty home is the agent's default config home (an instance records "" for it).
       var row = rows.filter(function (item) { return item.agent === agent && (home ? item.home === home : item["default"]); })[0] || null;
-      var query = "agent=" + encodeURIComponent(agent) + "&home=" + encodeURIComponent(row ? row.home : home) + (project ? "&project=" + encodeURIComponent(project) : "");
-      return V.getJSON("/api/agent-instances/profile?" + query).then(function (detail) {
+      return agents().then(function (api) { return api.profile(agent, row ? row.home : home, project || undefined); }).then(function (detail) {
         detail = obj(detail);
         setTitle("Profile", str(detail.name) || agent);
         var risks = V.section("Risk notes");

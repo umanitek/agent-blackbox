@@ -14,6 +14,9 @@ and the lease by which a companion app says "I am showing them".
   the feed for that long (renew before it runs out; 0 gives it up); the plugin's own notifier is
   silent meanwhile.
 * ``POST /api/notifications/delivered`` ``{"seq": N}`` → the feed is shown up to ``N``.
+  Both go through the engine's entries v1 uses (``engine.notifications``): from a program the person has not confirmed,
+  a claim, or a mark past notices nobody has shown, is held (428, as every held change), and a program that can not be
+  told apart from others is refused (403).
 * ``POST /api/notifications/test`` → ``{sent, delivery: {outcome, detail}, notifier}`` — hands one
   harmless notification to the system now; ``sent`` is true only when the system took it
   (``outcome``: ``delivered`` | ``fallback`` | ``not-shown``).
@@ -93,14 +96,38 @@ def register(app: Any, swr: Cache) -> None:
                              "holder": notify.holder(), "categories": list(notify.CATEGORIES)}, headers=NO_CACHE)
 
     _register_writes(app, notify)
+    _register_pages(app)
+
+
+def _silencing(request: Any, change: Callable[..., Any], asked: Any, answer: Callable[[Any], dict[str, Any]]) -> Any:
+    """*change* (the engine's lease or mark) for the process that asks, answered as these routes always did (*answer*),
+    held 428 in the approval gate's shape, or refused 403."""
+    from fastapi.responses import JSONResponse
+
+    from ... import approvals, engine
+    from ..approval_routes import HELD_STATUS, deliverer, held_answer, is_companion
+    from ..session_gate import asker_of
+    asker = asker_of(request)
+    try:
+        result = change(asked, deliverer(asker), lambda: is_companion(asker, approvals.STORE))
+    except engine.notifications.CallerUnverified as unknown:
+        return JSONResponse({"error": str(unknown)}, status_code=403, headers=NO_CACHE)
+    if result.approval is not None:
+        return JSONResponse(held_answer(approvals.STORE, result.approval.id), status_code=HELD_STATUS, headers=NO_CACHE)
+    if result.value is None:   # refused or too long to show: never applied
+        return JSONResponse({"error": "; ".join(result.problems) or approvals.system_prompt.TOO_LONG}, status_code=400, headers=NO_CACHE)
+    return JSONResponse(answer(result.value), headers=NO_CACHE)
 
 
 def _register_writes(app: Any, notify: Any) -> None:
-    """The lease, the delivered cursor, the test notification — and the page itself."""
-    from fastapi.responses import FileResponse, JSONResponse
+    """The lease, the delivered cursor, the test notification and the system's own settings."""
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+
+    from ... import engine
 
     @app.post("/api/notifications/lease")
-    def notifications_lease(body: dict[str, Any]) -> Any:
+    def notifications_lease(request: Request, body: dict[str, Any]) -> Any:
         holder = str(body.get("holder") or "")[:40]
         if not holder:
             return JSONResponse({"error": "holder is required"}, status_code=400, headers=NO_CACHE)
@@ -110,11 +137,14 @@ def _register_writes(app: Any, notify: Any) -> None:
             seconds = math.nan
         if not math.isfinite(seconds):
             return JSONResponse({"error": "seconds must be a number"}, status_code=400, headers=NO_CACHE)
-        return JSONResponse({"seconds": notify.claim(holder, seconds), "delivered": notify.delivered()}, headers=NO_CACHE)
+        asked = engine.models.LeaseRequest(holder=holder, seconds=seconds)
+        return _silencing(request, engine.notifications.lease, asked,
+                          lambda lease: {"seconds": lease.seconds, "delivered": lease.delivered})
 
     @app.post("/api/notifications/delivered")
-    def notifications_delivered(body: dict[str, Any]) -> Any:
-        return JSONResponse({"delivered": notify.mark_delivered(_int(body.get("seq")))}, headers=NO_CACHE)
+    def notifications_delivered(request: Request, body: dict[str, Any]) -> Any:
+        return _silencing(request, engine.notifications.mark_delivered,
+                          engine.models.DeliveredMark(seq=_int(body.get("seq"))), lambda cursor: {"delivered": cursor.delivered})
 
     @app.post("/api/notifications/test")
     def notifications_test() -> Any:
@@ -129,6 +159,11 @@ def _register_writes(app: Any, notify: Any) -> None:
     @app.post("/api/notifications/settings")
     def notifications_settings() -> Any:
         return JSONResponse({"opened": notify.open_notification_settings()}, headers=NO_CACHE)
+
+
+def _register_pages(app: Any) -> None:
+    """The dashboard's notifications page, its script and the "Allow Blackbox to notify you" card's."""
+    from fastapi.responses import FileResponse
 
     @app.get("/notifications")
     def notifications_page() -> Any:

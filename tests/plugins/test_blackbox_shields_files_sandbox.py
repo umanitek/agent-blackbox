@@ -1,7 +1,7 @@
 """File Shield, Layer 2 — AI agents inside an OS sandbox built from the protected list
 (plugins/blackbox/shields/files/sandbox; proposal "Process-level file protection" §03, local-only).
 
-Amos, 2026-11-21: protection at the process level, so an agent can not get around it with a
+Product decision, 2026-11-21: protection at the process level, so an agent can not get around it with a
 script, a compiled program or an interpreter. Decisions honoured: D7 (agents keep ``sudo`` — so
 the sandbox is a per-agent choice, off by default), D10 (Cursor/Windsurf relaunched inside it).
 

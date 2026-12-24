@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -112,7 +111,7 @@ def test_report_switched_on_by_hand_without_an_opt_in_is_an_action_item_not_shar
 
 
 def test_status_and_the_dashboard_pass_the_consent_state_to_health():
-    for path in ("plugins/blackbox/cli.py", "plugins/blackbox/dashboard/community_routes.py"):
+    for path in ("plugins/blackbox/cli.py", "plugins/blackbox/dashboard/operator_health.py"):
         assert "sharing_consent_problem=community.consent.why_not()" in Path(path).read_text(encoding="utf-8"), path
 
 

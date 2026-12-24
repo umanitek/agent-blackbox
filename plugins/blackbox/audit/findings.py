@@ -8,13 +8,15 @@ framework helpers serve the CLI and dashboard.
 
 from __future__ import annotations
 
+import copy
 import logging
 import time
 from typing import Any, Optional
-from ..kernel import agent_hosts, constants
+
+from ..kernel import agent_hosts, constants, protected_defaults
 from ..kernel.bounded_files import read_jsonl
-from . import finding_display, log_store, tamper
-from . import redaction
+from . import finding_display, log_store, redaction, tamper
+from .finding_summaries import _finding_summary
 
 logger = logging.getLogger(__name__)
 
@@ -37,13 +39,16 @@ def _bounded_context(ctx: Any) -> Optional[dict[str, Any]]:
     if not isinstance(ctx, dict):
         return None
     out: dict[str, Any] = {}
+    cut = bool(ctx.get("truncated"))   # the caller's own cut, and below every cut made here
     raw_turns = ctx.get("turns")
     if isinstance(raw_turns, list) and raw_turns:
+        cut = cut or len(raw_turns) > _CONTEXT_MAX_TURNS
         turns: list[dict[str, str]] = []
         for turn in raw_turns[-_CONTEXT_MAX_TURNS:]:
             if not isinstance(turn, dict):
                 continue
             text = redaction.sanitize_text(str(turn.get("text") or ""), _CONTEXT_TURN_CHARS)
+            cut = cut or text.endswith(redaction.TRUNCATED)
             if not text:
                 continue
             turns.append({
@@ -56,9 +61,10 @@ def _bounded_context(ctx: Any) -> Optional[dict[str, Any]]:
         val = ctx.get(key)
         if isinstance(val, str) and val:
             out[key] = redaction.sanitize_text(val, _CONTEXT_FIELD_CHARS)
+            cut = cut or out[key].endswith(redaction.TRUNCATED)
     if not out:
         return None
-    if ctx.get("truncated"):
+    if cut:   # WHY here: this is where the kept conversation is cut, so it is the one place that knows
         out["truncated"] = True
     return out
 
@@ -93,6 +99,7 @@ def _flatten_finding_row(rec: dict[str, Any], default_fw: str) -> dict[str, Any]
         # The one tool call (or sandbox refusal) this row is about: distinct calls stay distinct rows.
         "tool_call_id": str(detail.get("tool_call_id") or ""),
         "identifier": finding.get("identifier"),
+        "occurrence": str(finding.get("occurrence") or ""),   # this time it was met ("" in a row written before DEC-290)
         "category": finding.get("category"),
         "severity": finding.get("severity"),
         "title": finding.get("title"),
@@ -160,6 +167,27 @@ def read_findings(limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
     return _all_findings()[offset : offset + limit]
 
 
+def finding_by_occurrence(occurrence: str) -> Optional[dict[str, Any]]:
+    """A COPY of the one finding row met as *occurrence* (with its local ``context``); None for "" or no such row
+    (DEC-290). A copy: the rows are one cached list every reader shares."""
+    row = next((row for row in _all_findings() if occurrence and row.get("occurrence") == occurrence), None)
+    return copy.deepcopy(row) if row is not None else None
+
+
+def record_strict(event: str, detail: dict[str, Any]) -> bool:
+    """One audit row (the same shape as every row, so the activity views show it) that says whether it was kept
+    (``record`` never says): for a read the person must be able to see — when this answers False, the read is refused
+    (DEC-290: a read nobody can see did not happen). True means kept: in the log, or, while another process holds the
+    logs' lock, in the ``.pending-records`` side file the next append merges in. False: it could not be written (the
+    disk, or a detail the log can not encode) — never an exception."""
+    try:
+        log_store._append_jsonl(log_store.log_file(protected_defaults.AGENT_AUDIT),
+                                _row(event, detail, framework="", workspace=str(constants.hermes_home())))
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def _all_findings() -> list[dict[str, Any]]:
     files = log_store._findings_files()
     key = f"findings:{log_store._home()}"
@@ -195,6 +223,11 @@ def blocked_counts_by_identifier(limit: int = _FIRED_SCAN_LIMIT) -> dict[str, in
 
 def count_findings() -> int:
     return len(_all_findings())
+
+
+def readable_findings_count() -> Optional[int]:
+    """:func:`count_findings`, or None when a findings log is there but can not be read (``log_store.findings_readable``)."""
+    return count_findings() if log_store.findings_readable() else None
 
 
 #: Who records File Shield's OS-sandbox refusals: not an agent (any sandboxed agent's program), so
@@ -245,15 +278,16 @@ def record(
     event: str,
     findings: Optional[list[dict[str, Any]]] = None,
     detail: Optional[dict[str, Any]] = None,
-) -> None:
-    """Append an audit record; on findings also append to findings.jsonl.
+) -> bool:
+    """Append an audit record; on findings also append to findings.jsonl. Answers whether the rows were kept
+    (False: the log could not be written); it never raises, so the hook path stays fail-open.
 
     *findings* are Finding dicts (evidence already redacted). *detail* is extra
     context (tool name, ids, args) and is redacted again here before writing.
     """
     # Profile-level identity is local-only and lets the dashboard keep
     # separate Hermes homes from inheriting each other's activity.
-    _record(event, findings, detail, framework="", workspace=str(constants.hermes_home()))
+    return _record(event, findings, detail, framework="", workspace=str(constants.hermes_home()))
 
 
 def record_for(framework: str, *, event: str, workspace: str = "",
@@ -267,86 +301,46 @@ def record_for(framework: str, *, event: str, workspace: str = "",
             framework=framework, workspace=workspace)
 
 
+def _row(event: str, detail: Optional[dict[str, Any]], *, framework: str, workspace: str) -> dict[str, Any]:
+    """The ONE audit row shape (``_record``'s and ``record_strict``'s): when, which event, whose, the detail redacted."""
+    now = time.time()
+    base: dict[str, Any] = {"ts": now, "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "event": event,
+                            "workspace": workspace}
+    if framework:
+        base["framework"] = framework
+    if detail:
+        # Redact the detail normally, but rebuild ``detail.context`` via ``_bounded_context``: a plain ``redact``
+        # would re-clamp the conversation snapshot to the 1200-char ``input``/``prompt`` cap.
+        raw_context = detail.get("context") if isinstance(detail, dict) else None
+        base["detail"] = redaction.redact(detail)
+        bounded = _bounded_context(raw_context) if isinstance(raw_context, dict) else None
+        if bounded:
+            base["detail"]["context"] = bounded
+        elif isinstance(base["detail"], dict):
+            base["detail"].pop("context", None)
+    return base
+
+
 def _record(event: str, findings: Optional[list[dict[str, Any]]], detail: Optional[dict[str, Any]],
-            *, framework: str, workspace: str) -> None:
+            *, framework: str, workspace: str) -> bool:
+    """The rows written; whether they were kept (the tamper count after them is bookkeeping: its failure is logged)."""
     try:
-        now = time.time()
-        base = {
-            "ts": now,
-            "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
-            "event": event,
-            "workspace": workspace,
-        }
-        if framework:
-            base["framework"] = framework
-        if detail:
-            # Redact the detail normally, but rebuild ``detail.context`` via
-            # ``_bounded_context``: a plain ``redact`` would re-clamp the
-            # conversation snapshot to the 1200-char ``input``/``prompt`` cap.
-            raw_context = detail.get("context") if isinstance(detail, dict) else None
-            base["detail"] = redaction.redact(detail)
-            bounded = _bounded_context(raw_context) if isinstance(raw_context, dict) else None
-            if bounded:
-                base["detail"]["context"] = bounded
-            elif isinstance(base["detail"], dict):
-                base["detail"].pop("context", None)
-        if findings:
-            base["findingCount"] = len(findings)
-            base["findings"] = [_finding_summary(f) for f in findings]
-        suffix = f".{framework}" if framework else ""
-        log_store._append_jsonl(log_store._home() / f"audit{suffix}.jsonl", base)
-        for finding in findings or []:
-            log_store._append_jsonl(log_store._home() / f"findings{suffix}.jsonl", {**base, "finding": _finding_summary(finding)})
-        tamper.note(event, findings, detail, tamper.acting_agent(framework, detail, NOT_AGENTS))   # every refusal passes here, whoever made it
+        base = _row(event, detail, framework=framework, workspace=workspace)
+        summaries = [_finding_summary(f) for f in findings or []]   # one each: both logs carry its occurrence id
+        if summaries:
+            base["findingCount"], base["findings"] = len(summaries), summaries
+        log_store._append_jsonl(log_store.log_file(protected_defaults.AGENT_AUDIT, framework), base)
+        for summary in summaries:
+            log_store.append_finding(log_store.log_file(protected_defaults.AGENT_FINDINGS, framework),
+                                     {**base, "finding": summary}, framework)
     except Exception as exc:  # pragma: no cover - fail open  # health: allow BLE001 -- recording never stops the hook (moved from record)
         logger.debug("blackbox: audit record failed: %s", exc)
-
-
-def _finding_summary(finding: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "identifier": finding.get("identifier"),
-        "category": finding.get("category"),
-        "severity": finding.get("severity"),
-        "title": finding.get("title") and redaction.sanitize_text(str(finding["title"]), 300),
-        "framework": finding.get("framework") or "hermes",
-        "tool_name": finding.get("tool_name"),
-        "evidence": redaction.sanitize_text(str(finding.get("evidence") or ""), 700),
-        "confirmed": bool(finding.get("confirmed", True)),
-        "candidate": bool(finding.get("candidate", not finding.get("confirmed", True))),
-        "source": str(finding.get("source") or ("public" if finding.get("confirmed", True) else "heuristic")),
-        "ts": time.time(),
-        # threat profiles: the sighting the guard attached; it and the title pass the redactor too (review 2026-11-28).
-        "sighting": {redaction.sanitize_text(str(k), 64): redaction.sanitize_text(str(v), 128) for k, v in (finding.get("sighting") or {}).items()},
-        # Where an injection was met — a closed word (constants.INJECTION_CONTEXTS), never content.
-        "found_in": _found_in(finding),
-        # What the person should do now (a landed package: its removal command and the
-        # install-scripts warning, KI-603) — Blackbox's own words, bounded.
-        **({"advice": redaction.sanitize_text(str(finding["advice"]), 500)} if finding.get("advice") else {}),
-        # A rule of the person's own (source "custom": File Shield, protected paths) is never shared;
-        # its fields (the item, path and route) are what the hits list shows, so they are kept,
-        # redacted and bounded. Every other finding keeps none (unchanged).
-        **({"fields": _local_fields(finding)} if finding.get("source") == "custom" else {}),
-    }
-
-
-def _local_fields(finding: dict[str, Any]) -> dict[str, str]:
-    fields = finding.get("fields")
-    if not isinstance(fields, dict):
-        return {}
-    return {str(key)[:32]: redaction.sanitize_text(str(value), 400) for key, value in list(fields.items())[:8]
-            if isinstance(value, (str, int, float, bool))}
-
-
-def _found_in(finding: dict[str, Any]) -> str:
-    """The closed context an injection finding was met in ("in-tool-output", …), or ""."""
-    fields = finding.get("fields")
-    context = fields.get("context") if isinstance(fields, dict) else None
-    return context if context in constants.INJECTION_CONTEXTS else ""
-
-
-# ---------------------------------------------------------------------------
-# File-access visibility log ($BLACKBOX_HOME/file_access.jsonl)
-# ---------------------------------------------------------------------------
+        return False
+    try:
+        tamper.note(event, findings, detail, tamper.acting_agent(framework, detail, NOT_AGENTS))   # every refusal passes here, whoever made it
+    except Exception as exc:  # pragma: no cover - fail open  # health: allow BLE001 -- the rows are kept; a count never stops the hook
+        logger.debug("blackbox: audit tamper count failed: %s", exc)
+    return True
 
 
 def record_file_access(tool: str, path: str, mode: str) -> None:
@@ -360,7 +354,7 @@ def record_file_access(tool: str, path: str, mode: str) -> None:
     """
     try:
         now = time.time()
-        log_store._append_jsonl(log_store._home() / "file_access.jsonl", {
+        log_store._append_jsonl(log_store.log_file(protected_defaults.AGENT_FILE_ACCESS), {
             "ts": now,
             "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
             "tool": str(tool or "")[:120],
@@ -381,7 +375,7 @@ def record_dependency(ecosystem: str, name: str, version: str, tool: str = "") -
     """
     try:
         now = time.time()
-        log_store._append_jsonl(log_store._home() / "dependencies.jsonl", {
+        log_store._append_jsonl(log_store.log_file(protected_defaults.AGENT_DEPENDENCIES), {
             "ts": now,
             "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
             "ecosystem": str(ecosystem or "")[:40],
@@ -396,5 +390,5 @@ def record_dependency(ecosystem: str, name: str, version: str, tool: str = "") -
 
 def read_file_access(limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
     """Return file-access visibility records newest-first, paged."""
-    rows = read_jsonl(log_store._home() / "file_access.jsonl")
+    rows = read_jsonl(log_store.log_file(protected_defaults.AGENT_FILE_ACCESS))
     return rows[::-1][offset : offset + limit]

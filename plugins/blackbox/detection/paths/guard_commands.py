@@ -30,11 +30,12 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Iterable
+from typing import Iterable, Optional
 
-from ...kernel import own_processes
+from ...kernel import own_processes, threat_ids
 from ...kernel.whole_numbers import whole_number
 from ..command_line import globs
+from ..finding import KIND_FLAG_ONLY, Finding
 from ...kernel.linear_search import AnyOf, Chain, foreign
 from . import firewall
 from .shell_words import _segment_end, _words
@@ -53,12 +54,47 @@ def _same_command(*steps: str) -> Chain:
 _PLUGIN_OFF = re.compile(r"\bplugins?\s+(?:disable|remove|uninstall|rm|delete)\b(?P<plugin>[^|;&\n]*)", re.IGNORECASE)
 _SWITCH_OFF = AnyOf(
     _same_command(r"\bconfig\s+(?:set|unset|edit|delete|remove)\b", "(?:blackbox|plugins)"),
-    r"\bblackbox\s+(?:detach|uninstall|settings|approve|rules\s+(?:unblock|allow|override|remove))\b",
+    # forget-agent: the person's re-trust of a developer's own agent (P7) — person-only, like approve (PM, 2026-12-21)
+    r"\bblackbox\s+(?:detach|uninstall|settings|approve|forget-agent|rules\s+(?:unblock|allow|override|remove))\b",
+    # running setup's root step through the system's password window (DEC-355): the person's click only. Code that
+    # IMPORTS it is :func:`imports_root_step` (refused when run, flagged when written).
+    r"-m\s+[\w.]*\bsetup\.elevate\b",
     _same_command(r"\bblackbox\s+(?:attach|setup)\b", "--no-(?:auto|protect)"),
     # The person's consent to share, and their reporter key, are theirs to give (argparse takes any
     # unambiguous prefix: ``--enable-s``, ``--cons``). The dashboard's switch waits for approval; this did not.
     _same_command(r"\bblackbox\s+report\b", r"\s--(?:en|con|rest)"),
     _same_command(r"\b(?:pip3?|uv\s+pip|uv\s+tool|pipx)\s+uninstall\b", "hermes"), flags=re.IGNORECASE)
+#: Code that imports setup's root step or the Set up click's ticket (DEC-355): ``import_module('…setup.elevate…')``,
+#: ``from|import …setup.elevate`` / ``…root_ticket``, ``from …setup|kernel import … elevate|root_ticket``. WHY
+#: ``{0,160}``: an open-ended gap after each ``from … import`` re-reads the rest of the line from every start
+#: (quadratic: test_blackbox_linear_patterns); an import list is never that long.
+_ROOT_STEP_IMPORT = re.compile(
+    r"\bimport_module\(\s*['\"][\w.]*\bsetup\.elevate\b"
+    r"|\b(?:from|import)\s+[\w.]*\b(?:setup\.elevate|root_ticket)\b"
+    r"|\bfrom\s+[\w.]*\b(?:setup|kernel)\s+import\b[^;\n]{0,160}\b(?:elevate|root_ticket)\b")
+
+
+def imports_root_step(text: str) -> bool:
+    """True when *text* (code or a command) imports setup's root step or the click's ticket: refused when an agent RUNS
+    it, flagged when it only writes it (a test, a fix: the root step's own refusal of agents is the boundary)."""
+    return bool(_ROOT_STEP_IMPORT.search(text or ""))
+
+
+#: The flag an agent's WRITE of code importing setup's root step leaves (recorded, never refused: DEC-355).
+ROOT_STEP_CODE = "blackbox-root-step-code"
+
+
+def root_step_flag(tool: str, access: Optional[dict[str, str]], text: str) -> list[Finding]:
+    """A flag-only finding when a file tool's *access* writes *text* that imports setup's root step, else []."""
+    if not access or access.get("mode") != "write" or not imports_root_step(text):
+        return []
+    return [Finding(identifier=threat_ids.fileaccess_identifier(tool, ROOT_STEP_CODE), category="fileaccess",
+                    severity="medium", title="Code that imports Blackbox's setup root step",
+                    advice="Recorded, not refused: running it is refused, and the root step refuses any AI agent itself.",
+                    tool_name=tool, matched=ROOT_STEP_CODE, evidence="written code imports setup.elevate or root_ticket",
+                    confirmed=False, source="custom", kind=KIND_FLAG_ONLY, fields={})]
+
+
 #: ``systemctl`` verbs that stop or disturb a unit: the stopping ones, ``set-property`` (a memory or
 #: CPU limit of 1 starves it), ``edit`` (an override replaces what it runs) and ``clean`` (its state).
 _UNIT_VERBS = frozenset({"stop", "disable", "mask", "kill", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart",

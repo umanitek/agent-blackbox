@@ -1,0 +1,55 @@
+{
+  "about": "Test vectors for the engine proof and the companion app's signatures. Every value here is test data, not a secret. The spec is docs/sdk/native-clients.md.",
+  "owner": "test-vector-owner-key-not-a-secret",
+  "proof_hmac_of_owner": "c906c9b69161278ab4d42c9f8b4a6a75f071ee21f53937d0e2e403b1d0c648e6",
+  "bearer": "2bda79f95ab67a76e224776aed656cd5e95d07d204750e8b7768ae38dbc505b6",
+  "proofs": [
+    {
+      "nonce": "test-nonce-0001",
+      "port": 9700,
+      "instance_id": "i-000000000001",
+      "message": "blackbox-engine-proof/v1\ntest-nonce-0001\n9700\ni-000000000001",
+      "proof": "96d93e28d47d41be22f97d334ae7303da477e5bc71b210d3f1c2ce6831cf688d"
+    },
+    {
+      "nonce": "A-_b",
+      "port": 61873,
+      "instance_id": "i-0000000000ab",
+      "message": "blackbox-engine-proof/v1\nA-_b\n61873\ni-0000000000ab",
+      "proof": "4098f97b727e2ae5a1c5b06faa6e511171848ab7988b40bcf0eb4111e53a5682"
+    },
+    {
+      "nonce": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "port": 1,
+      "instance_id": "i-ffffffffffff",
+      "message": "blackbox-engine-proof/v1\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n1\ni-ffffffffffff",
+      "proof": "137be7e9867b175faf2aea380a57f1a8daeb502fbb18059845b391361a768fd4"
+    }
+  ],
+  "pairing": {
+    "current_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "new_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "message": "pair:202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "proof": "cdf52d7f8dd5b6986da05fc766d7a2b96ba3ea17c53472ae09a61c362d554421"
+  },
+  "answers": [
+    {
+      "paired_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "verb": "approve",
+      "id": "a1b2c3d4e5f60718",
+      "route": "/api/shields/file-shield/api/permission-set",
+      "body_sha256": "abababababababababababababababababababababababababababababababab",
+      "message": "approve:a1b2c3d4e5f60718:/api/shields/file-shield/api/permission-set:abababababababababababababababababababababababababababababababab",
+      "proof": "9d16cf70693704669d6a89e672d958d7aa28221b927a28942061524cc706f670"
+    },
+    {
+      "paired_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "verb": "deny",
+      "id": "a1b2c3d4e5f60718",
+      "route": "/api/shields/file-shield/api/permission-set",
+      "body_sha256": "abababababababababababababababababababababababababababababababab",
+      "message": "deny:a1b2c3d4e5f60718:/api/shields/file-shield/api/permission-set:abababababababababababababababababababababababababababababababab",
+      "proof": "3c1504ea8a207463b407053a6ff7fcda9a28009fba673883c87f7b4c01944e86"
+    }
+  ]
+}

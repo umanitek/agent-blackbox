@@ -26,7 +26,7 @@ from .. import community
 from ..kernel import heavy_job
 from ..kernel.config import BlackboxConfig, load_blackbox_config, reads_graph_directly
 from ..kernel.dkg_client import DkgClient
-from . import community_tier, curator_tier, disk_cache, locks
+from . import community_tier, curator_tier, disk_cache, live, locks
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,9 @@ def _background_pulse(config: BlackboxConfig) -> None:
     try:
         from . import refresh_cycle   # lazy: refresh_cycle imports this module
 
+        # BB-098: lookups paused by a store that did not answer are re-measured on the beat, so the
+        # pause ends when the store is back, not at the next agent action.
+        live.remeasure(getattr(refresh_cycle.peek(config), "verified_scope", None))
         client = DkgClient.for_config(config)
         if reads_graph_directly(config):
             from .direct.community import refresh

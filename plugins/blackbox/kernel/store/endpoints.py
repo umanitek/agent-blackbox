@@ -41,7 +41,6 @@ Usage::
 
 from __future__ import annotations
 
-import hmac
 import json
 import os
 import secrets
@@ -55,6 +54,7 @@ from typing import Any, NamedTuple, Optional
 
 from .. import config, constants, local_http
 from ..bounded_files import atomic_write
+from ..secret_compare import same_secret
 from .blocked_ports import BROWSER_BLOCKED_PORTS
 from .client import loopback_store_url
 from . import platform
@@ -215,7 +215,7 @@ def prove_front(port: int, dkg_home: Optional[str | Path] = None, *, node_uid: O
         return f"the store's read front on port {port} did not answer ({exc})"
     expected = node_proof(dkg_home or config.dkg_home(), nonce)
     if expected:
-        return "" if hmac.compare_digest(answer, expected) else f"the program on port {port} is not this node's read front"
+        return "" if same_secret(answer, expected) else f"the program on port {port} is not this node's read front"
     return _held_by_node_user(port, node_uid)
 
 

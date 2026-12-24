@@ -13,8 +13,8 @@ import logging
 
 import pytest
 
-from plugins.blackbox.dashboard import node_probe
-from plugins.blackbox.dashboard.node_probe import FAILURES_BEFORE_OFFLINE, NodeLiveness, RepeatGate
+from plugins.blackbox.kernel import node_probe
+from plugins.blackbox.kernel.node_probe import FAILURES_BEFORE_OFFLINE, NodeLiveness, RepeatGate
 from plugins.blackbox.kernel import config as config_module
 from plugins.blackbox.kernel import constants
 

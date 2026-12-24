@@ -76,8 +76,18 @@ def count_kind(direct_backend: bool) -> str:
     return "sampled-usable-rules" if direct_backend else "compiled-rules"
 
 
+def finished_at(record: dict[str, Any]) -> Any:
+    """When the last FINISHED (``done``) sync of *record*'s graph ended, as written (``finished_at``); a ``done``
+    record an older build wrote, without it, ended at its ``updated_at``; None when none has finished. A later run
+    that has not finished (running, partial, failed) keeps it: the record's ``status`` says how that run went."""
+    if record.get("finished_at") is not None:
+        return record["finished_at"]
+    return record.get("updated_at") if record.get("status") == "done" else None
+
+
 def write(status: str, **details: Unpack[SyncDetails]) -> dict[str, Any]:
-    """Atomically publish transfer state for the dashboard (*details*: :class:`SyncDetails`)."""
+    """Atomically publish transfer state for the dashboard (*details*: :class:`SyncDetails`). Each record keeps
+    :func:`finished_at` across the runs after it for the same graph (a new graph starts with none)."""
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
     now = time.time()
@@ -98,6 +108,9 @@ def write(status: str, **details: Unpack[SyncDetails]) -> dict[str, Any]:
                 state[key] = previous[key]
     if status == "running" and previous.get("status") != "running":
         state["started_at"] = now
+    finished = now if status == "done" else finished_at(previous)
+    if finished is not None:
+        state["finished_at"] = finished
     atomic_write(path, json.dumps(state, sort_keys=True))
     return state
 

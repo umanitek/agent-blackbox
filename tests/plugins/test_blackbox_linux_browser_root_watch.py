@@ -89,7 +89,7 @@ def test_a_flatpak_browser_is_known_by_its_app_id(machine):
 
 def test_installed_reads_ownership_through_the_shared_root_owned_check(tmp_path, monkeypatch):
     """One ownership rule for the Linux sandbox (review FIX FIRST on 1bd6c1b26f): ``_installed`` asks
-    ``platform.root_owned.held_by_root``, the same check the opener uses."""
+    ``kernel.root_owned.held_by_root``, the same check the opener uses."""
     asked: list[str] = []
     monkeypatch.setattr(browser_roots, "held_by_root", lambda path, **_: asked.append(path) or True)
     assert browser_roots._installed(("sh",), folders=("/bin", "/usr/bin"))

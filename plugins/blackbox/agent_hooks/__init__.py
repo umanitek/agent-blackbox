@@ -11,7 +11,7 @@ Honest states (:func:`rows`): ``available`` (the agent is here, not hooked), ``h
 hooks are in its config), ``trust-required`` (hooked, but the agent asks its user to trust new
 hooks and none has run yet), ``connected`` (a hook event arrived lately — the only state that
 proves protection), ``degraded`` (the hook cannot run, or its events fail), ``off`` (the user
-stopped protecting it). Fail-open everywhere: an agent is never made unusable.
+stopped protecting it). Blackbox broken: the agent keeps working; a call it could not judge or read: refused.
 
 Usage::
 
@@ -30,7 +30,6 @@ import glob
 import json
 import os
 import shlex
-import shutil
 import sys
 import time
 from dataclasses import asdict, dataclass, field
@@ -38,16 +37,17 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..kernel import constants, engine_link
-from ..kernel.bounded_files import atomic_write
+from ..kernel.bounded_files import atomic_write, narrow_mode
 from .. import audit
 from ..kernel.config import hook_payload_limit_mb, load_blackbox_config
 from . import judge_python, owners, process_facts, profiles, prompt_text, tracking, versions
+from .instances import entry_id, instance_of
 from .observe import hook_trust
 from .observe.launched import SandboxedProcess, still_sandboxed
-from .observe.asker import Asker, launch_folder, who_asks
+from .observe.asker import Asker, launch_folder, process_asker, process_started, who_asks
 from .observe.sender import Sender
-from .protect import config_edit, foreign_hooks, hook_watch, own_files, unverified
-from .protect import recorder, spool
+from .protect import config_edit, foreign_hooks, hook_watch, own_files, recorder, spool, unverified
+from .protect.identity import LOOKUP_FILE, LOOKUP_SOURCES
 from .protect.judge_here import INTERPRETERS_KEY, JUDGE_HERE_FILE, LIBRARY_KEY, LIMIT_KEY, SPOOL_KEY
 from .protect.sandbox_errors import RefusalSeen, on_sandbox_refusal
 from .protect.sandbox_run import answer_hidden_sockets_with, answer_retry_with
@@ -55,7 +55,7 @@ from .protect.events import answer_event, note_error, read_state, record_event, 
 from .observe.session_start import SessionStart, on_session_start, refuse_sessions_with
 from ..kernel.agent_hosts import BY_ID, HOSTS, Host, agent_installs, runner_record
 
-__all__ = ["KINDS", "AgentRow", "Asker", "RefusalSeen", "SandboxedProcess", "Sender", "SessionStart", "answer_event", "answer_hidden_sockets_with", "answer_retry_with", "hooked_agents", "keep_hooks", "launch_folder", "note_error", "on_sandbox_refusal", "on_session_start", "owners", "present", "process_facts", "prompt_text", "record_event", "refuse_sessions_with", "remove_all", "rows", "set_protection", "settle", "spool_folder", "still_sandboxed", "sweep", "tracking", "unverified", "versions", "who_asks"]
+__all__ = ["KINDS", "AgentRow", "Asker", "RefusalSeen", "SandboxedProcess", "Sender", "SessionStart", "answer_event", "answer_hidden_sockets_with", "answer_retry_with", "entry_id", "hooked_agents", "install_runner", "instance_of", "keep_hooks", "launch_folder", "note_error", "on_sandbox_refusal", "on_session_start", "owners", "present", "process_asker", "process_facts", "process_started", "prompt_text", "record_event", "refuse_sessions_with", "remove_all", "rows", "set_protection", "settle", "spool_folder", "still_sandboxed", "sweep", "tracking", "unverified", "versions", "who_asks"]
 
 #: Where hook events wait while the dashboard is away (``protect.spool``); uninstall deletes it with the data.
 spool_folder = spool.folder
@@ -94,33 +94,34 @@ def _home() -> Path:
 #: The runner and the modules it imports, copied together; per OS (``sys.platform``), the lookup it proves the dashboard
 #: with (DEC-176), copied beside it as ``identity.LOOKUP_FILE`` (an OS not named is not checked; the status page says so).
 RUNNER_FILES = ("runner.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py")
-RUNNER_LOOKUPS = {"linux": "platform/linux.py"}
+RUNNER_LOOKUPS = LOOKUP_SOURCES   # the runner's own definition (protect.identity), which it reads standing alone; modes: runner_record
 
 
-def _runner() -> Path:
-    """The runner every hook names, copied with its siblings and this OS's lookup into Blackbox's data folder when it changes."""
-    lookup = RUNNER_LOOKUPS.get(sys.platform)
-    for source_name, name in [(name, name) for name in RUNNER_FILES] + ([(lookup, "dashboard_lookup.py")] if lookup else []):
-        source = Path(__file__).with_name("protect") / source_name
-        target = constants.blackbox_home() / "agent-hooks" / name
-        text = source.read_text(encoding="utf-8-sig")
-        if not target.exists() or target.read_text(encoding="utf-8-sig") != text:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+def install_runner() -> Path:
+    """The runner, its siblings, this OS's lookup and judge-here, in the runner's folder (every hooked install, the engine's
+    look); :func:`_python` writes the launcher there. Every write lands by rename: a hook may be starting (LES-167)."""
+    folder, lookup = constants.blackbox_home() / "agent-hooks", RUNNER_LOOKUPS.get(sys.platform)
+    narrow_mode(folder, runner_record.FOLDER_MODE, make=True)
+    for source_name, name in [(name, name) for name in RUNNER_FILES] + ([(lookup, LOOKUP_FILE)] if lookup else []):
+        data, target = (Path(__file__).with_name("protect") / source_name).read_bytes(), folder / name
+        if not target.is_file() or target.read_bytes() != data:
+            atomic_write(target, data, mode=runner_record.FILE_MODE)   # by rename: a hook starting now reads a whole file
+        narrow_mode(target, runner_record.FILE_MODE)
     _write_judge_here()
-    return constants.blackbox_home() / "agent-hooks" / RUNNER_FILES[0]
+    return folder / RUNNER_FILES[0]
 
 
 def _write_judge_here(retrust: bool = False) -> None:
-    """Where this plugin and its homes are, the payload limit and the interpreters, for the runner (``judge_here``);
-    a recorded interpreter's hash is kept unless the person re-trusts (*retrust*, ``runner_record.hashes``)."""
+    """For the runner (``judge_here``): where the plugin and its homes are, the payload limit, the interpreters and their
+    hashes (a recorded one kept unless the person re-trusts: *retrust*, ``runner_record.hashes``)."""
     target = constants.blackbox_home() / "agent-hooks" / JUDGE_HERE_FILE
     text = json.dumps({"plugin": engine_link.stable(str(Path(__file__).resolve().parent.parent)), "hermes_home": str(constants.hermes_root()),
                        "blackbox_home": str(constants.blackbox_home()), SPOOL_KEY: str(spool.folder()),
                        LIMIT_KEY: hook_payload_limit_mb(), INTERPRETERS_KEY: _believed_pythons(),
                        LIBRARY_KEY: judge_python.library_folders(), runner_record.HASHES_KEY: runner_record.hashes(_believed_pythons(), retrust), **agent_installs.kept()}, indent=1) + "\n"
     if not target.exists() or target.read_text(encoding="utf-8-sig") != text:
-        atomic_write(target, text)
+        atomic_write(target, text, mode=runner_record.FILE_MODE)
+    narrow_mode(target, runner_record.FILE_MODE)
 
 
 LAUNCHER_NAME = "python"   # the launcher every hook names instead of a Python path (:func:`_python`)
@@ -148,9 +149,8 @@ def _python() -> Path:
         "exit 0   # no Python left: the agent goes on (fail-open), and the next hook watch says so\n"
     )
     if not target.exists() or target.read_text(encoding="utf-8-sig") != text:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
-        target.chmod(0o755)
+        atomic_write(target, text, mode=runner_record.LAUNCHER_MODE)   # by rename: a shell running the old one reads it to its end
+    narrow_mode(target, runner_record.LAUNCHER_MODE)
     return target
 
 
@@ -173,7 +173,7 @@ def _python_now() -> str:
 
 def _invocations(host: Host) -> dict[str, tuple[list[str], str]]:
     url = f"http://127.0.0.1:{load_blackbox_config().dashboard_port}"
-    runner = str(_runner())
+    runner = str(install_runner())
     python = str(_python())
     out = {}
     for agent_event, kind in host.events.items():
@@ -232,7 +232,7 @@ def _report_unchecked() -> list[dict[str, Any]]:
 def keep_hooks() -> list[dict[str, Any]]:
     """The hook watch, one look (a few small files per agent): Blackbox's hook gone or changed since it was installed is a
     HIGH finding, put back where the path is safe (``protect.hook_watch``; a file not Blackbox's in its place is moved aside).
-    A hook older than this watch is adopted; an agent removed from this machine is forgotten. One ``{kind, restored, lost}`` per change."""
+    A hook older than this watch is adopted; an agent removed is forgotten. One ``{kind, restored, lost}`` per change (a cut-off wait too)."""
     if (constants.blackbox_home() / "agent-hooks" / JUDGE_HERE_FILE).exists():
         _write_judge_here()   # a changed payload limit reaches the runner within one look (it rewrites only a change)
     state = read_state()["agents"]
@@ -255,14 +255,14 @@ def keep_hooks() -> list[dict[str, Any]]:
                 if now:
                     hook_watch.remember(key, now)   # adopted: installed by a Blackbox before this watch
                 continue
-            lost = hook_watch.changed(key, now)
+            lost = hook_watch.changed(key, now) or hook_watch.cut_off(variant, _home())   # a cut-off wait: not in the fingerprint
             if not lost:
                 continue
             restored, moved = False, []
             if hook_watch.safe(_home(), lost):
                 moved = hook_watch.quarantine(lost)
                 restored = install(variant).ok and not hook_watch.changed(key, hook_watch.fingerprint(
-                    variant, _home(), _editor(variant).installed_commands(variant, _home())))
+                    variant, _home(), _editor(variant).installed_commands(variant, _home()))) and not hook_watch.cut_off(variant, _home())
             if not restored:
                 hook_watch.remember(key, now)   # said once; the next change is new again
             still = tuple(foreign_hooks.still_loaded(host, _home()))

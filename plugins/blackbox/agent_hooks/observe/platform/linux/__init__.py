@@ -176,6 +176,17 @@ def process_argv(pid: int, proc_root: str = PROC_ROOT) -> list[str]:
     return _words(_read(f"{proc_root}/{int(pid)}/cmdline", MAX_READ_BYTES))
 
 
+def process_started(pid: int, proc_root: str = PROC_ROOT) -> int | None:
+    """When *pid* started: ``/proc/<pid>/stat`` field 22 (clock ticks since boot), the value the hook runner compares
+    (``protect.identity``) and the dashboard records; None when it can not be read."""
+    stat = f"{proc_root}/{int(pid)}/stat"
+    try:
+        with open(stat, "rb") as handle:
+            return int(handle.read(4096).rsplit(b")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def process_ancestry(pid: int, limit: int, proc_root: str = PROC_ROOT) -> list[tuple[int, int, float, str]] | None:
     """*pid* and up to *limit* of its ancestors as ``(pid, ppid, started, command)``, nearest
     first, from each one's ``stat`` and ``cmdline``. [] when *pid* is gone; None when ``/proc``

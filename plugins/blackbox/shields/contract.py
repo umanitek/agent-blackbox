@@ -33,13 +33,13 @@ from ..detection import Finding
 from ..kernel.settings import ShieldSettings
 
 from .json_records import JsonValue, _plain, _record_json
-from .event_records import EventFact, SessionSummary, ShieldEvent, TimelineStep
+from .event_records import EventFact, SessionSummary, ShieldEvent, TimelineStep, event_id
 from .setting_lists import StoredLists
 from .shield_api import ShieldApi
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["EventFact", "JsonValue", "SessionSummary", "ShieldEvent", "TimelineStep"]
+__all__ = ["EventFact", "JsonValue", "SessionSummary", "ShieldEvent", "TimelineStep", "event_id"]
 
 
 class PackDetector(Protocol):
@@ -64,19 +64,22 @@ class ShieldMode:
     dropped). *personal* names the options that hold personal data (the operator's
     own wallet addresses); ``as_json()`` leaves them out unless asked. *problems*: the
     stored entries that could not be read, each dropped alone (``setting_lists``), shown by
-    ``as_json()`` only when there are any.
+    ``as_json()`` only when there are any. *unreadable*: the shield's own mode could not be read at all
+    (it runs as off, and nothing about its lists is known; ``as_json()`` says so only then).
     """
 
     enabled: bool
     options: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     personal: frozenset[str] = frozenset()
     problems: tuple[str, ...] = ()
+    unreadable: bool = False
 
     def as_json(self, include_personal: bool = False) -> dict[str, JsonValue]:
         options: dict[str, JsonValue] = {key: list(values) for key, values in self.options.items()
                    if include_personal or key not in self.personal}
         shown: dict[str, JsonValue] = {"problems": list(self.problems)} if self.problems else {}
-        return {"enabled": self.enabled, **options, **shown}
+        unread: dict[str, JsonValue] = {"unreadable": True} if self.unreadable else {}
+        return {"enabled": self.enabled, **options, **shown, **unread}
 
 
 @dataclass(frozen=True)

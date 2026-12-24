@@ -26,14 +26,40 @@ from . import entry_snapshot
 
 logger = logging.getLogger(__name__)
 
-_last: dict[str, Any] = {"entry": None, "problem": ""}
+_last: dict[str, Any] = {"entry": None, "problem": "", "reason": ""}
 #: The most of a read error kept for health (its first line: the parser names the line there).
 _PROBLEM_CHARS = 200
 
 
+#: What :attr:`UnreadEntry.reason` says, in plain words (never the file's content: a parser's message quotes
+#: the line it stopped at, and a settings file can hold a key).
+UNREADABLE_PERMISSION = "the config file could not be read: permission denied"
+UNREADABLE_IO = "the config file could not be read"
+UNREADABLE_PARSE = "the config file could not be parsed: it is not valid YAML settings"
+
+
 class UnreadEntry(dict):
     """The empty entry answered when the saved settings could not be read and none were read
-    before in this process: defaults stand in, and they are not the person's settings."""
+    before in this process: defaults stand in, and they are not the person's settings.
+
+    ``reason`` says why in plain words (one of the ``UNREADABLE_*`` texts) once a read was tried
+    and failed; "" while none has failed yet (the engine is starting). WHY it is carried here: a caller tells "not
+    read yet" (the engine is starting, nothing is wrong) from "read and failed" (the person must
+    fix the file) — the second never answers "retry" forever (review of the engine_starting code)."""
+
+    def __init__(self, reason: str = "") -> None:
+        super().__init__()
+        self.reason = reason
+
+
+def unreadable_reason(error: object) -> str:
+    """The plain ``UNREADABLE_*`` text for a read *error* (or the error it was raised from)."""
+    cause = getattr(error, "__cause__", None) or error
+    if isinstance(cause, PermissionError):
+        return UNREADABLE_PERMISSION
+    if isinstance(cause, OSError):
+        return UNREADABLE_IO
+    return UNREADABLE_PARSE
 
 
 def _hermes_config() -> Any:
@@ -52,6 +78,7 @@ def _failed(error: object) -> None:
     """Remember why the config could not be read, for health (FIX-0586): the last good settings
     stand in, and the person is told their edit is not applied."""
     _last["problem"] = " ".join(str(error).split())[:_PROBLEM_CHARS] or "unknown error"
+    _last["reason"] = unreadable_reason(error)
 
 
 def _read_now() -> Optional[dict[str, Any]]:
@@ -80,7 +107,7 @@ def _read_now() -> Optional[dict[str, Any]]:
     # Hermes' stand-in for an unreadable file: its last-known-good copy (it holds the entry: the
     # person's settings, read before) or its defaults (no entry: nothing was read).
     if type(cfg).__name__ == "FailedConfigRead":
-        _failed(getattr(cfg, "read_error", ""))
+        _failed(getattr(cfg, "read_error", None) or "")
         return entry or None
     entry_snapshot.keep(key, config_path, entry)
     return entry
@@ -93,9 +120,16 @@ def read() -> dict[str, Any]:
     entry = _read_now()
     if entry is None:
         last = _last["entry"]
-        return dict(last) if last is not None else UnreadEntry()
+        return dict(last) if last is not None else UnreadEntry(_last["reason"])
     _last["entry"] = dict(entry)
     return entry
+
+
+def unread_reason() -> str:
+    """Why the saved settings have never been readable in this process, in plain words (an
+    ``UNREADABLE_*`` text): "" once they were read, and while no read has failed yet (starting)."""
+    entry = read()
+    return entry.reason if isinstance(entry, UnreadEntry) else ""
 
 
 def problem() -> str:
@@ -111,4 +145,4 @@ def known(entry: dict[str, Any]) -> bool:
 
 def forget() -> None:
     """Tests: no read has happened in this process."""
-    _last["entry"], _last["problem"] = None, ""
+    _last["entry"], _last["problem"], _last["reason"] = None, "", ""

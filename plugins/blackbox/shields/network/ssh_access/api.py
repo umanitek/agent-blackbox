@@ -165,3 +165,5 @@ WRITES = {"ssh-settings": _settings_endpoint, "ssh-key-approve": _write(_approve
           "ssh-key-unapprove": _write(_unapprove), "ssh-key-remove": _write(_remove),
           "freeze": _write(_freeze), "unfreeze": _write(_unfreeze)}
 JUDGES = {"ssh-settings": _settings_weakening, "ssh-key-approve": _approve_weakening, "unfreeze": _unfreeze_weakening}
+#: What a held approval never binds: the organisation's release code (the shield checks it on apply).
+UNBOUND = {"unfreeze": frozenset({"release_code"})}

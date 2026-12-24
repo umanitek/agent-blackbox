@@ -42,7 +42,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from .coverage import agent_label, coverage, protect_automatically
+from .coverage import agent_label, coverage, protect_all, protect_automatically
 from .command import add_attach_parsers, cmd_attach, cmd_detach, print_hermes_attach_row, print_openclaw_attach_row
 from .hermes_homes import (
     attach_hermes,
@@ -59,6 +59,8 @@ from .plugin_copy import copy_plugin_tree, repo_root
 from .declined import is_declined
 from .report import AttachReport
 from .serial import ATTACH_LOCK
+from .agent_list import agents   # the module named apart from the function, so it is never shadowed
+from .rescan import AgentRescan
 from .sweep import (apply_switches, attach_all, attach_named, automatic_targets, detach_all, discovered_target, found_agent,
                     is_attached, one_discovery, set_protection, switches)
 
@@ -70,9 +72,11 @@ def is_protected(row: Mapping[str, Any]) -> bool:
 
 __all__ = [
     "ATTACH_LOCK",
+    "AgentRescan",
     "AttachReport",
     "add_attach_parsers",
     "agent_label",
+    "agents",
     "apply_switches",
     "attach_all",
     "attach_hermes",
@@ -99,6 +103,7 @@ __all__ = [
     "one_discovery",
     "print_hermes_attach_row",
     "print_openclaw_attach_row",
+    "protect_all",
     "protect_automatically",
     "refresh_hermes",
     "repo_root",

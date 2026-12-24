@@ -2,14 +2,22 @@
  * Every agent protected, now and later (2026-11-19) — the line above Connected agents and the
  * "New agent protected" note.
  *
- * Reads GET /api/agent-coverage ({auto_attach: true | false | null while unread, unprotected, recent}) every few seconds:
+ * Reads the engine's v1 API through the page's v1 client (`/v1-client.js`, loaded on first use with a
+ * dynamic import, so this stays a classic script):
+ *
+ *   engine().agents.attachCoverage()   GET  /api/v1/agents/attach-coverage, every few seconds
+ *       {auto_attach: true | false | null while unread (never "off"), unprotected, recent}
+ *   engine().agents.protectAll()       POST /api/v1/agents/protect-all   {protected, errors}
+ *   engine().agents.protect(id, true)  POST /api/v1/agents/<id>/protection (turning protection on applies at once)
+ *
  *  - #agent-coverage-root shows ONE slim line while any agent on this machine is unprotected
  *    (an agent the operator switched off is never listed — that was a choice): who, a "Protect"
- *    for each, and "Protect every agent, now and later" (POST /api/agent-coverage/protect-all,
- *    the same yes the installer asks for). Empty when every agent is protected.
+ *    for each, and "Protect every agent, now and later" (the same yes the installer asks for).
+ *    Empty when every agent is protected. A "Protect" finds the agent's v1 id in engine().agents.list()
+ *    by its kind and folder (the coverage row's target).
  *  - each agent the sweep protects by itself after the page opened gets the dashboard's corner
  *    note (#toast): "New agent protected: Hermes · coder".
- * POSTs carry the session token (X-Blackbox-Token from /api/session). Text is set with textContent.
+ * An error the v1 client throws is shown on the bar, as a failed request was. Text is set with textContent.
  */
 (function () {
   "use strict";
@@ -37,16 +45,14 @@
     return node;
   }
 
-  function post(path, body) {
-    return fetch("/api/session", { cache: "no-store" }).then(function (r) {
-      if (!r.ok) throw new Error("Open the dashboard on the machine itself to change protection.");
-      return r.json();
-    }).then(function (session) {
-      return fetch(path, { method: "POST", cache: "no-store",
-        headers: { "Content-Type": "application/json", "Accept": "application/json",
-                   "X-Blackbox-Token": (session && session.token) || "" },
-        body: JSON.stringify(body || {}) });
-    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok && (!j || j.ok !== false), body: j || {} }; }); });
+  /** The v1 client's agents namespace (AgentAttachCoverage, AgentProtectAll, Agent): imported once, on first use. */
+  function agents() { return window.blackboxV1().then(function (engine) { return engine.agents; }); }   // /v1-loader.js
+
+  // The v1 Agent whose kind and folder are the coverage row's, through every page of the list (null: none).
+  function findAgent(page, agent) {
+    var hit = (page.items || []).filter(function (row) { return row.kind === agent.kind && row.folder === agent.target; })[0];
+    if (hit) return Promise.resolve(hit);
+    return page.nextCursor ? page.nextPage().then(function (next) { return next ? findAgent(next, agent) : null; }) : Promise.resolve(null);
   }
 
   function toast(text) {
@@ -78,8 +84,22 @@
       .then(function () { working = false; drawn = ""; return load(); });
   }
 
+  // act()'s answer: {ok, body}, body as why() reads it.
   function protectOne(agent) {
-    act(post("/api/agents/protection", { targets: [{ kind: agent.kind, target: agent.target, enabled: true }] }));
+    act(agents().then(function (api) {
+      return api.list().then(function (page) { return findAgent(page, agent); }).then(function (row) {
+        if (!row) return { ok: false, body: { error: "Blackbox no longer finds " + agent.label + " on this machine." } };
+        return api.protect(row.id, true).then(function () { return { ok: true, body: {} }; });
+      });
+    }));
+  }
+
+  // A half that failed is still an answer: its errors are shown, and ok means none.
+  function protectAll() {
+    act(agents().then(function (api) { return api.protectAll(); }).then(function (answer) {
+      var errors = (answer && answer.errors) || [];
+      return { ok: !errors.length, body: { errors: errors } };
+    }));
   }
 
   var last = null;
@@ -117,7 +137,7 @@
       var all = el("button", "ac-main", working ? "Protecting…" : "Protect every agent, now and later");
       all.type = "button"; all.disabled = working;
       all.title = "Protects these agents and every Hermes profile or OpenClaw workspace added later (Settings → Agents)";
-      all.addEventListener("click", function () { act(post("/api/agent-coverage/protect-all")); });
+      all.addEventListener("click", protectAll);
       bar.appendChild(all);
     }
     if (error) bar.appendChild(el("div", "ac-error", error));
@@ -140,7 +160,7 @@
   }
 
   function load() {
-    return fetch("/api/agent-coverage", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (data) {
+    return agents().then(function (api) { return api.attachCoverage(); }).then(function (data) {
       last = data || {};
       announce(last);
       draw(last);

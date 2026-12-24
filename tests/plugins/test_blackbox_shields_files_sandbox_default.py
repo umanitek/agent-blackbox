@@ -8,7 +8,9 @@ Contracts:
 * taking an agent out is remembered by every settings write (and still asks first — the approval
   test lives in test_blackbox_shields_files_sandbox.py);
 * the dashboard's line says what the sandbox does; a folder sweep's refusal says what to do (KI-592);
-* ``blackbox attach`` (the installer runs it on install and upgrade) applies the default.
+* ``blackbox attach`` (the installer runs it on install and upgrade) applies the default;
+* a File Shield section that is there but can not be read is left for the person to repair: the default never
+  writes over it (the review's Low on the unreadable-settings fix).
 """
 
 from __future__ import annotations
@@ -84,6 +86,16 @@ def test_a_file_shield_the_person_turned_off_stays_off(entry):
     state, written = entry
     state["shields"] = {"file-shield": {"enabled": False, "protected": [], "sandboxed": []}}
     assert defaults.apply("on") == [] and written == []
+
+
+def test_a_section_that_can_not_be_read_is_never_written_over(entry, monkeypatch):
+    from plugins.blackbox.shields import modes
+    monkeypatch.setattr(modes, "_LAST_GOOD", {}, raising=False)
+    monkeypatch.setattr(modes, "_FAILING", set(), raising=False)
+    state, written = entry
+    state["shields"] = {"file-shield": "not a mapping"}
+    assert defaults.apply("on") == [] and written == []
+    assert state["shields"]["file-shield"] == "not a mapping"
 
 
 def test_the_dashboard_says_what_the_sandbox_does():

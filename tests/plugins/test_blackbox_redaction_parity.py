@@ -149,6 +149,19 @@ def _separate_argument_cases(pw: str) -> list[str]:
     ]
 
 
+def _glued_cases() -> list[str]:
+    """Provider tokens glued to the letter before them (security finding 2026-12-23), and ordinary words ending in a
+    prefix's letters, which both runtimes keep. Made up from repeated characters; none is a real secret."""
+    tokens = ["ghp_" + "Ab1" * 12, "github_pat_" + "Ab1_" * 21, "sk-ant-" + "Ab1-" * 8, "sk-proj-" + "Ab1_" * 8,
+              "sk-" + "Ab1" * 16, "AKIA" + "AB12" * 4, "glpat-" + "Ab1-" * 6, "xoxb-" + "1234-" * 4,
+              "AIza" + "Ab1_-" * 7, "sk_live_" + "Ab1" * 8, "hf_" + "Ab1" * 12,
+              "eyJ" + "Ab1_-" * 3 + ".eyJ" + "Cd2_-" * 3 + "." + "Ef3_-" * 3, "sk-svcacct-" + "Ab1-" * 8,
+              "sk-admin-" + "Ab1_" * 8, "npm_" + "Ab1" * 12, "pypi-AgEI" + "Ab1_-" * 10, "xapp-1-" + "A1b2-" * 4,
+              "xoxe.xoxp-1-" + "Ab12" * 5, "whsec_" + "Ab1" * 11, "dop_v1_" + "a1" * 32]
+    glued = [f"{glue}{token} done" for token in tokens for glue in ("x", "é", "Z9")]
+    return glued + ["parity only: run task-" + "abcdefgh" * 3 + " and laughs_counter_" + "abcdefgh" * 3 + " now"]
+
+
 def _cases() -> list[str]:
     private = "PRIVATE"
     phantom, keyfile = _base58(_solana_key()), "[" + ", ".join(str(b) for b in _solana_key()) + "]"
@@ -197,7 +210,7 @@ def _cases() -> list[str]:
         "password=abc1 passwd: x9 secret='a b c' DB_PASSWORD=\"two words\" max_tokens=4096",
         "cu" + "rl -u admin:" + "hunter" + "2 https://x.example --proxy-user=p:q; docker run -u 1000:1000 img; sort -u a:b",
         "git clone https://bob:" + "s3" + "cret@git.example/r.git and ssh://alice@host.example and git@github.com:a/b",
-    ] + _key_material_cases() + _spelling_cases() + _later_credential_cases()
+    ] + _key_material_cases() + _spelling_cases() + _later_credential_cases() + _glued_cases()
 
 
 @pytest.mark.skipif(not TSX.exists() or shutil.which("node") is None, reason="tsx/node not installed")

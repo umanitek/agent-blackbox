@@ -278,10 +278,62 @@ def private_store_paths(system: str = "") -> tuple[str, ...]:
     return stores + tuple(pattern for name in sandbox_closed_store_names(system) for pattern in (f"*/{name}", f"*/{name}/*"))
 
 
+#: Below Blackbox's home, as path parts: the agent records folder, which holds every agent's timeline and, when the
+#: person kept it, their prompts' text (``actions/``, one file per instance), the instance list and the kernel refusals
+#: given to each (only the dashboard writes or reads them, ``agent_hooks.instances.store``). ONE place every layer and
+#: every OS closes to agents, reads included (the 1.10 security sweep, finding 10; LES-137): the hooks and every
+#: sandbox profile read it as ``constants.blackbox_home().joinpath(*AGENT_TIMELINES)``.
+AGENT_TIMELINES = ("agent-hooks", "instances")
+
+#: Below Blackbox's home, as path parts: the event log (``kernel.event_log``), every agent's events with the instance each
+#: is about and the summaries the owner-only approval reasons are written in. The API hands an agent only its own
+#: instance's events; read from disk it would see every agent's (the 1.10 security sweep, finding E1).
+AGENT_EVENTS = ("events",)
+
+#: Below Blackbox's home, as path parts: the findings log (every finding with its evidence) and the activity log (every
+#: recorded tool call and session), Hermes' own (``audit.log_store``). Every writer and reader takes its path from here.
+AGENT_FINDINGS = ("findings.jsonl",)
+AGENT_AUDIT = ("audit.jsonl",)
+#: Below Blackbox's home: the files agents touched and every package they installed (``audit.findings``' visibility logs).
+AGENT_FILE_ACCESS = ("file_access.jsonl",)
+AGENT_DEPENDENCIES = ("dependencies.jsonl",)
+#: Below Blackbox's home: the rows of those logs kept while another process held the logs' lock (``audit.log_store``).
+PENDING_RECORDS = (".pending-records",)
+#: Below Blackbox's home: the local rule map, every rule this machine judges by (``ruleset.disk_cache`` writes it). WHY
+#: closed: read whole it gives an agent the map the engine's rate-limited lookup only answers one value at a time
+#: (decided after the 1.10 review). The engine reads it in its own process; a sandboxed agent's hook fallback, run only
+#: while the dashboard does not answer, judges without its graph rules (docs/sdk/security.md).
+AGENT_RULESET = ("ruleset.json",)
+#: Below Blackbox's home: the notifications feed and its cursor (``notify.feed``), the last notices about every agent
+#: (titles, bodies, the agent and its project). Its one writer and its readers are the dashboard process and what
+#: it hands notices to (1.10 re-check R1).
+AGENT_NOTICES = ("notifications",)
+
+#: The agent-record places closed to agents, reads included: ONE definition the hooks and every OS's sandbox profile
+#: read, each as ``constants.blackbox_home().joinpath(*parts)``, listed whether or not it exists yet (LES-137). Each is
+#: one fixed path, a folder or a file (the 1.10 security sweep: findings 10 and E1, then every log of what agents did).
+CLOSED_RECORDS = (AGENT_TIMELINES, AGENT_EVENTS, AGENT_FINDINGS, AGENT_AUDIT, AGENT_FILE_ACCESS, AGENT_DEPENDENCIES,
+                  PENDING_RECORDS, AGENT_RULESET, AGENT_NOTICES)
+
+#: With them, as patterns (a ``*`` within one name): each other agent's own pair of logs beside Hermes' own,
+#: ``findings.<agent>.jsonl`` and ``audit.<agent>.jsonl`` (written by the agents' hooks and by an agent's own bridge).
+CLOSED_RECORD_PATTERNS = (("findings.*.jsonl",), ("audit.*.jsonl",))
+
+
 __all__ = [
+    "AGENT_AUDIT",
+    "AGENT_DEPENDENCIES",
+    "AGENT_EVENTS",
+    "AGENT_FILE_ACCESS",
+    "AGENT_FINDINGS",
+    "AGENT_NOTICES",
+    "AGENT_RULESET",
+    "AGENT_TIMELINES",
     "BROWSER_CREDENTIAL_STORES",
     "BROWSER_PROFILE_PLACES",
     "BROWSER_PROFILE_ROOTS",
+    "CLOSED_RECORDS",
+    "CLOSED_RECORD_PATTERNS",
     "DEFAULT_PROTECTED_PATHS",
     "DEV_CREDENTIALS",
     "DEV_TOKENS",
@@ -293,6 +345,7 @@ __all__ = [
     "KEYCHAIN_SETTINGS_FILE",
     "MACOS_PRIVATE_STORES",
     "MACOS_PRIVATE_STORE_NAMES",
+    "PENDING_RECORDS",
     "SANDBOX_CLOSED_SECRETS",
     "SHELL_HISTORY",
     "SSH_OPEN_NAMES",

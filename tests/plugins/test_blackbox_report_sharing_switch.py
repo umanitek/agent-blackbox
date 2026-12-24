@@ -13,7 +13,7 @@ import argparse
 
 from plugins.blackbox.community.report_cli import report_command, report_rights
 from plugins.blackbox.kernel.config import load_blackbox_config
-from tests.plugins._approvals import pair_confirmed
+from tests.plugins._approvals import pair_confirmed, unpinned_store
 from _dashboard_token import dashboard_client
 
 
@@ -124,7 +124,7 @@ def test_the_threat_sharing_tile_reads_off_over_a_withdrawn_consent(real_consent
     monkeypatch.setattr(kernel_config, "load_blackbox_config", lambda: cfg)
     monkeypatch.setattr(community, "read_join_state", lambda client, graph: None)   # no node in tests
     monkeypatch.setattr(community, "read_membership_status", lambda client, graph: None)
-    community_routes.MEMBERSHIP_STATUS.clear()
+    community.MEMBERSHIP_STATUS.clear()
     monkeypatch.setattr(community, "contributing_agent_count", lambda reports: 0)
     real_consent.withdraw()
 
@@ -151,7 +151,7 @@ def test_the_dashboard_toggle_records_the_opt_in_and_other_saves_do_not(real_con
 
     KEY = bytes(range(32))
     monkeypatch.setenv("HOME", str(tmp_path))                # agent discovery must not see the real ~/.hermes
-    monkeypatch.setattr(approvals, "STORE", approvals.Approvals())   # a fresh store, paired below
+    monkeypatch.setattr(approvals, "STORE", unpinned_store())   # a fresh store, paired below (the pin is its own test)
     with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:
         token = {"X-Blackbox-Token": client.get("/api/session").json()["token"]}
         assert client.get("/api/settings").json()["report"] is False                   # a fresh install reads off

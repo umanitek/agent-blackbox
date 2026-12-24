@@ -43,7 +43,7 @@ from collections.abc import Collection
 from typing import Optional
 
 from ...posix_scripts import RUN_INFIX
-from ...root_owned import held_by_root
+from .......kernel.root_owned import held_by_root
 from ...sandbox_check import SandboxCheck, same_process
 from ..launchers import ONCE_SUFFIX
 from ..profile import PROFILE_SUFFIX, SANDBOX

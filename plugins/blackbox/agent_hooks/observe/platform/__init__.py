@@ -40,14 +40,15 @@ JOURNAL_WINDOW = 10_000
 from .journal_look import cut_short, look_cut_short   # the OS readers below mark a look cut short with it
 
 if sys.platform == "darwin":
-    from .macos import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
+    from .macos import (agent_scope, browser_signer, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
                         process_table, process_users, process_variable, responsible_pid)
+    from ...protect.platform.macos import connection_owner, started as process_started   # the one lookup (the hook runner copies it)
 elif sys.platform.startswith("linux"):
     from .linux import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
-                        process_table, process_users, process_variable, responsible_pid)
+                        process_started, process_table, process_users, process_variable, responsible_pid)
 else:
     from .unsupported import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
-                              process_table, process_users, process_variable, responsible_pid)
+                              process_started, process_table, process_users, process_variable, responsible_pid)
 
 __all__ = [
     "JOURNAL_WINDOW",
@@ -65,6 +66,7 @@ __all__ = [
     "process_environment",
     "process_path",
     "process_sandboxed",
+    "process_started",
     "process_table",
     "process_users",
     "process_variable",

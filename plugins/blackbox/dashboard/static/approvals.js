@@ -81,11 +81,26 @@
     });
   }
 
+  /** How long the confirmed request, sent again, may run. */
+  const RESEND_TIMEOUT_MS = 10000;
+
+  /** *init* for the resend: its own time limit in place of the caller's abort signal. WHY: a caller's signal bounds
+   * the REQUEST (the v1 client aborts after 10 s), and its clock ran on while the person read the dialog and typed a
+   * password, so a confirmation slower than that resent an already-aborted request and the page said the save failed
+   * over an approval that was given. The person's time to answer is never the request's time. */
+  function resent(init) {
+    if (!init || !init.signal) return init;
+    const { signal: _held, ...rest } = init;
+    // An older web view without AbortSignal.timeout sends it with no limit: never the aborted signal.
+    const bounded = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function";
+    return bounded ? { ...rest, signal: AbortSignal.timeout(RESEND_TIMEOUT_MS) } : rest;
+  }
+
   window.fetch = async function (input, init) {
     const response = await original(input, init);
     if (response.status !== 428) return response;
     const body = await response.clone().json().catch(() => null);
     if (!body || !body.approval) return response;
-    return (await ask(body.approval)) ? original(input, init) : response;
+    return (await ask(body.approval)) ? original(input, resent(init)) : response;
   };
 })();

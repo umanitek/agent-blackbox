@@ -13,13 +13,16 @@ Usage::
     atomic_write(path, text, mode=0o600, durable=True) # …and on the disk before the rename (fsync)
     if not create_once(key_path, pem):                 # a key: written whole, never over an existing one
         ...                                            # another process made it first: read theirs
+    narrow_mode(path, 0o644)                           # at most 0644, whatever the umask was (never widened)
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import secrets
+import stat
 from pathlib import Path
 from typing import Optional
 
@@ -79,3 +82,19 @@ def create_once(path: Path, data: bytes, *, mode: int = 0o600) -> bool:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
     return True
+
+
+def narrow_mode(path: Path, mode: int, *, make: bool = False) -> None:
+    """Take from *path*'s permission bits every one *mode* does not grant, and never add one: whatever the umask was when
+    it was made, it is then at most *mode* (under umask 002 a 0664 file becomes 0644 for ``mode=0o644``; a 0600 stays
+    0600). WHY a separate step: a mode given to ``open`` is cut by the umask but never by a file already there.
+    *make*: create *path* as a folder (and its parents) first when it is not there. Raises OSError when it can not, and
+    for a symlink (its mode is never what is narrowed: the file it points to may be anyone's)."""
+    if make:
+        path.mkdir(parents=True, exist_ok=True)
+    found = os.lstat(path)
+    if stat.S_ISLNK(found.st_mode):
+        raise OSError(errno.ELOOP, "a symlink is never narrowed", str(path))
+    now = stat.S_IMODE(found.st_mode)
+    if now & ~mode:
+        os.chmod(path, now & mode)

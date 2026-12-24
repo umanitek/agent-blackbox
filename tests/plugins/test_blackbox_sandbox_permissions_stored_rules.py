@@ -16,9 +16,11 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _v1_card import catalogue_answer
 
 from plugins.blackbox import approvals, shields
-from plugins.blackbox.kernel import config as config_mod, settings as kernel_settings
+from plugins.blackbox.kernel import config as config_mod
+from plugins.blackbox.kernel import settings as kernel_settings
 from plugins.blackbox.shields.files import api, sandbox
 from plugins.blackbox.shields.files.sandbox import permissions
 from plugins.blackbox.shields.files.sandbox.permissions import grants, requests
@@ -159,14 +161,15 @@ def test_the_page_shows_the_row_with_a_way_to_remove_it(entry, tmp_path, monkeyp
     entry["agent_sandbox"] = {"permissions": [], "folders": ["not a rule"]}
     view = api.API.reads["permissions"](None, {})
     fixture = tmp_path / "fixture.json"
-    fixture.write_text(json.dumps({"answers": [["/permissions", view]], "post": {"folder-clear": [200, view]},
+    fixture.write_text(json.dumps({"answers": [["/permissions/catalogue", catalogue_answer(view)]],
+                                   "post": {"/api/v1/permissions/folders/clear": [200, catalogue_answer(view)]},
                                    "clicks": [["permission-rules", "Remove"]]}), encoding="utf-8")
     repo = Path(__file__).resolve().parents[2]
     done = subprocess.run(["node", str(repo / "tests/plugins/files_page_render.mjs"), str(repo / "plugins/blackbox/shields/files/page/files.html"),
                            str(fixture)], capture_output=True, text=True, timeout=60, check=True)
     drawn = json.loads(done.stdout)
     assert "not a rule" in "\n".join(drawn["hosts"]["permission-rules"]) and drawn["errors"] == []
-    assert drawn["posts"] == [["folder-clear", {"row": view["unread"][0]["id"]}]]
+    assert drawn["posts"] == [["/api/v1/permissions/folders/clear", {"row": view["unread"][0]["id"]}]]   # v1 (DEC-302)
 
 
 def test_a_change_for_every_agent_is_said_once_however_many_projects_have_rules(entry, tmp_path):

@@ -2,7 +2,7 @@
 (plugins/blackbox/shields/network/{monitor/system_report.py, monitor/exposure.py,
 respond/system_alerts.py, system_api.py}).
 
-Founder direction (Amos, 2026-11-21): an instant alert when any program starts listening where the
+Product decision (2026-11-21): an instant alert when any program starts listening where the
 network can reach it, when something new starts by itself, and when DNS, a proxy, a VPN, the
 firewall or Blackbox's own helper is changed.
 

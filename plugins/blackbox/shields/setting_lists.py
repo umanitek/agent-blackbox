@@ -131,6 +131,30 @@ class StoredLists:
         return [(rule.listed_by(value) if rule else None) or str(value).strip() for value in values]
 
 
+class UnreadableSection(ValueError):
+    """A shield's saved section is THERE but can not be read: the ``shields`` mapping or the shield's own section is
+    not a mapping, or its ``enabled`` switch is neither true nor false. Never read as "absent": that would turn the
+    shield's protection off (``shields.modes`` keeps enforcing its last good settings instead)."""
+
+
+def saved_section(entry: Mapping[str, Any], shield_id: str) -> Optional[Mapping[str, Any]]:
+    """*shield_id*'s section of the ``blackbox`` config *entry*; None when it is absent (the shield's defaults apply).
+    Raises :class:`UnreadableSection` when it is there but can not be read."""
+    shields = entry.get("shields")
+    if shields is None:
+        return None
+    if not isinstance(shields, Mapping):
+        raise UnreadableSection("the saved shields settings are not a mapping")
+    section = shields.get(shield_id)
+    if section is None:
+        return None
+    if not isinstance(section, Mapping):
+        raise UnreadableSection(f"shields.{shield_id} is not a mapping")
+    if section.get("enabled") is not None and not isinstance(section.get("enabled"), bool):
+        raise UnreadableSection(f"shields.{shield_id}.enabled is neither true nor false")
+    return section
+
+
 def entry_text(raw: Any) -> str:
     """A stored entry as one text: itself when it is text, else its JSON (keys sorted) — what Settings shows and a
     removal (:data:`REMOVE_UNREADABLE`) names it by."""

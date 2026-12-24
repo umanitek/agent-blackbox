@@ -14,7 +14,7 @@ import secrets
 
 import pytest
 
-from test_blackbox_trader_shield_attacks import _materialise, _solana_key, _supported
+from _trader_attack_support import _materialise, _solana_key, _supported
 from plugins.blackbox import playground, shields
 from plugins.blackbox import ruleset as ruleset_mod
 from plugins.blackbox.dashboard import playground_routes
@@ -144,7 +144,7 @@ def test_the_routes_list_the_tests_and_answer_409_with_the_reason(monkeypatch):
 
 
 def test_a_run_shows_in_the_sandbox_feed_the_dashboard_merges_into_agent_activity(machine, monkeypatch):
-    """Amos (2026-10-27): sandbox tests show in Local and Agent activity and alert like real
+    """Product decision (2026-10-27): sandbox tests show in Local and Agent activity and alert like real
     findings — the feed carries this run as a finding row AND as activity entries."""
     monkeypatch.setattr(config_mod, "load_blackbox_config", lambda: _cfg())
     playground.run_wallet_test("seed:sent-in-url", _cfg())
@@ -161,13 +161,11 @@ def test_outside_sandbox_mode_the_feed_is_empty(monkeypatch):
 
 
 def test_in_sandbox_mode_recent_events_include_the_tests_tagged(machine, monkeypatch):
-    """Amos (2026-10-27): a wallet test shows in the shield's Recent events while in sandbox mode."""
+    """Product decision (2026-10-27): a wallet test shows in the shield's Recent events while in sandbox mode."""
     from plugins.blackbox.dashboard import shields_routes
 
     monkeypatch.setattr(config_mod, "load_blackbox_config", lambda: _cfg())
-    monkeypatch.setattr(shields_routes, "load_blackbox_config", lambda: _cfg())
     playground.run_wallet_test(next(t["id"] for t in playground.wallet_tests() if t["id"].startswith("vault:")), _cfg())
-    events = shields_routes.events_payload("trader")
+    events = shields_routes.events_payload("trader", lambda: _cfg())
     assert events and all(event.get("sandbox") is True for event in events)
-    monkeypatch.setattr(shields_routes, "load_blackbox_config", lambda: _cfg(community_sandbox=False))
-    assert shields_routes.events_payload("trader") == []
+    assert shields_routes.events_payload("trader", lambda: _cfg(community_sandbox=False)) == []

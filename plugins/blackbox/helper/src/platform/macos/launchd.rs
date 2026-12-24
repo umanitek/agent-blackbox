@@ -16,9 +16,15 @@ use std::time::Duration;
 
 use crate::command;
 
-/// How many times (one second apart) to ask whether launchd still knows the old job — the same
-/// bound as the installer's `BLACKBOX_LAUNCHD_GONE_TRIES`.
-pub const GONE_TRIES: u32 = 10;
+/// How long launchd lets the helper take to exit after a stop before it kills it (seconds): set in
+/// the LaunchDaemon (`ExitTimeOut`), so the wait below is known to outlast it.
+pub const EXIT_TIMEOUT_SECONDS: u32 = 20;
+/// How many times (one second apart) to ask whether launchd still knows the old job. WHY past
+/// [`EXIT_TIMEOUT_SECONDS`]: an older helper can be in the middle of a slow plan read when it is
+/// stopped and take its time to exit; an install that went on after 10 s swapped the program, or an
+/// uninstall put DNS back, while the old helper was still stopping (the macOS side of BB-LINUX-126).
+/// Waited this long, launchd has killed it, so it is gone.
+pub const GONE_TRIES: u32 = EXIT_TIMEOUT_SECONDS + 10;
 /// How many times (250 ms apart) to ask whether a freshly loaded job runs (10 s).
 pub const RUNNING_TRIES: u32 = 40;
 const GONE_PAUSE: Duration = Duration::from_secs(1);
@@ -40,7 +46,7 @@ pub trait Launchd {
 }
 
 /// Stops *target* and waits (at most [`GONE_TRIES`] seconds) until launchd has let go of it.
-/// Answers whether it is gone.
+/// Answers whether it is gone; still there after the bound, it says so and the caller goes on.
 pub fn stop(launchd: &dyn Launchd, target: &str) -> bool {
     launchd.bootout(target);
     for _ in 0..GONE_TRIES {
@@ -49,7 +55,11 @@ pub fn stop(launchd: &dyn Launchd, target: &str) -> bool {
         }
         launchd.pause(GONE_PAUSE);
     }
-    !launchd.known(target)
+    let gone = !launchd.known(target);
+    if !gone {
+        eprintln!("blackbox-netd: {target} was still known to launchd after {GONE_TRIES} s; going on");
+    }
+    gone
 }
 
 /// Loads *plist* (retrying once after a pause, as the installer does) and waits until *target*
@@ -187,6 +197,16 @@ pub(crate) mod fake {
 mod tests {
     use super::fake::FakeLaunchd;
     use super::*;
+
+    #[test]
+    fn a_stop_outlasts_a_helper_that_is_slow_to_exit() {
+        // The old helper is mid plan read: launchd still knows it for 25 questions (about 12 s),
+        // longer than the old 10 s bound, shorter than launchd's own exit timeout.
+        let launchd = FakeLaunchd { linger: 25, ..Default::default() };
+        launchd.state.borrow_mut().loaded = true;
+        assert!(stop(&launchd, "system/x"), "the stop waits until launchd has let go");
+        assert!(GONE_TRIES > EXIT_TIMEOUT_SECONDS, "the wait outlasts launchd's kill");
+    }
 
     #[test]
     fn a_reload_waits_until_launchd_has_let_go_of_the_old_job_before_loading_again() {

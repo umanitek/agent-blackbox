@@ -11,11 +11,22 @@ from __future__ import annotations
 
 import sys
 
+from types import ModuleType
+from typing import Callable, Optional
+
 if sys.platform.startswith("linux"):
+    from . import linux as _HERE
     from .linux import (BINARY, HOME, INSTALL_HOW, LABEL, RECEIPT, SERVICE, SERVICE_KIND, key_folder_problem,
                         user_key_folder, user_key_folders)
 else:
+    from . import macos as _HERE
     from .macos import (BINARY, HOME, INSTALL_HOW, LABEL, RECEIPT, SERVICE, SERVICE_KIND, key_folder_problem,
                         user_key_folder, user_key_folders)
 
-__all__ = ["BINARY", "HOME", "INSTALL_HOW", "LABEL", "RECEIPT", "SERVICE", "SERVICE_KIND", "key_folder_problem", "user_key_folder", "user_key_folders"]
+_HERE: ModuleType
+#: ``() -> the key folder below the account's home from the password database (None: unknown)``, or None on an OS
+#: whose module does not offer it yet: Set up then refuses rather than read ``$HOME`` (LES-160).
+account_key_folder: Optional[Callable[[], object]] = getattr(_HERE, "account_key_folder", None)
+
+__all__ = ["BINARY", "HOME", "INSTALL_HOW", "LABEL", "RECEIPT", "SERVICE", "SERVICE_KIND", "account_key_folder",
+           "key_folder_problem", "user_key_folder", "user_key_folders"]

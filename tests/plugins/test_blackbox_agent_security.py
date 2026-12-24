@@ -1,4 +1,4 @@
-"""Agent security for every coding agent (Amos, 2026-11-21): Blackbox blocks prompt injections
+"""Agent security for every coding agent (product decision, 2026-11-21): Blackbox blocks prompt injections
 from the verified threat graph and an agent can never switch off or edit Blackbox — for Claude
 Code, Codex, Cursor, Gemini CLI, GitHub Copilot CLI, Windsurf (Devin), Cline and OpenCode, each
 through its OWN documented hook contract (docs/agent-compat/<agent>.md has the references).

@@ -180,6 +180,22 @@ def test_blocks_validate_expire_and_unblock():
     assert remote_lock.plan_part(True, NOW)["block"] == []
 
 
+
+def test_blocking_an_address_again_never_shortens_its_block():
+    """Review (1.10 whole-branch, security 7): a 5-minute block by hand replaced a 7-day automatic block of the same
+    address, a weakening with no hold. A re-block keeps the later expiry, and the reason that goes with it; only
+    unblock (the person's own control) ends a block early."""
+    week = 7 * 24 * 60
+    remote_lock.block("203.0.113.9", week, "5 failed logins", now=NOW)
+    shown = remote_lock.block("203.0.113.9", 5, now=NOW + 60)
+    assert remote_lock.plan_part(True, NOW + 3600)["block"] == ["203.0.113.9"], "still blocked after the 5 minutes"
+    [entry] = shown["blocked"]
+    assert (entry["until"], entry["reason"]) == (NOW + week * 60, "5 failed logins")
+    # A longer re-block lengthens it.
+    remote_lock.block("203.0.113.9", week, now=NOW + 3600)
+    [entry] = remote_lock.settings(NOW + 3600)["blocked"]
+    assert entry["until"] == NOW + 3600 + week * 60
+
 # ------------------------------------------------------------------ the plan: lock and undo
 
 
@@ -246,9 +262,9 @@ def test_remote_control_apps_and_tunnels_are_recognised_by_the_program():
 
 
 def test_tailscale_status_names_each_machine():
-    names_by_ip = names.parse_tailscale('{"Self": {"HostName": "Amos Mac 64", "TailscaleIPs": ["100.64.0.9"]},'
+    names_by_ip = names.parse_tailscale('{"Self": {"HostName": "Alex Mac 64", "TailscaleIPs": ["100.64.0.9"]},'
                                         ' "Peer": {"k": {"HostName": "Main Mac", "TailscaleIPs": ["100.101.102.103", "fd7a::1"]}}}')
-    assert names_by_ip == {"100.64.0.9": "Amos Mac 64", "100.101.102.103": "Main Mac", "fd7a::1": "Main Mac"}
+    assert names_by_ip == {"100.64.0.9": "Alex Mac 64", "100.101.102.103": "Main Mac", "fd7a::1": "Main Mac"}
     assert names.parse_tailscale("not json") == {}
 
 
@@ -339,3 +355,39 @@ def test_the_page_reads_auto_block_as_in_force_exactly_while_failures_are_blocke
     assert shown["in_force"] is blocked, f"switch {switch}, SSH access {level}"
     assert shown["because"] == ("switch" if switch else "ssh-access" if blocked else "")
     assert api.remote(None, {})["brute_force"]["enabled"] is switch, "the switch itself still reads as set"
+
+
+def test_the_owner_can_not_block_the_organisations_server_a_freeze_keeps_reachable(monkeypatch):
+    """LES-212, decided for the manual block too: an owner's block of an address inside the organisation's server (what
+    a freeze keeps reachable, and what can release it) is refused with nothing stored, as the automatic block never
+    blocks it; any other address is blocked as before."""
+    from plugins.blackbox.shields.network import ssh_access
+    monkeypatch.setattr(ssh_access, "organisation_reachable", lambda now=None: ["198.51.100.0/24"])
+    with pytest.raises(ShieldApiError) as refused:
+        sessions.block_address({"ip": "198.51.100.7"})
+    assert "organisation" in str(refused.value) and remote_lock.settings()["blocked"] == []
+    assert [row["ip"] for row in sessions.block_address({"ip": "203.0.113.9"})["blocked"]] == ["203.0.113.9"]
+
+
+#: The spellings of an organisation address an IPv6 network carries (the review of the manual block): IPv4-mapped in
+#: three forms, the old IPv4-compatible form, and NAT64's well-known prefix (on a NAT64 network the organisation's
+#: traffic really comes from 64:ff9b::<its address>).
+CARRIED = ("::ffff:198.51.100.7", "::FFFF:C633:6407", "0:0:0:0:0:ffff:c633:6407", "::198.51.100.7", "64:ff9b::198.51.100.7")
+
+
+@pytest.mark.parametrize("spelling", CARRIED)
+def test_no_ipv6_spelling_of_the_organisations_server_can_be_blocked_by_hand(monkeypatch, spelling):
+    from plugins.blackbox.shields.network import ssh_access
+    monkeypatch.setattr(ssh_access, "organisation_reachable", lambda now=None: ["198.51.100.0/24"])
+    with pytest.raises(ShieldApiError):
+        sessions.block_address({"ip": spelling})
+    assert remote_lock.settings()["blocked"] == []
+
+
+@pytest.mark.parametrize("spelling", CARRIED)
+def test_failed_logins_from_an_ipv6_spelling_of_the_organisations_server_are_never_auto_blocked(monkeypatch, spelling):
+    from plugins.blackbox.shields.network import ssh_access
+    monkeypatch.setattr(ssh_access, "organisation_reachable", lambda now=None: ["198.51.100.0/24"])
+    enforcement.record_report(_report(_remote(events=[_failed(spelling, NOW - i) for i in range(6)])), now=NOW)
+    remote_lock.update({"brute_force": {"enabled": True, "failures": 3}})
+    assert remote_lock.check_failures(now=NOW) == [] and remote_lock.settings(NOW)["blocked"] == []

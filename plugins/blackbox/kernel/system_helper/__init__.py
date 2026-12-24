@@ -11,6 +11,7 @@ Usage::
     from plugins.blackbox.kernel import system_helper
     system_helper.SERVICE.is_file()      # the helper is installed
     system_helper.user_key_folder()      # the person's copy of its plan key
+    system_helper.account_key_folder     # where Set up has root write it (the password database's home), or None
     system_helper.shield_places.PF_ANCHOR  # what the helper puts into the system (``shield_places``)
 """
 
@@ -20,10 +21,10 @@ import sys
 
 from .. import constants
 from . import shield_places
-from .platform import (BINARY, HOME, INSTALL_HOW, LABEL, RECEIPT, SERVICE, SERVICE_KIND, key_folder_problem,
-                       user_key_folder, user_key_folders)
+from .platform import (BINARY, HOME, INSTALL_HOW, LABEL, RECEIPT, SERVICE, SERVICE_KIND, account_key_folder,
+                       key_folder_problem, user_key_folder, user_key_folders)
 
-__all__ = ["BINARY", "HOME", "INSTALL_HOW", "KEY_FILE_NAME", "LABEL", "RECEIPT", "SERVICE", "SERVICE_KIND", "installed", "key_folder_problem", "shield_places", "skipped_on_purpose", "status_text", "user_key_folder", "user_key_folders"]
+__all__ = ["BINARY", "HOME", "INSTALL_HOW", "KEY_FILE_NAME", "LABEL", "RECEIPT", "SERVICE", "SERVICE_KIND", "account_key_folder", "installed", "key_folder_problem", "shield_places", "skipped_on_purpose", "status_text", "user_key_folder", "user_key_folders"]
 
 #: The key file in the person's key folder (the helper keeps its own root-only copy).
 KEY_FILE_NAME = "plan.key"

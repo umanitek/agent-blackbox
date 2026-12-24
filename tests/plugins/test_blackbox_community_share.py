@@ -271,7 +271,7 @@ def test_hook_returns_before_share_completes(monkeypatch, bb_home):
 
 
 def test_no_evidence_text_in_emitted_quads(bb_home):
-    secret_text = "SUPER-SECRET-PROMPT-CONTENT rm -rf /home/amos/project"
+    secret_text = "SUPER-SECRET-PROMPT-CONTENT rm -rf /home/alex/project"
     finding = _finding(
         matched=secret_text,
         evidence=secret_text,
@@ -283,7 +283,7 @@ def test_no_evidence_text_in_emitted_quads(bb_home):
     (_cg, _name, q) = client.shares[0]
     serialized = "\n".join(str(v) for quad in q for v in dict(quad).values())
     assert "SUPER-SECRET-PROMPT" not in serialized
-    assert "/home/amos" not in serialized
+    assert "/home/alex" not in serialized
     assert "evil-pkg" in serialized  # the reviewable coordinates DO travel
 
 

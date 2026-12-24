@@ -7,7 +7,8 @@ puts every agent detected on this machine into ``shields.file-shield.sandboxed``
 Shield when it was never set (the sandbox works only while it is on; a File Shield the person
 turned off stays off, and nothing is picked). An agent the person took out of the sandbox is in
 ``sandbox_declined`` (``mode.declined_after``: kept by every settings write) and is NEVER picked
-again: their choice is kept, never overridden. Taking one out stays a weakening change (the
+again: their choice is kept, never overridden. A File Shield section that is there but can not be read is never
+written over: it is the person's to repair. Taking one out stays a weakening change (the
 approval dialog in a companion app, or the person's password).
 
 ON BY DEFAULT (founder decision, 2026-11-23, after security round 5): both blockers round 4 named
@@ -72,6 +73,12 @@ def apply(default: str = SANDBOX_DEFAULT, home: Optional[Path] = None) -> list[s
         return []
     try:
         current = mode_module.current()
+        if current.unreadable:
+            # WHY: the section is there but can not be read; writing the default would replace what the person
+            # saved without their say. It is theirs to repair (the HIGH finding tells them); the shield keeps
+            # protecting meanwhile (shields.modes).
+            logger.warning("blackbox: File Shield's saved settings can not be read; the sandbox default leaves them")
+            return []
         if not current.enabled and _ever_set():
             return []   # the person turned File Shield off: their choice
         chosen = picks(current, detected(home))

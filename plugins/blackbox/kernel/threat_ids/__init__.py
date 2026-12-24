@@ -42,6 +42,7 @@ __all__ = [
     "HEX64_PATTERN",
     "IOC_TYPES",
     "MAX_IOC_VALUE_CHARS",
+    "PACKAGE_ECOSYSTEMS",
     "PRIVATE_NAME_SUFFIXES",
     "SELF_PROTECTION",
     "bracketed_url_hosts",
@@ -180,6 +181,12 @@ def canonical_package_name(ecosystem: str, name: str) -> str:
     if ecosystem.strip().lower() == "pypi":
         canon = re.sub(r"[-_.]+", "-", canon)
     return canon
+
+
+#: The package ecosystems Blackbox names a dependency in (``detection.parse_dependency_installs`` names them so, a
+#: person's package watch rule names one, a graph lookup reads ``ecosystem:name@version`` only for one of these): the ONE
+#: vocabulary (LES-137).
+PACKAGE_ECOSYSTEMS = ("npm", "pypi", "cargo", "rubygems", "homebrew", "go", "nuget", "maven", "composer")
 
 
 def dependency_key(ecosystem: str, name: str, version: str) -> str:

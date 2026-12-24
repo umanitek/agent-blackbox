@@ -8,10 +8,6 @@ from __future__ import annotations
 
 import copy
 import importlib
-import json
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -149,39 +145,7 @@ def test_two_spellings_of_one_entry_ask_nothing(entry, option, stored, sent):
     assert added == [] if option == "block" else len(added) == 1 and "other.example" in added[0] and stored not in added[0]
 
 
-# ------------------------------------------------------------------ the Settings page, drawn in Node
-
-RENDER = Path(__file__).with_name("shields_settings_render.mjs")
-SHIELDS_JS = Path(__file__).parents[2] / "plugins" / "blackbox" / "dashboard" / "static" / "shields.js"
-NODE = shutil.which("node")
-PAGE_VIEW = {NET: {"mode": {"enabled": True, "block": ["evil.example"]},
-                   "fields": [{"key": "enabled", "kind": "toggle", "label": "Engage"}, {"key": "block", "kind": "lines", "label": "Blocked hosts"}],
-                   "unreadable": [{"option": "block", "text": "<img src=x onerror=alert(1)>", "shown": "<img src=x onerror=alert(1)>",
-                                   "why": "can not be read as a domain or IP address"}]}}
-
-
-def _draw(tmp_path: Path, edit: dict | None = None) -> dict:
-    (tmp_path / "view.json").write_text(json.dumps(PAGE_VIEW), encoding="utf-8")
-    command = [NODE, str(RENDER), str(SHIELDS_JS), str(tmp_path / "view.json")]
-    if edit is not None:
-        (tmp_path / "edit.json").write_text(json.dumps(edit), encoding="utf-8")
-        command.append(str(tmp_path / "edit.json"))
-    result = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
-    assert result.returncode == 0, result.stderr[-2000:]
-    return json.loads(result.stdout)
-
-
-@pytest.mark.skipif(NODE is None, reason="node draws the Settings page")
-def test_the_page_shows_each_entry_escaped_with_why_and_a_remove_button(tmp_path):
-    drawn = _draw(tmp_path)["settings"]
-    assert "&lt;img src=x onerror=alert(1)&gt;" in drawn and "<img" not in drawn
-    assert "Blocked hosts · can not be read as a domain or IP address" in drawn and 'data-unread-index="0"' in drawn
-
-
-@pytest.mark.skipif(NODE is None, reason="node draws the Settings page")
-def test_its_remove_button_sends_the_entry_as_stored_and_nothing_else(tmp_path):
-    drawn = _draw(tmp_path, {"remove": {"id": NET, "index": 0}})
-    assert drawn["posted"] == [{"url": "/api/settings", "body": {"shields": {NET: {"remove_unreadable": {"block": ["<img src=x onerror=alert(1)>"]}}}}}]
+# The Settings page draws these entries and its Remove button sends them: test_blackbox_shield_settings_v1.py.
 
 
 # ------------------------------------------------------------------ approvals compare as the save does

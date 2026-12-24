@@ -6,8 +6,13 @@ verified graph's network lists (``ruleset.network_indicators``) and its file fin
 (``lookup_hashes``), Blackbox's assistant (the one
 runner, ``dashboard/assistant/runner.py``) and the current Block/Audit mode.
 
+The root helper's v1 rows (``/api/v1/helper/...``, design §14) are answered here too, by the same ``read`` /
+``write`` (:data:`HELPER_V1_TARGETS`, registered on ``app.state.v1_delegates``); a v1 plan read must also be the
+helper's signed request (``shields.helper_link.require_signed_plan_request``).
+
 A write is a POST, so the app-wide browser boundary already demands the session token
-(KI-028 / LES-006); its body is capped at ``shields.API_MAX_WRITE_BYTES`` before it is
+(KI-028 / LES-006) — but for the endpoints whose handler proves its caller (``session_gate.OPEN_CHANGES``:
+the helper's reports, the sandbox broker); its body is capped at ``shields.API_MAX_WRITE_BYTES`` before it is
 parsed. Answers are never cached: shield endpoints serve live data.
 """
 
@@ -16,13 +21,14 @@ parsed. Answers are never cached: shield endpoints serve live data.
 import json
 import re
 import sys
-from typing import Any, Optional
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
 
-from ... import agent_hooks, approvals, guard, ruleset, shields
+from ... import agent_hooks, approvals, engine, guard, ruleset, shields
 from ...kernel import threat_ids
 from ...kernel.constants import DEFAULT_DASHBOARD_PORT
-from ...kernel.config import load_blackbox_config
 from .. import lifecycle, sync_meter
+from ..request_body import read_bounded
 from ..assistant import runner as assistant_runner
 
 NO_CACHE = {"Cache-Control": "no-store"}
@@ -35,9 +41,9 @@ _NAME = re.compile(shields.API_NAME_PATTERN)
 _SHIELD_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 
-def ask_assistant(message: str) -> shields.AssistantAnswer:
-    """One turn of Blackbox's assistant, as the record a shield receives."""
-    payload, status = assistant_runner.ask(message)
+def ask_assistant(message: str, settings: Optional[Callable[[], Any]] = None) -> shields.AssistantAnswer:
+    """One turn of Blackbox's assistant, as the record a shield receives (*settings*: the app's settings reader)."""
+    payload, status = assistant_runner.ask(message, settings=settings)
     if status == 200 and payload.get("ok", True):
         return shields.AssistantAnswer(ok=True, answer=str(payload.get("answer") or ""))
     return shields.AssistantAnswer(ok=False, error=str(payload.get("error") or "Blackbox could not answer."),
@@ -86,8 +92,10 @@ def peer_of(request: Any) -> Optional[shields.Peer]:
     return shields.Peer(str(client.host), int(client.port), int(request.url.port or DEFAULT_DASHBOARD_PORT))
 
 
-def context(body: bytes = b"", headers: Any = None, peer: Optional[shields.Peer] = None) -> shields.ShieldContext:
-    """The context one shield endpoint call receives (*body* / *headers* / *peer*: the request's own)."""
+def context(body: bytes = b"", headers: Any = None, peer: Optional[shields.Peer] = None,
+            settings: Optional[Callable[[], Any]] = None) -> shields.ShieldContext:
+    """The context one shield endpoint call receives (*body* / *headers* / *peer*: the request's own; *settings*:
+    the app's settings reader, ``engine.Wiring.config`` — a fresh wiring's when None)."""
     return shields.ShieldContext(
         peer=peer,
         request_body=body,
@@ -96,9 +104,9 @@ def context(body: bytes = b"", headers: Any = None, peer: Optional[shields.Peer]
         network_indicators_now=lambda: ruleset.network_indicators(wait=False),
         graph_reachable=ruleset.graph_reachable,
         graph_sync_state=sync_meter.current_state,
-        ask_assistant=ask_assistant,
+        ask_assistant=lambda message: ask_assistant(message, settings),
         lookup_hashes=lookup_hashes,
-        blocking=load_blackbox_config().mode == "block",
+        blocking=engine.Wiring.settings_now(settings).mode == "block",
         finding_owners=finding_owners,
         tool_call_verdict=lambda tool, args, agent="": guard.tool_call_verdict(tool_name=tool, args=args, agent=agent),
         owner_of_pid=owner_of_pid,
@@ -146,6 +154,40 @@ def register(app: Any) -> None:
     agent_hooks.answer_hidden_sockets_with(shields.run_hides_socket)
     # The root helper's git-config events are judged by the guard's .git/config watch, against its snapshot (DEC-218).
     shields.judge_git_config_with(guard.git_config_outside_change)
+    _register_endpoints(app, engine.Wiring.of(app).config)   # the app's settings reader (I2)
+
+
+@dataclass(frozen=True)
+class HelperTarget:
+    """The shield endpoint a root helper v1 row is answered by: ``/api/shields/{shield}/api/{name}``."""
+
+    shield: str
+    name: str
+
+
+#: Each root helper v1 row (``engine.contract``, tag ``helper``, design §14) and the shield endpoint that answers it.
+#: The Rust helper's ``V1_ROUTES`` table pairs the same paths (a drift test holds both to this).
+HELPER_V1_TARGETS = {
+    "helper.plan.network": HelperTarget("network-shield", "enforcement"),
+    "helper.plan.files": HelperTarget("file-shield", "watch-plan"),
+    "helper.plan.system": HelperTarget("network-shield", "system-plan"),
+    "helper.report.network": HelperTarget("network-shield", "enforcer-report"),
+    "helper.report.files": HelperTarget("file-shield", "file-report"),
+    "helper.report.system": HelperTarget("network-shield", "system-report"),
+    "helper.report.incident": HelperTarget("network-shield", "incident-collection"),
+}
+
+
+def _refused(refusal: shields.ShieldApiError) -> Any:
+    """A shield endpoint's refusal in its own shape, ``{"error": "<message>"}``. WHY not the v1 envelope, also on the
+    root helper's v1 rows this module answers (:func:`_delegate`): the root helper reads this shape, and an installed
+    helper is not updated with the engine, so the shape stays (decided in the 1.10 review)."""
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"error": refusal.message}, status_code=refusal.status, headers=NO_CACHE)
+
+
+def _register_endpoints(app: Any, settings: Callable[[], Any]) -> None:
+    """The two shield endpoint routes, and the root helper's v1 rows answered by the very same code (:func:`_delegate`)."""
     from fastapi import Request
     from fastapi.responses import JSONResponse, Response
     from starlette.concurrency import run_in_threadpool
@@ -155,21 +197,19 @@ def register(app: Any) -> None:
         if not _valid(shield_id, name):
             return JSONResponse({"error": "unknown shield endpoint"}, status_code=404, headers=NO_CACHE)
         try:
-            result = shields.call_api(shield_id, method, name, context(raw, headers, peer), data)
+            result = shields.call_api(shield_id, method, name, context(raw, headers, peer, settings), data)
             if isinstance(result, shields.RawAnswer):   # signed bytes: sent exactly as built
                 return Response(content=result.body, media_type="application/json", headers={**NO_CACHE, **dict(result.headers)})
             return JSONResponse(result, headers=NO_CACHE)
         except shields.ShieldApiError as refusal:
-            return JSONResponse({"error": refusal.message}, status_code=refusal.status, headers=NO_CACHE)
+            return _refused(refusal)
 
-    @app.get("/api/shields/{shield_id}/api/{name}")
-    def shield_api_read(shield_id: str, name: str, request: Request) -> Any:
+    def read(shield_id: str, name: str, request: Request) -> Any:
         return answer(shield_id, "GET", name, dict(request.query_params), headers=request.headers, peer=peer_of(request))
 
-    @app.post("/api/shields/{shield_id}/api/{name}")
-    async def shield_api_write(shield_id: str, name: str, request: Request) -> Any:
-        raw = await request.body()
-        if len(raw) > shields.API_MAX_WRITE_BYTES:
+    async def write(shield_id: str, name: str, request: Request) -> Any:
+        raw, more = await read_bounded(request.receive, shields.API_MAX_WRITE_BYTES)   # never held whole (DASH3)
+        if more:
             return JSONResponse({"error": "request too large"}, status_code=413, headers=NO_CACHE)
         try:
             body = json.loads(raw.decode("utf-8-sig") or "{}")
@@ -180,3 +220,33 @@ def register(app: Any) -> None:
         # WHY the thread pool: an endpoint may take minutes (an assistant answer); run in
         # this async route directly it would stall every other request of the dashboard.
         return await run_in_threadpool(answer, shield_id, "POST", name, body, raw, request.headers, peer_of(request))
+
+    app.add_api_route("/api/shields/{shield_id}/api/{name}", read, methods=["GET"])
+    app.add_api_route("/api/shields/{shield_id}/api/{name}", write, methods=["POST"])
+    delegates = {route.operation: _delegate(route, HELPER_V1_TARGETS[route.operation], read, write)
+                 for route in engine.contract.ROUTES if route.internal}
+    app.state.v1_delegates = {**getattr(app.state, "v1_delegates", {}), **delegates}
+
+
+def _delegate(route: Any, target: HelperTarget, read: Callable[..., Any], write: Callable[..., Any]) -> Callable[[Any], Any]:
+    """The v1 handler of one root helper row (``dashboard.v1_routes.DELEGATED``): the old shield endpoint's own
+    ``read`` / ``write``, with the request's exact bytes, headers and peer — so a v1 row can never skip the shield's
+    ``helper_link`` checks (a report's v2 signature stays the shield's own first step). A plan read must also be the
+    helper's signed request (design §14.2.5), checked against the ROUTE's canonical path, never the request's
+    spelling (LES-105), before the plan is built."""
+    from starlette.concurrency import run_in_threadpool
+
+    if route.method == "POST":
+        return lambda request: write(target.shield, target.name, request)
+
+    def signed_read(request: Any) -> Any:
+        try:
+            shields.helper_link.require_signed_plan_request(request.headers, "GET", route.path, request.query_params)
+        except shields.ShieldApiError as refusal:
+            return _refused(refusal)
+        return read(target.shield, target.name, request)
+
+    async def plan(request: Any) -> Any:
+        return await run_in_threadpool(signed_read, request)
+
+    return plan

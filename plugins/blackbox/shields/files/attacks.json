@@ -1,5 +1,5 @@
 {
- "about": "What File Shield was tested against. tests/plugins/test_blackbox_trader_shield_attacks.py and test_blackbox_shields_files.py drive each 'test' row through Blackbox's real hook with ~/Documents/BlackboxVault protected.",
+ "about": "What File Shield was tested against. tests/plugins/test_blackbox_shield_attack_outcomes_files_network.py and test_blackbox_shields_files.py drive each 'test' row through Blackbox's real hook with ~/Documents/BlackboxVault protected.",
  "tested_severity": "critical",
  "evidence_levels": {
   "tests": "checked by Blackbox's test suite on every change",

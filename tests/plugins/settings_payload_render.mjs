@@ -30,7 +30,7 @@ const source = [
   block("function defaultValues(", "{", "}"), block("function normalizeSettings(", "{", "}"),
   block("function buildPayload(", "{", "}"), block("function onlyServedOrChanged(", "{", "}"),
 ].join("\n");
-const context = { shieldsUI: { settings: { payload() { return {}; } } }, setState: null, result: null };
+const context = { setState: null, result: null };   // the shields are not in this payload: each saves through v1
 vm.createContext(context);
 vm.runInContext("var setState = null;\n" + source, context);
 const view = JSON.parse(readFileSync(viewPath, "utf8"));

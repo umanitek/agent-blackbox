@@ -234,3 +234,17 @@ def test_accepting_keeps_the_copys_real_date(monkeypatch):
     os.utime(blocklists._cache_path(_pack()), None)   # downloaded today
     _accept(monkeypatch, None)
     assert blocklists.state(_pack()).copy_date == time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def test_the_v1_lists_record_keeps_the_shields_reason_text(monkeypatch):
+    """The shield's ``refused`` is WHY the newest download was not taken (text), and the v1 record carries that text
+    as given: the real ``public_lists()`` row read through the engine's ``network.lists()``, never a yes/no that loses
+    the reason (the v1 page showed "the newest was not taken: true")."""
+    from plugins.blackbox import shields
+    from plugins.blackbox.engine import network as engine_network
+    from plugins.blackbox.shields.network import api as network_api
+    _refused_shrink(monkeypatch)
+    monkeypatch.setattr(shields.front, "network_read", lambda name, params=None: network_api.public_lists())
+    shown = next(item for item in engine_network.lists() if item.id == "hagezi-multi")
+    assert shown.refused == blocklists.state(_pack()).refused == "it held 2000 names, fewer than 2500"
+    assert shown.names == 5000 and shown.copy_date == blocklists.state(_pack()).copy_date

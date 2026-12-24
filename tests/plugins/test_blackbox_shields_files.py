@@ -1,6 +1,6 @@
 """File Shield, the core (plugins/blackbox/shields/files) — protected files and folders.
 
-Amos, 2026-11-21 (memory note file-shield-active-defence): File Shield is an active defence. An item
+Product decision, 2026-11-21 (memory note file-shield-active-defence): File Shield is an active defence. An item
 the person protects can not be touched by ANY AI agent by ANY route — the Hermes agent's hook, every
 coding agent's hook and the OpenClaw bridge (``guard.tool_call_verdict``), MCP tools — in Audit mode
 as well as Block mode; a prompt that names one is flagged; adding applies at once, removing waits for

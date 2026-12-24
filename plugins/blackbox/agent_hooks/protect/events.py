@@ -36,9 +36,10 @@ from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 from ... import audit, guard
 from ...kernel import action_context, constants
+from ...kernel.persistence_places import one_snapshot
 from ...kernel.config import one_entry_read
 from ...kernel.bounded_files import read_json_object, write_json_object
-from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
+from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, session_key   # session_key: moved to the kernel, still named here
 from ..observe import Sender, acting_event, why_not_sent_by_runner
 from ..observe import session_start
 from . import recorder, sandbox_errors, unverified
@@ -113,12 +114,6 @@ def write_state(state: Mapping[str, Any]) -> None:
     write_json_object(state_path(), state, what="the agent hooks state")
 
 
-def session_key(agent: str, raw: str, cwd: str) -> str:
-    """``<agent>:<16 hex>`` for the agent's session id (or, when it sends none, its folder + day): never stored as given."""
-    seed = raw or f"{cwd}|{time.strftime('%Y-%m-%d')}"
-    return f"{agent}:{hashlib.sha256(f'{agent}|{seed}'.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}"
-
-
 def _merge(verdicts: list[Mapping[str, Any]]) -> dict[str, Any]:
     """One answer from several verdicts: blocked when any blocks, flagged when any flags."""
     findings = [finding for verdict in verdicts for finding in verdict.get("findings") or []]
@@ -148,7 +143,8 @@ def _tool_verdicts(tool_name: str, args: Any, cwd: str = "", agent: str = "") ->
 def _verdict(event: Mapping[str, Any]) -> dict[str, Any]:
     kind, text = event["event"], event["text"]
     if kind == "pre_tool" and (event["tool_name"] or event["args"]):   # a call whose tool is not named is judged too
-        with action_context.sandboxed_in(event["sandbox_profile"] if event["sandboxed"] is True else ""), one_entry_read():   # FIX-0626; the settings once for every file
+        with action_context.sandboxed_in(event["sandbox_profile"] if event["sandboxed"] is True else ""), one_entry_read(), \
+                one_snapshot():   # FIX-0626: the settings once for every file; BB-151: the places' stamps once too
             verdicts = _tool_verdicts(event["tool_name"], event["args"], event["cwd"], event["agent"])
         if text:   # a file a pre-read hook is about to let the agent read
             verdicts.append(guard.text_verdict([("in-tool-output", text)], before_tool=event["tool_name"] or "read_file"))

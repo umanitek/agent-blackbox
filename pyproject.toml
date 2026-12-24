@@ -704,7 +704,9 @@ gateway = ["assets/**/*"]
 # naming one is flagged. The BIP-39 wordlist: without it no seed phrase is recognised. The dashboard
 # page, its assets and the reporter terms the consent step shows. Shield packs (manifests, logos and
 # their terms), browser roots, attack tables and pages under blackbox/shields/. The installer copies
-# `blackbox setup` runs (blackbox/setup/: the .sh, .ps1 and the two helper scripts). Every file a Blackbox
+# `blackbox setup` runs (blackbox/setup/: the .sh, .ps1 and the two helper scripts). The engine SDK
+# (blackbox/sdk/: the browser client the dashboard serves from typescript/dist, and the contract and
+# client sources the contract generator writes) and its error help pages (docs/sdk/errors). Every file a Blackbox
 # module opens next to itself must be listed: tests/plugins/test_blackbox_package_data.py scans for them.
 plugins = ["**/plugin.yaml", "**/plugin.yml", "blackbox/kernel/public_suffix/*.dat", "blackbox/ruleset/legacy_assets.txt",
            "blackbox/curate/service/never_promote_ranges.json",
@@ -713,7 +715,8 @@ plugins = ["**/plugin.yaml", "**/plugin.yml", "blackbox/kernel/public_suffix/*.d
            "blackbox/dashboard/static/**/*", "blackbox/dashboard/assets/**/*",
            "blackbox/dashboard/docs_routes/*.html", "blackbox/dashboard/docs_routes/*.css",
            "blackbox/dashboard/docs_routes/*.js", "blackbox/dashboard/docs_routes/*.json", "blackbox/dashboard/session_gate/*.js",
-           "blackbox/docs/REPORTER_TERMS.md", "blackbox/sync/store_port/node_preload.cjs",
+           "blackbox/docs/REPORTER_TERMS.md", "blackbox/docs/sdk/errors/*.md", "blackbox/sync/store_port/node_preload.cjs",
+           "blackbox/sdk/**/*",
            "blackbox/shields/**/*.json", "blackbox/shields/**/*.svg", "blackbox/shields/**/*.md",
            "blackbox/shields/**/*.html",
            "blackbox/setup/*.sh", "blackbox/setup/*.ps1", "blackbox/setup/*.mjs", "blackbox/setup/blackbox-*.py"]

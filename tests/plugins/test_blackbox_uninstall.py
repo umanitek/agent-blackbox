@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from plugins.blackbox.setup import uninstall
-from plugins.blackbox.setup import uninstall_outside
+from plugins.blackbox.kernel import admin_prompt
 from plugins.blackbox.setup.platform import linux as platform_linux, macos as platform_macos, windows as platform_windows
 
 CONFIG = """\
@@ -343,16 +343,24 @@ def test_under_a_pipe_the_question_goes_to_the_terminal(machine, monkeypatch, an
 # ------------------------------------------------------------------ the system protection helper
 
 
-def test_uninstall_removes_the_system_protection_helper_first(machine, tmp_path):
+@pytest.fixture
+def system_sudo(monkeypatch):
+    """The machine's sudo as the uninstall finds it, "/usr/bin/sudo". WHY a stand-in: the admin runner here is a fake
+    that only records the calls, and which sudo is found is proven on its own (test_blackbox_admin_sudo_fixed_place);
+    a test image with no sudo at all would otherwise skip the helper's removal these tests are about."""
+    monkeypatch.setattr(admin_prompt, "system_sudo", lambda: "/usr/bin/sudo")
+
+
+def test_uninstall_removes_the_system_protection_helper_first(machine, tmp_path, system_sudo):
     helper = tmp_path / "blackbox-netd"
     helper.write_text("#!/bin/sh\n", encoding="utf-8")
     plan = dataclasses.replace(_plan(machine), system_helper=helper)
     assert "remove the system protection helper" in "\n".join(uninstall.describe(plan))
     calls, report = _execute(plan)
-    sudo = uninstall_outside.system_sudo()   # the system's own, by its fixed place: never one found on PATH
+    sudo = admin_prompt.system_sudo()   # the system's own, by its fixed place: never one found on PATH
     assert calls[0] == ["ADMIN", sudo, str(helper), "uninstall"], "DNS goes back before anything else stops"
     assert calls[1] == ["ADMIN", sudo, "-k"], "the password sudo took is forgotten at once (security review 2026-12-03)"
-    assert sudo in uninstall_outside.SUDO_PLACES or sudo == "sudo"
+    assert sudo in admin_prompt.SUDO_PLACES
     assert report[0].startswith("removed the system protection helper")
 
 
@@ -368,12 +376,12 @@ def test_no_helper_no_admin_step(machine):
     assert not any(call and call[0] == "ADMIN" for call in calls)
 
 
-def test_a_helper_the_person_cannot_see_is_still_removed_by_its_own_uninstall(machine, tmp_path):
+def test_a_helper_the_person_cannot_see_is_still_removed_by_its_own_uninstall(machine, tmp_path, system_sudo):
     """E2E 2026-11-21: the helper's folder is root-only, so its program looks missing to the person.
     Uninstall must still run the helper's own uninstall (which puts DNS and the firewall back)."""
     unseen = tmp_path / "root-only" / "blackbox-netd"          # does not exist as the person sees it
     calls, report = _execute(dataclasses.replace(_plan(machine), system_helper=unseen))
-    assert calls[0] == ["ADMIN", uninstall_outside.system_sudo(), str(unseen), "uninstall"]
+    assert calls[0] == ["ADMIN", admin_prompt.system_sudo(), str(unseen), "uninstall"]
     assert report[0].startswith("removed the system protection helper")
 
 
@@ -446,7 +454,8 @@ def _key_folder(machine: Path, monkeypatch, system: str, relative: str) -> Path:
 
 
 @pytest.mark.parametrize("system, relative", KEY_FOLDERS)
-def test_once_the_helper_is_gone_its_pairing_key_and_empty_folders_go_too(machine, tmp_path, monkeypatch, system, relative):
+def test_once_the_helper_is_gone_its_pairing_key_and_empty_folders_go_too(machine, tmp_path, monkeypatch, system, relative,
+                                                                         system_sudo):
     """E2E recheck 2026-11-21: after uninstall ~/Library/Application Support/Blackbox/helper was
     left behind. The key goes once the helper is removed; a folder goes only when left empty."""
     folder = _key_folder(machine, monkeypatch, system, relative)
@@ -461,7 +470,7 @@ def test_once_the_helper_is_gone_its_pairing_key_and_empty_folders_go_too(machin
 
 @pytest.mark.parametrize("system, relative", KEY_FOLDERS)
 def test_a_helper_that_could_not_be_removed_keeps_its_key_and_a_companion_apps_files_stay(machine, tmp_path, monkeypatch,
-                                                                                          system, relative):
+                                                                                          system, relative, system_sudo):
     folder = _key_folder(machine, monkeypatch, system, relative)
     folder.mkdir(parents=True)
     (folder / "plan.key").write_bytes(b"\x07" * 32)

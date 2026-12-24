@@ -8,7 +8,7 @@ it works again; history is kept for the days the person set; by default NO promp
 Blackbox file; with recording on (a choice that waits for the person's confirmation) the redacted
 text is kept in the instance timeline only, served only with the session token, absent again when
 recording is off, deletable at once, exportable — and never part of a finding or the audit log.
-Amos, 2026-11-22 (prompt text: off by default; a person or organisation may turn it on).
+Product decision, 2026-11-22 (prompt text: off by default; a person or organisation may turn it on).
 """
 
 from __future__ import annotations
@@ -184,7 +184,7 @@ def test_turning_it_off_stops_serving_the_text_and_deleting_removes_it():
     assert prompt_text.status().stored == 1 and "1 earlier entry still holds text until deleted" in prompt_text.status().statement
     _send("claude-code", "prompt", {"session_id": "p4", "cwd": "/w/app", "prompt": "second " + PROMPT})
     assert prompt_text.status().stored == 1                                                    # off: nothing new is kept
-    assert prompt_text.delete_stored() == 1 and prompt_text.status().statement == "Prompt text: not recorded."
+    assert prompt_text.delete_stored(by=prompt_text.BY_DASHBOARD) == 1 and prompt_text.status().statement == "Prompt text: not recorded."
     assert MARKER not in _blackbox_files()
     assert len(store.actions(key)) == 2                                                        # the entries stay
     assert json.loads(prompt_text.consent_path().read_text(encoding="utf-8"))["changes"][-1]["recording"] is False
@@ -199,8 +199,12 @@ def test_stored_text_goes_when_its_retention_passes():
     assert prompt_text.expire(now=later + 5 * 86400) == 1 and prompt_text.status().stored == 0   # 8 days old: gone
 
 
-def test_kept_text_is_served_only_with_the_session_token_and_the_history_can_be_exported():
+def test_kept_text_is_served_only_with_the_session_token_and_the_history_can_be_exported(monkeypatch):
     _record(True)
+    # the page's own read, with the conversation-text switch letting the page see it (DEC-290; the gate's own
+    # contracts: test_blackbox_dashboard_agent_instances_conversation_gate)
+    from plugins.blackbox.engine.conversation import setting as conversation_setting
+    monkeypatch.setattr(conversation_setting, "serving", lambda now=None: "this-dashboard")
     _send("claude-code", "prompt", {"session_id": "p6", "cwd": "/w/app", "prompt": PROMPT})
     key = _session().key
     with dashboard_client(server.create_app(), base_url="http://127.0.0.1:9700") as client:

@@ -10,6 +10,11 @@
 // An outline line is "<indent>tag.class text" — the text each element holds itself.
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { register } from "node:module";
+
+// The permissions card loads its data module by address (`/permission-card-v1.js`, DEC-302): resolved to the tree.
+register(new URL("./v1_page_loader.mjs", import.meta.url));
+const DYNAMIC = { importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER };
 
 const [folder, fixturePath] = process.argv.slice(2);
 const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
@@ -44,7 +49,8 @@ for (const match of html.matchAll(/<(\w+)([^>]*)\sid="([^"]+)"([^>]*)>/g)) {
 const document = { getElementById: (id) => hosts[id] || null, createElement: (tag) => new Element(tag),
                    createTextNode: (text) => { const node = new Element("#text"); node.ownText = String(text); return node; } };
 const posts = [], gets = [], errors = [];
-const answer = (status, json) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(json), clone() { return this; } });
+const answer = (status, json) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(json), clone() { return this; },
+                                                  text: () => Promise.resolve(JSON.stringify(json)), headers: { get: () => "" } });
 const fetch = (url, options) => {
   if (url.endsWith("/api/session")) return answer(200, { token: "t" });
   if (options && options.method === "POST") {
@@ -61,9 +67,13 @@ const context = { location: { search: "", hash: fixture.hash || "" }, document, 
                   encodeURIComponent, setInterval() {}, setTimeout() {} };
 context.window = context;   // as in a browser: the page's globals live on window
 vm.createContext(context);
-const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((resolve) => setImmediate(resolve)); };
+// The modules the page imports (the card's v1 data, the v1 client) run in Node's own realm: the same fetch answers them.
+globalThis.fetch = fetch;
+globalThis.location = { origin: "http://127.0.0.1:9700", search: "", hash: fixture.hash || "" };
+// Real timers: the v1 client derives its bearer with crypto.subtle, which settles on Node's own queue.
+const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)); };
 try {
-  for (const name of ["permission_card.js", "security.js"]) vm.runInContext(readFileSync(`${folder}/${name}`, "utf8"), context);
+  for (const name of ["permission_card.js", "security.js"]) vm.runInContext(readFileSync(`${folder}/${name}`, "utf8"), context, DYNAMIC);
 } catch (error) { errors.push(String(error && error.stack)); }
 await settle();
 for (const [kind, hostId, value] of fixture.actions || []) {

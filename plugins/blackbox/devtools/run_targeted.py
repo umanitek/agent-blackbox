@@ -25,6 +25,9 @@ came out empty (LES-146, LES-152). This wrapper:
    the shell was activated, or when the interpreter has no pytest.
 3. **Prints every skip reason** at the end (LES-204). It also fails the run when a file
    skipped because a module could not be imported, because a skipped file has not passed.
+4. **Keeps to three workers on a Mac people work on** (:data:`MAC_WORKERS`), whatever
+   ``HERMES_TEST_WORKERS`` asks for; fewer is fine. Linux and a macOS VM use what is asked,
+   or one worker per CPU. It prints the count it used.
 
 Exit status: 0 only when the runner passed, every file reported, and no skip came from a
 missing module. 2 means the list or the interpreter was refused before anything ran.
@@ -36,6 +39,7 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import platform
 import signal
 import subprocess
 import sys
@@ -61,6 +65,10 @@ OTHER_INTERPRETER_MARKERS = (
 # How a skip caused by a missing dependency reads (pytest.importorskip, ImportError).
 MISSING_MODULE_MARKERS = ("could not import", "no module named")
 PROBE_TIMEOUT_S = 60  # git and the interpreter probe answer in well under a second
+WORKERS_VARIABLE = "HERMES_TEST_WORKERS"  # what the runner reads its worker count from
+# WHY three: more slowed the Mac for the person and the other sessions on it, and a loaded
+# machine makes timing tests fail that pass alone.
+MAC_WORKERS = 3
 # Once the runner closes its output it is exiting; this only bounds a wedged exit.
 EXIT_TIMEOUT_S = 120
 
@@ -146,6 +154,37 @@ def check_python(python: Path) -> None:
         raise Refused(f"{python} has rdflib {version}; the Blackbox lane needs {RDFLIB_VERSION}")
 
 
+# ---------------------------------------------------------------- the workers
+
+
+def workers(asked: Optional[str]) -> tuple[int, str]:
+    """How many files run at once, and a note for the person when that is fewer than wanted.
+
+    *asked* is ``HERMES_TEST_WORKERS`` (None or empty: one per CPU, the runner's own
+    default). Raises :class:`Refused` when it is not a whole number above zero.
+    """
+    try:
+        wanted = int(asked) if asked else (os.cpu_count() or 1)
+    except ValueError:
+        wanted = 0
+    if wanted < 1:
+        raise Refused(f"{WORKERS_VARIABLE} is not a number of workers: {asked}")
+    if wanted > MAC_WORKERS and platform.system() == "Darwin" and _vm_flag() != "1":
+        return MAC_WORKERS, f" (not {wanted}: at most {MAC_WORKERS} on a Mac that is no VM)"
+    return wanted, ""
+
+
+def _vm_flag() -> str:
+    """macOS's own answer to "is this a VM?": "1" in a guest, "0" on a real Mac, "" when it does not say."""
+    try:
+        return subprocess.run(
+            ["/usr/sbin/sysctl", "-n", "kern.hv_vmm_present"],
+            capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT_S,
+        ).stdout.strip()
+    except OSError:
+        return ""
+
+
 # ---------------------------------------------------------------- the run
 
 
@@ -164,13 +203,14 @@ def runner_command(repo_root: Path, files: Sequence[str], passthrough: Sequence[
             "-o", "junit_family=xunit1", report]
 
 
-def run(command: Sequence[str], python: Path, repo_root: Path) -> int:
-    """Run the runner, echo its output, and stop it if it does not name *python*.
+def run(command: Sequence[str], python: Path, repo_root: Path, worker_count: int) -> int:
+    """Run the runner with *worker_count* workers, echo its output, and stop it if it does not name *python*.
 
     Returns the runner's exit status. Raises :class:`Refused` when the runner picked
     another interpreter.
     """
     env = dict(os.environ, HERMES_PYTHON=str(python))
+    env[WORKERS_VARIABLE] = str(worker_count)
     # WHY: the runner prefers an activated environment over HERMES_PYTHON, without a word.
     env.pop("__HERMES_ACTIVATED", None)
     proc = subprocess.Popen(command, cwd=repo_root, env=env, stdout=subprocess.PIPE,
@@ -263,10 +303,13 @@ def main(argv: Optional[Sequence[str]] = None, repo_root: Optional[Path] = None)
         print(f"▶ {len(files)} test file(s):")
         for file in files:
             print(f"  {file}")
+        worker_count, note = workers(os.environ.get(WORKERS_VARIABLE))
+        print(f"▶ workers: {worker_count}{note}")
         python = Path(args.python) if args.python else default_python(root)
         check_python(python)
         with tempfile.TemporaryDirectory(prefix="bb-targeted-") as reports:
-            status = run(runner_command(root, files, args.passthrough, Path(reports)), python, root)
+            status = run(runner_command(root, files, args.passthrough, Path(reports)), python, root,
+                         worker_count)
             reported, skips = read_reports(Path(reports))
     except Refused as refusal:
         print(f"✗ refused: {refusal}", file=sys.stderr)

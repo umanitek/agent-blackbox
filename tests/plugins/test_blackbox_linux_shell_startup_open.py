@@ -13,7 +13,7 @@ place stays closed, and so does every agent's hook settings file (self-protectio
 Blackbox's own line in those files is protected by the hooks and the watch's restore, not by the sandbox (a file
 inside it is either writable or not).
 
-Lands after or with eng/everyday-ask-elias (the shell-startup permission is its catalogue's).
+Lands after or with the everyday-ask branch (the shell-startup permission is its catalogue's).
 """
 
 from __future__ import annotations
@@ -136,7 +136,7 @@ def _closing_of(lines: list[str], path: str) -> list[str]:
 
 
 def test_a_shell_file_that_is_a_link_stays_closed_and_never_opens_its_target(home, monkeypatch):
-    """Security review of eng/everyday-linux-lina-3 (High): opening by the resolved path let a planted link
+    """Security review of the Linux everyday branch (round 3) (High): opening by the resolved path let a planted link
     ``~/.bashrc -> ~/.claude/settings.json`` open the agent's hook settings to writes. Only the shell file's own
     path opens, never a target; a shell file that is a link stays closed. Its HIGH is ``path_guard``'s (the
     shell_path list leaves it out and names it), so the opening records none of its own: one finding, not two."""

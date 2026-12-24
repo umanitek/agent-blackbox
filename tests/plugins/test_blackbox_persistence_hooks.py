@@ -166,6 +166,27 @@ def test_a_program_in_a_path_folder_the_person_owns_stays_writable(machine):
                                                 " && chmod +x ~/.local/bin/r5test-local-h"})
 
 
+def _work_out_hook_places_once(monkeypatch) -> None:
+    """Every later call of ``persistence_places.hook_places`` in this test answers the value its first
+    call worked out for the same arguments.
+
+    WHY: the drift guard below judges about 260 places through the real hook, twice each, and the
+    hook works the persistence places out again on every call (about 240 places through
+    ``realpath``; about 0.5 s a call under the test process's file-call guard). That made this file
+    run past ``run_tests.sh``'s 300 s per-file cap on a Mac. Nothing the places are made from (the
+    home, Hermes' folders, the disk) changes while the test judges, since judging writes nothing, so the
+    value is the same on every call. Each target's verdict still runs in full."""
+    worked_out = persistence_places.hook_places
+    kept: dict[tuple, object] = {}
+
+    def once(home, *args, **kwargs):
+        key = (home, args, tuple(sorted(kwargs.items())))
+        if key not in kept:
+            kept[key] = worked_out(home, *args, **kwargs)
+        return kept[key]
+    monkeypatch.setattr(persistence_places, "hook_places", once)
+
+
 @pytest.mark.parametrize("system, anchor", [("darwin", "/Library/LaunchAgents"), ("linux", "/.config/systemd/user")])
 def test_every_place_the_sandbox_closes_is_refused_by_the_hook_too(machine, monkeypatch, system, anchor):
     """The drift guard: each OS's sandbox profile's startup places (the Seatbelt profile on macOS,
@@ -173,6 +194,7 @@ def test_every_place_the_sandbox_closes_is_refused_by_the_hook_too(machine, monk
     from — are each refused for a write through the hook, whatever OS runs the test (the hook judges
     every OS's places)."""
     _home, brew, _use = machine
+    _work_out_hook_places_once(monkeypatch)
     monkeypatch.setattr(sandbox.platform, "startup_places",
                         lambda folder: persistence_places.startup_places(folder, (str(brew),), system=system))
     places = sandbox.policy(load_blackbox("shields.files.mode").build(enabled=True, sandboxed=("claude-code",)))

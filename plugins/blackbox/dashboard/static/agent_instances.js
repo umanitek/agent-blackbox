@@ -1,10 +1,22 @@
 /*
  * Running now — every live instance of every coding agent, drawn under Connected agents.
  *
- * Reads GET /api/agent-instances/live as a long-poll (?cursor=N&wait=25): the server holds the
- * answer until something changed, so the list is current within about a second while costing
- * one request per change (never faster than MIN_POLL_MS) or per WAIT_SECONDS when idle. The
- * poll pauses while the tab is hidden.
+ * Reads the engine's v1 API through the page's v1 client (`/v1-client.js`, loaded on first use with a
+ * dynamic import, so this stays a classic script beside agent_pages.js):
+ *
+ *   engine().agents.instances({state: "live", cursor, wait})   GET /api/v1/agents/instances
+ *       every instance running now (or ended in the last minute), each session followed by its
+ *       sub-agents (AgentInstance: a session's `sub_agents` are ids, its folder is `project`, its
+ *       product's name `agent_name`); the page's `next_cursor` is the view's cursor, and with it
+ *       `wait` makes this a long-poll
+ *   engine().agents.unprotected()                               GET /api/v1/agents/unprotected
+ *       read at once after each instances answer: the agent processes with no hook
+ *       (AgentUnprotectedRun: name, agent, launch, started, reason, …)
+ *
+ * The engine holds the v1 answer until something changed (wait=WAIT_SECONDS after the first), so
+ * the list is current within about a second while costing one round per change (never faster
+ * than MIN_POLL_MS) or per WAIT_SECONDS when idle. The poll pauses while the tab is hidden. An
+ * error the v1 client throws is handled as a failed fetch was: the list stays, a retry follows.
  *
  * The list is plain: grouped by project folder, then product, then session, with the session's
  * sub-agents indented under it. Each row says its status (live / waiting / ended / unprotected),
@@ -16,7 +28,9 @@
  * Text is set with textContent only. Also exposes the shared row helpers agent_pages.js uses:
  *
  *   BlackboxAgentViews.instanceRow(row, depth)   // one instance as a list row (a sub-agent: depth 1)
- *   BlackboxAgentViews.el(tag, cls, text), .getJSON(path), .when(ts), .chip(status), .href(page, params)
+ *   BlackboxAgentViews.asRow(instance)           // a v1 AgentInstance in the row shape instanceRow reads
+ *   BlackboxAgentViews.agents()                  // a Promise of the v1 client's agents namespace (imported once)
+ *   BlackboxAgentViews.el(tag, cls, text), .when(ts), .chip(status), .href(page, params)
  */
 (function (global) {
   "use strict";
@@ -37,12 +51,6 @@
   function add(parent) {
     for (var i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]);
     return parent;
-  }
-  function getJSON(path) {
-    return fetch(path, { cache: "no-store", headers: { Accept: "application/json" } }).then(function (answer) {
-      if (!answer.ok) throw new Error("HTTP " + answer.status);
-      return answer.json();
-    });
   }
   function when(ts) {
     var seconds = Number(ts) || 0;
@@ -104,19 +112,15 @@
     return node;
   }
 
-  /* The live tree regrouped as project → product → sessions (each with its sub-agents). */
-  function byProject(tree) {
+  /* The v1 live instances regrouped as project → product → sessions (each with its sub-agents). v1 lists sessions
+     in the order the old tree held them. */
+  function byProject(instances) {
     var projects = {}, order = [];
-    list(obj(tree).products).forEach(function (product) {
-      product = obj(product);
-      list(product.profiles).forEach(function (profile) {
-        list(obj(profile).instances).forEach(function (instance) {
-          var name = str(obj(instance).folder) || NO_PROJECT;
-          if (!projects[name]) { projects[name] = {}; order.push(name); }
-          var products = projects[name], label = str(product.name) || str(product.id);
-          (products[label] = products[label] || []).push(instance);
-        });
-      });
+    instances.filter(function (instance) { return instance.kind === "session"; }).forEach(function (instance) {
+      var name = str(instance.project) || NO_PROJECT;
+      if (!projects[name]) { projects[name] = {}; order.push(name); }
+      var products = projects[name], label = str(instance.agent_name) || str(instance.agent);
+      (products[label] = products[label] || []).push(instance);
     });
     return order.sort(function (a, b) { return a === NO_PROJECT ? 1 : b === NO_PROJECT ? -1 : a.localeCompare(b); })
       .map(function (name) { return { project: name, products: projects[name] }; });
@@ -130,16 +134,37 @@
                el("div", "ai-last", str(proc.reason)));
   }
 
-  function render(root, tree) {
-    var groups = byProject(tree), stray = list(obj(tree).unprotected), live = obj(obj(tree).counts);
+  /* An AgentInstance in the row shape instanceRow reads (agent_pages.js draws its rows through it too): its id as
+     `key`, and its latest timeline entry as `last_action` {ts, kind, tool, what, verdict} (v1: `latest_action`, `at`). */
+  function asRow(instance) {
+    var latest = instance.latest_action ? obj(instance.latest_action) : null;
+    var row = {};
+    Object.keys(instance).forEach(function (field) { row[field] = instance[field]; });
+    row.key = instance.id;
+    row.last_action = latest ? { ts: latest.at, kind: latest.kind, tool: latest.tool, what: latest.what, verdict: latest.verdict } : null;
+    return row;
+  }
+
+  /* *instances*: the v1 live page's items (AgentInstance); *stray*: the unprotected page's (AgentUnprotectedRun). */
+  function render(root, instances, stray) {
+    instances = list(instances).map(obj);
+    stray = list(stray);
+    var byId = {};
+    instances.forEach(function (instance) { byId[str(instance.id)] = instance; });
+    var groups = byProject(instances);
+    // Counted as the live tree counted: sessions and sub-agents not ended (status "ended" is exactly an ended time).
+    var running = instances.filter(function (instance) { return instance.status !== "ended"; });
+    var live = { live: running.filter(function (instance) { return instance.kind === "session"; }).length,
+                 sub_agents: running.filter(function (instance) { return instance.kind === "sub-agent"; }).length };
     var body = el("div", "ai-body");
     groups.forEach(function (group) {
       var section = add(el("div", "ai-project"), el("div", "ai-project-name", group.project));
       Object.keys(group.products).sort().forEach(function (product) {
         add(section, el("div", "ai-product", product));
         group.products[product].forEach(function (session) {
-          add(section, instanceRow(session, 0));
-          list(obj(session).sub_agents).forEach(function (sub) { add(section, instanceRow(sub, 1)); });
+          add(section, instanceRow(asRow(session), 0));
+          // A session's direct sub-agents, by id, in its order (one level, as before).
+          list(session.sub_agents).forEach(function (id) { if (byId[str(id)]) add(section, instanceRow(asRow(byId[str(id)]), 1)); });
         });
       });
       add(body, section);
@@ -159,6 +184,10 @@
     root.hidden = false;
   }
 
+  /** The v1 client's agents namespace (AgentInstance pages), through the page's one loader (/v1-loader.js: loaded on
+      first use, again after a failure; agent_pages.js reads it as BlackboxAgentViews.agents()). */
+  function agents() { return window.blackboxV1().then(function (engine) { return engine.agents; }); }
+
   function mount() {
     var root = document.getElementById("agent-instances-root");
     if (!root) return;
@@ -171,15 +200,19 @@
         poll();
       }); return; }
       lastPoll = Date.now();
-      getJSON("/api/agent-instances/live" + (cursor ? "?cursor=" + encodeURIComponent(cursor) + "&wait=" + WAIT_SECONDS : ""))
-        .then(function (tree) { cursor = str(obj(tree).cursor); render(root, tree); next(0); })
-        .catch(function () { cursor = ""; next(RETRY_MS); });
+      agents().then(function (api) {
+        return api.instances(cursor ? { state: "live", cursor: cursor, wait: WAIT_SECONDS } : { state: "live" }).then(function (page) {
+          return api.unprotected().then(function (runs) {
+            cursor = str(obj(page).nextCursor); render(root, obj(page).items, obj(runs).items); next(0);
+          });
+        });
+      }).catch(function () { cursor = ""; next(RETRY_MS); });
     }
     poll();
   }
 
-  global.BlackboxAgentViews = { str: str, list: list, obj: obj, el: el, add: add, link: link, getJSON: getJSON, when: when, ago: ago,
-                                href: href, chip: chip, instanceRow: instanceRow, VERDICT_WORDS: VERDICT_WORDS };
+  global.BlackboxAgentViews = { str: str, list: list, obj: obj, el: el, add: add, link: link, when: when, ago: ago,
+                                href: href, chip: chip, instanceRow: instanceRow, asRow: asRow, agents: agents, VERDICT_WORDS: VERDICT_WORDS };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount);
   else mount();
 })(window);

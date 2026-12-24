@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import re
 import shutil
+import statistics
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -110,16 +112,23 @@ def test_an_ordinary_command_costs_a_few_milliseconds_at_most(machine):
     milliseconds, so the places and ports are kept for a few seconds. Measured on an M-series Mac
     (2026-12-19, 15 rounds of 200): a median of 0.55 ms at 1.8.0 and 1.5 ms at 1.9.0, the most of it
     since matching guarded places in any letter case (e4079f2b39)."""
-    import time
     machine("block")
     command = {"command": "cd ~/work && npm run build 2>&1 | tail -20"}
     guard_settings.detect_guard_tamper("terminal", command)
-    started = time.perf_counter()
-    for _ in range(200):
-        guard_settings.detect_guard_tamper("terminal", command)
+
+    def cost_per_call() -> float:
+        started = time.process_time()
+        for _ in range(200):
+            guard_settings.detect_guard_tamper("terminal", command)
+        return (time.process_time() - started) / 200
+
+    # WHY CPU time and the median of three: the wall clock also counts the time other work holds the CPU (6.4 ms in a
+    # loaded lane, BB-144), so one busy stretch failed it; now two readings of three must be over (as in
+    # _blackbox_pattern_growth, BB-141).
     # WHY 5 ms: a shared CI runner is slower and noisier than the machine measured above (its 2.04 ms against the old
     # 2 ms bound was noise on a 1.5 ms check); this bound still fails a return of the per-call machine read.
-    assert (time.perf_counter() - started) / 200 < 0.005
+    readings = [cost_per_call() for _ in range(3)]
+    assert statistics.median(readings) < 0.005, readings
 
 
 def test_the_openclaw_plugin_keeps_blackbox_shut_while_the_service_is_away(tmp_path):

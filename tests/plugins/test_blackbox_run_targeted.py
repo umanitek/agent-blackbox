@@ -1,5 +1,5 @@
 """The targeted-test wrapper refuses lists that would run the whole suite, pins its interpreter
-and shows skip reasons (``plugins/blackbox/devtools/run_targeted.py``).
+shows skip reasons and keeps to three workers on a Mac people work on (``plugins/blackbox/devtools/run_targeted.py``).
 
 Why: three times on 2026-12-12 an empty zsh glob handed ``scripts/run_tests.sh`` an empty
 ``--files`` list, and it ran the WHOLE repository suite (LES-146, LES-152). The runner also
@@ -38,6 +38,7 @@ run_targeted = _load()
 # holding one skip with FAKE_SKIP_REASON.
 FAKE_RUNNER = r"""#!/usr/bin/env bash
 echo "args: $*" > "$PWD/runner-args.txt"
+echo "${HERMES_TEST_WORKERS:-unset}" > "$PWD/runner-workers.txt"
 if [ "${FAKE_NAMES:-}" = 1 ]; then
   echo "▶ not activated — using HERMES_PYTHON: $HERMES_PYTHON"
 else
@@ -147,3 +148,35 @@ def test_a_runner_that_does_not_name_the_pinned_interpreter_is_stopped(repo, cap
 def test_an_interpreter_that_does_not_exist_is_refused(tmp_path):
     with pytest.raises(run_targeted.Refused):
         run_targeted.check_python(tmp_path / "no-such-python")
+
+
+# ---------------------------------------------------------------- the workers
+
+
+@pytest.mark.parametrize("system, guest, asked, used", [
+    pytest.param("Darwin", "0", None, 3, id="a Mac, the default"),
+    pytest.param("Darwin", "0", "8", 3, id="a Mac, asked for more"),
+    pytest.param("Darwin", "0", "1", 1, id="a Mac, asked for fewer"),
+    pytest.param("Darwin", "", None, 3, id="a Mac that does not say"),
+    pytest.param("Darwin", "1", None, 10, id="a macOS test VM"),
+    pytest.param("Linux", "0", None, 10, id="Linux, the default"),
+    pytest.param("Linux", "0", "6", 6, id="Linux, asked for"),
+])
+def test_a_mac_people_work_on_gets_three_workers_at_most(repo, capsys, monkeypatch, system, guest, asked, used):
+    monkeypatch.setenv("FAKE_NAMES", "1")
+    monkeypatch.setattr(run_targeted.platform, "system", lambda: system)
+    monkeypatch.setattr(run_targeted, "_vm_flag", lambda: guest)
+    monkeypatch.setattr(run_targeted.os, "cpu_count", lambda: 10)
+    monkeypatch.delenv("HERMES_TEST_WORKERS", raising=False)
+    if asked:
+        monkeypatch.setenv("HERMES_TEST_WORKERS", asked)
+    assert _main(repo, "tests/plugins/test_blackbox_alpha.py") == 0
+    assert (repo / "runner-workers.txt").read_text(encoding="utf-8").strip() == str(used)
+    assert f"workers: {used}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("asked", ["0", "-2", "many"])
+def test_a_worker_count_that_is_no_count_is_refused(repo, monkeypatch, asked):
+    monkeypatch.setenv("HERMES_TEST_WORKERS", asked)
+    assert _main(repo, "tests/plugins/test_blackbox_alpha.py") == run_targeted.REFUSED
+    assert not (repo / "runner-args.txt").exists(), "the runner must not start"

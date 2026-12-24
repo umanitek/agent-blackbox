@@ -17,6 +17,7 @@ from html import escape
 from typing import Any, Callable, Mapping, Optional
 
 from ... import audit
+from ...kernel.agent_hosts import UNKNOWN_AGENT
 from ..contract import EventFact, SessionSummary, ShieldEvent
 from ..shield_api import InstanceRef
 from . import changes
@@ -33,7 +34,7 @@ def _hit_event(row: dict[str, Any]) -> ShieldEvent:
     item = str(fields.get("item") or "")
     path = str(fields.get("path") or item)
     route = str(fields.get("route") or "")
-    agent = str(row.get("framework") or "An AI agent")
+    agent = str(row.get("framework") or UNKNOWN_AGENT)
     mention = row.get("identifier") == MENTION_ID
     blocked = row.get("decision") == "block"
     if mention:
@@ -50,7 +51,10 @@ def _hit_event(row: dict[str, Any]) -> ShieldEvent:
         severity=str(row.get("severity") or "critical"), outcome="flagged" if mention else ("blocked" if blocked else "flagged"),
         tool=str(row.get("tool_name") or ""), command="", asked="", logo="", session=NO_SESSION, story=story,
         what_to_do=("If this agent should reach it, remove it from File Shield's protected list (Blackbox asks you first).",),
-        facts=(EventFact("Protected", item, mono=True), EventFact("Agent", agent)),
+        # the path it reached, when it is not the protected item itself: two reaches of one second into one folder
+        # are two events (the event id holds it)
+        facts=(EventFact("Protected", item, mono=True), *((EventFact("Path", path, mono=True),) if path != item else ()),
+               EventFact("Agent", agent, identity=True)),
     )
 
 
@@ -68,7 +72,7 @@ def _change_event(change: changes.FileChange) -> ShieldEvent:
                (f", inside <b>{escape(change.item)}</b>, which you protected." if protected
                 else f" in the watched folder <b>{escape(change.item)}</b>.")),
         what_to_do=(("If you did not do this, check which programs are running.",) if protected else ()),
-        facts=(EventFact("Path", change.path, mono=True), EventFact("Change", change.kind)),
+        facts=(EventFact("Path", change.path, mono=True), EventFact("Change", change.kind, identity=True)),
     )
 
 
@@ -81,7 +85,7 @@ def _denial_event(change: changes.FileChange) -> ShieldEvent:
                f"<b>{escape(change.path)}</b>, inside <b>{escape(change.item)}</b>, which you protected. "
                "macOS refused it."),
         what_to_do=("If an agent you trust needs it, remove it from File Shield's protected list (Blackbox asks you first).",),
-        facts=(EventFact("Path", change.path, mono=True), EventFact("Program", program)),
+        facts=(EventFact("Path", change.path, mono=True), EventFact("Program", program, identity=True)),
     )
 
 

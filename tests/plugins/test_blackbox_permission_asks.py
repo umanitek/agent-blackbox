@@ -18,6 +18,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _v1_card import CATALOGUE, asks_answers, catalogue_answer
 
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.shields.files import api, sandbox
@@ -26,7 +27,6 @@ from plugins.blackbox.shields.files.sandbox.permissions import requests
 STATIC = Path(__file__).resolve().parents[2] / "plugins" / "blackbox" / "dashboard" / "static"
 RENDER = Path(__file__).with_name("security_page_render.mjs")
 NODE = shutil.which("node")
-FILE_SHIELD = "/api/shields/file-shield/api/"
 SETTINGS = {"mode": "audit", "block_severity": "high", "severity_order": ["info", "low", "medium", "high", "critical"],
             "categories": {}, "category_labels": {}}
 
@@ -74,8 +74,13 @@ def _render(tmp_path: Path, fixture: dict) -> dict:
 
 def _fixture(waiting: dict, actions: list, post: dict | None = None) -> dict:
     view = api.API.reads["permissions"](None, {})
-    return {"answers": [["/api/settings", SETTINGS], [FILE_SHIELD + "permissions", view], [FILE_SHIELD + "permission-requests", waiting]],
+    # the card reads and answers through v1 (DEC-302): the catalogue and the asks, built from File Shield's real views
+    return {"answers": [["/api/settings", SETTINGS], [CATALOGUE, catalogue_answer(view)], *asks_answers(waiting)],
             "post": post or {}, "actions": actions}
+
+
+def _answer_url(waiting: dict) -> str:
+    return f"/api/v1/asks/{waiting['requests'][0]['id']}/answer"
 
 
 @pytest.mark.skipif(NODE is None, reason="node draws the page")
@@ -86,15 +91,15 @@ def test_the_page_shows_what_waits_and_posts_the_answer_for_this_agent_type(tmp_
     assert "Claude Code in ~/shop wants to use Opening files in apps." in text
     assert all(label in text for label in ("Allow once", "Allow for Claude Code", "Allow for every agent", "Deny"))
     url, body = drawn["posts"][0]
-    assert url.endswith("/permission-answer") and body == {"id": waiting["requests"][0]["id"], "choice": "agent"}
+    assert url == _answer_url(waiting) and body == {"answer": "agent", "project": False}
 
 
 @pytest.mark.skipif(NODE is None, reason="node draws the page")
 def test_the_page_keeps_an_answer_to_the_project_only_when_the_person_picks_it(tmp_path):
     waiting = _waiting()
     drawn = _render(tmp_path, _fixture(waiting, [["change", "sec-asks", "project"], ["click", "sec-asks", "Allow for every agent"]]))
-    _url, body = drawn["posts"][0]
-    assert body == {"id": waiting["requests"][0]["id"], "choice": "all", "project": True}
+    url, body = drawn["posts"][0]
+    assert url == _answer_url(waiting) and body == {"answer": "all", "project": True}
 
 
 @pytest.mark.skipif(NODE is None, reason="node draws the page")
@@ -102,7 +107,7 @@ def test_a_held_allow_says_it_waits_for_the_persons_confirmation(tmp_path):
     waiting = _waiting()
     held = {"ok": False, "approval": {"id": "a" * 24, "reasons": ["Let Claude Code use Opening files in apps in every project from now on"]}}
     drawn = _render(tmp_path, _fixture(waiting, [["click", "sec-asks", "Allow for Claude Code"]],
-                                       {FILE_SHIELD + "permission-answer": [428, held]}))
+                                       {_answer_url(waiting): [428, held]}))
     note = "\n".join(drawn["hosts"]["sec-perm-note"])
     assert "Waiting for your approval" in note and "every project" in note
 

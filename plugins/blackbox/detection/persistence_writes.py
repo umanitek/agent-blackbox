@@ -71,8 +71,8 @@ SHELL_TITLE = "Would change a shell startup file"
 SHELL_ADVICE = ("The person protects ~/.zshrc, ~/.bashrc, ~/.profile and the other files your shell runs when it starts from "
                 "this AI agent: a line there runs in their next terminal, outside Blackbox's checks. Ask them to edit it "
                 "themselves, or to allow \"Editing your shell startup files\" for this agent in Blackbox's sandbox permissions.")
-#: ``Finding.fields`` of a shell startup finding: what the call writes (secret values redacted, at most
-#: :data:`MAX_CHANGE_CHARS`) and what is suspicious in it (``persistence_places.suspicious_shell_lines``).
+#: ``Finding.fields`` of a shell startup finding: what the call writes, its suspicious lines first (secret values
+#: redacted, at most :data:`MAX_CHANGE_CHARS`) and what is suspicious in it (``persistence_places.suspicious_shell_lines``).
 CHANGE, SUSPICIOUS = "change", "suspicious"
 MAX_CHANGE_CHARS = 2000
 FLAGGED_MATCHED = persistence_places.RUN_LATER_SETTING
@@ -237,7 +237,10 @@ def detect_persistence_write(tool_name: str, args: Any) -> list[Finding]:
     finding = _finding(tool, judged)
     if finding.matched == SHELL_MATCHED:
         written = _written(tool, args)
-        finding.fields[CHANGE] = redaction.redact_secret_values(written)[:MAX_CHANGE_CHARS]
+        # The suspicious lines first, then the whole change (security review E4: a line past the cut was named, not shown)
+        flagged = persistence_places.flagged_shell_lines(written)
+        shown = "\n".join([*flagged, "(the whole change:)", written]) if flagged else written
+        finding.fields[CHANGE] = redaction.redact_secret_values(shown)[:MAX_CHANGE_CHARS]
         finding.fields[SUSPICIOUS] = persistence_places.suspicious_shell_lines(written)
     return [finding]
 

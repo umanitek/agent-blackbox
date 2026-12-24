@@ -1,4 +1,4 @@
-"""The sync meter's background count reader (``dashboard/sync_meter/download_counts.py``).
+"""The sync meter's background count reader (``sync/meter/download_counts.py``).
 
 BB-004 (blackbox-dev, 2026-11-27): the node's downloaded count took 5.7–10.1 s on a busy
 store and was read inline on every page poll under a 5 s cap, so a reachable node read as
@@ -11,8 +11,8 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 from plugins.blackbox import ruleset
-from plugins.blackbox.dashboard.sync_meter import download_counts
-from plugins.blackbox.dashboard.sync_meter.download_counts import DownloadCountReader
+from plugins.blackbox.sync.meter import download_counts
+from plugins.blackbox.sync.meter.download_counts import DownloadCountReader
 
 VM_GRAPH = "0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm"
 OTHER_GRAPH = "0x00000000000000000000000000000000000000aa/other-vm"

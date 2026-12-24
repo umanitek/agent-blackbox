@@ -20,6 +20,8 @@ and serves it to the hot path. Callers use this surface only:
 * :func:`build_from_rows`, :func:`fetch_tier` —
   compile / paging entry points used by the dashboard and tests.
 * ``RulesetRefresh*`` — refresh outcomes callers branch on.
+* :func:`rule_detail` / :func:`rule_for` — what the graph says about one rule by its
+  identifier (the compiled rule, then the node's point lookup of its subject).
 * :mod:`.live` — the live verified lookups (DKG-lookup): ``rs.live_lookup()``
   asks the node's local store at check time instead of a compiled dict.
 
@@ -37,6 +39,7 @@ from __future__ import annotations
 
 from .community_tier import EMPTY_READ_WITNESS_SECONDS as COMMUNITY_EMPTY_READ_WITNESS_SECONDS
 from .compiler import Ruleset, build_from_rows
+from .disk_cache import map_readable   # False inside an agent's sandbox: the map is closed to agents
 from .errors import RulesetRefreshIncomplete, RulesetRefreshLockUnavailable, RulesetRefreshUnavailable
 from .fetching import fetch_local_records, fetch_tier
 import time
@@ -45,6 +48,7 @@ from typing import Optional
 from ..kernel.dkg_client import DkgClient
 
 from . import live
+from . import browse_page   # the graph browse page (the dashboard's /api/graph and v1's threats.browse)
 from .partitions import DownloadTotals, GrowthWatch, verified_download_totals
 from .partitions import progress as verified_progress
 from .partitions import older_full_read as verified_older_full_read
@@ -59,6 +63,8 @@ from .direct.view import ready_sample, page as graph_page, lookup as graph_looku
 
 from .direct.semantic import semantic_candidates, INDEX_SPEC as semantic_index_spec
 from .direct.client import local_url as local_graph_url
+from .value_lookup import ValueLookup, lookup_value
+from .one_rule import rule_detail, rule_for
 
 __all__ = [
     "COMMUNITY_EMPTY_READ_WITNESS_SECONDS",
@@ -73,6 +79,8 @@ __all__ = [
     "RulesetRefreshIncomplete",
     "RulesetRefreshLockUnavailable",
     "RulesetRefreshUnavailable",
+    "ValueLookup",
+    "browse_page",
     "build_from_rows",
     "fetch_local_records",
     "fetch_tier",
@@ -81,6 +89,8 @@ __all__ = [
     "graph_page",
     "live",
     "local_graph_url",
+    "lookup_value",
+    "map_readable",
     "network_indicators",
     "peek",
     "pulse",
@@ -91,6 +101,8 @@ __all__ = [
     "refresh_direct_community",
     "refresh_if_due",
     "request_refresh_now",
+    "rule_detail",
+    "rule_for",
     "semantic_candidates",
     "semantic_index_spec",
     "validate_config",

@@ -95,31 +95,66 @@ class LookupHealth:
         *store_answers*: the store answered, but the assets named in *reason* are not believed."""
         now = time.time() if now is None else now
         with self._lock:
-            current = self._state or self._read_file()
-            if known:
-                if current.state == OK:
-                    self._state = current   # kept: the hot path never re-reads the file in steady state
-                    return                                   # steady state: nothing to write
-                ended = (current.since, now, current.reason, current.failures) if current.degraded else \
-                    (current.ended_since, current.ended_until, current.ended_reason, current.ended_failures)
-                answered = current.store_answers if current.degraded else current.ended_store_answers
-                self._state = LookupState(OK, "", now, 0, now, *ended, ended_store_answers=answered)
-                self._write(now, force=True)
-                return
-            if current.degraded:
-                self._state = replace(current, reason=reason or current.reason, failures=current.failures + 1, last_at=now,
-                                      store_answers=store_answers)
-                self._write(now, force=store_answers != current.store_answers)   # every surface reads which it is
+            self._record_locked(known, reason, now, store_answers)
+
+    def record_measured(self, seen: LookupState, known: bool, reason: str = "", *, store_answers: bool = False) -> bool:
+        """Record a re-measure that began on *seen* (what :meth:`reload` returned before the store was asked), unless a
+        lookup recorded something since, in this process or another (the file); False when it was dropped.
+
+        WHY: the re-measure waits for the store outside the lock (up to 5 s), and an agent's lookup that failed
+        meanwhile is newer than the probe's answer: recording over it would end a pause the newer lookup started."""
+        with self._lock:
+            shared = self._read_file()
+            newer = [state for state in (shared if shared.state in (OK, DEGRADED) else None, self._state)
+                     if state is not None and _generation(state) != _generation(seen)]
+            if newer:
+                self._state = max(newer, key=lambda state: state.last_at)
+                return False
+            self._record_locked(known, reason, time.time(), store_answers)
+            return True
+
+    def _record_locked(self, known: bool, reason: str, now: float, store_answers: bool) -> None:
+        current = self._state or self._read_file()
+        if known:
+            if current.state == OK:
+                self._state = current   # kept: the hot path never re-reads the file in steady state
+                return                                   # steady state: nothing to write
+            ended = (current.since, now, current.reason, current.failures) if current.degraded else \
+                (current.ended_since, current.ended_until, current.ended_reason, current.ended_failures)
+            answered = current.store_answers if current.degraded else current.ended_store_answers
+            self._state = LookupState(OK, "", now, 0, now, *ended, ended_store_answers=answered)
+            self._write(now, force=True)
+            return
+        if current.degraded:
+            self._state = replace(current, reason=reason or current.reason, failures=current.failures + 1, last_at=now,
+                                  store_answers=store_answers)
+            # every surface reads which kind it is, and why: a new reason is written at once (BB-098: an emptied
+            # store's reason replaced "timeout"); the same reason again stays throttled (the hot path)
+            self._write(now, force=store_answers != current.store_answers or bool(reason and reason != current.reason))
+        else:
+            self._state = replace(current, state=DEGRADED, reason=reason, since=now, failures=1, last_at=now,
+                                  store_answers=store_answers)
+            self._write(now, force=True)
+            if store_answers:
+                logger.warning("blackbox: verified lookups degraded — %s; checks still run and flag what they "
+                               "match, but clear no package until it ends", reason)
             else:
-                self._state = replace(current, state=DEGRADED, reason=reason, since=now, failures=1, last_at=now,
-                                      store_answers=store_answers)
-                self._write(now, force=True)
-                if store_answers:
-                    logger.warning("blackbox: verified lookups degraded — %s; checks still run and flag what they "
-                                   "match, but clear no package until it ends", reason)
-                else:
-                    logger.warning("blackbox: verified lookups degraded — %s; actions pass unchecked by the "
-                                   "verified graph until the store answers again", reason or "store did not answer")
+                logger.warning("blackbox: verified lookups degraded — %s; actions pass unchecked by the "
+                               "verified graph until the store answers again", reason or "store did not answer")
+
+    def reload(self) -> LookupState:
+        """Re-read the state every process shares (the file) into this process's view, and return it. A process that
+        recorded "ok" keeps that view and so never sees a pause another process wrote: a reader that must see every
+        process's lookups (the dashboard's re-measure, BB-098) reloads first.
+
+        Only a state the file proves (ok or degraded) replaces this process's view: a missing or unreadable file reads
+        as unknown, and taking that would end a pause this process saw, so it would say nothing is wrong until its
+        next failed lookup (fail open). Such a file keeps the view this process has."""
+        with self._lock:
+            shared = self._read_file()
+            if shared.state in (OK, DEGRADED) or self._state is None:
+                self._state = shared
+            return self._state
 
     def read(self) -> LookupState:
         """The recorded state (this process's copy when it has one, else the file)."""
@@ -148,6 +183,11 @@ class LookupHealth:
             self._written_at = now
         except OSError as exc:  # pragma: no cover - fail open: the state is still in memory
             logger.debug("blackbox: lookup state not written: %s", exc)
+
+
+def _generation(state: LookupState) -> tuple[str, float, int, float]:
+    """What changes with every recorded lookup: two states with one generation saw the same lookups."""
+    return state.state, state.since, state.failures, state.last_at
 
 
 HEALTH = LookupHealth()

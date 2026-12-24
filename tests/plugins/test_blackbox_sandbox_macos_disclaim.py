@@ -7,6 +7,13 @@ Proven here through the kernel's own answer (responsibility_get_pid_responsible_
 opening a protected folder: that would make macOS ask the person on this Mac (LES-120). The TCC
 effect itself (a granted terminal, an agent refused ~/Documents and ~/Desktop) is the VM proof.
 Every test runs the REAL launcher and sandbox, 3 runs where it decides (LES-138).
+
+BB-140: the proof needs a caller that hands its responsibility on (a terminal app). Under one that does not (an
+agent's own process tree: every process there answers for itself), the controls compare with a plain launch from the
+same caller, and the disclaim proof skips with its reason, rather than passing without proving anything.
+``BLACKBOX_REQUIRE_RESPONSIBLE_CALLER=1`` makes that skip a failure on a test Mac's run from a terminal app (read by
+pytest started directly, like the Linux bench's ``BLACKBOX_REQUIRE_*`` flags: ``scripts/run_tests.sh`` clears the
+environment).
 """
 
 from __future__ import annotations
@@ -44,6 +51,42 @@ def _launch(tmp_path, allowances: Allowances, *argv: str, python: str = sys.exec
                           capture_output=True, text=True, timeout=60, check=False, env=env)
 
 
+def _plain() -> tuple[int, int, int]:
+    """The same three pids for a plain child of this process, no launcher: what any launch from here gets."""
+    pid, responsible, parents = map(int, subprocess.run([sys.executable, "-c", WHO], capture_output=True, text=True,
+                                                         timeout=30, check=True).stdout.split())
+    return pid, responsible, parents
+
+
+def _as_a_plain_launch_is(pid: int, responsible: int, parents: int) -> None:
+    """The control's claim: a launch that does not disclaim leaves the agent's responsibility as a plain launch from the
+    same caller leaves it. From a terminal app that is the terminal (inherited from the agent's parent). WHY the plain
+    launch and not "never itself" (BB-140): under a caller that hands no responsibility on (an agent's own process
+    tree, where every process answers for itself), no child inherits one, launcher or not, and the old control failed
+    there while the launcher did exactly what a plain launch does."""
+    plain_pid, plain_responsible, plain_parents = _plain()
+    if plain_responsible == plain_pid:   # this caller hands no responsibility on: neither does the launch
+        assert responsible == pid
+    else:
+        assert responsible != pid and responsible == parents == plain_parents
+
+
+#: Set on a run whose caller hands responsibility on (from a terminal app, the test Mac): a caller that hands none on
+#: then FAILS the disclaim proof instead of skipping it (LES-257).
+REQUIRE_RESPONSIBLE_CALLER = "BLACKBOX_REQUIRE_RESPONSIBLE_CALLER"
+
+
+def _caller_hands_responsibility_on() -> None:
+    """Skip (or, with :data:`REQUIRE_RESPONSIBLE_CALLER`, fail) where no launch can inherit a responsibility: there an
+    agent answers for itself whether or not it was disclaimed, and the disclaim proof would pass without proving it."""
+    plain_pid, plain_responsible, _parents = _plain()
+    if plain_responsible == plain_pid:
+        reason = "this caller hands no responsibility on (each process answers for itself): run from a terminal app"
+        if os.environ.get(REQUIRE_RESPONSIBLE_CALLER) == "1":
+            pytest.fail(reason)
+        pytest.skip(reason)
+
+
 def _started(tmp_path) -> list[int]:
     return [int((path.read_text(encoding="utf-8").split() or ["0"])[0]) for path in (tmp_path / "sandbox" / "started").iterdir()]
 
@@ -51,6 +94,7 @@ def _started(tmp_path) -> list[int]:
 @REAL
 @pytest.mark.parametrize("run", range(3))
 def test_the_agent_is_responsible_for_itself_and_keeps_the_launchers_pid(tmp_path, run):
+    _caller_hands_responsibility_on()
     done = _launch(tmp_path, Allowances(refused=frozenset({disclaim.PERMISSION})), sys.executable, "-c", WHO)
     pid, responsible, parents = map(int, done.stdout.split())
     assert responsible == pid, f"the agent answers for itself, not its launcher's terminal ({parents}): {done.stderr}"
@@ -60,10 +104,11 @@ def test_the_agent_is_responsible_for_itself_and_keeps_the_launchers_pid(tmp_pat
 
 @REAL
 def test_allowed_the_agent_keeps_the_terminals_responsibility(tmp_path):
-    """The control: the same launch with the permission allowed is the terminal's responsibility."""
+    """The control: the same launch with the permission allowed keeps the caller's responsibility (from a terminal
+    app, the terminal's), as a plain launch would."""
     done = _launch(tmp_path, Allowances(), sys.executable, "-c", WHO)
-    pid, responsible, parents = map(int, done.stdout.split())
-    assert responsible != pid and responsible == parents
+    _as_a_plain_launch_is(*map(int, done.stdout.split()))
+    assert done.stderr == ""
 
 
 @REAL
@@ -77,8 +122,8 @@ def test_the_disclaimed_agent_gets_default_signals(tmp_path):
 def test_without_the_engines_python_the_agent_starts_and_it_is_said(tmp_path):
     done = _launch(tmp_path, Allowances(refused=frozenset({disclaim.PERMISSION})), sys.executable, "-c", WHO,
                    python=str(tmp_path / "no-such-python"))
-    pid, responsible, _parents = map(int, done.stdout.split())
-    assert responsible != pid and f"blackbox: {disclaim.NOT_DISCLAIMED}" in done.stderr
+    _as_a_plain_launch_is(*map(int, done.stdout.split()))   # not disclaimed: the caller's, as a plain launch
+    assert f"blackbox: {disclaim.NOT_DISCLAIMED}" in done.stderr
 
 
 def test_the_terminals_permissions_are_kept_by_default_and_disclaim_is_opt_in():

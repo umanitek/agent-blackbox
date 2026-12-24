@@ -323,7 +323,7 @@ def test_unix_installer_uses_a_real_session_boundary_for_dashboard() -> None:
 
 
 def test_unix_installer_hands_the_first_sync_to_the_dashboard() -> None:
-    """The install does not wait for the ~30-minute first sync (Amos, 2026-10-17): a slow
+    """The install does not wait for the ~30-minute first sync (product decision, 2026-10-17): a slow
     network must not fail — and, all or nothing, roll back — a working install. The
     dashboard's own sync worker runs the same controlled sync."""
     # What the function runs, without its comments (which may name the step that follows it).
@@ -1219,7 +1219,7 @@ def test_installers_offer_both_store_backends_and_actionable_docker_setup() -> N
     assert "brew install --cask docker && open -a Docker" in unix
     assert "Docker.DockerDesktop" in windows
     assert "docker info" in unix and "docker info" in windows
-    assert "Continue with Oxigraph? [Y/n]" in unix   # yes by default (Amos, 2026-10-17)
+    assert "Continue with Oxigraph? [Y/n]" in unix   # yes by default (product decision, 2026-10-17)
     assert "Continue with Oxigraph? [Y/n]" in windows   # Windows parity (KI-436)
     assert "confirm_oxigraph_fallback" in unix
     assert "Confirm-OxigraphFallback" in windows
@@ -1245,7 +1245,7 @@ confirm_oxigraph_fallback "Docker unavailable"
         check=False,
     )
 
-    # No terminal (an agent, a script): Oxigraph is chosen, never a dead end (Amos, 2026-10-17).
+    # No terminal (an agent, a script): Oxigraph is chosen, never a dead end (product decision, 2026-10-17).
     assert completed.returncode == 0
     assert "No terminal to ask" in completed.stdout
     assert "Device not configured" not in completed.stderr

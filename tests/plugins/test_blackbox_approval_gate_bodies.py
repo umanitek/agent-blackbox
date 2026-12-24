@@ -56,3 +56,12 @@ def test_a_readable_stop_still_waits_for_the_person_and_a_start_applies(client):
     protection_stop.stop()
     started = client.post("/api/protection/stop", content=b'{"stopped": false}', headers={"content-type": "application/json"})
     assert started.status_code == 200 and not protection_stop.stopped()
+
+
+def test_a_decision_the_gate_does_not_know_is_refused_never_applied(client, monkeypatch):
+    """Owner review of approvals.decide (engine SDK I1): an outcome other than the four was read as held, with no held
+    change to show (an AttributeError). The gate fails closed: refused, nothing applied."""
+    from plugins.blackbox import approvals
+    monkeypatch.setattr(approvals, "decide", lambda *args, **kwargs: approvals.decision.Decision("odd"))
+    answer = client.post("/api/protection/stop", content=STOP.encode(), headers={"content-type": "application/json"})
+    assert answer.status_code == 500 and not protection_stop.stopped()

@@ -3013,11 +3013,19 @@ const READINESS_POLL_MS = { installing: 2000, starting: 2000, 'setup-needed': 80
 const SETUP_SCREEN_STAGES = ['setup-needed', 'installing', 'setup-failed', 'starting']
 const SETUP_COMMAND = 'hermes blackbox setup'
 // What setup does to this machine, said before the button (the catalog's own disclosure, in plain words).
+// WHY each line: what setup/blackbox-install.sh (.ps1 on Windows) and the running plugin really do. The
+// disk check (20 GB fresh, BLACKBOX_MIN_FREE_GB_FRESH) and the root helper are macOS and Linux only; the
+// helper asks for the administrator password in a terminal (blackbox_terminal_here), so a fresh install
+// started from this page stops there and says to run the command in a terminal. What leaves the machine
+// before sharing: the DKG network, the node's one join request to the graph's owner (community/membership)
+// and the OSV package lookups (osv_lookup, on by default: only a pinned npm, PyPI, crates.io or RubyGems install
+// no graph rule covers, detection/detectors.py discover_dependency_candidates; Homebrew has no OSV ecosystem).
 const SETUP_DISCLOSURE = [
   ['package', 'Installs the OriginTrail DKG node from npm, checksum-verified, with a local graph store (Oxigraph, or Blazegraph when Docker runs). Node.js too, if it is missing.'],
-  ['globe', "Joins the DKG peer-to-peer network to download Umanitek's verified threat graph: about 30 minutes and up to 8 GB of disk the first time."],
+  ['shield', "On macOS and Linux, installs Blackbox's system protection helper: a small service that runs as root for DNS Shield and the Threat Firewall, checked against the checksum this release carries. It needs your administrator password, typed in a terminal: on a new install, run the command below in a terminal."],
+  ['globe', "Joins the DKG peer-to-peer network and downloads Umanitek's verified threat graph: about 30 minutes the first time. The graph takes about 16 GB; on macOS and Linux setup first checks for 20 GB of free disk."],
   ['play-circle', 'Starts the node and the Blackbox dashboard (127.0.0.1:9700) now and at every login.'],
-  ['lock', 'Threat sharing stays off until you turn it on. Nothing leaves this machine before that.']
+  ['lock', "Threat sharing stays off until you turn it on: no threat report leaves this machine before that. Some things do from the start: the node takes part in the DKG network and sends its address to the graph's owner to be let in to read the community's reports, and when an agent installs a package at a set version from npm, PyPI, crates.io or RubyGems that the threat graph does not already cover, its name and version are looked up at osv.dev (never Homebrew; you can turn that lookup off in Settings)."]
 ]
 
 const fetchReadiness = () => (rest ? rest('/readiness') : Promise.resolve({ available: false }))
@@ -3129,6 +3137,8 @@ async function startSetup(protectNewAgents) {
   try {
     const answer = await rest('/setup', { method: 'POST', body: { protectNewAgents: protectNewAgents === true } })
     if (!answer || answer.started !== true) host.notify({ kind: 'warning', message: `Setup did not start: ${(answer && (answer.reason || answer.error)) || 'unknown reason'}` })
+    // DEC-355: the root step asks through the system's own password window, never this page; say which one first.
+    else if (answer.rootDialog) host.notify({ kind: 'info', message: `When setup reaches the system protection step, your computer's own password window opens for Blackbox's system protection helper v${answer.rootDialog.version} (checksum ${answer.rootDialog.checksum}). Blackbox never sees the password.` })
   } catch (error) {
     host.notify({ kind: 'error', message: `Setup did not start: ${String((error && error.message) || error)}` })
   }

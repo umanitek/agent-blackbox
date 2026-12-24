@@ -15,6 +15,7 @@ import json
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -187,8 +188,12 @@ def inside_sandbox(canary: Path) -> bool:
 #: here because the runner imports nothing of the plugin), beside the runner.
 DASHBOARD_RECORD = "dashboard.json"
 #: This OS's lookup of who listens on a port, copied beside the runner where the OS has one
-#: (``agent_hooks.RUNNER_LOOKUPS``; its ``listening_owner(port)`` answers a pid or None).
+#: (its ``listening_owner(port)`` answers a pid or None).
 LOOKUP_FILE = "dashboard_lookup.py"
+#: Every OS that HAS a lookup (by ``sys.platform``) and its source in this folder, copied as :data:`LOOKUP_FILE` — the
+#: ONE definition: the installer copies by it (``agent_hooks.RUNNER_LOOKUPS`` is this dict) and :func:`prove_dashboard`
+#: holds a missing lookup against it. Defined here because the copied runner imports nothing of the plugin.
+LOOKUP_SOURCES = {"linux": "platform/linux.py", "darwin": "platform/macos.py"}
 #: Why a listener was not taken as the dashboard: another of this user's processes holds the port,
 #: or the lookup could not tell (another user's listener, two holders, no record of the dashboard).
 NOT_OURS, COULD_NOT_TELL = "not-ours", "could-not-tell"
@@ -201,18 +206,36 @@ class UnprovenDashboard(Exception):
     is :data:`NOT_OURS` or :data:`COULD_NOT_TELL`. The runner then judges the call itself."""
 
 
+_LOADED: dict = {}
+
+
+def _this_os() -> str:
+    """This OS as ``sys.platform`` names it, the key of :data:`LOOKUP_SOURCES` (the one seam a test fakes the OS by)."""
+    return sys.platform
+
+
+def _lookup_module():
+    """This OS's lookup, loaded once from :data:`LOOKUP_FILE` beside this file; None where there is none or it can not be
+    loaded (a lookup OS then can not tell: :func:`prove_dashboard`)."""
+    if "module" not in _LOADED:
+        path, module = Path(__file__).with_name(LOOKUP_FILE), None
+        if path.is_file():
+            import importlib.util
+            try:
+                spec = importlib.util.spec_from_file_location("blackbox_dashboard_lookup", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+            except Exception:   # health: allow BLE001 -- a broken lookup proves nothing: could-not-tell, never a crash
+                module = None
+        _LOADED["module"] = module
+    return _LOADED["module"]
+
+
 def _lookup():
-    """This OS's ``listening_owner``, loaded from :data:`LOOKUP_FILE` beside this file; None where
-    there is none (macOS until its lookup lands, Windows): the dashboard is then not checked, as
-    the status page says ("dashboard identity not checked on this system")."""
-    path = Path(__file__).with_name(LOOKUP_FILE)
-    if not path.is_file():
-        return None
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("blackbox_dashboard_lookup", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return getattr(module, "listening_owner", None)
+    """This OS's ``listening_owner``; None where it is not installed or can not be loaded. Only an OS not in
+    :data:`LOOKUP_SOURCES` (Windows) leaves the dashboard unchecked, as the status page says ("dashboard identity not
+    checked on this system")."""
+    return getattr(_lookup_module(), "listening_owner", None)
 
 
 def _recorded(port: int) -> tuple | None:
@@ -228,8 +251,12 @@ def _recorded(port: int) -> tuple | None:
 
 
 def _started(pid: int) -> int | None:
-    """When *pid* started (``/proc/<pid>/stat`` field 22), as the dashboard recorded its own
-    (``dashboard.command.started_ticks``); None where it can not be read."""
+    """When *pid* started, as the dashboard recorded its own: the lookup's own ``started`` where it has one (macOS:
+    seconds since the epoch), else ``/proc/<pid>/stat`` field 22 (``dashboard.command.started_ticks``); None where it
+    can not be read."""
+    own = getattr(_lookup_module(), "started", None)
+    if own is not None:
+        return own(pid)
     try:
         with open(f"/proc/{pid}/stat", "rb") as handle:
             return int(handle.read(4096).rsplit(b")", 1)[1].split()[19])
@@ -239,20 +266,21 @@ def _started(pid: int) -> int | None:
 
 def prove_dashboard(url: str, lookup=None, body: dict | None = None) -> None:
     """Return when the ONE process listening on *url*'s port is the one the dashboard recorded, or when
-    this OS has no lookup (today's behaviour); raise :class:`UnprovenDashboard` otherwise.
+    this OS has no lookup at all (not in :data:`LOOKUP_SOURCES`); raise :class:`UnprovenDashboard` otherwise.
 
     WHY (LOOP-004 N1, CWE-940): any local program that binds the dashboard's port first — before
     the dashboard starts or after it stopped — answered ``allow`` to every agent's every call. A
     lookup that can not tell is unproven too (DEC-176): judging here is the safe side, and it is
-    said as could-not-tell, never as a finding. *body* (the event) is marked with why
-    (:data:`UNPROVEN_KEY`), so the plugin that records it counts it (``protect.unverified``)."""
+    said as could-not-tell, never as a finding. So is a lookup OS whose lookup is missing or will not
+    load (engine SDK U4): a removed or broken file must not turn the proof off. *body* (the event) is
+    marked with why (:data:`UNPROVEN_KEY`), so the plugin that records it counts it (``protect.unverified``)."""
     lookup = lookup or _lookup()
-    if lookup is None:
+    if lookup is None and _this_os() not in LOOKUP_SOURCES:
         return
     port = urlsplit(url).port
     if port is None:
         port = -1   # no port: the lookup can not tell
-    owner, recorded = lookup(port), _recorded(port)
+    owner, recorded = (None if lookup is None else lookup(port)), _recorded(port)
     if owner is None or recorded is None:
         reason = COULD_NOT_TELL
     elif owner != recorded[0] or (recorded[1] is not None and _started(owner) != recorded[1]):   # or the pid reused

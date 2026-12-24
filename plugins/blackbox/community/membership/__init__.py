@@ -170,7 +170,7 @@ class CommunityMembership:
         """Decide at once whether this node must ask to join, and ask. Reads the node's
         listing at most once per ``FAILED_SUBSCRIBE_RETRY_SECONDS`` and ONLY until the
         answer is known — joined, or a graph that needs no join — then never again for
-        this; a fresh install asks within seconds of subscribing (Amos, 2026-10-21: no
+        this; a fresh install asks within seconds of subscribing (product decision, 2026-10-21: no
         wait). Positive evidence only (LES-028): an undecided listing is asked again.
         A node the listing already names as a member (``callerInvolved``) sends nothing,
         so a restart never re-asks a graph this node was admitted to (bench 2026-10-21)."""

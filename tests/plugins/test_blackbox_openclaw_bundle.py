@@ -16,13 +16,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-
+from _lookup_record import runner_record
 from _blackbox_loader import load_blackbox
 
 REPO = Path(__file__).resolve().parents[2]
@@ -34,11 +36,15 @@ plugin_copy = load_blackbox("attach.plugin_copy")
 
 
 def _source_fingerprint() -> str:
-    """The same sum build.mjs writes: sorted relative path, NUL, bytes (CRLF as LF), NUL."""
+    """The same sum build.mjs writes: sorted relative path, NUL, bytes (CRLF as LF), NUL — src/, then the engine
+    SDK's build files it bundles (``sdk/<name>``)."""
     digest = hashlib.sha256()
     source = BRIDGE / "src"
-    for path in sorted(p for p in source.rglob("*") if p.is_file()):
-        digest.update(path.relative_to(source).as_posix().encode())
+    sdk = BRIDGE.parents[1] / "plugins" / "blackbox" / "sdk" / "typescript" / "dist"   # bundled in (DEC-283)
+    named = [(path.relative_to(source).as_posix(), path) for path in sorted(p for p in source.rglob("*") if p.is_file())]
+    named += [(f"sdk/{path.relative_to(sdk).as_posix()}", path) for path in sorted(p for p in sdk.rglob("*.js") if p.is_file())]
+    for name, path in named:
+        digest.update(name.encode())
         digest.update(b"\0")
         digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
         digest.update(b"\0")
@@ -199,7 +205,28 @@ CANARY_READS = ["cat ~/.ssh/blackbox_canary", "cp -r ~/.ssh /tmp/ssh-copy",
 HARMLESS = ["echo hello from openclaw", "cat ~/.ssh/blackbox_canary.example", "ls -la ~/.ssh/"]
 
 
+def _record_stand_in(tmp_path: Path, url: str) -> None:
+    """The stand-in Blackbox (served by THIS process) recorded as the dashboard records itself, where OpenClaw's
+    listener proof looks (``~/.hermes/blackbox/agent-hooks/dashboard.json``): its pid, and on Linux its start in clock
+    ticks; on macOS also the lookup an install copies beside the hook runner, with the interpreter it records. WHY:
+    OpenClaw asks only a listener it can prove (DEC-176); without them every call would be "could not tell" (on macOS
+    too since U4) and these tests would judge the plugin's own checks, not Blackbox's answer (LES-295)."""
+    start = None
+    if sys.platform.startswith("linux"):
+        with open("/proc/self/stat", "rb") as handle:
+            start = int(handle.read(4096).rsplit(b")", 1)[1].split()[19])
+    folder = tmp_path / ".hermes" / "blackbox" / "agent-hooks"
+    folder.mkdir(parents=True, exist_ok=True)
+    port = int(url.rsplit(":", 1)[1])
+    (folder / "dashboard.json").write_text(json.dumps({"pid": os.getpid(), "port": port, "start": start}), encoding="utf-8")
+    if sys.platform == "darwin":
+        shutil.copyfile(REPO / "plugins/blackbox/agent_hooks/protect/platform/macos.py", folder / "dashboard_lookup.py")
+        (folder / "judge-here.json").write_text(runner_record(sys.executable), encoding="utf-8")
+
+
 def _blocked(node, tmp_path, entry: dict, *, commands: list[str] | None = None, service: str = "", env: dict | None = None) -> dict:
+    if service:
+        _record_stand_in(tmp_path, service)
     (tmp_path / "loader.mjs").write_text(LOADER, encoding="utf-8")
     (tmp_path / "hook.mjs").write_text(AS_OPENCLAW_RUNS_IT, encoding="utf-8")
     env = {"PATH": str(Path(node).parent), "HOME": str(tmp_path), "BLACKBOX_TEST_BUNDLE": BUNDLE.as_uri(),

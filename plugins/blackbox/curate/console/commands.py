@@ -7,7 +7,7 @@ dispatches straight to :func:`cmd_console`.
 The console binds to 127.0.0.1 and is reached only through ``tailscale
 serve``. Its gates read ``<curate home>/console_settings.json``::
 
-    {"tailscaleLogin": "amos@example.com",
+    {"tailscaleLogin": "alex@example.com",
      "magicDnsHost": "curator-a.tail1234.ts.net",
      "loginPassphraseHash": "<from curate.console.session.hash_login_passphrase>"}
 

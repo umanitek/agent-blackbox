@@ -70,3 +70,13 @@ def test_the_route_answers_a_gone_process_honestly_and_refuses_a_bad_pid(monkeyp
         "signer": {"kind": "unknown", "signer": "", "team": "", "verified": None, "notarised": False}}
     for bad in ("", "1", "abc", "-5"):
         assert client.get(f"/api/agent-instances/process?pid={bad}").status_code == 400
+
+
+@pytest.mark.parametrize("written", ["<?xml version=\"1.0\"?>\n<<not a plist", "<plist><dict><key>x</dict>"])
+def test_entitlements_that_are_no_plist_read_as_could_not_tell_never_an_error(tmp_path, monkeypatch, written):
+    """Found by the v1 process page on the real engine: node's entitlements text was not well-formed XML, plistlib
+    raised ExpatError, and the process page answered 500 (the old /process route too)."""
+    program = tmp_path / f"tool-{abs(hash(written))}"
+    program.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(code_signing, "entitlements", lambda path: written)
+    assert process_facts._app_sandbox(str(program)) is None

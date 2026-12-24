@@ -2,9 +2,10 @@
 
 Blackbox syncs a threat ruleset from the local OriginTrail DKG node (verified
 threats from the public graph + the node's local graph) and matches every tool
-call and model request against it. In audit mode (default) it records findings
-and shares anonymized sightings; in block mode it refuses tool calls that match
-a threat at or above the configured severity.
+call and model request against it. In audit mode (default) it records findings;
+in block mode it refuses tool calls that match a threat at or above the configured
+severity. Sharing anonymized reports with the community is off until the person
+turns it on.
 
 This module is intentionally thin: it wires the five hooks and the ``blackbox``
 CLI, delegating all behaviour to the feature packages (:mod:`guard` for the hooks,

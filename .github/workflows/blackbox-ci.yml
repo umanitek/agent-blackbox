@@ -6,8 +6,10 @@ name: Blackbox CI
 # cannot observe a plugin change, and they are most of a CI run's minutes.
 #
 # One Linux runner: the Blackbox suite (tests/**/test_blackbox_*.py — the catalog
-# admission test inside it runs ``hermes plugins validate``) and the blocking
-# lints that ``scripts/check`` runs for the lint lane, judged against the base.
+# admission test inside it runs ``hermes plugins validate``; its TypeScript half
+# runs too, with Node and the locked node packages installed, and
+# test_blackbox_ci_node_tools.py fails the lane when they are missing) and the
+# blocking lints that ``scripts/check`` runs for the lint lane, judged against the base.
 #
 # And the root helper's Rust crate (plugins/blackbox/helper) on Linux x86_64 and
 # arm64 — only when the crate or this file changed: ``cargo test --locked`` (its
@@ -50,10 +52,36 @@ jobs:
         # rdflib backs the in-memory graph store five Blackbox tests stand in for the
         # node with; the plugin never imports it. Hermes' lock pulls it only through the
         # text-to-speech extra, so it is installed here (same version as uv.lock) rather
-        # than by editing Hermes' pyproject (upstream-first, Amos 2026-10-28).
+        # than by editing Hermes' pyproject (upstream-first, product decision 2026-10-28).
+        # pyoxigraph runs the node store's own query planner, so the store-plan tests
+        # (test_blackbox_lane_store_plans.py) can fail a cross join (LES-334); it moves
+        # with the DKG node's Oxigraph version (0.5.8 in DKG 10.1.2), never on its own.
         uses: ./.github/actions/retry
         with:
-          command: uv pip install --python "${{ steps.setup.outputs.python-path }}" "rdflib==7.6.0"
+          command: uv pip install --python "${{ steps.setup.outputs.python-path }}" "rdflib==7.6.0" "pyoxigraph==0.5.8"
+
+      - name: Set up Node
+        # The suite's TypeScript half (the SDK's TypeScript client and fakes, the
+        # conformance targets, the tsc type check, the dist/ freshness check and
+        # the TypeScript parity tests) runs through node and the repository's own
+        # node_modules/.bin/tsx and tsc; without them every such test skips.
+        # Node 22, the oldest a real install gets: the installer's NODE_MAJOR
+        # (setup/blackbox-install.sh). Its newest 22.x runs a .ts file by itself
+        # (22.18 or newer, which test_blackbox_ci_node_tools.py checks). One version,
+        # not a 22 + 24 matrix: a second run of the whole suite costs ~25 minutes.
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # 7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install the repository's Node packages
+        # Exactly the lock (npm ci). tsx reaches node_modules/.bin through the
+        # workspaces, so the whole tree is installed. --ignore-scripts: no install
+        # script runs here (nothing the tests need comes from one, and the
+        # desktop workspace's would download Electron).
+        uses: ./.github/actions/retry
+        with:
+          command: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Blackbox suite
         # scripts/run_tests.sh — the canonical runner, as every Hermes lane uses:

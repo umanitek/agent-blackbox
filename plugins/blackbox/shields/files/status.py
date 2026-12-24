@@ -33,8 +33,7 @@ def _items_section(mode: ShieldMode) -> StatusSection:
     if not items:   # BBD-018: never "nothing protected" while the defaults are enforced
         rows = (StatusRow(icon="file", state="off", text="Nothing added yet" if defaults else "Nothing protected yet",
                           sub="Add a file or folder no AI agent may touch."),)
-    return StatusSection("Protected from every AI agent",
-                         "Refused in Audit and Block mode, by any route an agent's tools take.", rows)
+    return StatusSection("Protected from every AI agent", f"{OWN_ENFORCED}.", rows)
 
 
 #: How a path protected by default is enforced — the words every page shows beside one. WHY not
@@ -42,6 +41,8 @@ def _items_section(mode: ShieldMode) -> StatusSection:
 #: ``protected_paths`` (``user-protected``), which Audit mode flags and lets through; only File
 #: Shield's own list is refused in every mode. A page never says more than is enforced.
 DEFAULTS_ENFORCED = "Refused in Block mode, flagged in Audit mode"
+#: How a path on File Shield's own list (the person's) is enforced: refused in every mode.
+OWN_ENFORCED = "Refused in Audit and Block mode, by any route an agent's tools take"
 
 
 def _defaults_section() -> StatusSection:

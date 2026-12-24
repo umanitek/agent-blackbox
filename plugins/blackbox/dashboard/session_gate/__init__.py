@@ -13,9 +13,14 @@ the person granted, behind their password:
   token only to a request that carries a paired cookie;
 * Blackbox's own programs (its CLI, the companion link, the root helper) read the token from
   ``kernel.session_token``, a key file in Blackbox's home that both layers refuse to agents (``*.key``: the
-  hooks refuse a read, the sandbox denies it; a hooks-only agent's script that builds the path at
-  run time is the residual every Blackbox key shares);
+  hooks refuse a read by its path and by its name in code, ``detection.paths.guard_secrets``; the sandbox
+  denies it; a hooks-only agent's script that makes the name some other way at run time is the residual
+  every Blackbox key shares);
 * every READ of ``/api/`` needs the token too, but :data:`OPEN_READS` (a plain GET read every finding, FIX-0919);
+* the read-only view's key (``engine.viewer_token``, derived one way from the token; DEC-332), which its proxy adds to
+  the reads it lets through, is never a pass by itself: every GET carrying it goes to the ``viewer_reads`` answer
+  :func:`install` is given (``dashboard.v1_routes.viewer_old_read``: only the listed reads, reduced, never from an
+  agent's process; security review AS1); without one the key opens nothing; never a change, never ``/api/session``;
 * the changes whose handler proves its caller itself pass without the token (:data:`OPEN_CHANGES`):
   the pairing steps (the person's password), a hook event (its sending process, DEC-144), the
   system protection helper's reports (their signature, ``shields.helper_link``), the sandbox
@@ -40,18 +45,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from ... import agent_hooks, approvals
-from ...kernel import constants, display_safety, session_token
+from ... import agent_hooks, approvals, engine
+from ...kernel import constants, display_safety, key_files
 from ...kernel.bounded_files import atomic_write, read_json_object
-from ...kernel.browser_boundary import LOOPBACK_HOSTS, BrowserBoundary
+from ...kernel.browser_boundary import LOOPBACK_HOSTS, BrowserBoundary, ReadTokenAnswer
+from ...kernel.secret_compare import same_secret
 
 #: The hashes of the paired browsers' cookies (a key file too).
-BROWSERS_FILE = "dashboard-browsers.key"
+BROWSERS_FILE = key_files.DASHBOARD_BROWSERS
 #: The cookie a paired browser carries, and how long it lasts (a year: one password per browser).
 BROWSER_COOKIE, COOKIE_SECONDS = "blackbox_browser", 365 * 24 * 3600
 #: The held change a pairing is, in the approvals store; how many may wait at once, and the pause after
 #: one closes unconfirmed (a refused password, an expiry) before the next may ask.
 PAIR_ROUTE, MAX_OPEN, COOL_DOWN_SECONDS = "/api/browser-pair", 1, 60.0
+#: The v1 API's prefix: the browser boundary still checks its Host and Origin, but no raw change token: its scope
+#: resolver decides every caller (``dashboard.v1_routes.scope``: the derived bearer, or the asking process).
+V1_PREFIX = "/api/v1/"
 #: The pairing card every page loads first (``browser_pair.js``).
 SCRIPT_PATH = "/browser-pair.js"
 _SCRIPT = Path(__file__).with_name("browser_pair.js")
@@ -86,8 +95,10 @@ OPEN_READS = frozenset({
 
 
 def read_needs_token(path: str) -> bool:
-    """Whether a GET or HEAD of *path* must carry the session token: every ``/api/`` path but :data:`OPEN_READS`."""
-    return path.startswith("/api/") and path not in OPEN_READS
+    """Whether a GET or HEAD of *path* must carry the session token: every ``/api/`` path but :data:`OPEN_READS` and
+    :data:`V1_PREFIX` (the engine SDK's routes resolve each caller's scope themselves: an agent reads its own instance
+    there with no session token)."""
+    return path.startswith("/api/") and not path.startswith(V1_PREFIX) and path not in OPEN_READS
 
 
 def _hash(secret: str) -> str:
@@ -102,7 +113,8 @@ def _paired_hashes() -> list[str]:
 def paired_browser(request: Any) -> bool:
     """True when *request* carries the cookie of a browser the person paired."""
     cookie = str(request.cookies.get(BROWSER_COOKIE) or "")
-    return bool(cookie) and any(secrets.compare_digest(_hash(cookie), known) for known in _paired_hashes())
+    # kernel.secret_compare: one remembered entry that is not ASCII matches nothing, never a 500 for every browser
+    return bool(cookie) and any(same_secret(_hash(cookie), known) for known in _paired_hashes())
 
 
 def _pair_new_browser() -> str:
@@ -117,18 +129,25 @@ def _with_cookie(response: Any, secret: str) -> Any:
     return response
 
 
-def install(app: Any) -> str:
-    """Install the browser boundary (changes need the token, but :data:`OPEN_CHANGES`; reads too, but
-    :data:`OPEN_READS`), ``/api/session``
-    and the pairing routes on *app*; write :data:`TOKEN_FILE`; return the change token."""
+def install(app: Any, viewer_reads: Optional[ReadTokenAnswer] = None) -> str:
+    """Install the browser boundary (changes need the token, but :data:`OPEN_CHANGES` and :data:`V1_PREFIX`; reads too,
+    but :data:`OPEN_READS` and :data:`V1_PREFIX`), ``/api/session`` and the pairing routes on *app*; keep the change
+    token on ``app.state.change_token`` (the key file is written after the port is bound); return the change token.
+    *viewer_reads* answers every GET outside :data:`V1_PREFIX` that carries the read-only view's key; None: the key
+    opens no old route."""
     from fastapi import Request
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import Response
 
     token = secrets.token_urlsafe(32)
-    session_token.write(token)   # for Blackbox's own programs (kernel.session_token)
+    # The key file is written only once the port is bound (``v1_routes.publish``, G2): a second dashboard that
+    # fails to bind must never overwrite the running one's key.
+    app.state.change_token = token
+    viewer = engine.viewer_token(token)
     BrowserBoundary(LOOPBACK_HOSTS, lambda _request: token, open_changes=OPEN_CHANGES,
-                    reads_need_token=read_needs_token).install(app)
+                    open_prefixes=(V1_PREFIX,), reads_need_token=read_needs_token,
+                    read_token_for=(lambda _request: viewer) if viewer_reads else None,
+                    read_token_answer=viewer_reads).install(app)
 
     @app.get("/api/session")
     async def session(request: Request) -> Any:   # async: an unpaired ask never waits for a pool thread (KI-552)

@@ -1,7 +1,7 @@
 """The installers protect their own Hermes home, and every other agent — now and later — on ONE yes.
 
 Hermes catalog review (22cb7e62, KI-429 / LES-067): every Hermes profile is its own trust and
-credential boundary, so Blackbox must not join them by a silent default. 2026-11-19 (Amos:
+credential boundary, so Blackbox must not join them by a silent default. 2026-11-19 (product decision:
 "every new profile and every new instance, automatically"): the installer asks ONCE whether to
 protect every agent on the machine now and every one added later. Enter or no answer is yes (the
 question is on screen); "n" changes nothing more; no terminal asks nothing and protects only the

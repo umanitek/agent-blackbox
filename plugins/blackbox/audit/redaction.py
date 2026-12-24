@@ -30,6 +30,8 @@ _REDACTION_MARGIN = 8192
 #: …and the last characters of such a pre-cut are dropped after redaction: a secret
 #: split by the cut sits there, and must never reach the log half-redacted.
 _CUT_GUARD = 1024
+#: What :func:`sanitize_text` puts at the end of a text it cut to its length (a reader can tell it was cut).
+TRUNCATED = "...[truncated]"
 #: Structure walks mirror :func:`redact`'s own bounds.
 _MAX_DEPTH = 5
 _MAX_ITEMS = 50
@@ -56,7 +58,7 @@ def sanitize_text(value: str, max_len: int = _MAX_TEXT) -> str:
         redacted = redacted[:max(0, len(redacted) - _CUT_GUARD)]
     text = display_safety.log_safe(redacted, limit=max_len + 32)
     if precut or len(text) > max_len:
-        return text[:max_len] + "...[truncated]"
+        return text[:max_len] + TRUNCATED
     return text
 
 

@@ -36,7 +36,6 @@ from ......kernel.persistence_places import startup_places
 from ...places import Places
 from . import browser_roots, cover_events, network, placeholders
 from .apps import APPS, ELECTRON_FLAGS, open_app
-from .admin import run_as_admin
 from .sandboxed import process_is_sandboxed
 from .network import NetworkRules
 from .launchers import ONCE_MINUTES, ONCE_SUFFIX, PROJECT_INDEX, RUN_INFIX, command_shim, launcher_script, shell_shim
@@ -104,10 +103,12 @@ HELPER_REPORTS_REFUSALS = False
 
 __all__ = [
     "APPS",
+    "BREW_PATHS",
     "BREW_READ_ONLY",
     "ELECTRON_FLAGS",
     "FOLDER_OPENER",
     "HELPER_REPORTS_REFUSALS",
+    "MANAGER_FOLDERS",
     "ONCE_MINUTES",
     "ONCE_SUFFIX",
     "PROFILE_SUFFIX",
@@ -131,6 +132,7 @@ __all__ = [
     "launcher_script",
     "layers",
     "manager_shims",
+    "network_rules",
     "open_app",
     "open_folder",
     "open_shim",
@@ -141,7 +143,6 @@ __all__ = [
     "process_is_sandboxed",
     "refresh_tools",
     "render",
-    "run_as_admin",
     "run_script",
     "shell_shim",
     "spawn_brew",

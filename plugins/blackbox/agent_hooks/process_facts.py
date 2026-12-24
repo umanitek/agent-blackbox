@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import plistlib
+from xml.parsers.expat import ExpatError
 import threading
 from dataclasses import dataclass, field
 from typing import Optional
@@ -65,7 +66,7 @@ def _app_sandbox(path: str) -> Optional[bool]:
         return None   # not kept: a timeout is asked again next time
     try:
         declared = plistlib.loads(text.encode("utf-8")) if text.strip() else {}
-    except (ValueError, plistlib.InvalidFileException):
+    except (ValueError, plistlib.InvalidFileException, ExpatError):   # not a plist: could not read, never an error
         declared = None
     found = (declared.get(APP_SANDBOX) is True) if isinstance(declared, dict) else None
     with _lock:
@@ -84,10 +85,32 @@ def facts(pid: int) -> ProcessFacts:
                         sandboxed=platform.process_sandboxed(pid), app_sandbox=_app_sandbox(path))
 
 
+def started(pid: int) -> Optional[int]:
+    """When *pid* started, in the units this OS's hook runner compares (``protect.identity``): clock ticks since boot
+    on Linux, seconds since the epoch on macOS; None where it can not be read."""
+    return platform.process_started(pid)
+
+
+#: The most words of a process's arguments :func:`arguments` answers, and the most characters of each.
+MAX_ARGUMENT_WORDS, MAX_ARGUMENT_CHARS = 64, 1024
+
+
+def arguments(pid: int) -> list[str]:
+    """The words *pid* was started with, as the kernel keeps them, bounded (at most :data:`MAX_ARGUMENT_WORDS` words of
+    :data:`MAX_ARGUMENT_CHARS`, then a "…(+N more)" word); ``[]`` when they can not be read: what an audit row names a
+    reader by (DEC-290: which run of a program read the conversation)."""
+    try:
+        words = [str(word) for word in platform.process_argv(pid)] if pid > 0 else []
+    except Exception:   # health: allow BLE001 -- unread arguments are named as unread by the caller
+        return []
+    kept = [word[:MAX_ARGUMENT_CHARS] for word in words[:MAX_ARGUMENT_WORDS]]
+    return kept + ([f"…(+{len(words) - MAX_ARGUMENT_WORDS} more)"] if len(words) > MAX_ARGUMENT_WORDS else [])
+
+
 def forget() -> None:
     """Drops the kept entitlement answers (tests)."""
     with _lock:
         _entitled.clear()
 
 
-__all__ = ["APP_SANDBOX", "ProcessFacts", "facts", "forget"]
+__all__ = ["APP_SANDBOX", "MAX_ARGUMENT_CHARS", "MAX_ARGUMENT_WORDS", "ProcessFacts", "arguments", "facts", "forget", "started"]

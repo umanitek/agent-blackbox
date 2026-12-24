@@ -8,6 +8,7 @@ mod apply;
 mod filter_keeper;
 mod look;
 mod reporting;
+mod plan_read;
 
 #[allow(unused_imports)]
 use crate::*;
@@ -265,6 +266,7 @@ pub fn run() -> Result<(), String> {
 
     helper.apply_saved_plan();   // no gap after a restart or an upgrade (last_plan)
     crate::handover::clear(Path::new(HOME));   // taken over: the next ordinary stop puts the Mac back
+    let mut reader_deaths = plan_read::ReaderDeaths::default();
     loop {
         if STOPPING.load(Ordering::SeqCst) {
             helper.stop();
@@ -281,7 +283,19 @@ pub fn run() -> Result<(), String> {
         // out its timeout and the freeze was put back only after it); and again after, so a
         // freeze or release the new plan asks for is acted on at once.
         helper.keep_access();
-        helper.follow_plan();
+        // The read on its own thread, the stop watched while it waits (BB-LINUX-126): a stop is
+        // acted on within plan_read::STOP_POLL, and a plan read after the stop is never applied.
+        let reader = helper.clone();
+        let read = plan_read::read_or_stop(move || reader.read_plan(), || STOPPING.load(Ordering::SeqCst));
+        if reader_deaths.note(&read) {
+            // Leaves the protection in place, as an upgrade's hand-over does: the restarted helper takes
+            // it over from the saved plan within a few seconds (Restart=always / KeepAlive).
+            return Err(format!("the plan reader died {} times in a row; exiting so the service restarts the helper",
+                               plan_read::DEATHS_BEFORE_EXIT));
+        }
+        if let plan_read::Outcome::Answered(read) = read {
+            helper.take_plan(read);
+        }
         helper.keep_access();
         let every = if helper.watching.load(Ordering::SeqCst) { PLAN_EVERY_WATCHING } else { PLAN_EVERY };
         for _ in 0..(every.as_millis() / 200) {

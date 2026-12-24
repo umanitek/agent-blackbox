@@ -28,7 +28,7 @@ from plugins.blackbox.community import keep_alive, report_builder, share_retry, 
 from plugins.blackbox.community.keep_alive import LiveReportStore, copy_name, current_epoch
 from plugins.blackbox.community.report_cli import statement_verbs
 from plugins.blackbox.community.report_signer import ReportSigner
-from plugins.blackbox.dashboard.safe_payloads import graph_tier_item
+from plugins.blackbox.ruleset.browse_page import graph_tier_item
 from plugins.blackbox.kernel.config import BlackboxConfig
 from plugins.blackbox.kernel.dkg_client import DkgError
 from plugins.blackbox.ruleset import Ruleset

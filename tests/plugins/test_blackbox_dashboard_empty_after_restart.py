@@ -43,8 +43,10 @@ def app(monkeypatch):
     """The real app with its community read answering *reads* in turn, what each load returned recorded, the node
     answering and listing the graph ready, and *starting* saying whether the node is inside its restart wait."""
     from plugins.blackbox import community, sync
-    from plugins.blackbox.dashboard import node_probe, server
-    from plugins.blackbox.kernel import dkg_client
+    from plugins.blackbox.community import page as community_page
+    from plugins.blackbox.dashboard import server
+    from plugins.blackbox.engine import wiring as engine_wiring
+    from plugins.blackbox.kernel import dkg_client, node_probe
 
     state = {"reads": [], "loaded": [], "starting": False}
 
@@ -72,8 +74,10 @@ def app(monkeypatch):
         def check_now(self, cfg):
             return True
 
+    # The community read's cache is the community package's reader's own, and the node probe the engine wiring's.
     monkeypatch.setattr(server, "NodeReadCache", Recording)
-    monkeypatch.setattr(server, "NodeLiveness", Answering)
+    monkeypatch.setattr(community_page, "NodeReadCache", Recording)
+    monkeypatch.setattr(engine_wiring, "NodeLiveness", Answering)
     monkeypatch.setattr(dkg_client.DkgClient, "context_graphs", lambda self: [{"id": GRAPH, "subscribed": True}])
     monkeypatch.setattr(node_probe, "GRAPH_SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(community, "read_verified_reports", lambda client, cfg: state["reads"].pop(0))

@@ -926,32 +926,35 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-886 Python files, 137,914 lines, counted from the code on 2026-12-22 (`scripts/blackbox-readme-inventory.py`).
+1,106 Python files, 165,226 lines, counted from the code on 2026-12-24 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 208 | 29,945 | `████████████████████` |
-| `kernel/` | 132 | 16,853 | `███████████` |
-| `curate/` | 88 | 14,850 | `██████████` |
-| `detection/` | 89 | 14,834 | `██████████` |
-| `agent_hooks/` | 57 | 11,498 | `████████` |
-| `community/` | 72 | 10,809 | `███████` |
-| `ruleset/` | 44 | 8,278 | `██████` |
-| `dashboard/` | 48 | 8,009 | `█████` |
-| `sync/` | 31 | 5,194 | `███` |
-| `setup/` | 20 | 2,811 | `██` |
-| `guard/` | 19 | 2,711 | `██` |
-| `attach/` | 13 | 2,375 | `██` |
-| `audit/` | 12 | 2,095 | `█` |
-| `notify/` | 12 | 1,614 | `█` |
-| `approvals/` | 8 | 1,272 | `█` |
-| `desktop/` | 4 | 886 | `█` |
-| `devtools/` | 2 | 683 | `█` |
+| `shields/` | 211 | 30,346 | `████████████████████` |
+| `kernel/` | 149 | 20,060 | `█████████████` |
+| `detection/` | 89 | 14,977 | `██████████` |
+| `curate/` | 88 | 14,848 | `██████████` |
+| `agent_hooks/` | 58 | 11,892 | `████████` |
+| `community/` | 73 | 11,005 | `███████` |
+| `engine/` | 66 | 9,766 | `██████` |
+| `ruleset/` | 48 | 8,939 | `██████` |
+| `dashboard/` | 69 | 8,463 | `██████` |
+| `sdk/` | 61 | 7,876 | `█████` |
+| `sync/` | 42 | 7,235 | `█████` |
+| `setup/` | 22 | 3,055 | `██` |
+| `guard/` | 20 | 2,778 | `██` |
+| `attach/` | 15 | 2,549 | `██` |
+| `audit/` | 15 | 2,398 | `██` |
+| `approvals/` | 15 | 1,998 | `█` |
+| `notify/` | 12 | 1,658 | `█` |
+| `desktop/` | 4 | 913 | `█` |
+| `devtools/` | 2 | 726 | `█` |
 | `playground/` | 5 | 608 | `█` |
 | `killlist/` | 5 | 574 | `█` |
-| `watch/` | 3 | 420 | `█` |
+| `chat/` | 3 | 452 | `█` |
+| `watch/` | 3 | 422 | `█` |
 | `model_connect/` | 3 | 393 | `█` |
-| `chat/` | 2 | 361 | `█` |
+| `docs/` | 19 | 387 | `█` |
 | `semantic/` | 4 | 278 | `█` |
 | `overrides/` | 3 | 188 | `█` |
 
@@ -960,7 +963,7 @@ plugins/blackbox/
 Click a module to open its file list.
 
 <details>
-<summary><b><code>guard/</code></b> · 19 files · 2,711 lines · The hooks. Every tool call and model request passes here first.</summary>
+<summary><b><code>guard/</code></b> · 20 files · 2,778 lines · The hooks. Every tool call and model request passes here first.</summary>
 
 | File | What it does |
 |---|---|
@@ -977,6 +980,7 @@ Click a module to open its file list.
 | `injection_sites.py` | The site a verified prompt injection was found on, as its own finding |
 | `judgement/__init__.py` | Every check one call goes through before it runs, in one list (read by ``guard.hooks._judge``) |
 | `judgement/failure.py` | What happens when a judgement did not finish: the call is refused, or Blackbox is broken and the person is told |
+| `judgement/for_caller.py` | Judging one tool call for a caller that is NOT the acting agent's own hook (``/api/guard/verdict`` |
 | `report_queue.py` | Report follow-up runs after the hook has answered, one finding set at a time |
 | `reporting.py` | What happens to findings once detection fires: filter, record, share |
 | `semantic_review.py` | Profile-bound, capacity-bounded semantic advisory work |
@@ -987,7 +991,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>detection/</code></b> · 89 files · 14,834 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
+<summary><b><code>detection/</code></b> · 89 files · 14,977 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
 
 | File | What it does |
 |---|---|
@@ -1084,12 +1088,13 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>ruleset/</code></b> · 44 files · 8,278 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
+<summary><b><code>ruleset/</code></b> · 48 files · 8,939 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
 
 | File | What it does |
 |---|---|
 | `__init__.py` | Ruleset — the locally compiled threat ruleset detection matches against |
 | `anchors.py` | Legacy anchors — what the verified graph held before curator envelopes |
+| `browse_page/__init__.py` | The graph browse page: how a tier's threats become one page (moved from the dashboard as is) |
 | `community_tier.py` | The community tier of a ruleset: merging community reports in, and making |
 | `compiler.py` | The compiled ruleset and how rows become one |
 | `curator_tier.py` | The curator overlay on the verified ruleset — revocations and promoted reports |
@@ -1118,10 +1123,12 @@ Click a module to open its file list.
 | `live/health.py` | What the live lookups could and could not answer — the record every surface reads |
 | `live/lookup.py` | Exact verified-rule lookups against the node's local store |
 | `live/network_lists.py` | The verified graph's malicious domains and IP addresses, in full — what Network Shield enforces |
+| `live/presence/__init__.py` | Whether the verified assets this machine believes are still in the store: a few asked at random each time |
 | `live/promoted.py` | Promoted community reports as verified rules (the one-graph flow, ``kernel.signing.promotion_statement``) |
 | `live/scope.py` | The verified scope: what a live lookup is allowed to believe |
 | `locks.py` | One ruleset refresh at a time, across threads and across agent processes |
 | `memory_cache.py` | The process's in-memory ruleset generation, kept in step with the disk cache |
+| `one_rule/__init__.py` | What the threat graph says about one rule, by its identifier |
 | `partitions/__init__.py` | Verified partitions: the row builder, refresh progress, download totals |
 | `partitions/growth_watch.py` | Notice, within seconds, that the node holds a verified asset the last refresh did not read |
 | `partitions/observations.py` | Which bb source observations count: for each source and threat, the latest one |
@@ -1132,11 +1139,12 @@ Click a module to open its file list.
 | `refresh_cycle.py` | Refreshing the compiled ruleset: fetch -> compile -> merge community tier -> cache |
 | `row_adapters.py` | Row adapters: one verified-graph result row -> one rule / graph entry |
 | `safe_regex.py` | Compile a scanning regex only if it cannot blow up |
+| `value_lookup/__init__.py` | ``lookup_value(value)``: what the threat graph says about one exact value (the engine's ``threats.lookup`` |
 
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 208 files · 29,945 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 211 files · 30,346 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1152,6 +1160,7 @@ Click a module to open its file list.
 | `files/changes.py` | File Shield's real-time file changes, as the system protection helper reports them |
 | `files/events.py` | File Shield's events report: what it refused, and what changed in protected and watched places |
 | `files/folder_rules.py` | The person's folder rules inside Blackbox's guard: the hook layer refuses what the sandbox refuses |
+| `files/front.py` | File Shield's front for the engine: the page's own reads and writes as typed entries — what the |
 | `files/mode.py` | File Shield's setting: on or off, the files and folders the person protected from every AI |
 | `files/mounts.py` | The host folders a container command mounts (``docker run -v ~/Documents/Taxes:/x …``) |
 | `files/protect.py` | File Shield inside Blackbox's guard: no AI agent touches an item the person protected |
@@ -1187,9 +1196,8 @@ Click a module to open its file list.
 | `files/sandbox/permissions/requests.py` | Permission requests: an agent inside the sandbox wanted a permission it does not have, and the |
 | `files/sandbox/permissions/section.py` | The person's sandbox permissions in the config: ``plugins.entries.blackbox.agent_sandbox`` |
 | `files/sandbox/places.py` | What an agent sandbox refuses, worked out once for every operating system (no OS calls here) |
-| `files/sandbox/platform/__init__.py` | The operating-system seam of the agent sandbox: one module per OS (per-OS structure, Amos |
+| `files/sandbox/platform/__init__.py` | The operating-system seam of the agent sandbox: one module per OS (per-OS structure, product decision |
 | `files/sandbox/platform/linux/__init__.py` | Layer 2 on Linux: the agent sandbox is ``blackbox-sandbox`` (the helper crate's second program |
-| `files/sandbox/platform/linux/admin/__init__.py` | One command a sandboxed agent asked to run as an administrator, run on Linux through the system's own ``pkexec`` |
 | `files/sandbox/platform/linux/agent_placeholders.py` | The "no hooks" form of every closed file an agent or Hermes reads (security finding, HIGH |
 | `files/sandbox/platform/linux/apps.py` | GUI editors (Cursor, Windsurf) relaunched inside the sandbox on Linux. An Electron |
 | `files/sandbox/platform/linux/browser_roots.py` | Browser profile roots that appear while their browser is not installed, reported (Linux) |
@@ -1251,7 +1259,6 @@ Click a module to open its file list.
 | `files/sandbox/platform/macos/vendor_daemons/launch_daemons.py` | Other vendors' root helpers refused to every agent sandbox |
 | `files/sandbox/platform/peer_process.py` | Which process holds the client end of a loopback connection to Blackbox (every OS psutil reads) |
 | `files/sandbox/platform/posix_scripts.py` | The POSIX shell text every Unix port of the agent sandbox shares (macOS and Linux): the |
-| `files/sandbox/platform/root_owned.py` | Whether a path is out of a sandboxed agent's reach because ROOT holds it (shared by the POSIX ports) |
 | `files/sandbox/platform/sandbox_check.py` | Whether a process really runs inside an agent sandbox, as every OS answers it — the ONE answer type the session-start |
 | `files/sandbox/platform/unsupported.py` | An operating system without an agent sandbox yet: nothing is sandboxed, and the shield says so |
 | `files/sandbox/profiles.py` | One Seatbelt profile per sandboxed agent, and one per project that has its own rules: the shared |
@@ -1260,11 +1267,14 @@ Click a module to open its file list.
 | `files/sandbox/terminal_grants.py` | The terminal's privacy grants an agent inherits, said once per agent |
 | `files/status.py` | File Shield's dashboard card: what it protects, whether agents were refused, and whether the |
 | `files/watched.py` | What a watched folder's scan found, reported by whoever scans it, worded by File Shield |
+| `front.py` | The shields' front for the engine: the File Shield permission and ask endpoints, Network Shield's SSH and freeze |
 | `helper_link.py` | The plugin's side of the system protection helper's authentication (helper/PLAN.md) |
 | `json_records.py` | How every shield record becomes plain JSON (moved out of ``contract.py`` unchanged) |
 | `local_only.py` | Which source a shield finding carries so it never leaves the machine |
+| `modes.py` | How the shields' registry reads one shield's mode (split from the package entry by the size alarm), and what a |
 | `network/__init__.py` | Network Shield — the second shield: this machine's network watched and guarded, and AI agents |
 | `network/addresses.py` | Which addresses a threat list may act on here: the publicly routable ones |
+| `network/alert_words.py` | Network Shield's words for each kind of alert: a short headline and what to do, both safe on a lock screen (never |
 | `network/api.py` | Network Shield's API — the core: what the shield decides, detects and is told |
 | `network/events.py` | Network Shield's events report: what it refused, told in plain words |
 | `network/helper.py` | Whether the system protection helper is on this machine — what DNS Shield, the Threat Firewall |
@@ -1348,11 +1358,12 @@ Click a module to open its file list.
 | `trader/mode.py` | Trader Shield's setting: an opt-in mode, the wallets the operator chose, their own addresses |
 | `trader/self_tests.py` | Trader Shield's sandbox self-tests: every wallet found on THIS machine, attempted for real |
 | `trader/status.py` | Trader Shield's dashboard card: what it found to protect on this machine, what it always |
+| `v1_additions/__init__.py` | An add-on's opt-in, typed additions to a shield on the engine's v1 API |
 
 </details>
 
 <details>
-<summary><b><code>community/</code></b> · 72 files · 10,809 lines · Everything about the community graph: write, sign, read, verify, stage.</summary>
+<summary><b><code>community/</code></b> · 73 files · 11,005 lines · Everything about the community graph: write, sign, read, verify, stage.</summary>
 
 | File | What it does |
 |---|---|
@@ -1372,6 +1383,7 @@ Click a module to open its file list.
 | `membership/__init__.py` | Community membership — the verified graph's subscription WITH shared memory, on the node's word |
 | `membership/join_status.py` | Where this node stands with the community's graph, as the node's own listing says |
 | `membership/readiness.py` | Whether this node already added the verified graph's shared memory |
+| `page.py` | The community page: its counts, and the two reads behind them (moved from the dashboard as is) |
 | `pool/__init__.py` | Pool — the confirmed pool and how it is handed on |
 | `pool/bundle.py` | The export bundle — the confirmed pool as one file a stranger can check |
 | `pool/confirmed.py` | The confirmed pool — a VIEW over signed statements |
@@ -1432,16 +1444,26 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sync/</code></b> · 31 files · 5,194 lines · Runs the local DKG node and catches up the verified graph.</summary>
+<summary><b><code>sync/</code></b> · 42 files · 7,235 lines · Runs the local DKG node and catches up the verified graph.</summary>
 
 | File | What it does |
 |---|---|
 | `__init__.py` | Sync — keeping this node's copy of the verified threat graph current |
+| `background/__init__.py` | The verified-graph sync run in the background, and the local graph's status — what the dashboard's ``/api/sync`` |
+| `background/argv.py` | The command line a background verified-graph sync runs (moved here from ``dashboard/network_sync.py`` for the |
+| `background/person.py` | ``blackbox sync`` as the person (or an installer) runs it: through the running engine when there is one (engine SDK |
 | `catchup_job.py` | Reading the node's durable catch-up job: denied, which job, and its status |
 | `command.py` | ``blackbox sync`` — bring this node's copy of the verified graph up to date |
 | `core_snapshot.py` | One owned DKG snapshot job, with explicit configured-core or independent RPC trust |
 | `direct_preflight.py` | Validate direct graph mode before any sync side effect |
 | `managed_node.py` | The managed local DKG node: its sync settings, process and restarts |
+| `meter/__init__.py` | The verified-sync meter — how much of Umanitek's verified threat |
+| `meter/activity.py` | What the verified graph's sync is doing right now, in words the card shows (:func:`_sync_activity`): the |
+| `meter/download_counts.py` | How much of the verified graph this node holds — read in the background, never on a page poll |
+| `meter/graph_health.py` | How the verified graph's sync is going, as the Graph status card says it: the verified tier's state |
+| `meter/progress.py` | Is the verified sync moving, and which step is it on? |
+| `meter/sync_labels.py` | Sync-state presentation for ``GET /api/graph-status`` (the ``sync_progress`` labels) |
+| `meter/sync_timing.py` | When the dashboard's ruleset worker runs its first refresh |
 | `native.py` | The native route for Umanitek's default public graph (DKG 10.0.21+) |
 | `node_process.py` | Which running process is this installation's managed DKG node |
 | `node_profile.py` | The managed DKG node's sync profile: which sync settings it should run with |
@@ -1455,6 +1477,7 @@ Click a module to open its file list.
 | `progress.py` | Read durable-sync progress emitted by the managed DKG daemon |
 | `read_front/__init__.py` | The store read front: a query-only relay between every Blackbox reader and the node's store |
 | `read_front/__main__.py` | ``python -m plugins.blackbox.sync.read_front [port]`` — the read front's service entry |
+| `read_front/command.py` | ``blackbox read-front``: the read front's service entry and the installer's proof step, run through Blackbox's |
 | `read_front/keywords.py` | What the SPARQL parser reads as keywords in a query: a small lexer for the read front's SERVICE check |
 | `read_front/policy.py` | What the read front lets through: one SPARQL query, and nothing else |
 | `read_front/server.py` | The read front's relay and its supervision |
@@ -1471,13 +1494,16 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>audit/</code></b> · 12 files · 2,095 lines · What Blackbox saw, kept locally and redacted.</summary>
+<summary><b><code>audit/</code></b> · 15 files · 2,398 lines · What Blackbox saw, kept locally and redacted.</summary>
 
 | File | What it does |
 |---|---|
 | `__init__.py` | Audit — the RECORD flow: what Blackbox saw, kept locally and redacted |
 | `activity.py` | The merged local activity timeline the dashboard shows |
+| `conversation_keys.py` | Which keys of an activity row carry the person's conversation, and the two helpers that read rows by them: a copy |
 | `finding_display.py` | Which finding rows are ONE threat on screen, and which row stands for it |
+| `finding_rows.py` | One finding row as a typed record: what an audit log line or a live verdict's finding holds, read |
+| `finding_summaries.py` | A finding as the audit logs keep it: the bounded, redacted summary of one detection finding (``_finding_summary``) |
 | `findings.py` | Recording and reading findings (what Blackbox flagged or blocked) |
 | `local_graph.py` | This machine's own private graph for the local audit record |
 | `log_store.py` | The local JSONL log files under ``$BLACKBOX_HOME`` and their size cap |
@@ -1491,34 +1517,42 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>dashboard/</code></b> · 48 files · 8,009 lines · The loopback web UI and its API.</summary>
+<summary><b><code>dashboard/</code></b> · 69 files · 8,463 lines · The loopback web UI and its API.</summary>
 
 | File | What it does |
 |---|---|
 | `__init__.py` | Dashboard — the local web UI (FastAPI, loopback-only, 127.0.0.1:9700) |
+| `activity_routes/__init__.py` | What Blackbox recorded on this machine: ``GET /api/findings`` (the threats it flagged, newest first) |
 | `agent_coverage_routes/__init__.py` | Every agent protected, now and later — what the dashboard shows of it |
-| `agent_coverage_routes/rescan.py` | The dashboard's agent sweep: keep Blackbox hooked into the agents it may protect, every few seconds |
 | `agent_hooks_routes/__init__.py` | The coding agents Blackbox protects through their own hooks (``agent_hooks``), over HTTP |
 | `agent_hooks_routes/instances.py` | Every instance of every coding agent, over HTTP (``agent_hooks.tracking``) — what a |
+| `agents_routes/__init__.py` | The Agents screen's own routes: ``GET /api/agents`` (the protected local agents and the community graph's |
+| `agents_routes/profiles.py` | Which local profile a log row belongs to (:func:`_workspace_key`: a path normalised for matching across logs) |
 | `approval_routes/__init__.py` | The gate in front of every route that can turn protection down, and the app's approval routes |
 | `assistant/__init__.py` | The dashboard assistant's helpers: reading what ``blackbox chat`` printed (POST /api/blackbox-chat) |
 | `assistant/runner.py` | One Blackbox assistant turn (``blackbox chat`` in the managed profile) — the one runner |
 | `assistant/state_brief.py` | A short, fresh snapshot of Blackbox's state handed to the assistant with every question |
+| `background/__init__.py` | The dashboard's background work, started and stopped with the app: the agent rescanner, the automatic |
+| `background/ruleset_loop.py` | The dashboard's automatic verified-graph sync: one daemon loop that refreshes the verified rows every |
+| `background/runtime.py` | The dashboard-owned Agent Blackbox backend: one supervised ``hermes`` gateway process on 127.0.0.1:9121, run |
 | `command.py` | ``blackbox dashboard`` — start the local dashboard (replacing a stale one on the port) |
 | `community_routes.py` | The dashboard's community endpoints — statistics, the reports board, statements |
 | `direct_reads/__init__.py` | Response shaping for the direct graph backend |
 | `docs_routes/__init__.py` | The dashboard's Docs page: everything Blackbox does, explained where every install can read it |
 | `docs_routes/agent_registry.py` | The platform map and test registry of the coding agents Blackbox protects — one data file |
+| `docs_routes/agents_map.py` | The agents map behind "What Blackbox protects" as the engine's public record (``engine.models.AgentMap``), for v1's |
 | `docs_routes/payload.py` | What the dashboard's Docs page shows that comes from the product itself |
 | `docs_routes/record_test.py` | Record one test run in the agent registry — the command a VM test run ends with |
 | `frame_guard/__init__.py` | No other page may show the dashboard inside a frame |
-| `graph_pages.py` | The dashboard's graph pages: how a tier's threats become one page |
+| `graph_pages.py` | The dashboard's graph pages: one threat's detail (``/api/threat``) |
+| `graph_routes/__init__.py` | The threat graph's reads and its sync button: ``GET /api/graph`` (one tier's threats, paged and filtered |
+| `graph_status/__init__.py` | ``GET /api/graph-status``: the counts and the configuration the dashboard's status card draws, and how the |
 | `guard_routes/__init__.py` | The verdict a runtime that is not Hermes asks for before each tool call |
 | `lifecycle.py` | Startup and shutdown hooks for the dashboard app, without FastAPI's deprecated ``on_event`` |
 | `model_connect_routes/__init__.py` | The dashboard's "Connect your agent's AI model" panel and its routes |
-| `network_sync.py` | The command line the dashboard runs for its verified-graph sync |
-| `node_probe.py` | The dashboard's probes of the local DKG node: is it answering, and how is its sync |
 | `notify_routes/__init__.py` | Native notifications over HTTP (``notify``): the ONE feed both deliverers read, the policy |
+| `operator_health.py` | The operator's health items as the dashboard serves them: the SAME ``kernel.health`` items |
+| `page_routes/__init__.py` | The dashboard's page shell and the files it loads: ``/`` (the SPA, never cached), ``/assets/<name>`` (the brand |
 | `platform/__init__.py` | The operating-system seam of ``blackbox dashboard``'s start: whether the system's service manager should |
 | `platform/linux.py` | Linux: a dashboard started by hand while its systemd unit is active is started THROUGH systemd |
 | `platform/macos.py` | macOS: no service runs the dashboard here yet; the caller starts it |
@@ -1528,30 +1562,44 @@ Click a module to open its file list.
 | `plugin_api.py` | Blackbox's routes for Hermes Desktop: ``/api/plugins/blackbox/status``, ``/mode`` and the dashboard link |
 | `protection_routes/__init__.py` | The Protection page over HTTP: what agents tried against Blackbox, whether its record of that is |
 | `pulse_driver.py` | The community pulse keeps beating while the dashboard runs, browser or not |
-| `safe_payloads.py` | Making community- and graph-derived values safe to serve (the dashboard's one sanitizer) |
+| `request_body.py` | A request body read under a cap, before anything else reads it: the one reader every dashboard route that judges or |
+| `safe_payloads.py` | This node's outbound share ledger, made safe to serve: every string goes through the one sanitizer for |
 | `security_routes/__init__.py` | The Security page: ONE place to see and change how Blackbox protects you, each setting explained |
 | `server.py` | Standalone Blackbox dashboard — a tiny FastAPI app bound to loopback |
 | `session_gate/__init__.py` | Who gets the dashboard's change token: a browser the person paired, and Blackbox's own programs |
+| `settings_routes/__init__.py` | The person's Blackbox settings: ``GET /api/settings`` (the detection policy with its defaults, the shields' |
 | `shields_routes/__init__.py` | The dashboard's side of shields: the settings each shield adds, and ``GET /api/shields`` |
 | `shields_routes/api_routes.py` | ``GET`` / ``POST /api/shields/{shield_id}/api/{name}`` — a shield's own endpoints |
-| `sync_labels.py` | Sync-state presentation for ``GET /api/graph-status`` (the ``sync_progress`` labels) |
-| `sync_meter/__init__.py` | The dashboard's verified-sync meter — how much of Umanitek's verified threat |
-| `sync_meter/download_counts.py` | How much of the verified graph this node holds — read in the background, never on a page poll |
+| `shields_routes/viewer_cards.py` | ``GET /api/shields``'s cards as the dashboard's read-only view reads them |
+| `sync_meter/__init__.py` | The dashboard's verified-sync meter route: ``GET /api/verified-sync``, one cached reading per |
 | `sync_meter/lookup_alarm.py` | The finding that says the threat graph cannot answer — never silent, never a flood |
-| `sync_meter/progress.py` | Is the verified sync moving, and which step is it on? |
-| `sync_timing.py` | When the dashboard's ruleset worker runs its first refresh |
-| `threat_detail_fields.py` | Predicate IRI -> the field name the dashboard's single-threat view shows it under |
 | `trust_routes.py` | The dashboard's trust panel endpoint |
+| `v1_routes/__init__.py` | ``/api/v1``: the engine's versioned API, the one way an application reaches the engine |
+| `v1_routes/addition_handlers.py` | The v1 operations over what an installed add-on serves on a shield: ``shields.additions`` |
+| `v1_routes/answers.py` | The shapes every v1 answer takes: a record (or a page of records) as JSON, or the error envelope |
+| `v1_routes/browser_files.py` | The files the dashboard page needs to speak v1 itself: the TypeScript client's Node-free core |
+| `v1_routes/change_handlers.py` | The v1 operations over the settings (and the person's kept prompt text), agent protection, permissions, asks and held |
+| `v1_routes/conversation_handlers.py` | The v1 reads of conversation text: one finding occurrence, and (``include=conversation``) |
+| `v1_routes/file_handlers.py` | The v1 operations of the File Shield page and its permissions card: parse the |
+| `v1_routes/handlers.py` | What each served v1 operation does: parse, call the Engine, answer a record (design §6: a handler only parses |
+| `v1_routes/help_pages.py` | ``/docs/errors/<code>``: the help page every error's ``doc_url`` names (engine SDK design §5.3) |
+| `v1_routes/idempotency.py` | Idempotency keys for v1 changes: a change sent again with the same ``Idempotency-Key`` answers its FIRST outcome |
+| `v1_routes/limits.py` | Per-agent rate limits on what an agent may read of the threat graph: an agent asks about the |
+| `v1_routes/network_handlers.py` | The v1 operations of the Network Shield page: parse the body as its public |
+| `v1_routes/notification_handlers.py` | The v1 operations of notifications: parse the query or |
+| `v1_routes/old_routes.py` | The read-only view's key on the dashboard's old (non-v1) routes: only the reads listed here, reduced, and never from an |
+| `v1_routes/scope.py` | Who is asking a v1 route, decided per request |
 | `verified_listing_routes/__init__.py` | ``POST /api/verified/accept-listing`` — the person accepts that the verified assets now missing |
 
 </details>
 
 <details>
-<summary><b><code>attach/</code></b> · 13 files · 2,375 lines · Finds every local agent and wires protection into it.</summary>
+<summary><b><code>attach/</code></b> · 15 files · 2,549 lines · Finds every local agent and wires protection into it.</summary>
 
 | File | What it does |
 |---|---|
 | `__init__.py` | Attach — wire Blackbox protection into the agents the operator chooses on this machine |
+| `agent_list.py` | ``agents()``: every agent target Blackbox can attach to — what ``/api/attach-targets`` lists and what the engine's |
 | `command.py` | ``blackbox attach`` / ``blackbox detach`` — and the report rows they print |
 | `copy_fingerprint.py` | The content fingerprint of a plugin tree — how an installed copy is known to be current |
 | `coverage.py` | Which agents on this machine Blackbox protects, and which new ones it just protected |
@@ -1562,6 +1610,7 @@ Click a module to open its file list.
 | `openclaw_json5.py` | A minimal JSON5 -> JSON converter for OpenClaw's config files |
 | `plugin_copy.py` | Copying the plugin into an agent home, and finding where it came from |
 | `report.py` | What one attach or detach of one agent reports — the shape every caller reads |
+| `rescan.py` | The agent sweep: keep Blackbox hooked into the agents it may protect, every few seconds (the dashboard runs it |
 | `serial.py` | The one attach lock: in one process, only one writer changes agents' plugin folders and configs at a time |
 | `sweep.py` | Attach / detach everything this machine has, in one call — and which targets an |
 
@@ -1592,7 +1641,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>curate/</code></b> · 88 files · 14,850 lines · The curator node's tooling.</summary>
+<summary><b><code>curate/</code></b> · 88 files · 14,848 lines · The curator node's tooling.</summary>
 
 | File | What it does |
 |---|---|
@@ -1688,17 +1737,18 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>chat/</code></b> · 2 files · 361 lines · The Blackbox operator chat.</summary>
+<summary><b><code>chat/</code></b> · 3 files · 452 lines · The Blackbox operator chat.</summary>
 
 | File | What it does |
 |---|---|
 | `__init__.py` | Chat — ``blackbox chat``: a Hermes session preconfigured as the Blackbox assistant |
 | `command.py` | ``blackbox chat`` — a Hermes chat session preconfigured as the Blackbox assistant |
+| `lookup_command.py` | ``blackbox lookup <value>``: what the threat graph says about one value (a package, a domain, an address) |
 
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 132 files · 16,853 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 149 files · 20,060 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -1706,6 +1756,10 @@ Click a module to open its file list.
 | `action_context/__init__.py` | The working folder and the agent of the action being judged: ambient, scoped values (Context Object) |
 | `addons/__init__.py` | Add-ons beside the plugin, and the places they ask the guard to protect from agents |
 | `admin_programs/__init__.py` | Which programs Blackbox never runs as an administrator for an agent — ONE list every layer reads (security review |
+| `admin_prompt/__init__.py` | Running one command as an administrator through the system's own password dialog — macOS's authorization |
+| `admin_prompt/platform/__init__.py` | The operating-system seam of:mod:`kernel.admin_prompt`: one module per OS (per-OS structure) — ``macos.py`` |
+| `admin_prompt/platform/linux.py` | Linux's half of:mod:`kernel.admin_prompt`. One command a sandboxed agent asked to run as an administrator, run on Linux through the system's own ``pkexec`` |
+| `admin_prompt/platform/macos.py` | macOS's half of:mod:`kernel.admin_prompt`: running one command as an administrator FOR an agent (sandbox |
 | `agent_hosts/__init__.py` | The coding agents Blackbox can protect through their own hooks — one record each (data, not code) |
 | `agent_hosts/agent_installs.py` | Each agent's install as Blackbox RECORDED it: what "the agent's own program" means for a hook event |
 | `agent_hosts/hermes_catalog.py` | Hermes' saved plugin catalogue: the file that says which plugins Hermes may not load |
@@ -1714,6 +1768,7 @@ Click a module to open its file list.
 | `agent_hosts/keychain_items.py` | Each coding agent's OWN keychain items: the service names it keeps its sign-in under — the ONE definition the |
 | `agent_hosts/other_homes.py` | The config homes of a coding agent OTHER than its default one — the one list both the hook |
 | `agent_hosts/runner_record.py` | The hook runner's record: which interpreters run every agent's hooks, their binaries' hashes, and the |
+| `agent_hosts/session_keys.py` | An agent session's key: ``<agent>:<16 hex>``, the one spelling every part of Blackbox names a session by |
 | `bounded_files/__init__.py` | Reading a small settings file safely on the hot path — one bounded reader |
 | `bounded_files/atomic_write.py` | Write a small file so a reader never sees a torn one — the one implementation |
 | `bounded_files/json_files.py` | Read a small JSON state file — the one reader for "an object, or nothing" |
@@ -1721,9 +1776,11 @@ Click a module to open its file list.
 | `bounded_files/locking.py` | One cross-process file lock — the platform branches, written once |
 | `bounded_files/probe_stamp.py` | One shared "last probe" time across every Blackbox process on this machine |
 | `browser_boundary/__init__.py` | The browser boundary two web apps share |
+| `bundled_sdk/__init__.py` | The engine SDK's Python client that ships inside the plugin (``sdk/python/blackbox``), for Blackbox's own programs |
 | `canonical_json/__init__.py` | One text per JSON-like value, for a digest: the same value always gives the same text, whatever the |
 | `code_identity/__init__.py` | Which Blackbox code a running process loaded, and whether the code on disk is still that code |
 | `code_signing/__init__.py` | Whether a program's code signature is REAL — verified, not just displayed (read-only) |
+| `code_signing/pinned.py` | A self-signed app trusted by its OWN certificate, pinned when the person first confirmed it |
 | `code_signing/platform/__init__.py` | The operating-system seam of:mod:`kernel.code_signing`: the commands that ask the system who |
 | `code_signing/platform/macos.py` | macOS: who signed a program, asked of ``codesign`` and Gatekeeper's ``spctl`` (see |
 | `code_signing/platform/unsupported.py` | Any system but macOS: there is no ``codesign`` to ask, so nothing is run and every answer is |
@@ -1750,6 +1807,8 @@ Click a module to open its file list.
 | `dkg_client.py` | Stdlib HTTP client for the local DKG v10 node |
 | `dkg_version.py` | DKG runtime compatibility required by Blackbox recovery |
 | `engine_link/__init__.py` | The stable link an engine is run through, and paths written through it rather than past it |
+| `event_log/__init__.py` | The engine's event log: what happened, in order, for ``GET /api/v1/events`` |
+| `event_log/waiting.py` | Events that could not go into the log yet, one small file each |
 | `health/__init__.py` | Operator health — ONE health item for both surfaces |
 | `health/admission.py` | The normal wait for admission right after opting in to community sharing |
 | `health/community_authority.py` | Operator alarms about the COMMUNITY authority |
@@ -1765,12 +1824,15 @@ Click a module to open its file list.
 | `host_command/hermes_root.py` | The machine's MAIN Hermes home — where the one Blackbox for every profile lives |
 | `host_secrets/__init__.py` | Reading a credential the way Hermes hands it out — the one route for secrets |
 | `identity.py` | This node's reporting identity — the agent address it speaks for |
+| `json_values/__init__.py` | Reading numbers and lists out of JSON another component sent (a shield's endpoint, the system protection helper) |
+| `key_files/__init__.py` | The names of the key files Blackbox keeps in its home: ONE list, read by every module that writes one and by |
 | `linear_search/__init__.py` | Is this word followed by that one in the same stretch of text? Answered in time that follows the text |
 | `linear_search/foreign.py` | A pattern somebody else wrote (``pkill -f PATTERN``, ``awk '/PATTERN/'``), run only when it is cheap |
 | `linear_search/runs.py` | A pattern that can start at many places of one unbroken run of characters, searched from the first one only |
 | `local_http/__init__.py` | Blackbox's HTTP transport rules, in one place |
 | `memory_kills/__init__.py` | Out-of-memory kills inside Blackbox's DKG node: the count, and the mark that says so |
 | `node_pause/__init__.py` | Blackbox's DKG node paused for want of disk space: the floor, and the mark that says so |
+| `node_probe/__init__.py` | Probes of the local DKG node: is it answering, and how is its sync (moved from the dashboard to the kernel, so the |
 | `node_routes.py` | Node routes the curator uses that the hot path never does |
 | `os_layout/__init__.py` | Which operating system a file of the plugin belongs to, so a copy carries only this machine's |
 | `own_processes/__init__.py` | Blackbox's own running programs — the ones self-protection refuses an agent's signal to |
@@ -1780,6 +1842,7 @@ Click a module to open its file list.
 | `persistence_places/git_settings.py` | git's settings that run something later — the ONE list every layer reads |
 | `persistence_places/hermes_plugins.py` | Where Hermes loads plugin code from: closed to an agent's writes by the hooks and the sandbox |
 | `persistence_places/package_settings.py` | Build tools' and package managers' settings the person's next build or install obeys |
+| `persistence_places/real_places.py` | The persistence places as the system resolves them, and the hooks' reading of them kept until |
 | `persistence_places/run_later.py` | The settings files the person's tools run code from later, and what DEC-080 decided for each group |
 | `persistence_places/schedules.py` | The commands that leave a job in a persistence place without naming its file — the half of |
 | `persistence_places/shell_lines.py` | Which lines written into a shell startup file deserve a second look |
@@ -1792,12 +1855,16 @@ Click a module to open its file list.
 | `protected_defaults.py` | The protected paths Blackbox starts with: high-signal credential stores and Blackbox's own files |
 | `protection_stop/__init__.py` | The person's Stop: while the stopped mark is in Blackbox's home, protection is OFF — the coding |
 | `public_suffix/__init__.py` | The Public Suffix List — registrable domains and shared-hosting suffixes |
+| `query_values/__init__.py` | Reading the values a caller wrote in a request's query (``?cursor=40``): never trusted, so a value that is not |
 | `rdf_terms.py` | N-Triples terms and quads, with the DKG's literal-size limits enforced |
 | `redaction.py` | Redaction — THE one implementation that scrubs secret values out of text |
 | `remote_hosts/__init__.py` | Is an ssh destination clearly ANOTHER machine? |
 | `reporter_key.py` | This node's reporter key — the private key that signs its community reports |
+| `root_owned/__init__.py` | Whether a path is out of a sandboxed agent's reach because ROOT holds it (shared by the sandbox's POSIX ports and |
+| `root_ticket/__init__.py` | One click's permission for setup's one root step: the single-use TICKET the dashboard's Set up writes |
 | `scan_windows/__init__.py` | The parts of a long text a scan reads — ONE rule for every scanner (secrets, injection |
-| `session_token/__init__.py` | The dashboard's change token, where Blackbox's OWN programs read it — never through the dashboard |
+| `secret_compare/__init__.py` | Comparing a secret a caller presents (a token, a proof, a signature, a nonce) with the one expected: the ONE way |
+| `session_token/__init__.py` | The dashboard's change token, where Blackbox's OWN programs read it — never through the dashboard — and the |
 | `settings.py` | Read/write the user-tunable Blackbox detection policy |
 | `shell_path/__init__.py` | A folder Blackbox puts FIRST on the person's PATH, through one marked block in their shell |
 | `shell_path/start_files.py` | The shells' own start files in a home, by their literal paths: the ONE list every OS's sandbox profile opens while |
@@ -1838,7 +1905,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>agent_hooks/</code></b> · 57 files · 11,498 lines</summary>
+<summary><b><code>agent_hooks/</code></b> · 58 files · 11,892 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -1887,6 +1954,7 @@ Click a module to open its file list.
 | `protect/judge_here.py` | The hook runner's answer IN TIME: the dashboard first, then the installed plugin's own |
 | `protect/own_files.py` | Hooks that are files of Blackbox's own: Copilot CLI's hooks file, Cline's per-event scripts |
 | `protect/platform/linux.py` | Who listens on a loopback TCP port, on Linux: the hook runner's check that the dashboard it asks |
+| `protect/platform/macos.py` | macOS: who holds a loopback socket, and when a process started — read from the kernel (libproc, sysctl) |
 | `protect/recorder.py` | The bookkeeping of hook events, done after the agent has its answer |
 | `protect/runner.py` | The hook command every protected coding agent runs: one payload in, Blackbox's answer out |
 | `protect/sandbox_errors.py` | The OS sandbox's refusals as an agent sees them, read from a tool's output |
@@ -1903,13 +1971,20 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>approvals/</code></b> · 8 files · 1,272 lines</summary>
+<summary><b><code>approvals/</code></b> · 15 files · 1,998 lines</summary>
 
 | File | What it does |
 |---|---|
 | `__init__.py` | Turning protection DOWN needs the person's confirmation: anything that would switch Blackbox |
 | `accept_listing_command.py` | ``blackbox accept-listing`` — the person accepts that verified threat assets the DKG node no |
 | `approve_command.py` | ``blackbox approve`` — confirm held changes from the person's own terminal |
+| `companion.py` | The companion app held to the program the person confirmed: its own certificate, pinned at the first pairing |
+| `decision.py` | ``decide``: the one decision for a change that may turn protection down — refused, too long to show, applied, or |
+| `forget_agent_command.py` | ``blackbox forget-agent <name>``: the person re-trusts a developer's own agent |
+| `gate.py` | ``Gate``: what a caller outside the approvals package may do with the held changes — list |
+| `held.py` | One change held for the person, and what the paired companion app signs about it (moved out of:mod:`.store`) |
+| `judged_routes.py` | The routes a change is judged as: the ONE definition of each (the dashboard's own route for the change) |
+| `silencing.py` | The two changes by which Blackbox's notices stop reaching the person: another program shows them in its place, and |
 | `stop_command.py` | ``blackbox stop`` and ``blackbox start`` — the person's Stop from a terminal |
 | `store.py` | Pending approvals of changes that turn protection DOWN, and the paired companion app's key |
 | `system_prompt.py` | Confirming a held change WITHOUT a paired companion app: the operating system asks for the user's |
@@ -1919,7 +1994,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>desktop/</code></b> · 4 files · 886 lines</summary>
+<summary><b><code>desktop/</code></b> · 4 files · 913 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -1931,12 +2006,113 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>devtools/</code></b> · 2 files · 683 lines</summary>
+<summary><b><code>devtools/</code></b> · 2 files · 726 lines</summary>
 
 | File | What it does |
 |---|---|
 | `message_labels.py` | Refuse a push whose new commit messages, or the text it adds to Blackbox's files, name a team label |
 | `run_targeted.py` | Run a targeted list of Blackbox test files, safely: the team's one way in |
+
+</details>
+
+<details>
+<summary><b><code>docs/</code></b> · 19 files · 387 lines</summary>
+
+| File | What it does |
+|---|---|
+| `sdk/reference/build.py` | Render the SDK's HTTP API reference from the published contract, ``plugins/blackbox/sdk/openapi.json`` |
+| `sdk/samples/python/basics/check_command.py` |  |
+| `sdk/samples/python/basics/connect_agent.py` |  |
+| `sdk/samples/python/basics/connect_owner.py` |  |
+| `sdk/samples/python/basics/connection_lost.py` |  |
+| `sdk/samples/python/basics/fail_open.py` |  |
+| `sdk/samples/python/basics/quickstart.py` |  |
+| `sdk/samples/python/guides/agent_check.py` |  |
+| `sdk/samples/python/guides/agent_guard.py` |  |
+| `sdk/samples/python/guides/agents_overview.py` |  |
+| `sdk/samples/python/guides/ask_permission.py` |  |
+| `sdk/samples/python/guides/events_on.py` |  |
+| `sdk/samples/python/guides/events_stream.py` |  |
+| `sdk/samples/python/guides/findings_recent.py` |  |
+| `sdk/samples/python/guides/held_change.py` |  |
+| `sdk/samples/python/guides/settings_view.py` |  |
+| `sdk/samples/python/guides/shields_list.py` |  |
+| `sdk/samples/python/testing/fake_engine.py` |  |
+| `sdk/samples/python/testing/run_with_test_engine.py` |  |
+
+</details>
+
+<details>
+<summary><b><code>engine/</code></b> · 66 files · 9,766 lines</summary>
+
+| File | What it does |
+|---|---|
+| `__init__.py` | The engine SDK's engine side: the ``Engine`` front, its public records and the v1 contract |
+| `activity/__init__.py` | The activity trail through v1 (``activity.recent``): the companion app's Activity screen |
+| `additions/__init__.py` | What an installed add-on serves on a shield, on v1: its opt-in, typed additions |
+| `asks.py` | The engine's permissions, asks and held changes: each capability's setting, an agent's ask and the person's answer |
+| `changes.py` | How the engine applies a change that may turn protection down: the same decision as the dashboard's gate |
+| `configuration.py` | The engine's protection settings and each agent's protection: read, and changed through the approvals judge like |
+| `contract/__init__.py` | The v1 contract: the route table, the OpenAPI document and the client models generated from it |
+| `contract/__main__.py` | ``python -m plugins.blackbox.engine.contract``: regenerate the committed spec and client models |
+| `contract/client_source.py` | The Python client's models (``blackbox/models.py`` and its parts), generated from the public records |
+| `contract/examples.py` | One example answer per v1 operation, built from the answer's own schema, for the spec and its reference pages |
+| `contract/fake_examples.py` | Each public v1 operation's example answer, for both clients' FakeEngines |
+| `contract/openapi.py` | The OpenAPI document of ``/api/v1``, built from the route table and the public records |
+| `contract/route_groups.py` | Two groups of v1 rows the route table splices in whole: the Network Shield page's operations and the notifications' |
+| `contract/route_shape.py` | The shape of one v1 route: the scopes that may call it, a query:class:`Param`, a:class:`Route` row, and the parts |
+| `contract/routes.py` | The v1 routes: every operation an application may call, who may call it, and what it takes and gives |
+| `contract/typescript_source.py` | The TypeScript client's records and route scopes (``sdk/typescript/src/generated/models.ts``), generated from the |
+| `conversation/__init__.py` | Conversation text through v1: the person's switch for who may READ the conversation text |
+| `conversation/read.py` | Reading the conversation around ONE finding occurrence through v1 (DEC-290, design §16.3; privacy review L1, L2, (b); security review |
+| `conversation/setting.py` | The person's switch for conversation text read through v1: who may READ the conversation |
+| `custom_agents.py` | A developer's own agent (``bb.agent(name)``, design P7): the label ``custom:<name>`` its checks carry, bound to the |
+| `errors.py` | The engine's side of the error contract: the stable codes, and the envelope every failed v1 answer carries |
+| `facade.py` | The ``Engine``: the one object the v1 handlers (and later the CLI) use over the existing packages |
+| `file_page.py` | The File Shield page and the permissions card on the engine's front: File Shield's reads as public |
+| `findings/__init__.py` | The engine's reads about one stored finding that are not conversation text: the watch rule a finding |
+| `findings/local_graph.py` | The Local graph tab's read: this |
+| `findings/watch.py` | The watch suggestion for one stored finding occurrence |
+| `history/__init__.py` | The person's own agent history through v1, the owner's (the companion app's Settings screen): deleting the kept |
+| `instances.py` | The agents screen's instances and coverage, read from ``agent_hooks`` and mapped to the public records |
+| `jobs.py` | The engine's long calls (a graph sync, an agent rescan): each runs on a daemon thread of its own and is asked |
+| `models/__init__.py` | The engine SDK's public records (``records``) and the facts the generators read from them (``schema``) |
+| `models/addition_records.py` | The public records of what an installed add-on serves on a shield: the engine names no addition, so these |
+| `models/agent_map_records.py` | The public records of the agents map behind "What Blackbox protects" |
+| `models/agent_records.py` | The public records of the agents screen's instances and coverage |
+| `models/choices.py` | A public record field that takes only some values (``one_of``), and the metadata key that names them (``CHOICES``) |
+| `models/conversation_records.py` | The public records of conversation text through v1: served only to the owner, only while |
+| `models/fields/__init__.py` | How the engine reads a public record's fields: the schema the contract generators read (:mod:`.schema`), and the |
+| `models/fields/reading.py` | ``read_record(model, data)``: a request body as a public record, strictly — the fields the record declares, each |
+| `models/fields/schema.py` | Read a public record's fields as plain facts: their type, whether they may be left out, their choices |
+| `models/file_records.py` | The public records of the File Shield page, as File Shield's front gives them |
+| `models/local_graph_records.py` | The public records of the Local graph tab through v1 (``findings.local_graph``): this machine's agent |
+| `models/network/__init__.py` | Network Shield's public records: its page (``network_records``), the machine and its traffic (``traffic_records``) |
+| `models/network/exposure_records.py` | The engine SDK's records of what is exposed on this machine and how well it is set up (Network Shield's Exposure |
+| `models/network/network_records.py` | The public records of the Network Shield page, as Network Shield's front gives |
+| `models/network/traffic_records.py` | The engine SDK's records of the machine and its traffic |
+| `models/notification_records.py` | The public records of notifications, as the |
+| `models/overview/__init__.py` | The Overview screen's public records: its summary (``overview_records``: ``overview.get``) and the activity trail |
+| `models/overview/activity_records.py` | The public records of the activity trail through v1 (``activity.recent``): what the audit log saw, one entry per row |
+| `models/overview/overview_records.py` | The public records of the overview through v1 (``overview.get``): is the machine protected right now, and what |
+| `models/permission_records.py` | The public records of the sandbox permissions card: what the card |
+| `models/records.py` | The public records of the engine SDK: what every ``/api/v1`` answer and request holds (design §5.2) |
+| `models/settings_records.py` | The public records of the protection settings through v1 (``settings.get`` / ``settings.update``): what the |
+| `models/shield_records.py` | The shields screen's public records (engine SDK §18): a shield's card and its parts, and Network Shield's SSH access |
+| `models/shield_settings_records.py` | The public records of a shield's settings form (``/api/v1/shields/{id}/settings``): what Settings draws for one |
+| `models/threat_records.py` | The public record of one threat-graph rule, read by its identifier |
+| `network.py` | The engine's Network Shield page entries: the page's reads as the public |
+| `notifications/__init__.py` | The engine's notifications entries: the ONE |
+| `overview/__init__.py` | The overview through v1 (``overview.get``, owner only): the companion app's Overview screen |
+| `proof.py` | The engine's side of the connection proof and the credential (the client's ``blackbox/proof.py``) |
+| `protection_settings/__init__.py` | The protection settings the companion app's Settings screen reads and changes through v1 beyond the mode, the block |
+| `readings/__init__.py` | How the engine's reads map each package's own answer onto a public record (``engine.models``): the agents, the |
+| `readings/network.py` | Network Shield's machine and traffic readings as public records (``engine.network`` reads them through |
+| `threat_rules.py` | What the verified threat graph says about one rule, by its identifier |
+| `verdicts.py` | Today's guard and audit answers as the public records: a ``ToolCallVerdict`` as a ``Verdict``, a |
+| `viewer/__init__.py` | The records the dashboard's read-only view reads: one reduction per record kind, the ONE place each is |
+| `viewer/names.py` | The names and closed words the read-only view may read |
+| `wiring.py` | ``Wiring``: the pieces one dashboard run builds once and every route reads — the settings, the clients of the local |
 
 </details>
 
@@ -1952,7 +2128,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>notify/</code></b> · 12 files · 1,614 lines</summary>
+<summary><b><code>notify/</code></b> · 12 files · 1,658 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -1985,6 +2161,75 @@ Click a module to open its file list.
 </details>
 
 <details>
+<summary><b><code>sdk/</code></b> · 61 files · 7,876 lines</summary>
+
+| File | What it does |
+|---|---|
+| `example_apps/python/findings_monitor.py` | A live findings monitor: prints every finding Blackbox makes, as it happens |
+| `example_apps/python/guarded_bot.py` | A guarded bot: your own agent, protected by Blackbox with a few lines |
+| `python/blackbox/__init__.py` | The Blackbox engine client for Python: the standard way an application uses the local Blackbox engine |
+| `python/blackbox/_engine_floor/__init__.py` | Whether the engine is one this SDK works with: the API it speaks and the oldest engine version it accepts |
+| `python/blackbox/_link/__init__.py` | The connection state one client keeps (``client.Link``): where the engine is, and, once it answered and proved |
+| `python/blackbox/_models/__init__.py` | The generated parts of ``blackbox.models`` (one per engine records module). Import the records from |
+| `python/blackbox/_models/addition.py` | The engine SDK's addition screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/agent.py` | The engine SDK's agent screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/agent_map.py` | The engine SDK's agent_map screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/conversation.py` | The engine SDK's conversation screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/file.py` | The engine SDK's file screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/local_graph.py` | The engine SDK's local_graph screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/network/__init__.py` | Generated parts of ``blackbox.models`` (network). Import the records from ``blackbox.models``; GENERATED by |
+| `python/blackbox/_models/network/exposure.py` | The engine SDK's exposure screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/network/network.py` | The engine SDK's network screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/network/traffic.py` | The engine SDK's traffic screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/notification.py` | The engine SDK's notification screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/overview/__init__.py` | Generated parts of ``blackbox.models`` (overview). Import the records from ``blackbox.models``; GENERATED by |
+| `python/blackbox/_models/overview/activity.py` | The engine SDK's activity screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/overview/overview.py` | The engine SDK's overview screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/permission.py` | The engine SDK's permission screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/settings.py` | The engine SDK's settings screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/shield.py` | The engine SDK's shield screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/shield_settings.py` | The engine SDK's shield_settings screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_models/threat.py` | The engine SDK's threat screen's records, as the client receives them: a part of ``models.py``, which re-exports them |
+| `python/blackbox/_namespaces/__init__.py` | The owner namespaces split out of:mod:`blackbox.namespaces` by the size and folder alarms: Network Shield's |
+| `python/blackbox/_namespaces/activity.py` | The activity trail's namespace of a client (``bb.activity``), the owner's: what the audit log saw, newest first |
+| `python/blackbox/_namespaces/approvals.py` | The held changes' namespace of a client (``bb.approvals``): what waits for the person, and ``blackbox approve``'s |
+| `python/blackbox/_namespaces/jobs.py` | The long calls' namespace of a client (``bb.jobs``): read one job, or follow it to its end with its progress |
+| `python/blackbox/_namespaces/network.py` | Network Shield's namespace of a client (``bb.shields.network``): the Network Shield page's reads and writes (engine |
+| `python/blackbox/_namespaces/notifications.py` | The notifications namespace of a client (``bb.notifications``): the feed a companion app shows, the delivery lease |
+| `python/blackbox/_namespaces/overview.py` | The overview's namespace of a client (``bb.overview``), the owner's: is this machine protected right now, and what |
+| `python/blackbox/_namespaces/permissions.py` | The owner's permissions namespace of a client (``bb.permissions``): every agent's permissions, the asks' answers and |
+| `python/blackbox/_namespaces/settings.py` | The protection settings' namespace of a client (``bb.settings``), the owner's. Split out of |
+| `python/blackbox/_namespaces/threats.py` | The threat graph's namespace of a client (``bb.threats``): how current it is, one value's match, and for the owner |
+| `python/blackbox/_record.py` | The base every client record extends: ``from_json`` with nested records, tuples, defaults and ``extra`` |
+| `python/blackbox/agent.py` | ``bb.agent(name)``: protect your own agent or bot with the same judgement every coding agent gets |
+| `python/blackbox/aio.py` | ``AsyncClient``: the same client, every call awaitable (design §2: sync and async have one shape) |
+| `python/blackbox/client.py` | ``connect()`` and the clients: the one connection rule |
+| `python/blackbox/discovery.py` | Where the engine is: its home folder, its record, and the owner key in it (design §3.1, §3.4) |
+| `python/blackbox/errors.py` | Every error the client raises: one hierarchy, one stable ``code`` each, with ``doc_url`` and ``request_id`` |
+| `python/blackbox/events.py` | ``bb.events``: what happens in the engine, in order, resumable, with every loss said out loud (design §5.4) |
+| `python/blackbox/listener.py` | Whether what listens on the engine's port is the engine: the listener proof, for an agent connection (it holds no |
+| `python/blackbox/models.py` | The engine SDK's records, as the client receives them |
+| `python/blackbox/namespaces.py` | The namespaces of a client: ``bb.findings``, ``bb.settings``, ``bb.permissions`` and the rest |
+| `python/blackbox/pages.py` | What a namespace call answers besides a record: a:class:`Page` of a list, and a:class:`Change` |
+| `python/blackbox/platform/__init__.py` | The listener proof's OS code (``blackbox.listener``): who listens on a port and when it started, one module per OS |
+| `python/blackbox/platform/linux.py` | Who listens on a loopback TCP port, on Linux: the Python twin of the TypeScript client's ``src/platform/linux.ts`` |
+| `python/blackbox/platform/macos.py` | macOS: who listens on a port and when it started, asked of the hook runner's own lookup, as the TypeScript client's |
+| `python/blackbox/proof.py` | The engine's proof that it is the engine the record names, and the credential the client sends after it |
+| `python/blackbox/routes.py` | The v1 routes as the client knows them: each operation's method, path, scopes and whether it changes |
+| `python/blackbox/testing/__init__.py` | ``FakeEngine``: a test engine for the SDK's own tests and for developers' tests — no Blackbox install |
+| `python/blackbox/testing/agents.py` | The test engine's agents operations: ``agents.list``, the instances (``agents.instances``, ``agents.instance``) |
+| `python/blackbox/testing/defaults.py` | What the FakeEngine answers for an operation it has no behaviour of its own for |
+| `python/blackbox/testing/event_log.py` | The FakeEngine's event log: what ``GET /api/v1/events`` reads — ordered, trimmed, resumable, gaps said out loud |
+| `python/blackbox/testing/examples.py` | Each public v1 operation's example answer (the spec's), what the FakeEngine answers when a test scripted none |
+| `python/blackbox/testing/impostor.py` | A program that takes the engine's port after a client connected: answers like an engine (a proof it can not |
+| `python/blackbox/testing/jobs.py` | The FakeEngine's jobs (``jobs.get``): the states a test scripts for a job id (``fake.script_job``), answered one per |
+| `python/blackbox/testing/serving.py` | How the ``FakeEngine`` answers on the wire (split from the package entry by the size alarm): its request handler |
+| `python/blackbox/transport.py` | The one way the client sends a request: HTTP to 127.0.0.1, one connection per request, proven first |
+| `python/build_async_stub.py` | Write the async client's type stub, ``blackbox/aio.pyi``, from the synchronous client it wraps |
+
+</details>
+
+<details>
 <summary><b><code>semantic/</code></b> · 4 files · 278 lines</summary>
 
 | File | What it does |
@@ -1997,7 +2242,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>setup/</code></b> · 20 files · 2,811 lines</summary>
+<summary><b><code>setup/</code></b> · 22 files · 3,055 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2007,6 +2252,8 @@ Click a module to open its file list.
 | `blackbox-dkg-runtime-fingerprint.py` | Compute and atomically record the DKG runtime loaded by Blackbox |
 | `checkout_layout.py` | What the installer's checkout of the repository holds on this machine: Hermes (the host) and the |
 | `command_files.py` | Hermes's commands in the person's ``~/.local/bin``: which of them are this install's, and the person's own |
+| `elevate/__init__.py` | The installer's one root step, asked through the system's own password dialog when nobody is at a terminal |
+| `elevate/__main__.py` | ``python -m plugins.blackbox.setup.elevate install\|uninstall``: the installer's root step through the system's |
 | `host_removal.py` | Which parts of the Hermes host an install set up may go, and which stay because the person has |
 | `install_manifest.py` | What Blackbox's installer put on this machine besides Blackbox itself — the install manifest — and |
 | `notifier.py` | ``blackbox notifications`` — the plugin's own native notifier, from the command line |
@@ -2025,7 +2272,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>watch/</code></b> · 3 files · 420 lines</summary>
+<summary><b><code>watch/</code></b> · 3 files · 422 lines</summary>
 
 | File | What it does |
 |---|---|

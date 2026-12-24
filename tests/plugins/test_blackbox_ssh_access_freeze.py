@@ -237,3 +237,13 @@ def test_an_organisation_s_order_that_raised_a_held_freeze_is_not_carried_once_t
     assert ssh_access.plan_part()["freeze"]["request"] is None
     _helper_report({"frozen": False, "freeze_id": trusted.freeze_id}, time.time())
     assert not ssh_access.freeze_state().frozen and ssh_access.guard_findings("x") == []
+
+
+def test_a_stored_release_code_hash_that_is_not_ascii_refuses_the_code_never_an_error(monkeypatch):
+    """The release code is checked against the hash the freeze request stored: a stored value that is not ASCII (a
+    tampered or damaged file) refuses the code (403), never a TypeError from the comparison (the re-check sweep)."""
+    ssh_access.freeze("full", "organisation", "incident", release_code_hash=CODE_HASH)
+    monkeypatch.setattr(requests, "release_material", lambda freeze_id: requests.ReleaseMaterial("é" * 64, ""))
+    with pytest.raises(ShieldApiError) as refused:
+        ssh_access.unfreeze(by="code", release_code=CODE)
+    assert refused.value.status == 403

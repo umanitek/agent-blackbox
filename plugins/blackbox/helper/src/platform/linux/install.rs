@@ -66,11 +66,14 @@ pub struct Layout {
     pub binary: PathBuf,
     pub unit: PathBuf,
     pub receipt: PathBuf,
+    /// Blackbox's own polkit action for the dashboard's Set up ([`super::polkit_action`]).
+    pub polkit_action: PathBuf,
 }
 
 impl Layout {
     pub fn system() -> Layout {
-        Layout { lib: LIB.into(), home: HOME.into(), binary: BINARY.into(), unit: UNIT.into(), receipt: RECEIPT_PATH.into() }
+        Layout { lib: LIB.into(), home: HOME.into(), binary: BINARY.into(), unit: UNIT.into(), receipt: RECEIPT_PATH.into(),
+                 polkit_action: super::polkit_action::POLICY_PATH.into() }
     }
 }
 
@@ -138,7 +141,7 @@ fn install_checked(args: &InstallArgs, copy: &Path, layout: &Layout, systemd: &d
     if upgrade {
         crate::handover::begin(&layout.home)?;
     }
-    systemd.stop(UNIT_NAME);
+    systemd::stop_and_wait(systemd, UNIT_NAME);
     let previous = layout.binary.with_file_name(PREVIOUS);
     if upgrade {
         fs::rename(&layout.binary, &previous).map_err(|error| format!("{}: {error}", layout.binary.display()))?;
@@ -155,6 +158,7 @@ fn install_checked(args: &InstallArgs, copy: &Path, layout: &Layout, systemd: &d
             let _ = fs::remove_file(&layout.binary);
             systemd.disable(UNIT_NAME);
             let _ = fs::remove_file(&layout.unit);
+            super::polkit_action::remove(&layout.polkit_action);
             systemd.reload();
             Err(error)
         }
@@ -164,7 +168,7 @@ fn install_checked(args: &InstallArgs, copy: &Path, layout: &Layout, systemd: &d
 /// A failed upgrade: the program that was there goes back and runs again (or, when even that
 /// fails, DNS and the firewall are put back so the machine is never left offline).
 fn restore_previous(error: String, previous: &Path, layout: &Layout, systemd: &dyn Systemd, put_back: &dyn Fn() -> Vec<String>) -> String {
-    systemd.stop(UNIT_NAME);
+    systemd::stop_and_wait(systemd, UNIT_NAME);
     let back = fs::rename(previous, &layout.binary).map_err(|e| e.to_string())
         .and_then(|()| write_unit(&layout.unit, &unit_text(&layout.binary, &layout.home)))
         .and_then(|()| systemd::start(systemd, UNIT_NAME));
@@ -197,7 +201,11 @@ fn put_in_place(args: &InstallArgs, copy: &Path, layout: &Layout, systemd: &dyn 
         hand_key_to(folder, owner, &key)?;
     }
     write_unit(&layout.unit, &unit_text(&layout.binary, &layout.home))?;
-    systemd.relabel(&[layout.binary.as_path(), layout.unit.as_path()]);
+    if write_polkit_action(layout) {
+        systemd.relabel(&[layout.binary.as_path(), layout.unit.as_path(), layout.polkit_action.as_path()]);
+    } else {
+        systemd.relabel(&[layout.binary.as_path(), layout.unit.as_path()]);
+    }
     systemd::start(systemd, UNIT_NAME)
         .map_err(|error| format!("the helper did not start: {error} (see {}/netd.log, journalctl -u {UNIT_NAME})", layout.home.display()))
 }
@@ -274,6 +282,23 @@ fn place_sandbox(layout: &Layout) {
     }
 }
 
+/// Writes Blackbox's own polkit action for the installed helper (DEC-355). WHY never an install failure: the action
+/// only gives the dashboard's Set up dialog Blackbox's own message; without it pkexec still asks with polkit's own.
+/// True when it was written (so SELinux labels it too).
+fn write_polkit_action(layout: &Layout) -> bool {
+    match super::polkit_action::write(&layout.polkit_action, &layout.binary) {
+        Ok(true) => true,
+        Ok(false) => {
+            eprintln!("blackbox-netd: this machine has no polkit actions folder: the Set up dialog keeps polkit's own message");
+            false
+        }
+        Err(why) => {
+            eprintln!("blackbox-netd: Blackbox's polkit action was not written ({why}): the Set up dialog keeps polkit's own message");
+            false
+        }
+    }
+}
+
 fn write_unit(path: &Path, text: &str) -> Result<(), String> {
     fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o644)).map_err(|error| error.to_string())
@@ -286,10 +311,11 @@ pub fn uninstall(undo_hardening: bool) -> Result<(), String> {
 
 /// [`uninstall`] for *layout* through *systemd*; *put_back* restores DNS and the firewall from state.
 pub fn uninstall_from(layout: &Layout, systemd: &dyn Systemd, put_back: &dyn Fn() -> Vec<String>) -> Result<(), String> {
-    systemd.stop(UNIT_NAME);
+    systemd::stop_and_wait(systemd, UNIT_NAME);
     let errors = put_back();
     systemd.disable(UNIT_NAME);
     let _ = fs::remove_file(&layout.unit);
+    super::polkit_action::remove(&layout.polkit_action);
     systemd.reload();
     let _ = fs::remove_file(&layout.receipt);
     let _ = fs::remove_file(&layout.binary);
@@ -332,23 +358,27 @@ pub fn subcommand(args: &[String]) -> Option<Result<(), String>> {
 }
 
 #[cfg(test)]
-mod tests {
+#[path = "install_stop_tests.rs"]
+mod stop_tests;
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
     use crate::link;
     use sha2::{Digest, Sha256};
     use systemd::fake::FakeSystemd;
 
-    fn layout(name: &str) -> (PathBuf, Layout) {
+    pub(crate) fn layout(name: &str) -> (PathBuf, Layout) {
         let dir = std::env::temp_dir().join(format!("bb-linux-install-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let lib = dir.join("var-lib-blackbox");
         let layout = Layout { home: lib.join("netd"), receipt: lib.join(crate::install_steps::RECEIPT), lib, binary: dir.join("libexec/blackbox/blackbox-netd"),
-                              unit: dir.join("blackbox-netd.service") };
+                              unit: dir.join("blackbox-netd.service"), polkit_action: dir.join("polkit-1/actions/org.blackbox.setup.policy") };
         (dir, layout)
     }
 
-    fn args_for(dir: &Path, bytes: &[u8]) -> InstallArgs {
+    pub(crate) fn args_for(dir: &Path, bytes: &[u8]) -> InstallArgs {
         let from = dir.join("downloaded");
         fs::write(&from, bytes).unwrap();
         InstallArgs { from, sha256: hex::encode(Sha256::digest(bytes)), ..Default::default() }

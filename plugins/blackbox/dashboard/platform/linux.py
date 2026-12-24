@@ -20,8 +20,8 @@ UNIT, SYSTEMCTL_SECONDS = "blackbox-dashboard", 30.0
 
 
 def _configured_port() -> int:
-    from ...kernel.config import load_blackbox_config   # late: only a start by hand asks
-    return int(load_blackbox_config().dashboard_port)
+    from ... import engine   # late: only a start by hand asks
+    return int(engine.Wiring.settings_now().dashboard_port)   # no app yet: a fresh wiring's reading (I2)
 
 
 def _systemctl(systemctl: str, scope: list[str], *words: str) -> subprocess.CompletedProcess | None:

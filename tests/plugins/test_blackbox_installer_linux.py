@@ -80,9 +80,9 @@ BLACKBOX_SYSTEMD_DIR={shlex.quote(str(tmp_path / "no-such-units"))}
 # ── KI-625: root ─────────────────────────────────────────────────────────────────────────────
 
 def test_a_sudo_install_is_refused_and_names_the_user_to_run_it_as(tmp_path):
-    done = _run(tmp_path, ["check_install_user"], "check_install_user; echo GO-ON", uid=0, env="SUDO_USER=amos")
+    done = _run(tmp_path, ["check_install_user"], "check_install_user; echo GO-ON", uid=0, env="SUDO_USER=alex")
     assert done.returncode == 1 and "GO-ON" not in done.stdout
-    assert "Run the installer as amos, without sudo" in done.stdout
+    assert "Run the installer as alex, without sudo" in done.stdout
 
 
 def test_a_root_shell_install_is_refused_with_the_way_forward(tmp_path):

@@ -3,7 +3,8 @@
 A companion app, while it runs, delivers instead: it already has the system's permission and its
 own window to open on a click — so it shows the feed and the plugin's notifier stays silent. It
 says so with a
-LEASE it renews (``claim``); when it quits the lease runs out and the plugin's notifier takes
+LEASE it renews (``claim``) once the person confirmed its process (:class:`Deliverer`, ``allow_deliverer``; the engine's
+``notifications`` asks them); when it quits the lease runs out and the plugin's notifier takes
 over from the feed's ONE ``delivered`` cursor — so nothing is shown twice and nothing is lost.
 
 :class:`Pump` is the loop the dashboard runs: each tick it collects new notices
@@ -20,7 +21,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Callable, Optional
 
 from . import feed, platform, policy, wording
@@ -35,7 +36,36 @@ MAX_LEASE_SECONDS = 120.0
 #: An undelivered notice older than this is history, not news (a deliverer was away too long).
 STALE_SECONDS = 10 * 60.0
 _lock = threading.Lock()
+#: The most processes let to show the notices at once; the one let longest ago is forgotten first.
+MAX_DELIVERERS = 8
 _lease: dict[str, object] = {"holder": "", "until": 0.0}
+
+
+@dataclass(frozen=True)
+class Deliverer:
+    """One running program that may show the notices, as the kernel names it: its *pid*, when it *started* and its
+    *program* path. WHY not the holder name: the caller chooses that, so any program could give a trusted one's; a pid
+    alone is used again by a later process."""
+
+    pid: int
+    started: float
+    program: str
+
+
+_allowed: list[Deliverer] = []
+
+
+def allow_deliverer(process: Deliverer) -> None:
+    """*process* may show the notices until it ends or this dashboard run does (the person confirmed it)."""
+    with _lock:
+        if process not in _allowed:
+            _allowed.append(process)
+            del _allowed[:-MAX_DELIVERERS]
+
+
+def deliverer_allowed(process: Deliverer) -> bool:
+    with _lock:
+        return process in _allowed
 
 
 def claim(holder: str, seconds: float) -> float:

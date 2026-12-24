@@ -1,5 +1,5 @@
 """Sandbox permissions — the broker opens only apps a sandboxed agent can not have built
-(plugins/blackbox/shields/files/sandbox/platform/root_owned.py, platform/macos/opener.py,
+(plugins/blackbox/kernel/root_owned/, platform/macos/opener.py,
 platform/linux/opener.py, brokered/open_apps.py; independent review 2026-11-26, finding 1, HIGH).
 
 The sandbox refuses writes by a deny list, so an agent may write wherever the person may:
@@ -23,7 +23,7 @@ import pytest
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.shields.files.sandbox import platform as sandbox_platform
 from plugins.blackbox.shields.files.sandbox.brokered import open_apps
-from plugins.blackbox.shields.files.sandbox.platform import root_owned
+from plugins.blackbox.kernel import root_owned
 from plugins.blackbox.shields.files.sandbox.platform.linux import opener as linux_opener
 from plugins.blackbox.shields.files.sandbox.platform.macos import opener
 from plugins.blackbox.shields.shield_api import ShieldApiError

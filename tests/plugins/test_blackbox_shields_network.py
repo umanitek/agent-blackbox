@@ -252,11 +252,11 @@ def test_the_helpers_firewall_restored_event_is_taken_and_said_as_high():
     """KI-688: the helper loads the Threat Firewall's rules again when another program removed them
     and says so (``firewall-restored``); the report carrying it is taken, and the person is told."""
     from plugins.blackbox.shields.network.monitor import watch
-    from plugins.blackbox.shields.network import notices
+    from plugins.blackbox.shields.network import alert_words
     event = watch._event({"kind": "firewall-restored", "ts": 1795219000}, 1795219100.0)
     assert event == {"kind": "firewall-restored", "ts": 1795219000.0}
     assert watch.SEVERITY["firewall-restored"] == "high" and "put them back" in watch.text_of(event)
-    assert "firewall-restored" in notices.WORDS
+    assert "firewall-restored" in alert_words.WORDS
 
 
 def test_the_helpers_dns_shield_restored_event_is_taken_and_said_as_high():
@@ -264,11 +264,11 @@ def test_the_helpers_dns_shield_restored_event_is_taken_and_said_as_high():
     fix wave W12 on bb-w12-a): after a restart the system used the router's DNS while dns_active said
     true. The helper now checks what is IN EFFECT and points DNS back; the person is told, HIGH."""
     from plugins.blackbox.shields.network.monitor import watch
-    from plugins.blackbox.shields.network import notices
+    from plugins.blackbox.shields.network import alert_words
     event = watch._event({"kind": "dns-shield-restored", "ts": 1795219000}, 1795219100.0)
     assert event == {"kind": "dns-shield-restored", "ts": 1795219000.0}
     assert watch.SEVERITY["dns-shield-restored"] == "high" and "pointed it back" in watch.text_of(event)
-    assert "dns-shield-restored" in notices.WORDS
+    assert "dns-shield-restored" in alert_words.WORDS
 
 
 def test_only_public_addresses_from_the_graph_are_ever_marked():
@@ -410,7 +410,7 @@ tcp6 ::1.7000<->::1.61001,Established,0,0,
 
 
 def test_loopback_is_never_internet_traffic(monkeypatch):
-    """Seen on Amos's screen: Download now and Upload now both 9.1 MB/s — this Mac's own services
+    """Seen on a person's screen: Download now and Upload now both 9.1 MB/s — this Mac's own services
     (python ↔ oxigraph on 127.0.0.1) were counted as internet, once at each end."""
     processes = nettop.parse(LOOPBACK)
     python, oxigraph = processes

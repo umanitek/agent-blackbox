@@ -20,7 +20,7 @@ import pytest
 
 from plugins.blackbox.audit import redaction as audit_redaction
 from plugins.blackbox.community import report_schema
-from plugins.blackbox.dashboard import safe_payloads
+from plugins.blackbox.ruleset import browse_page
 from plugins.blackbox.kernel import threat_ids
 from plugins.blackbox.detection import reviewer
 from plugins.blackbox.kernel import display_safety
@@ -56,7 +56,7 @@ def test_web_safe_strips_controls_defangs_and_shows_both_idn_forms():
 
 def test_the_dashboard_json_is_not_html_escaped_and_the_page_escapes_exactly_once():
     """KI-191: escaping on the server AND in the page showed `&amp;lt;` on the benches."""
-    served = safe_payloads.safe_text(CORPUS["xss-script"])
+    served = browse_page.safe_text(CORPUS["xss-script"])
     assert served == "<script>alert(document[.]cookie)</script>"          # plain text in JSON (dotted token defanged)
     node = shutil.which("node")
     if not node:

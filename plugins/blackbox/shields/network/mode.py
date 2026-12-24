@@ -1,10 +1,10 @@
 """Network Shield's setting: on or off, which protections, which public lists, and the lists the
 operator keeps (allow, block, and the hosts an AI agent may reach under lockdown).
 
-Founder direction (Amos, 2026-11-20): Network Shield is the second shield, switched on in the
+Product decision (2026-11-20): Network Shield is the second shield, switched on in the
 app like Trader Shield. Off (the default) it watches nothing and blocks nothing.
 
-What runs where (Amos, 2026-11-21): agent network lockdown and the block list run in Blackbox's
+What runs where (product decision, 2026-11-21): agent network lockdown and the block list run in Blackbox's
 own guard, so they always work. DNS Shield, the Threat Firewall, cutting connections and SSH
 lockdown are decided here too, and applied by the system protection helper (:mod:`.helper`) — a
 small root daemon Blackbox's installer offers (or a companion app installs); without it they say
@@ -61,7 +61,7 @@ from typing import Any, Iterable, Mapping, Optional
 from ...kernel import threat_ids
 from .. import extensions
 from ..contract import Pack, SettingField, SettingOption, ShieldMode
-from ..setting_lists import EVERY_CHOICE, EntryReader, ListRule, StoredLists, full, kept, saved_lists, strict
+from ..setting_lists import EVERY_CHOICE, EntryReader, ListRule, StoredLists, full, kept, saved_lists, saved_section, strict
 
 SHIELD_ID = "network-shield"
 DNS, FIREWALL, LOCKDOWN, CUT, SSH_LOCKDOWN = "dns", "firewall", "lockdown", "cut", "ssh-lockdown"
@@ -110,6 +110,10 @@ DEFAULT_AGENT_HOSTS = (
 #: The pattern Settings checks each typed line against (the validator is still the authority).
 ENTRY_PATTERN = r"^[A-Za-z0-9._:-]{2,253}$"
 
+#: The public block lists Network Shield ships (its ``lists/`` folders, a test holds them equal): the catalogue the
+#: read-only view names a list by. WHY a list of its own: a list folder an add-on or the person adds beside these
+#: loads the same way, and its id and name are theirs (DEC-332).
+BUILT_IN_LISTS = frozenset({"hagezi-multi", "oisd-small"})
 #: The public block lists (packs), handed in once by the shield (:func:`use_packs`).
 _packs: tuple[Pack, ...] = ()
 
@@ -217,9 +221,7 @@ def from_entry(entry: Mapping[str, Any]) -> ShieldMode:
     read entry by entry (``setting_lists.kept``): a bad entry is dropped alone and named in the
     mode's ``problems``, every good one stays in force (a duplicate is folded, never a reason to
     drop the list)."""
-    shields = entry.get("shields")
-    section = shields.get(SHIELD_ID) if isinstance(shields, Mapping) else None
-    section = section if isinstance(section, Mapping) else {}
+    section = saved_section(entry, SHIELD_ID) or {}   # there but unreadable: raised, never read as "off"
     problems: list[str] = []
 
     def read(key: str, reader: EntryReader, limit: int) -> Optional[tuple[str, ...]]:
@@ -244,7 +246,8 @@ def from_entry(entry: Mapping[str, Any]) -> ShieldMode:
 def current() -> ShieldMode:
     """The mode in force now, read from the Hermes config like every other setting."""
     from ...kernel.config import shield_entry   # plugins.entries.blackbox, once per shields snapshot
-    return from_entry(shield_entry())
+    from ..modes import guarded   # a corrupt section keeps the last good mode (or the protective default), never "off"
+    return guarded(SHIELD_ID, lambda: from_entry(shield_entry()))
 
 
 def validate(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any], list[str]]:

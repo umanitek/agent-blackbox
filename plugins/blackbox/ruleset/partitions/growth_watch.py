@@ -3,7 +3,7 @@
 WHY: the full verified refresh is heavy — it reads the small tiers of every
 confirmed asset (LES-040) — so it runs on the hourly ``sync_interval``. The
 node, though, receives a newly published asset within about 30 s, and a new
-threat or a correction must not wait up to an hour to take effect (Amos,
+threat or a correction must not wait up to an hour to take effect (product decision,
 2026-10-12: the core threat graph stays current in real time). One aggregate
 count on the node's ``_meta`` (:func:`.reader.verified_download_totals`, the
 query the dashboard's sync meter already runs) is cheap enough to ask every

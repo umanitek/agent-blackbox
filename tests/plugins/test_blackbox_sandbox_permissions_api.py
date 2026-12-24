@@ -22,11 +22,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from _v1_card import catalogue_answer
 
 from plugins.blackbox import approvals, audit, shields
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.kernel.os_layout import machine_words
-from plugins.blackbox.shields.files import api, mode as files_mode, sandbox
+from plugins.blackbox.shields.files import api, sandbox
 
 PAGE = Path(__file__).resolve().parents[2] / "plugins" / "blackbox" / "shields" / "files" / "page" / "files.html"
 RENDER = Path(__file__).with_name("files_page_render.mjs")
@@ -109,17 +110,21 @@ def _render(tmp_path: Path, fixture: dict) -> dict:
 def test_the_page_names_an_agent_that_needs_a_restart_and_offers_stop(entry, tmp_path):
     view = {**api.API.reads["permissions"](None, {}),
             "restart_needed": [{"agent": "codex", "name": "Codex", "instance": "codex:ab", "pid": 4242, "note": "still runs with its old ones"}]}
-    drawn = _render(tmp_path, {"answers": [["/permissions", view]], "post": {"stop-agent": [200, view]},
+    # the card reads and changes through v1 (DEC-302): the catalogue, and the stop for a restart
+    drawn = _render(tmp_path, {"answers": [["/permissions/catalogue", catalogue_answer(view)]],
+                               "post": {"/api/v1/permissions/restart-needed/stop": [200, catalogue_answer(view)]},
                                "clicks": [["permission-restart", "Stop it"]]})
     assert "restart needed" in "\n".join(drawn["hosts"]["permission-restart"]) and "Codex still runs" in "\n".join(drawn["hosts"]["permission-restart"])
-    assert drawn["posts"] == [["stop-agent", {"instance": "codex:ab"}]]
+    assert drawn["posts"] == [["/api/v1/permissions/restart-needed/stop", {"instance": "codex:ab"}]]
 
 
 @pytest.mark.skipif(NODE is None, reason="node draws the page")
 def test_the_page_draws_the_list_and_posts_the_persons_choice(entry, tmp_path):
     api.API.writes["permission-set"](None, {"permission": "docker", "mode": "allow", "agent": "claude-code", "project": "~/work/shop"})
     view = api.API.reads["permissions"](None, {})
-    drawn = _render(tmp_path, {"answers": [["/permissions", view]], "post": {"permission-set": [200, view], "permission-clear": [200, view]},
+    drawn = _render(tmp_path, {"answers": [["/permissions/catalogue", catalogue_answer(view)]],
+                               "post": {"/api/v1/permissions": [200, {"items": [], "next_cursor": None}],
+                                        "/api/v1/permissions/clear": [200, catalogue_answer(view)]},
                                "clicks": [["permissions", "Block"], ["permission-rules", "Remove"]]})
     assert drawn["errors"] == []
     text = "\n".join(drawn["hosts"]["permissions"])
@@ -135,5 +140,5 @@ def test_the_page_draws_the_list_and_posts_the_persons_choice(entry, tmp_path):
     assert "Allow" not in applescript and "Ask" in applescript   # only the modes it allows
     assert "Docker · Allow · claude-code in ~/work/shop" in "\n".join(drawn["hosts"]["permission-rules"])
     assert f"ssh into {machine_words()}" in "\n".join(drawn["hosts"]["permission-never"])
-    assert drawn["posts"][0] == ["permission-set", {"permission": "homebrew", "mode": "block"}]
-    assert drawn["posts"][1] == ["permission-clear", {"permission": "docker", "agent": "claude-code", "project": "~/work/shop"}]
+    assert drawn["posts"][0] == ["/api/v1/permissions", {"capability": "homebrew", "mode": "block", "agents": [], "project": None}]
+    assert drawn["posts"][1] == ["/api/v1/permissions/clear", {"permission": "docker", "agent": "claude-code", "project": "~/work/shop"}]

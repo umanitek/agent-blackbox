@@ -20,7 +20,7 @@ server-side and all default-deny:
 Usage::
 
     app = create_console_app(ConsoleSettings(
-        tailscale_login="amos@example.com",
+        tailscale_login="alex@example.com",
         magic_dns_host="curator-a.tail1234.ts.net",
         login_passphrase_hash=hash_login_passphrase("..."),
     ))
@@ -34,12 +34,12 @@ authenticated cookie + ``{"csrf"}``; changes carry that token;
 
 # No ``from __future__ import annotations``: FastAPI resolves the route
 # annotations below, and their types are imported inside the factory.
-import secrets
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from ...kernel import local_http
 from ...kernel.browser_boundary import BrowserBoundary
+from ...kernel.secret_compare import same_secret
 from .session import ConsoleSessions
 
 CONSOLE_BIND_HOST = "127.0.0.1"
@@ -103,12 +103,9 @@ def _install_login_gates(app: Any, settings: ConsoleSettings, sessions: ConsoleS
     """Gates 1 and 2 as one middleware: the Tailscale login, then the session."""
     from starlette.responses import JSONResponse
 
-    allowed_login = settings.tailscale_login.encode("utf-8")
-
     @app.middleware("http")
     async def _console_login_gates(request, call_next):
-        presented = request.headers.get(TAILSCALE_LOGIN_HEADER, "").encode("utf-8")
-        if not secrets.compare_digest(presented, allowed_login):
+        if not same_secret(request.headers.get(TAILSCALE_LOGIN_HEADER, ""), settings.tailscale_login):
             return JSONResponse({"error": "forbidden"}, status_code=403)
         if request.url.path != LOGIN_PATH and not sessions.is_authenticated(_session_id(request)):
             return JSONResponse({"error": "login required"}, status_code=401)

@@ -2,10 +2,12 @@
 
 The map is plugins/blackbox/ARCHITECTURE.md; these tests hold the code to it:
 
-* MANIFEST — every package on disk is in the map, every mapped path exists.
+* MANIFEST — every package on disk is in the map, every mapped path exists, and
+  every Python file a row names is on disk.
 * BOUNDARIES — a package depends only on the modules its row allows; no
   cycles; outside a package, only its entry (or a name in its ``__all__``)
-  is imported; every relative import — lazy ones included — resolves
+  is imported, and no other package's private name is read through an
+  attribute either; every relative import — lazy ones included — resolves
   (FIX-0017: a broken lazy import fails silently behind the fail-open hooks).
 * SIZE — files over 400 lines, folders over 15 files and functions over 50
   lines are failures unless listed in architecture_baseline.json, whose
@@ -119,6 +121,54 @@ def test_every_mapped_module_exists_on_disk():
     assert not absent, f"ARCHITECTURE.md lists modules that do not exist: {sorted(absent)}"
 
 
+#: Python files a row names that are WRITTEN at run time, not shipped: the hook runner's copy of this OS's listener
+#: lookup (``agent_hooks.protect.runner.install_runner`` writes it beside the runner).
+WRITTEN_AT_RUN_TIME = frozenset({"dashboard_lookup.py"})
+#: A `` `name.py` `` or `` `folder/name.py` `` in a row's text.
+NAMED_PYTHON_FILE = re.compile(r"`([\w./-]+\.py)`")
+
+
+def _absent_named_files(row_module: str, text: str) -> list[str]:
+    """The Python files *text* (one row's "owns" and "entry" cells) names that are not on disk.
+
+    A path whose first folder is a plugin package (``dashboard/graph_routes/__init__.py``) is read from the plugin
+    root. Any other (``lookup_alarm.py``, ``protect/events.py``) is looked up as a path ending under the row's own
+    package or under the folder of a root path the same row names (the engine row's ``sdk/python/blackbox/…``)."""
+    named = NAMED_PYTHON_FILE.findall(text)
+    rooted = {name for name in named if "/" in name and (PLUGIN / name.split("/")[0]).is_dir()}
+    homes = [home for home in {PLUGIN / row_module, *((PLUGIN / name).parent for name in rooted)} if home.is_dir()]
+    absent = []
+    for name in named:
+        if name in WRITTEN_AT_RUN_TIME:
+            continue
+        if name in rooted:
+            found = (PLUGIN / name).is_file()
+        else:
+            found = any(path.as_posix().endswith("/" + name) for home in homes for path in home.rglob(name.rsplit("/", 1)[-1]))
+        if not found:
+            absent.append(f"{row_module}: {name}")
+    return absent
+
+
+def test_every_python_file_a_row_names_exists():
+    """The review of the engine SDK moves: the ``dashboard`` row still named ``agent_coverage_routes/rescan.py`` and
+    ``sync_meter/progress.py`` / ``download_counts.py`` after they moved to ``attach`` and ``sync.meter``."""
+    absent = []
+    for line in MAP.read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) == 4 and re.fullmatch(r"`[a-z_]+`", cells[0]):
+            absent += _absent_named_files(cells[0].strip("`"), " ".join(cells[1:3]))
+    assert not absent, "ARCHITECTURE.md names Python files that are not on disk:\n" + "\n".join(absent)
+
+
+def test_the_named_file_guard_reads_rooted_and_row_relative_paths():
+    """Self-test: a rooted path, a row-relative one and one under a rooted path's folder are each checked."""
+    assert _absent_named_files("dashboard", "`dashboard/nowhere.py`") == ["dashboard: dashboard/nowhere.py"]
+    assert _absent_named_files("dashboard", "`sync_meter/progress.py`") == ["dashboard: sync_meter/progress.py"]
+    assert _absent_named_files("dashboard", "`sync_meter/lookup_alarm.py`, `dashboard/server.py`") == []
+    assert _absent_named_files("engine", "`sdk/python/blackbox/models.py` (`_record.py`)") == []
+
+
 def test_root_holds_only_the_composition_layer():
     root_python = {p.stem for p in PLUGIN.glob("*.py")}
     assert root_python == set(ROOT_ENTRIES), f"unexpected root modules: {sorted(root_python - set(ROOT_ENTRIES))}"
@@ -201,6 +251,94 @@ def test_packages_are_used_only_through_their_entry():
                 if name not in public:
                     violations.append(f"{path.relative_to(PLUGIN)}:{lineno} imports {package}.{name} (not in __all__)")
     assert not violations, "\n".join(violations)
+
+
+#: The names the plugin is imported by absolutely: from the repo root, and as Hermes' plugin loader names it.
+PLUGIN_IMPORT_NAMES = ("plugins.blackbox", "hermes_plugins.blackbox")
+
+
+def _plugin_parts(dotted: str) -> list[str] | None:
+    """The plugin-relative parts of *dotted* (``plugins.blackbox.ruleset.x`` -> ``["ruleset", "x"]``), or None when it
+    is not the plugin."""
+    for root in PLUGIN_IMPORT_NAMES:
+        if dotted == root or dotted.startswith(root + "."):
+            return dotted[len(root):].split(".")[1:]
+    return None
+
+
+def _bound_modules(path: Path, tree: ast.AST) -> dict[str, str]:
+    """``{name bound in the file: the dotted name it stands for}`` for every import that can reach the plugin —
+    relative ones resolved to ``plugins.blackbox.…``, absolute ones as written, a bare ``import a.b`` binding ``a``."""
+    package = list(path.relative_to(PLUGIN).parent.parts)
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package[: len(package) - (node.level - 1)] if node.level > 1 else package
+                module = ".".join([PLUGIN_IMPORT_NAMES[0], *base, *([node.module] if node.module else [])])
+            else:
+                module = node.module or ""
+            for alias in node.names:
+                bound[alias.asname or alias.name] = f"{module}.{alias.name}"
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                bound[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+    return bound
+
+
+def _foreign_private_reaches(path: Path, source: str) -> list[str]:
+    """Every ``name…._private`` in *source* whose ``name`` was imported from ANOTHER package, by a relative import or
+    an absolute one (``plugins.blackbox.<pkg>``, ``hermes_plugins.blackbox.<pkg>``): an attribute reach past that
+    package's entry, which the import check above cannot see (``_graph_entries = ruleset.browse_page._graph_entries``
+    imports only ``ruleset``)."""
+    owner = _owner(path)
+    tree = ast.parse(source)
+    bound = _bound_modules(path, tree)
+    reaches = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr.startswith("_") and not node.attr.startswith("__"):
+            chain, root = [], node.value
+            while isinstance(root, ast.Attribute):
+                chain.insert(0, root.attr)
+                root = root.value
+            if not isinstance(root, ast.Name) or root.id not in bound:
+                continue
+            parts = _plugin_parts(".".join([bound[root.id], *chain]))
+            if parts and parts[0] != owner and (PLUGIN / parts[0]).is_dir():
+                reaches.append(f"{path.relative_to(PLUGIN)}:{node.lineno} reads {ast.unparse(node)}")
+    return reaches
+
+
+def test_no_package_reaches_another_packages_private_names():
+    """A private name of another package is not bound, aliased or read through an attribute either (the review of
+    the engine SDK moves: ``dashboard/graph_pages`` kept ``ruleset.browse_page._graph_entries`` under its old name)."""
+    reaches = [reach for path in _python_files() for reach in _foreign_private_reaches(path, path.read_text(encoding="utf-8"))]
+    assert not reaches, "\n".join(reaches)
+
+
+def test_the_private_reach_guard_sees_aliases_and_defaults():
+    """Self-test: an alias and a default argument are caught; an own package's private name and a public one are not."""
+    path = PLUGIN / "dashboard" / "example.py"
+    assert _foreign_private_reaches(path, "from .. import ruleset\n_x = ruleset.browse_page._entries\n")
+    assert _foreign_private_reaches(path, "from ..kernel import code_signing as s\ndef f(run=s._run): pass\n")
+    assert not _foreign_private_reaches(path, "from . import graph_pages\n_x = graph_pages._own\n")
+    assert not _foreign_private_reaches(path, "from .. import ruleset\nx = ruleset.browse_page.page_response\n")
+
+
+def test_the_private_reach_guard_sees_absolute_imports_of_the_plugin():
+    """Self-test (the review, Low): an absolute import of the plugin (``plugins.blackbox.<pkg>``, or the name the
+    plugin loader gives it, ``hermes_plugins.blackbox.<pkg>``) is mapped to its package as a relative one is: a
+    ``from`` import, an ``import … as`` and a bare ``import`` read through its full dotted name are each caught; the
+    file's own package and a public name are not."""
+    path = PLUGIN / "dashboard" / "example.py"
+    assert _foreign_private_reaches(path, "from plugins.blackbox.ruleset import browse_page\n_x = browse_page._entries\n")
+    assert _foreign_private_reaches(path, "from plugins.blackbox import ruleset\n_x = ruleset.browse_page._entries\n")
+    assert _foreign_private_reaches(path, "import plugins.blackbox.kernel.code_signing as s\ndef f(run=s._run): pass\n")
+    assert _foreign_private_reaches(path, "import plugins.blackbox.ruleset\n_x = plugins.blackbox.ruleset._entries\n")
+    assert _foreign_private_reaches(path, "from hermes_plugins.blackbox.ruleset import browse_page\n_x = browse_page._e\n")
+    assert not _foreign_private_reaches(path, "from plugins.blackbox.dashboard import graph_pages\n_x = graph_pages._own\n")
+    assert not _foreign_private_reaches(path, "import plugins.blackbox.dashboard\n_x = plugins.blackbox.dashboard._own\n")
+    assert not _foreign_private_reaches(path, "from plugins.blackbox import ruleset\nx = ruleset.browse_page.page_response\n")
 
 
 # ------------------------------------------------------------------------- SIZE

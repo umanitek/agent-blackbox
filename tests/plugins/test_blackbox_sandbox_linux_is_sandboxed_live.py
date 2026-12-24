@@ -8,7 +8,7 @@ Each case starts a real process and asks about it from outside, as the dashboard
   ``setpriv --no-new-privs`` — without the launcher (J2): NOT_SANDBOXED;
 * the real launcher on a policy Blackbox did not render (J2): NOT_SANDBOXED;
 * a start time that is not the process's (J3, the pin): COULD_NOT_TELL.
-* through Elias's real caller (``session_check.check``: psutil's start time, the digests Blackbox wrote): the launcher's
+* through the real caller (``session_check.check``: psutil's start time, the digests Blackbox wrote): the launcher's
   agent SANDBOXED, an agent started round it NOT, and a looser policy claiming Blackbox's digest NOT (L1, L2).
 
 It needs the INSTALLED launcher (``profile.SANDBOX``, held by root: the check trusts no other copy). The gate and
@@ -32,7 +32,7 @@ from plugins.blackbox.shields.files.sandbox import permissions, profiles
 from plugins.blackbox.shields.files.sandbox.permissions.model import Settings
 from plugins.blackbox.shields.files.sandbox.platform.linux import profile, sandboxed
 from plugins.blackbox.shields.files.sandbox.platform.sandbox_check import process_started
-from plugins.blackbox.shields.files.sandbox.platform.root_owned import held_by_root
+from plugins.blackbox.kernel.root_owned import held_by_root
 from plugins.blackbox.shields.files.sandbox.platform.sandbox_check import SandboxCheck
 from tests.plugins._blackbox_linux_live import cannot_run, live_launcher
 from tests.waiting import wait_until
@@ -158,7 +158,7 @@ def test_a_start_time_that_is_not_the_processs_is_could_not_tell_j3(bench):
 
 
 def _through_the_session_check(bench, monkeypatch, pid: int, agent: str = "claude-code"):
-    """Elias's real caller, as the hooks run it at a session start: session_check.check(agent, session, pid, started)
+    """The real caller, as the hooks run it at a session start: session_check.check(agent, session, pid, started)
     with the start time the hook saw (K8). Only which
     agents the person sandboxes is set here (the mode file is the dashboard's)."""
     from plugins.blackbox.shields.files.sandbox import session_check

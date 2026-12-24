@@ -33,7 +33,6 @@ Usage::
 from __future__ import annotations
 
 import hashlib
-import hmac
 import ipaddress
 import re
 import secrets
@@ -42,6 +41,7 @@ import time
 from dataclasses import replace
 from typing import Iterable, Optional
 
+from ....kernel.secret_compare import same_secret
 from ...shield_api import ShieldApiError
 from ..mode import normalise_source
 from . import frozen_mark, report_part, requests
@@ -176,7 +176,7 @@ def _verified_here(state: FreezeState, by: str, signature_hex: str, release_code
         return True
     held = requests.release_material(state.freeze_id)
     if by == "code" and held.code_hash and release_code:
-        return hmac.compare_digest(release_code_hash(release_code), held.code_hash)
+        return same_secret(release_code_hash(release_code), held.code_hash)   # a stored hash that is not ASCII: refused
     if by == "organisation" and held.public_key and signature_hex:
         from cryptography.exceptions import InvalidSignature
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey

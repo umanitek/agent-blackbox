@@ -41,7 +41,7 @@ from .hooks_off import hooks_switched_off
 from .launched import launched_by_blackbox
 from .sender import Sender, checked_chain
 
-__all__ = ["Proc", "Sender", "acting_event", "agent_of", "ancestry", "classify", "descendants", "hook_program", "hooks_switched_off", "host_pid", "launch_of", "read_table",
+__all__ = ["Proc", "Sender", "acting_event", "agent_of", "ancestry", "classify", "descendants", "hook_program", "hooks_switched_off", "host_pid", "launch_of", "reached_the_top", "read_table",
            "read_users", "running", "sent_by_runner", "why_not_sent_by_runner"]
 
 _LINE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} +\w{3} +\d+ +[\d:]+ +\d{4})\s++(.*)$")
@@ -122,6 +122,17 @@ def ancestry(pid: int) -> Optional[dict[int, Proc]]:
     if chain is None:
         return None
     return {pid_: Proc(pid_, ppid, started, command[:4000]) for pid_, ppid, started, command in chain}
+
+
+def reached_the_top(chain: Optional[Mapping[int, Proc]]) -> bool:
+    """Whether *chain* (:func:`ancestry`) is the WHOLE line up: its topmost process is a child of the system's first
+    process (pid 1: launchd, init) or is it. WHY: the walk stops at :data:`MAX_ANCESTORS`; a stopped walk has not read
+    the parents above it, and 13 nested shells would hide the agent above the 12th (the security review of the owner
+    key's downgrade). None, {} and a stopped walk are not read."""
+    if not chain:
+        return False
+    tops = [proc for proc in chain.values() if proc.ppid not in chain]
+    return len(tops) == 1 and (tops[0].ppid in (0, 1) or tops[0].pid == 1)
 
 
 def _words(command: str) -> list[str]:

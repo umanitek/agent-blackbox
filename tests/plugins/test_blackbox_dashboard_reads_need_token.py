@@ -112,3 +112,34 @@ def test_every_page_sends_the_token_on_its_own_reads(tmp_path):
     assert sent["/api/audit?limit=5"]["token"] == "TOKEN-1"
     assert sent["/api/settings"]["token"] == "OWN"
     assert sent["https://example.invalid/api/x"]["token"] is None
+
+
+# The SDK line (1.9.1 merged into engine SDK I3): the routes create_app now composes from its packages stay behind the
+# read gate, and /api/v1/ is NOT behind it — its scope resolver decides each caller (an agent reads its own instance
+# there with no session token), as it already did for changes.
+MOVED_READS = ["/api/findings", "/api/audit", "/api/local-activity",            # activity_routes
+               "/api/settings",                                                   # settings_routes
+               "/api/graph-status",                                               # graph_status
+               "/api/agents", "/api/attach-targets",                              # agents_routes
+               "/api/graph?tier=public", "/api/threat?identifier=ioc:domain:x.example"]   # graph_routes
+BOUNDARY_REFUSAL = {"error": "missing or invalid session token"}
+
+
+@pytest.mark.browser_pairing
+@pytest.mark.parametrize("path", MOVED_READS)
+def test_every_read_create_app_composes_needs_the_token(client, path):
+    answer = client.get(path, headers=AGENT_LIKE)
+    assert answer.status_code == 403 and answer.json() == BOUNDARY_REFUSAL, path
+
+
+def test_the_page_shell_stays_open(client):
+    """The page itself is not /api: a browser must load it before it can pair (page_routes)."""
+    assert client.get("/", headers=AGENT_LIKE).status_code == 200
+
+
+@pytest.mark.browser_pairing
+@pytest.mark.parametrize("path", ["/api/v1/health", "/api/v1/findings"])
+def test_the_v1_api_is_judged_by_its_own_scopes_not_the_read_gate(client, path):
+    answer = client.get(path, headers=AGENT_LIKE)
+    assert not (answer.status_code == 403 and answer.headers.get("content-type", "").startswith("application/json")
+                and answer.json() == BOUNDARY_REFUSAL), (path, answer.status_code, answer.text[:200])

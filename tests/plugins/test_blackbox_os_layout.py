@@ -1,5 +1,5 @@
 """A copy of the plugin carries only this machine's operating-system modules (per-OS structure,
-Amos 2026-11-21): ``kernel.os_layout`` and the two copies that use it — ``blackbox attach``
+product decision 2026-11-21): ``kernel.os_layout`` and the two copies that use it — ``blackbox attach``
 (``attach/plugin_copy.py``) and the installer's plugin refresh (``scripts/blackbox-install.sh``)."""
 
 from __future__ import annotations

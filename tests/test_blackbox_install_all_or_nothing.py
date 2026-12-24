@@ -1,6 +1,6 @@
 """All or nothing: an install either finishes completely or leaves the machine as it was.
 
-Amos, 2026-10-17: a one-line install on a Mac stopped half-way (Docker Desktop never came up,
+Product decision, 2026-10-17: a one-line install on a Mac stopped half-way (Docker Desktop never came up,
 no terminal to accept the built-in store) and left Hermes installed with no Blackbox in it.
 These tests run the installer's real install-record, rollback, pre-flight and store-port
 functions in a sandbox HOME, break the install on purpose, and check what is left.
@@ -774,6 +774,33 @@ false
 
     assert sorted(p.name for p in launchers.iterdir()) == ["Blackbox"]
     assert "the previous install's" in (launchers / "Blackbox").read_text(encoding="utf-8")
+
+
+def test_a_failed_reinstall_restores_the_read_fronts_launcher_and_takes_a_new_one_away(tmp_path: Path) -> None:
+    """BBD-025's follow-up: the store read front starts from its own service launcher, bin/"Blackbox Read Front"
+    (write_service_launcher), so it is one of the files a run rewrites: a failed re-install puts the previous
+    install's launcher back, and one this run made new is taken away."""
+    paths = _sandbox(tmp_path)
+    launchers = paths["hermes"] / "blackbox" / "bin"
+    launchers.mkdir(parents=True)
+    (launchers / "Blackbox Read Front").write_text("#!/bin/sh\n# the previous install's\n", encoding="utf-8")
+    result = _run(paths, """
+install_record_begin
+printf 'new\\n' >"$BLACKBOX_HOME/bin/Blackbox Read Front"
+false
+""")
+    assert result.returncode != 0 and "Nothing from this install attempt was left behind." in result.stdout, result.stdout
+    assert "the previous install's" in (launchers / "Blackbox Read Front").read_text(encoding="utf-8")
+
+    (tmp_path / "fresh").mkdir()
+    fresh = _sandbox(tmp_path / "fresh")
+    (fresh["hermes"] / "blackbox" / "bin").mkdir(parents=True)
+    _run(fresh, """
+install_record_begin
+printf 'new\\n' >"$BLACKBOX_HOME/bin/Blackbox Read Front"
+false
+""")
+    assert not (fresh["hermes"] / "blackbox" / "bin" / "Blackbox Read Front").exists()
 
 
 def test_a_failed_install_uninstalls_the_system_helper_it_added_and_keeps_one_that_was_there(tmp_path: Path) -> None:

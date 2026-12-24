@@ -30,9 +30,9 @@ from pathlib import Path
 
 from ...kernel import constants
 from ...kernel.bounded_files import atomic_write, read_json_object, write_json_object
-from .config_edit import MARK, EditResult
+from .config_edit import HOOK_WAIT_FLOOR_SECONDS, MARK, EditResult
 from .judge_apart import ENDED
-from .judge_here import BUDGET_SECONDS, NOT_CHECKED_IN_TIME
+from .judge_here import NOT_CHECKED_IN_TIME
 from ...kernel.agent_hosts import PLACEHOLDER_MARK, Host
 
 Invocations = dict[str, tuple[list[str], str]]
@@ -283,11 +283,11 @@ def _ours(path: Path) -> bool:
         return False
 
 
-#: How long an agent plugin waits for the hook runner (ms): past the runner's own budget, so a
-#: verdict the runner reaches in time is never thrown away by the plugin. WHY one constant
-#: (FIX-0612): FIX-0500 moved the runner's budget, the OpenCode plugins were raised to match
-#: and Cline's stayed at 2.5 s, so a refusal decided at 3-6 s on a busy machine let the tool run.
-PLUGIN_WAIT_MS = int((BUDGET_SECONDS + 1.5) * 1000)
+#: How long an agent plugin waits for the hook runner (ms): the ONE hook-wait floor of every agent type
+#: (``config_edit.HOOK_WAIT_FLOOR_SECONDS``), so a verdict the runner reaches in time is never thrown away.
+#: WHY one constant (FIX-0612): the runner's budget moved and Cline's plugin stayed at 2.5 s, so a refusal
+#: decided later let the tool run; then budget + 1.5 s (8 s) sat below the runner's 2.5 s overhead.
+PLUGIN_WAIT_MS = int(HOOK_WAIT_FLOOR_SECONDS * 1000)
 
 
 def _by_kind(host: Host, invocations: Invocations) -> dict[str, list[str]]:

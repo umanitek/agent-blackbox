@@ -1,5 +1,5 @@
 """Which operating system a file of the plugin belongs to, so a copy carries only this machine's
-(per-OS structure, Amos 2026-11-21).
+(per-OS structure, product decision 2026-11-21).
 
 The rule: inside a folder named ``platform``, an entry whose name up to its first dot is an
 operating system's folder name — ``macos``, ``macos.py``, ``windows``, ``linux.py`` — belongs to

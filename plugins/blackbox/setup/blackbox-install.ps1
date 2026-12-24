@@ -925,7 +925,7 @@ function Use-BlackboxOxigraph {
 
 # Docker cannot run the Blazegraph store (not installed, its engine not answering, or the store's
 # container failing to start - KI-313/KI-398): the install falls back to the DKG-managed Oxigraph
-# store and never dead-ends (Amos, 2026-10-17; confirm_oxigraph_fallback in the .sh, KI-436). A
+# store and never dead-ends (product decision, 2026-10-17; confirm_oxigraph_fallback in the .sh, KI-436). A
 # person at a terminal is still asked, with yes as the default - Enter, or no answer within
 # BLACKBOX_STORE_PROMPT_SECONDS, takes Oxigraph; only an explicit "n" stops the install (and the
 # install record then removes everything this run did). With no terminal - an agent, a script, a
@@ -1844,7 +1844,7 @@ function Install-Dkg {
     }
 }
 
-# The first verified threat-graph sync is NOT part of the install (Amos, 2026-10-17; sync_ruleset
+# The first verified threat-graph sync is NOT part of the install (product decision, 2026-10-17; sync_ruleset
 # in the .sh, KI-436): it takes about half an hour and depends on the network, so waiting for it
 # would turn a slow connection into a failed install - and, all or nothing, roll back a working
 # one. The dashboard's own sync worker (started once the install is kept: Start-BlackboxDashboard)

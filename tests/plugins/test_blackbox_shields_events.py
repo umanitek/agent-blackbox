@@ -202,7 +202,11 @@ def _client():
     return TestClient(app)
 
 
-def test_the_route_answers_the_event_with_its_story(shielded):
+def test_the_route_answers_the_event_with_its_story(shielded, monkeypatch):
+    # the page's own read, with the conversation-text switch letting the page see the request (DEC-290; the gate's
+    # own contracts: test_blackbox_dashboard_shield_events_conversation_gate)
+    from plugins.blackbox.engine.conversation import setting as conversation_setting
+    monkeypatch.setattr(conversation_setting, "serving", lambda now=None: "this-dashboard")
     assert _run_session(ARCHIVE_CHROME, injection=True)["action"] == "block"
     client = _client()
 

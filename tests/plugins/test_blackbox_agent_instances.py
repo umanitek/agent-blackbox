@@ -1,5 +1,5 @@
 """Every instance of every coding agent is tracked: sessions, the sub-agents they spawn, every
-config home (profile) and the agent processes Blackbox has no hook in (Amos, 2026-11-22: "if
+config home (profile) and the agent processes Blackbox has no hook in (product decision, 2026-11-22: "if
 Claude spins off 5 agents to do work it should all be tracked by Blackbox as well").
 
 Contracts: each agent's documented sub-agent and session events land on the right instance with a

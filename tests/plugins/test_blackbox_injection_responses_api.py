@@ -80,7 +80,7 @@ def test_where_an_injection_was_found_is_recorded_as_a_closed_word(tmp_path, mon
     [row] = [r for r in audit.read_findings(limit=10) if r["category"] == "injection"][:1]
     assert row["found_in"] == "in-tool-output"
     forged = {"identifier": "injection:x", "fields": {"context": "anything the attacker wrote"}}
-    assert audit.findings._found_in(forged) == ""   # not a closed word: nothing kept
+    assert audit.finding_summaries._found_in(forged) == ""   # not a closed word: nothing kept
 
 
 def test_a_tool_result_block_in_a_user_turn_is_scanned_with_its_context():

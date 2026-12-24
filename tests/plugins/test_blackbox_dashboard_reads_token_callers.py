@@ -26,7 +26,9 @@ def real_app(tmp_path, monkeypatch):
     from _blackbox_loader import load_blackbox
 
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bbhome"))
-    client = TestClient(load_blackbox("dashboard.server").create_app(), base_url="http://127.0.0.1:9700")
+    app = load_blackbox("dashboard.server").create_app()
+    load_blackbox("dashboard.v1_routes").publish(app, 9700)   # the key file, written once the port is bound (G2)
+    client = TestClient(app, base_url="http://127.0.0.1:9700")
 
     class _Answer:
         def __init__(self, status, body):

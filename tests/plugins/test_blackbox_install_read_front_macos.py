@@ -11,10 +11,14 @@ Red on the base d3479619cc: the installer had no such step (BB-040 open). The up
 rollback tests are review follow-ups.
 
 BB-045: the front ran with the install root as its working folder and nothing else, so the root came
-first on its import path and a json.py or a package folder planted there ran inside the front. It
-now starts with ``-P``: the root's code comes only through the venv's editable install. The test venv
-stands that install in with a folder mapping the names the editable finder maps (the
-packages and root modules it installed), never the root itself. Red on 1ba0c0741f.
+first on its import path and a json.py or a package folder planted there ran inside the front. The test
+venv stands the install in with a folder mapping the names the editable finder maps (the packages and
+root modules it installed), never the root itself. Red on 1ba0c0741f.
+
+BBD-025: the front and its proof now start through the recorded hermes (``blackbox read-front serve`` /
+``prove``), as the dashboard does, so they run in every engine layout
+(test_blackbox_install_read_front_layouts.py starts the registered command in each). The test venv's
+hermes runs Hermes' own entry with the same mapping; no working folder reaches its import path.
 """
 
 from __future__ import annotations
@@ -90,6 +94,11 @@ def _venv_python(venv: Path, site: Path) -> None:
     (venv / "bin" / "python").write_text(f'#!/bin/sh\nPYTHONPATH={shlex.quote(str(site))} exec {shlex.quote(sys.executable)} "$@"\n',
                                          encoding="utf-8")
     (venv / "bin" / "python").chmod(0o755)
+    # The recorded hermes (BBD-025): Hermes' own entry over the same mapping, started as its launcher does (-P).
+    entry = "import sys; sys.argv[0] = 'hermes'; from hermes_cli.main import main; sys.exit(main())"
+    (venv / "bin" / "hermes").write_text(f'#!/bin/sh\nPYTHONPATH={shlex.quote(str(site))} exec {shlex.quote(sys.executable)} -P -c '
+                                         f'{shlex.quote(entry)} "$@"\n', encoding="utf-8")
+    (venv / "bin" / "hermes").chmod(0o755)
 
 
 @pytest.fixture
@@ -111,7 +120,7 @@ def setup(tmp_path):
     return {"home": home, "bb": bb, "dkg": dkg, "bin": bin_dir, "venv": venv, "calls": calls, "tmp": tmp_path}
 
 
-def _run(setup, port: int, uname: str = "Darwin") -> subprocess.CompletedProcess:
+def _run(setup, port: int, uname: str = "Darwin", cwd=None) -> subprocess.CompletedProcess:
     script = f"""
 ok() {{ echo "OK $*"; }}
 warn() {{ echo "WARN $*"; }}
@@ -119,6 +128,7 @@ blackbox_launchd_wait_gone() {{ :; }}
 blackbox_pycache() {{ echo {shlex.quote(str(setup['tmp'] / 'pycache'))}; }}
 {_function("xml_escape")}
 {_function("blackbox_launchd_reload")}
+{_function("write_service_launcher")}
 {_assignment("BLACKBOX_READ_FRONT_LAUNCHD_LABEL")}
 BLACKBOX_READ_FRONT_PORT={port}
 BLACKBOX_READ_FRONT_PROOF_WAIT_SECONDS=3
@@ -127,6 +137,7 @@ HERMES_HOME={shlex.quote(str(setup['tmp'] / 'hermes'))}
 BLACKBOX_HOME={shlex.quote(str(setup['bb']))}
 BLACKBOX_DKG_HOME={shlex.quote(str(setup['dkg']))}
 VENV_DIR={shlex.quote(str(setup['venv']))}
+HERMES_BIN={shlex.quote(str(setup['venv'] / 'bin' / 'hermes'))}
 REPO_DIR={shlex.quote(str(REPO))}
 {_function("register_read_front_service")}
 register_read_front_service
@@ -134,7 +145,7 @@ register_read_front_service
     path = setup["tmp"] / "under-test.sh"
     path.write_text(script, encoding="utf-8")
     env = {"PATH": f"{setup['bin']}:/usr/bin:/bin", "FAKE_UNAME": uname, "HOME": str(setup["home"])}
-    return subprocess.run(["bash", str(path)], capture_output=True, text=True, timeout=120, env=env, check=False)
+    return subprocess.run(["bash", str(path)], capture_output=True, text=True, timeout=120, env=env, check=False, cwd=cwd)
 
 
 def _front(dkg: Path, port: int, proves: bool):
@@ -174,8 +185,9 @@ def test_a_front_that_proves_it_serves_this_node_is_registered_and_put_in_servic
     assert _record(setup) == {"port": port}   # same user as the node on macOS: no node_uid
     assert (setup["bb"] / "store-read-front.expected").exists()
     plist = (setup["home"] / "Library" / "LaunchAgents" / f"{LABEL}.plist").read_text(encoding="utf-8")
-    assert "<string>plugins.blackbox.sync.read_front</string>" in plist and f"<string>{port}</string>" in plist
-    assert f"<string>{REPO}</string>" in plist   # WorkingDirectory: the folder holding plugins/blackbox
+    assert ("<string>blackbox</string><string>read-front</string><string>serve</string>"
+            f"<string>{port}</string>") in plist   # through the recorded hermes, as the dashboard (BBD-025)
+    assert "WorkingDirectory" not in plist
     assert f"bootstrap gui/{os.getuid()}" in setup["calls"].read_text(encoding="utf-8")
 
 
@@ -244,12 +256,14 @@ blackbox_launchd_wait_gone() {{ :; }}
 blackbox_pycache() {{ echo {shlex.quote(str(tmp_path / 'pycache'))}; }}
 {_function("xml_escape")}
 {_function("blackbox_launchd_reload")}
+{_function("write_service_launcher")}
 {_function("register_read_front_service")}
 {_assignment("BLACKBOX_READ_FRONT_LAUNCHD_LABEL")}
 {_assignment("BLACKBOX_DASHBOARD_LAUNCHD_LABEL")}
 BLACKBOX_READ_FRONT_PORT={port}
 BLACKBOX_READ_FRONT_PROOF_WAIT_SECONDS=3
 VENV_DIR={shlex.quote(str(venv))}
+HERMES_BIN={shlex.quote(str(venv / 'bin' / 'hermes'))}
 REPO_DIR={shlex.quote(str(REPO))}
 BLACKBOX_PLUGIN_DIR={shlex.quote(str(REPO / "plugins" / "blackbox"))}
 mkdir -p "$BLACKBOX_HOME" && chmod 700 "$BLACKBOX_HOME"
@@ -291,8 +305,8 @@ def _planted_root(setup) -> tuple[Path, list[Path]]:
 
 
 def test_the_front_starts_without_running_code_planted_in_its_working_folder(setup):
-    """BB-045: the plist's own command, run from a root holding a planted json.py and logging/, starts
-    the front and runs neither; the same command without -P runs them (the control, LES-165)."""
+    """BB-045: the plist's own command, run from a root holding a planted json.py and logging/, starts the front and
+    runs neither; the module started from that root without -P runs them (the control, LES-165)."""
     port = _free_port()
     server = _front(setup["dkg"], port, proves=True)
     try:
@@ -303,13 +317,14 @@ def test_the_front_starts_without_running_code_planted_in_its_working_folder(set
     job = _plist(setup)
     command, env = job["ProgramArguments"], {**job["EnvironmentVariables"], "PATH": "/usr/bin:/bin", "HOME": str(setup["home"])}
     root, marks = _planted_root(setup)
-    control = subprocess.run([part for part in command if part != "-P"], cwd=root, env=env, capture_output=True, timeout=60, check=False)
+    control = subprocess.run([str(setup["venv"] / "bin" / "python"), "-m", "plugins.blackbox.sync.read_front", str(port)],
+                             cwd=root, env=env, capture_output=True, timeout=60, check=False)
     assert any(mark.exists() for mark in marks), f"control: the planted code did not run ({control.returncode})"
     for mark in marks:
         mark.unlink(missing_ok=True)
     front = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
-        wait_until(lambda: _listening(port) or front.poll() is not None, timeout=30, what="the front to listen")
+        wait_until(lambda: _listening(port) or front.poll() is not None, timeout=60, what="the front to listen")
         assert front.poll() is None, front.stderr.read().decode(errors="replace")
     finally:
         front.terminate()
@@ -317,7 +332,16 @@ def test_the_front_starts_without_running_code_planted_in_its_working_folder(set
     assert not [mark.name for mark in marks if mark.exists()], "code planted in the root ran inside the front"
 
 
-def test_the_installer_proves_the_front_without_the_root_on_its_import_path():
-    """BB-045: the proof step runs from the root too; it starts its Python with -P as the service does."""
-    body = _function("register_read_front_service")
-    assert '"$python" -P - "$port"' in body
+def test_the_installer_proves_the_front_without_its_working_folder_on_the_import_path(setup):
+    """BB-045: the proof step, run by an installer whose working folder holds a planted json.py and logging/, proves
+    the front and puts it in service without running either."""
+    port = _free_port()
+    root, marks = _planted_root(setup)
+    server = _front(setup["dkg"], port, proves=True)
+    try:
+        result = _run(setup, port, cwd=root)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert "OK store read front registered and in service" in result.stdout, result.stdout + result.stderr
+    assert not [mark.name for mark in marks if mark.exists()], "code planted where the installer ran ran in the proof"

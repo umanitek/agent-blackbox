@@ -1,5 +1,5 @@
 """The platform map and test registry of the coding agents (dashboard/docs_routes/agent_registry.json)
-and each profile's detail from the real files (Amos, 2026-11-22: "kept safely and up to date";
+and each profile's detail from the real files (product decision, 2026-11-22: "kept safely and up to date";
 "nothing made up").
 
 Contracts: the registry and the code's catalogue agree — every agent, every hooked event, every
@@ -200,7 +200,7 @@ def test_the_command_writes_the_registry_and_the_page_together(tmp_path, monkeyp
 
 
 def test_every_tested_row_says_which_agent_version_ran():
-    """Amos, 2026-11-22: keep track of what was tested, in which version, on which OS."""
+    """Product decision, 2026-11-22: keep track of what was tested, in which version, on which OS."""
     for agent in REGISTRY["agents"]:
         for row in agent["coverage"]:
             if row["status"] == "tested":

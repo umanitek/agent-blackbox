@@ -47,6 +47,25 @@ const SECRET_VALUE_RULES: ReadonlyArray<readonly [string, RegExp]> = [
 const REDACTION_ONLY_RULES: ReadonlyArray<readonly [string, RegExp]> = [
   ["api-key", /\bsk-[A-Za-z0-9_-]{16,}/g],
   ["github-token", /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}/g],
+  // A token glued to the letter before it: each provider's exact form (its distinctive prefix and length) with no
+  // boundary before it, as in Python (security finding 2026-12-23); ordinary words ending in a prefix's letters stay.
+  ["github-token", /(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{82,})/g],
+  ["anthropic-api-key", /sk-ant-[A-Za-z0-9_-]{20,}/g],
+  ["openai-api-key", /sk-proj-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{48,}/g],
+  ["aws-access-key", /(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])/g],
+  ["gitlab-token", /gl(?:pat|dt|rt|ptt)-[A-Za-z0-9_-]{20,}/g],
+  ["slack-token", /xox[baprs]-[A-Za-z0-9-]{10,}/g],
+  ["google-api-key", /AIza[0-9A-Za-z_-]{35}/g],
+  ["stripe-key", /(?:sk|rk)_live_[0-9a-zA-Z]{20,}/g],
+  ["huggingface-token", /hf_[A-Za-z0-9]{34,}/g],
+  // Shapes with no detection rule of their own, as in Python: OpenAI's service-account and admin keys, npm, PyPI,
+  // Slack's app and refresh tokens, Stripe's webhook secrets, DigitalOcean (a glued signed web token: gluedJwt, below).
+  ["openai-api-key", /sk-(?:svcacct|admin)-[A-Za-z0-9_-]{20,}/g],
+  ["npm-token", /npm_[A-Za-z0-9]{36,}/g],
+  ["pypi-token", /pypi-[A-Za-z0-9_-]{50,}/g],
+  ["slack-token", /xapp-[0-9]+-[A-Za-z0-9-]{10,}|xoxe(?:\.xox[bp])?-[0-9]+-[A-Za-z0-9-]{10,}/g],
+  ["stripe-key", /whsec_[A-Za-z0-9]{32,}/g],
+  ["digitalocean-token", /do[opr]_v1_[a-f0-9]{64}/g],
 ];
 
 const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
@@ -136,6 +155,38 @@ function marker(secretType: string): string {
  * Replace every recognizable secret value in `text` with a marker — the pure
  * rule pass, byte-for-byte the Python `redact_secret_values`. No truncation.
  */
+/** What follows a signed web token's first part: its claims and its signature (Python's ``_JWT_REST``). */
+const JWT_REST = String.raw`\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`;
+const JWT_WHOLE = new RegExp(String.raw`eyJ[A-Za-z0-9_-]{8,}` + JWT_REST);
+const JWT_TAIL = new RegExp(String.raw`(?<=[A-Za-z0-9_-])` + JWT_REST, "g");
+const JWT_RUN = /[A-Za-z0-9_-]/;
+
+/** A signed web token with no word boundary before it (a name run into it), redacted in time that follows the text:
+ * Python's kernel.linear_search.FirstInRun. With no boundary a token could start at every "eyJ" of a long run, so
+ * what must follow the run (its claims and signature) is found first and the token is searched from the run's first
+ * character only. */
+function gluedJwt(text: string): string {
+  let out = "";
+  let at = 0;
+  let from = 0;
+  for (;;) {
+    JWT_TAIL.lastIndex = from;
+    const tail = JWT_TAIL.exec(text);
+    if (!tail) break;
+    let start = tail.index;
+    while (start > at && JWT_RUN.test(text[start - 1])) start--;
+    const found = JWT_WHOLE.exec(text.slice(start, tail.index + tail[0].length));
+    if (found) {
+      const begin = start + found.index;
+      out += text.slice(at, begin) + marker("jwt");
+      at = from = begin + found[0].length;
+    } else {
+      from = tail.index + 1;
+    }
+  }
+  return out + text.slice(at);
+}
+
 export function redactSecretValues(text: string): string {
   let out = percentDecoded(String(text)); // a URL read as its receiver reads it, as in Python (KI-377)
   out = redactSeedPhrases(out); // wallet seed phrases first, as in Python
@@ -143,6 +194,7 @@ export function redactSecretValues(text: string): string {
   out = redactBitcoinKeys(out); // then Bitcoin WIF / xprv keys, as in Python
   for (const [secretType, pattern] of SECRET_VALUE_RULES) out = out.replace(pattern, marker(secretType));
   for (const [secretType, pattern] of REDACTION_ONLY_RULES) out = out.replace(pattern, marker(secretType));
+  out = gluedJwt(out); // last of the redaction-only shapes, as in Python
   out = redactCredentials(out); // as Python, just before the bearer rule
   out = out.replace(BEARER_RE, "Bearer [REDACTED]");
   return out.replace(SECRET_ASSIGNMENT_RE, "$<key>$<sep>[REDACTED]");

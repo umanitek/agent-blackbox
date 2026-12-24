@@ -8,6 +8,11 @@
  * second copy, the plugin asks Blackbox's local service (`POST /api/guard/verdict`, the SAME
  * judgement a Hermes agent's hook makes) and applies the answer.
  *
+ * It asks through the engine SDK (DEC-283): the TypeScript client's agent connection (`connect({ asAgent: true })`,
+ * which reads no key) and the v1 contract's `POST /api/v1/check`, whose answer is mapped back onto the verdict this
+ * plugin reads (`fromV1`). An engine older than v1 (404) is asked on the route it had, `POST /api/guard/verdict`
+ * (`LegacyVerdictClient`, unchanged) — an upgrade can leave the older engine running for a moment.
+ *
  * A service that is not running never stops the agent: a refused connection returns null and the plugin's own checks
  * decide. A service that is there and does not answer in time returns LATE. Every other failure for this call (an
  * error status, an answer that is not a verdict, a connection cut, a call this process can not even write out) asks
@@ -21,7 +26,7 @@
  * connection rule, BB-PENDING-d11842: the token came from `GET /api/session`, which gives it to paired browsers only,
  * so every ask was refused and the plugin fell back to its own checks).
  *
- * Its only import is the loopback request (localHttp.ts).
+ * Its imports: the loopback request (localHttp.ts) for the older route, and the engine SDK's committed build.
  *
  * Usage:
  *   const verdicts = new VerdictClient("http://127.0.0.1:9700");
@@ -31,6 +36,7 @@
  *   verdict.findings, verdict.blocked, verdict.decision, verdict.message
  */
 
+import { BlackboxError, EngineNotRunning, EngineTimeout, EngineTooOld, NotFound, connect, proveListener, type ListenerProof } from "../../../plugins/blackbox/sdk/typescript/dist/index.js";
 import { localFetch } from "./localHttp.js";
 
 /** One finding as Blackbox's Python writes it (`Finding.to_dict()`); only these fields are read. */
@@ -103,7 +109,8 @@ export function readVerdict(body: unknown): RemoteVerdict | null {
   };
 }
 
-export class VerdictClient {
+/** The older engine's route, asked exactly as before the move (DEC-297: the move changes no behaviour). */
+export class LegacyVerdictClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: Fetch;
   private readonly timeoutMs: number;
@@ -175,4 +182,146 @@ export class VerdictClient {
 function notRunning(error: unknown): boolean {
   const code = (error as { code?: unknown; cause?: { code?: unknown } } | null);
   return code?.code === NOT_RUNNING || code?.cause?.code === NOT_RUNNING;
+}
+
+/** What the SDK's agent connection gives this client: one request at a time (a test passes a fake). */
+export interface Link {
+  request(method: string, path: string, options?: { body?: unknown; timeoutMs?: number }): Promise<{ status: number; body: unknown }>;
+}
+
+/** The v1 contract's tier, as the source a finding row names (`detection.Finding.source`). */
+/**
+ * Each v1 Finding tier as the source this plugin's checks read. `local` (Blackbox's own checks of this machine:
+ * secrets, the engine, the root helper, the model review) is `secret`, a source NEVER_SHARED_SOURCES keeps on the
+ * machine; a tier this plugin does not know is `secret` too, never `community` — a match it might report (BB-127).
+ */
+const SOURCE_OF_TIER: Record<string, string> = {
+  verified: "public", community: "community", heuristic: "heuristic", custom: "custom", local: "secret",
+};
+const UNKNOWN_TIER_SOURCE = "secret";
+const V1_DECISIONS = new Set(["allow", "flag", "ask", "block"]);
+
+/** One v1 `Finding` as the row this plugin reads; null when it lacks what every finding has. */
+function remoteFinding(row: unknown): RemoteFinding | null {
+  if (!isRecord(row)) return null;
+  const { id, category, severity, title } = row;
+  if (typeof id !== "string" || typeof category !== "string" || typeof severity !== "string" || typeof title !== "string") return null;
+  const text = (value: unknown): string => (typeof value === "string" ? value : "");
+  return {
+    identifier: id, category, severity, title,
+    tool_name: text(row.tool) || null,
+    matched: text(row.matched),
+    evidence: text(row.evidence),
+    confirmed: row.confirmed === true,
+    source: SOURCE_OF_TIER[String(row.tier)] ?? UNKNOWN_TIER_SOURCE,
+    kind: text(row.kind) || null,
+    fields: isRecord(row.fields) ? row.fields : {},
+  };
+}
+
+/** The v1 decision as the guard's word: `ask` is refused as a block (a call that waits for the person is not one to
+ * run unasked); a local override's flag keeps its words. */
+function remoteDecision(decision: string, overridden: boolean): string {
+  if (decision === "allow") return "";
+  if (decision === "flag") return overridden ? "flag (local override)" : "flag";
+  return "block";
+}
+
+/** A v1 `Verdict` as the verdict this plugin reads, when it has the shape promised; else null. */
+export function fromV1(body: unknown): RemoteVerdict | null {
+  if (!isRecord(body) || !Array.isArray(body.findings) || typeof body.decision !== "string" || !V1_DECISIONS.has(body.decision)) return null;
+  const rows: unknown[] = body.findings;
+  const findings = rows.map(remoteFinding);
+  if (findings.some((finding) => finding === null)) return null;
+  const read = findings as RemoteFinding[];
+  const blocked = read.filter((_, index) => (rows[index] as Record<string, unknown>).blocking === true)
+    .map((finding) => finding.identifier);
+  return { findings: read, blocked, decision: remoteDecision(body.decision, body.overridden === true),
+           message: typeof body.message === "string" ? body.message : "" };
+}
+
+/** The port a dashboard URL names (the default when it names none). */
+function portOf(baseUrl: string): number {
+  const match = /^https?:\/\/[^/:]+:(\d{2,5})(?:\/|$)/.exec(baseUrl);
+  return match ? Number(match[1]) : 9700;
+}
+
+export class VerdictClient {
+  private readonly baseUrl: string;
+  private readonly timeoutMs: number;
+  private readonly legacy: LegacyVerdictClient;
+  private readonly prove: () => ListenerProof;
+  private linkPromise: Promise<Link> | null;
+  /** Why the last call was not asked: the listener was not proven to be Blackbox's ("" when it was asked). */
+  lastUnproven: "" | "not-ours" | "could-not-tell" = "";
+
+  /** `link` (an SDK connection), `fetchImpl` (the older route's), `prove` (the listener's proof) and `timeoutMs` are
+   * seams for tests; an empty `baseUrl` means "never ask". */
+  constructor(baseUrl: string, seams: { link?: Link; fetchImpl?: Fetch; prove?: () => ListenerProof } = {},
+              timeoutMs: number = VERDICT_TIMEOUT_MS) {
+    this.baseUrl = (baseUrl || "").replace(/\/+$/, "");
+    this.timeoutMs = timeoutMs;
+    this.legacy = new LegacyVerdictClient(this.baseUrl, seams.fetchImpl, timeoutMs);
+    this.linkPromise = seams.link ? Promise.resolve(seams.link) : null;
+    this.prove = seams.prove ?? (() => proveListener(portOf(this.baseUrl)));
+  }
+
+  private link(): Promise<Link> {
+    // connect() never raises when no engine answers; it connects on the next call (the SDK's contract). A connection
+    // that failed (an engine too old for this SDK, say) is asked again on the next call: an upgrade then takes.
+    this.linkPromise ??= (connect({ asAgent: true, port: portOf(this.baseUrl) }) as unknown as Promise<Link>)
+      .catch((error) => { this.linkPromise = null; throw error; });
+    return this.linkPromise;
+  }
+
+  /**
+   * Blackbox's verdict for this call, with the module doc's policy unchanged (DEC-297): `LATE` when the engine was
+   * there and did not answer in time; `UNREAD` when it did not judge this call while it judges others (or that can
+   * not be told); null only when it is not running, or answers every call with an error. Every call asks again.
+   */
+  async ask(toolName: string, args: unknown): Promise<RemoteVerdict | typeof LATE | typeof UNREAD | null> {
+    if (!this.baseUrl) return null;
+    // DEC-176, as the hook runner: a verdict only from a listener proven to be Blackbox's engine. Any local program that
+    // binds the port first (before the engine starts, after it stopped) would otherwise answer "allow" to every call.
+    // Unproven: the answer is not taken and the plugin's own checks decide ("unchecked": only an OS with no lookup at
+    // all, Windows; a Mac whose home has no lookup can not tell, U4).
+    const proof = this.prove();
+    this.lastUnproven = proof === "not-ours" || proof === "could-not-tell" ? proof : "";
+    if (this.lastUnproven) return null;
+    const deadline = Date.now() + this.timeoutMs;
+    try {
+      const answer = await (await this.link()).request("POST", "/api/v1/check", { body: { tool: toolName, args }, timeoutMs: this.left(deadline) });
+      return fromV1(answer.body) ?? await this.afterFailure(deadline);   // an answer that is not a verdict
+    } catch (error) {
+      // An engine older than v1, or older than this SDK needs (OpenClaw can update before the engine): asked on the
+      // route it had (the Linux live proof: it was refused outright). WHY these four (BB-118, keyed on what the released
+      // 1.9.1 and 1.9.2 really answer, LES-PENDING-ba087f): they write no engine.json, so connect() finds none
+      // (EngineNotRunning), and their gate refuses every /api/v1 path with a BARE 403 before any router; a newer one
+      // answers 404 or says it is too old. Their old verdict route answers; when nothing listens at all, it is null as
+      // before (the plugin's own checks decide). Never a current engine's deliberate refusal (agent_not_trusted,
+      // scope_refused, caller_unverified): that 403 is enveloped, and it is judged as any other failure below.
+      if (error instanceof NotFound || error instanceof EngineTooOld || error instanceof EngineNotRunning
+          || (error instanceof BlackboxError && error.status === 403 && !error.enveloped)) return this.legacy.ask(toolName, args);
+      if (error instanceof EngineTimeout || Date.now() >= deadline) return LATE;
+      if (error instanceof BlackboxError && NOT_READ.has(error.status)) return UNREAD;
+      return this.afterFailure(deadline);   // an error status, a cut connection, a call this process can not write
+    }
+  }
+
+  private left(deadline: number): number {
+    return Math.max(1, deadline - Date.now());
+  }
+
+  /** What a failure for one call means, told by a plain call (the module doc). */
+  private async afterFailure(deadline: number): Promise<typeof LATE | typeof UNREAD | null> {
+    try {
+      // An answer at all — judged (THIS call was the cause) or not a verdict (can not be told) — refuses the call.
+      await (await this.link()).request("POST", "/api/v1/check", { body: { tool: "exec", args: { command: "ls" } }, timeoutMs: this.left(deadline) });
+      return UNREAD;
+    } catch (error) {
+      if (error instanceof EngineTimeout || Date.now() >= deadline) return LATE;
+      if (error instanceof EngineNotRunning) return null;
+      return error instanceof BlackboxError && error.status >= 400 ? null : UNREAD;   // broken for every call: fail open
+    }
+  }
 }

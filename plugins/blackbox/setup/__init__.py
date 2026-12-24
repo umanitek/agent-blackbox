@@ -39,7 +39,7 @@ HERE = Path(__file__).resolve().parent
 PLUGIN_DIR = HERE.parent
 STORES = ("auto", "blazegraph", "oxigraph")
 
-__all__ = ["DKG_INTEGRITY", "DKG_PACKAGE", "add_setup_parser", "cmd_setup", "setup_environment"]
+__all__ = ["DKG_INTEGRITY", "DKG_PACKAGE", "add_setup_parser", "cmd_setup", "inherited_fds", "setup_environment"]
 
 
 def _hermes_bin() -> str:
@@ -101,6 +101,20 @@ def _installer_command(store: str) -> list[str]:
     return ["bash", str(HERE / "blackbox-install.sh"), "--store", store]
 
 
+def inherited_fds(environ: dict[str, str]) -> tuple[int, ...]:
+    """The pipe the dashboard's Set up handed this run (its click's secret for the root step, ``kernel.root_ticket``),
+    to pass on to the installer and so to its root step; () when none was handed or it is not an open descriptor."""
+    from ..kernel import root_ticket
+    named = environ.get(root_ticket.SECRET_FD_VARIABLE, "")
+    if not named.isdigit():
+        return ()
+    try:
+        os.fstat(int(named))
+    except OSError:
+        return ()
+    return (int(named),)
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     """Run the installer in setup-only mode; its exit code is this command's."""
     from .agent_home import BEFORE_ENV, agent_home, person_entries
@@ -122,7 +136,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
     protect = getattr(args, "setup_protect_new_agents", None)
     env = {**setup_environment(protect_new_agents=protect), BEFORE_ENV: "\n".join(before)}
     completed = subprocess.run(   # health: allow HX006 -- the installer IS the setup: it ends by itself (rollback on failure, no sync wait)
-        _installer_command(store), env=env, stdin=subprocess.DEVNULL, check=False)
+        _installer_command(store), env=env, stdin=subprocess.DEVNULL, check=False, pass_fds=inherited_fds(env))
     return completed.returncode
 
 

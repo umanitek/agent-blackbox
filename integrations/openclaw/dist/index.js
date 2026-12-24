@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:b3a1c2311faf32ee6654c17067165a42e15ad5477f61a022303f5d9ea675380a */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:f214ba02b9ce09bd4fdd8fb444490961bc131a90f7c37905a7b1bde4de37d30a */
 
 // src/consent.ts
 import { readFileSync } from "node:fs";
@@ -13,8 +13,8 @@ function sharingConsentInForce(blackboxHome) {
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
   const record = raw;
-  const text = (value) => typeof value === "string" ? value : "";
-  return text(record.accepted_at) !== "" && text(record.withdrawn_at) === "";
+  const text2 = (value) => typeof value === "string" ? value : "";
+  return text2(record.accepted_at) !== "" && text2(record.withdrawn_at) === "";
 }
 
 // src/membership.ts
@@ -262,15 +262,15 @@ var ANSI_C_LETTERS = {
 };
 var LONE_SURROGATE = new RegExp("\\p{Cs}", "u");
 var UTF8 = new TextEncoder();
-function ansiCEnd(text, start) {
+function ansiCEnd(text2, start) {
   ANSI_C_BODY.lastIndex = start;
-  return ANSI_C_BODY.exec(text) ? ANSI_C_BODY.lastIndex - 1 : -1;
+  return ANSI_C_BODY.exec(text2) ? ANSI_C_BODY.lastIndex - 1 : -1;
 }
 function ansiCDecoded(body) {
   if (LONE_SURROGATE.test(body)) return null;
   const out = [];
-  const push = (text) => {
-    for (const byte of UTF8.encode(text)) out.push(byte);
+  const push = (text2) => {
+    for (const byte of UTF8.encode(text2)) out.push(byte);
   };
   let at = 0;
   for (const escape of body.matchAll(ANSI_C_ESCAPE)) {
@@ -302,21 +302,21 @@ var SEQUENCE = /^(-?\d{1,6})\.\.(-?\d{1,6})(?=\n?$)|^([A-Za-z])\.\.([A-Za-z])(?=
 var DOUBLE_QUOTE_ESCAPE = /\\([$`"\\\n])/g;
 var Unbalanced = class extends Error {
 };
-function literalMarks(text) {
-  return text.replace(/[\ue000-\ue002]/g, (mark) => mark === OPEN ? "{" : mark === COMMA ? "," : "}");
+function literalMarks(text2) {
+  return text2.replace(/[\ue000-\ue002]/g, (mark) => mark === OPEN ? "{" : mark === COMMA ? "," : "}");
 }
-function closing(text, start, openChar, closeChar) {
+function closing(text2, start, openChar, closeChar) {
   let depth = 1;
   let index = start;
-  while (index < text.length) {
-    const char = text[index];
+  while (index < text2.length) {
+    const char = text2[index];
     if (char === "\\") {
       index += 2;
       continue;
     }
     if ((char === "'" || char === '"') && openChar !== "`") {
-      const end = char === "'" ? text.indexOf("'", index + 1) : doubleQuoteEnd(text, index + 1);
-      if (end < 0) throw new Unbalanced(text);
+      const end = char === "'" ? text2.indexOf("'", index + 1) : doubleQuoteEnd(text2, index + 1);
+      if (end < 0) throw new Unbalanced(text2);
       index = end + 1;
       continue;
     }
@@ -328,17 +328,17 @@ function closing(text, start, openChar, closeChar) {
     }
     index += 1;
   }
-  throw new Unbalanced(text);
+  throw new Unbalanced(text2);
 }
-function doubleQuoteEnd(text, start) {
+function doubleQuoteEnd(text2, start) {
   let index = start;
-  while (index < text.length) {
-    const char = text[index];
+  while (index < text2.length) {
+    const char = text2[index];
     if (char === "\\") index += 2;
     else if (char === '"') return index;
-    else if (text.startsWith("$(", index) || text.startsWith("${", index)) {
-      index = closing(text, index + 2, text[index + 1], text[index + 1] === "(" ? ")" : "}");
-    } else if (char === "`") index = closing(text, index + 1, "`", "`");
+    else if (text2.startsWith("$(", index) || text2.startsWith("${", index)) {
+      index = closing(text2, index + 2, text2[index + 1], text2[index + 1] === "(" ? ")" : "}");
+    } else if (char === "`") index = closing(text2, index + 1, "`", "`");
     else index += 1;
   }
   return -1;
@@ -359,8 +359,8 @@ var Lexer = class {
   text;
   // A plain field, not a constructor parameter property: Node's type stripping (how the parity
   // test loads this file without a build) only accepts syntax it can erase.
-  constructor(text) {
-    this.text = text;
+  constructor(text2) {
+    this.text = text2;
   }
   finish() {
     if (this.started) this.words.push(...expanded(this.current.join(""), this));
@@ -380,26 +380,26 @@ var Lexer = class {
     this.tail = joined.slice(-WINDOWS_TAIL);
   }
   /** `text` as the checks read it: a word cut to its tail gets a letter in front, so nothing anchors at the cut. */
-  anchored(text) {
-    return this.long ? "a" + text : text;
+  anchored(text2) {
+    return this.long ? "a" + text2 : text2;
   }
   run() {
-    const text = this.text;
-    const length = text.length;
+    const text2 = this.text;
+    const length = text2.length;
     while (this.index < length) {
-      const char = text[this.index];
+      const char = text2[this.index];
       if (WHITESPACE.includes(char)) {
         this.finish();
         if (char === "\n") this.endLine();
         this.index += 1;
       } else if (char === "#" && !this.started) {
-        const newline = text.indexOf("\n", this.index);
+        const newline = text2.indexOf("\n", this.index);
         this.index = newline < 0 ? length : newline;
       } else if (OPERATOR_CHARS.includes(char) || SUBSHELL_CHARS.includes(char)) {
         this.finish();
         let end = this.index + 1;
-        while (OPERATOR_CHARS.includes(char) && end < length && OPERATOR_CHARS.includes(text[end])) end += 1;
-        this.words.push(text.slice(this.index, end));
+        while (OPERATOR_CHARS.includes(char) && end < length && OPERATOR_CHARS.includes(text2[end])) end += 1;
+        this.words.push(text2.slice(this.index, end));
         this.index = end;
       } else {
         this.started = true;
@@ -414,33 +414,33 @@ var Lexer = class {
     if (this.words.length && !CARRIES_ON.has(this.words[this.words.length - 1])) this.words.push(LINE_END);
   }
   wordPart(char) {
-    const text = this.text;
+    const text2 = this.text;
     if (char === "\\") {
       this.backslash();
     } else if (char === "'") {
-      const end = text.indexOf("'", this.index + 1);
-      if (end < 0) throw new Unbalanced(text);
-      this.add(text.slice(this.index + 1, end));
+      const end = text2.indexOf("'", this.index + 1);
+      if (end < 0) throw new Unbalanced(text2);
+      this.add(text2.slice(this.index + 1, end));
       this.index = end + 1;
     } else if (char === '"') {
       this.doubleQuoted();
-    } else if (text.startsWith("$'", this.index)) {
+    } else if (text2.startsWith("$'", this.index)) {
       this.ansiC();
-    } else if (text.startsWith('$"', this.index)) {
+    } else if (text2.startsWith('$"', this.index)) {
       this.index += 1;
       this.doubleQuoted();
-    } else if (text.startsWith("$(", this.index) || text.startsWith("${", this.index)) {
-      const open = text[this.index + 1];
-      const end = closing(text, this.index + 2, open, open === "(" ? ")" : "}");
-      this.add(text.slice(this.index, end));
+    } else if (text2.startsWith("$(", this.index) || text2.startsWith("${", this.index)) {
+      const open = text2[this.index + 1];
+      const end = closing(text2, this.index + 2, open, open === "(" ? ")" : "}");
+      this.add(text2.slice(this.index, end));
       this.index = end;
     } else if (char === "`") {
-      const end = closing(text, this.index + 1, "`", "`");
-      this.add(text.slice(this.index, end));
+      const end = closing(text2, this.index + 1, "`", "`");
+      this.add(text2.slice(this.index, end));
       this.index = end;
     } else {
       PLAIN.lastIndex = this.index;
-      const plain = PLAIN.exec(text);
+      const plain = PLAIN.exec(text2);
       if (plain) {
         this.add(plain[0]);
         this.index = PLAIN.lastIndex;
@@ -451,14 +451,14 @@ var Lexer = class {
     }
   }
   backslash() {
-    const text = this.text;
+    const text2 = this.text;
     const at = this.index;
     if (this.windows || WINDOWS_BEFORE.test(this.anchored(this.tail))) {
       this.windows = true;
       this.add("\\");
       this.index = at + 1;
-    } else if (at + 1 < text.length) {
-      if (text[at + 1] !== "\n") this.add(text[at + 1]);
+    } else if (at + 1 < text2.length) {
+      if (text2[at + 1] !== "\n") this.add(text2[at + 1]);
       this.index = at + 2;
     } else {
       this.index = at + 1;
@@ -477,10 +477,10 @@ var Lexer = class {
     this.index = end + 1;
   }
   doubleQuoted() {
-    const text = this.text;
-    const end = doubleQuoteEnd(text, this.index + 1);
-    if (end < 0) throw new Unbalanced(text);
-    let inner = text.slice(this.index + 1, end);
+    const text2 = this.text;
+    const end = doubleQuoteEnd(text2, this.index + 1);
+    if (end < 0) throw new Unbalanced(text2);
+    let inner = text2.slice(this.index + 1, end);
     if (this.windowsSeen || inner.includes("\\") && WINDOWS_INSIDE.test(this.anchored(this.tail) + inner)) this.windows = true;
     if (!this.windows) inner = inner.replace(DOUBLE_QUOTE_ESCAPE, (_whole, escaped) => escaped === "\n" ? "" : escaped);
     this.add(inner);
@@ -598,14 +598,14 @@ function segmentEnd(words, start) {
 function readsFiles(name) {
   return READ_COMMANDS.has(name) || RECURSIVE_COMMANDS.has(name) || name in RECURSIVE_WITH_FLAG;
 }
-function isAnchored(path2) {
-  return /^(?:\/|~|\$HOME|%)/.test(path2) || /^[A-Za-z]:[\\/]/.test(path2);
+function isAnchored(path6) {
+  return /^(?:\/|~|\$HOME|%)/.test(path6) || /^[A-Za-z]:[\\/]/.test(path6);
 }
-function withoutDotSlash(path2) {
-  return path2.startsWith("./") ? path2.slice(2) : path2;
+function withoutDotSlash(path6) {
+  return path6.startsWith("./") ? path6.slice(2) : path6;
 }
-function trimTrailingSlashes(path2) {
-  return path2.replace(/\/+$/, "");
+function trimTrailingSlashes(path6) {
+  return path6.replace(/\/+$/, "");
 }
 var TAR_NAMES = /* @__PURE__ */ new Set(["tar", "gtar", "bsdtar"]);
 var TAR_VALUED_LETTERS = "fbCTXLNHVgKFI";
@@ -646,7 +646,7 @@ function gitHistoryPaths(args) {
   let at = 0;
   while (at < args.length && args[at].startsWith("-")) at += GIT_VALUED_BEFORE.has(args[at]) ? 2 : 1;
   if (at >= args.length || !GIT_PRINTS.has(args[at])) return [];
-  return args.slice(at + 1).map((word) => GIT_REV_PATH.exec(word)?.[1]).filter((path2) => Boolean(path2));
+  return args.slice(at + 1).map((word) => GIT_REV_PATH.exec(word)?.[1]).filter((path6) => Boolean(path6));
 }
 function destinations(name, args, paths) {
   if (COPY_COMMANDS.has(name)) {
@@ -712,13 +712,13 @@ function uploadArgs(name, args) {
       paths.push(word.includes("=") ? word.slice(word.indexOf("=") + 1) : word.slice(2));
     }
   });
-  return paths.filter(Boolean).map((path2) => ({ path: path2, command: name, recursive: false, destination: false }));
+  return paths.filter(Boolean).map((path6) => ({ path: path6, command: name, recursive: false, destination: false }));
 }
 function commandArgs(name, words, index, inKnownFolder = false) {
   if (TAR_NAMES.has(name)) name = "tar";
   if (name === "git") {
     const stop = segmentEnd(words, index + 1);
-    return [gitHistoryPaths(words.slice(index + 1, stop)).map((path2) => ({ path: path2, command: "git", recursive: false, destination: false })), stop];
+    return [gitHistoryPaths(words.slice(index + 1, stop)).map((path6) => ({ path: path6, command: "git", recursive: false, destination: false })), stop];
   }
   if (UPLOAD_COMMANDS.has(name)) {
     const stop = segmentEnd(words, index + 1);
@@ -817,21 +817,21 @@ var JOIN_CALL = /(?:\bjoinpath|\bos\.path\.join|\bpath\.join|\bpath\.resolve|\bF
 var SLASH_CHAIN = /(?:\)|\w)\s*\/\s*['"][^'"\n]{1,256}['"](?:\s*\/\s*['"][^'"\n]{1,256}['"])*/g;
 var JOIN_PART = /['"`]([^'"`\n]{1,256})['"`]/g;
 function resolved(interpreter, code, argv = []) {
-  let text = code.replace(TEMPLATE_HOME, "~").replace(HOME_ASKED, () => JSON.stringify("~"));
+  let text2 = code.replace(TEMPLATE_HOME, "~").replace(HOME_ASKED, () => JSON.stringify("~"));
   const language = LANGUAGE[interpreter];
   if (language && ARGV[language] && argv.length) {
     const [pattern, first] = ARGV[language];
-    text = text.replace(pattern, (whole, index) => {
+    text2 = text2.replace(pattern, (whole, index) => {
       const at = Number(index) - first;
       return at >= 0 && at < argv.length ? JSON.stringify(argv[at]) : whole;
     });
   }
   for (let round = 0; round < MAX_JOINS; round += 1) {
-    const joined = text.replace(JOINED, (_whole, _q1, left, operator, _q2, right) => JSON.stringify(operator === "/" ? left.replace(/\/+$/, "") + "/" + right.replace(/^\/+/, "") : left + right)).replace(BRACKETED, (_whole, literal2) => literal2);
-    if (joined === text) break;
-    text = joined;
+    const joined = text2.replace(JOINED, (_whole, _q1, left, operator, _q2, right) => JSON.stringify(operator === "/" ? left.replace(/\/+$/, "") + "/" + right.replace(/^\/+/, "") : left + right)).replace(BRACKETED, (_whole, literal2) => literal2);
+    if (joined === text2) break;
+    text2 = joined;
   }
-  return text;
+  return text2;
 }
 function trimSlashes(part) {
   return part.replace(/^\/+|\/+$/g, "");
@@ -884,17 +884,17 @@ function cd(words, index, folder) {
   return [folder ? trimTrailingSlashes(folder) + "/" + target : "", end];
 }
 var HOME_VARIABLE = /^(?:\$HOME(?![A-Za-z0-9_])|\$\{HOME(?::?[-=?][^}]*)?\}|%USERPROFILE%|\$[Ee][Nn][Vv]:(?:[Uu][Ss][Ee][Rr][Pp][Rr][Oo][Ff][Ii][Ll][Ee]|[Hh][Oo][Mm][Ee])(?![A-Za-z0-9_]))/;
-function homeAsTilde(path2) {
-  return path2.replace(HOME_VARIABLE, "~");
+function homeAsTilde(path6) {
+  return path6.replace(HOME_VARIABLE, "~");
 }
 function fromFolder(arg, folder) {
-  let path2 = arg.path;
-  if (folder && !isAnchored(path2)) {
-    const relative = withoutDotSlash(path2);
-    path2 = relative === "." || relative === "" ? folder : trimTrailingSlashes(folder) + "/" + relative;
+  let path6 = arg.path;
+  if (folder && !isAnchored(path6)) {
+    const relative = withoutDotSlash(path6);
+    path6 = relative === "." || relative === "" ? folder : trimTrailingSlashes(folder) + "/" + relative;
   }
-  path2 = homeAsTilde(path2);
-  return path2 === arg.path ? arg : { ...arg, path: path2 };
+  path6 = homeAsTilde(path6);
+  return path6 === arg.path ? arg : { ...arg, path: path6 };
 }
 function shellFileArgs(command) {
   if (!command) return [];
@@ -970,7 +970,7 @@ function readNested(command, depth) {
   let cut = false;
   const blocks = [command];
   const seen = new Set(blocks);
-  const handedOn = (text) => [" -c", "c ", "eval"].some((marker2) => text.includes(marker2)) ? [...new Set(nestedCode(text))] : [];
+  const handedOn = (text2) => [" -c", "c ", "eval"].some((marker2) => text2.includes(marker2)) ? [...new Set(nestedCode(text2))] : [];
   const waiting = depth > 0 ? handedOn(command).reverse().map((code) => [code, 1]) : [];
   for (let next = waiting.pop(); next; next = waiting.pop()) {
     const [code, level] = next;
@@ -1177,7 +1177,7 @@ function rmWipes(rest) {
 }
 function chmodOpens(rest) {
   const found = operands(rest);
-  return found.length > 0 && WORLD_WRITABLE.test(found[0]) && found.slice(1).some((path2) => CHMOD_TARGET.test(path2));
+  return found.length > 0 && WORLD_WRITABLE.test(found[0]) && found.slice(1).some((path6) => CHMOD_TARGET.test(path6));
 }
 function skipsCertificates(name, rest) {
   if (name === "curl") {
@@ -1464,9 +1464,9 @@ function signEnvelope(privateKey, domain, payload) {
   const signature = cryptoSign(null, signedMessage(domain, payload), privateKey).toString("hex");
   const document = domainDocument(domain, payload);
   document.sigs = [{ signer: publicKeyHex(privateKey), sig: signature }];
-  const text = canonicalJson(document);
-  if (text.length > MAX_ENVELOPE_CHARS) throw new Error(`signed envelope exceeds ${MAX_ENVELOPE_CHARS} characters`);
-  return text;
+  const text2 = canonicalJson(document);
+  if (text2.length > MAX_ENVELOPE_CHARS) throw new Error(`signed envelope exceeds ${MAX_ENVELOPE_CHARS} characters`);
+  return text2;
 }
 var ReportSigner = class {
   constructor(privateKey, environment, graph) {
@@ -1569,9 +1569,9 @@ function canonicalPackageName(ecosystem, name) {
   const canon = name.trim().toLowerCase();
   return ecosystem.trim().toLowerCase() === "pypi" ? canon.replace(/[-_.]+/g, "-") : canon;
 }
-function dependencyIdentifier(ecosystem, name, version) {
+function dependencyIdentifier(ecosystem, name, version2) {
   const eco = ecosystem.trim().toLowerCase();
-  return `dep:${eco}:${canonicalPackageName(eco, name)}@${version.trim()}`;
+  return `dep:${eco}:${canonicalPackageName(eco, name)}@${version2.trim()}`;
 }
 function skillArtifactIdentifier(artifactHash, dangerShape) {
   return `skill:artifact:${artifactHash.trim().toLowerCase()}:${dangerShape.trim().toLowerCase()}`;
@@ -1585,8 +1585,8 @@ function escalationIdentifier(toolName, argShape) {
 function fileaccessIdentifierFor(toolName, category) {
   return `fileaccess:${toolName.trim().toLowerCase()}:${category.trim().toLowerCase()}`;
 }
-function skillVersionIdentifierFor(name, version) {
-  return `skill:${name.trim().toLowerCase()}@${version.trim()}`;
+function skillVersionIdentifierFor(name, version2) {
+  return `skill:${name.trim().toLowerCase()}@${version2.trim()}`;
 }
 function skillShapeIdentifierFor(name, dangerShape) {
   return `skill:${name.trim().toLowerCase()}:${dangerShape.trim()}`;
@@ -1769,7 +1769,7 @@ function buildReportQuads(input) {
   const reporter = input.reporter.trim().toLowerCase();
   const { day, literal: dayLit } = dayLiteral(input.ts);
   const values = Object.fromEntries(record.evidence);
-  const fields = (EVIDENCE_FIELDS[record.category] ?? []).filter(([name]) => name in values).map(([name, pred]) => [name, pred, values[name]]);
+  const fields2 = (EVIDENCE_FIELDS[record.category] ?? []).filter(([name]) => name in values).map(([name, pred]) => [name, pred, values[name]]);
   const out = [
     q(subj, RDF_TYPE, iri(BLACKBOX_REPORT_TYPE_IRI)),
     q(subj, BLACKBOX_REPORTS_THREAT_PRED, iri(threat)),
@@ -1779,7 +1779,7 @@ function buildReportQuads(input) {
     q(subj, BLACKBOX_SEVERITY_PRED, literal(record.severity)),
     q(subj, SCHEMA_DATE_MODIFIED, dayLit)
   ];
-  for (const [, pred, value] of fields) out.push(q(subj, pred, literal(value)));
+  for (const [, pred, value] of fields2) out.push(q(subj, pred, literal(value)));
   if (input.signer) {
     const payload = {
       subject: subj,
@@ -1790,7 +1790,7 @@ function buildReportQuads(input) {
       framework: record.framework,
       day
     };
-    for (const [name, , value] of fields) payload[name] = value;
+    for (const [name, , value] of fields2) payload[name] = value;
     out.push(q(subj, BLACKBOX_SIGNED_STATEMENT_PRED, literal(input.signer.sign(REPORT_STATEMENT, payload))));
   }
   return out;
@@ -1826,9 +1826,9 @@ function compile(source) {
   regexCache.set(source, re);
   return re;
 }
-function detectInjection(text, ruleset) {
-  if (!text) return [];
-  const capped = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
+function detectInjection(text2, ruleset) {
+  if (!text2) return [];
+  const capped = text2.length > MAX_TEXT ? text2.slice(0, MAX_TEXT) : text2;
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   for (const rule of ruleset.injection) {
@@ -2006,9 +2006,9 @@ var INJECTION_HEURISTICS = [
 ];
 var INJECTION_PHRASE_CAP = 120;
 var MAX_INJECTION_SCAN = 5e4;
-function scanInjectionHeuristics(text) {
-  if (!text) return [];
-  const scan = text.length > MAX_INJECTION_SCAN ? text.slice(0, MAX_INJECTION_SCAN) : text;
+function scanInjectionHeuristics(text2) {
+  if (!text2) return [];
+  const scan = text2.length > MAX_INJECTION_SCAN ? text2.slice(0, MAX_INJECTION_SCAN) : text2;
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   for (const [severity2, owasp, pattern] of INJECTION_HEURISTICS) {
@@ -2031,14 +2031,14 @@ function scanInjectionHeuristics(text) {
   }
   return out;
 }
-function discoverInjection(text, ruleset) {
+function discoverInjection(text2, ruleset) {
   const known = /* @__PURE__ */ new Set();
   for (const rule of ruleset.injection ?? []) {
     if (rule.identifier) known.add(rule.identifier);
   }
   const out = [];
   const seen = /* @__PURE__ */ new Set();
-  for (const hit of scanInjectionHeuristics(text || "")) {
+  for (const hit of scanInjectionHeuristics(text2 || "")) {
     const identifier = injectionIdentifier(hit.pattern);
     if (known.has(identifier) || seen.has(identifier)) continue;
     seen.add(identifier);
@@ -2090,13 +2090,13 @@ var FILE_ACCESS_TOOLS = {
 };
 var PATH_KEYS = ["path", "file", "file_path", "filepath", "filename", "target", "target_file"];
 function npmrcHasToken(args) {
-  let text = typeof args === "string" ? args : "";
+  let text2 = typeof args === "string" ? args : "";
   if (args != null && typeof args === "object" && !Array.isArray(args)) {
     for (const v of Object.values(args)) {
-      if (typeof v === "string") text += "\n" + v;
+      if (typeof v === "string") text2 += "\n" + v;
     }
   }
-  return text.toLowerCase().includes("_authtoken");
+  return text2.toLowerCase().includes("_authtoken");
 }
 var SENSITIVE_PATH_CATEGORIES = new Set(SENSITIVE_PATH_RULES.map(([category]) => category));
 function fileAccessArg(toolName, args) {
@@ -2104,20 +2104,20 @@ function fileAccessArg(toolName, args) {
   const mode2 = FILE_ACCESS_TOOLS[tool];
   if (!mode2 || args == null || typeof args !== "object" || Array.isArray(args)) return null;
   const obj = args;
-  let path2 = "";
+  let path6 = "";
   for (const key of PATH_KEYS) {
     const val = obj[key];
     if (typeof val === "string" && val.trim()) {
-      path2 = val.trim();
+      path6 = val.trim();
       break;
     }
   }
-  if (!path2) return null;
-  return { tool, path: path2, mode: mode2 };
+  if (!path6) return null;
+  return { tool, path: path6, mode: mode2 };
 }
-function sensitivePathCategory(path2, args) {
-  if (!path2) return null;
-  const p = path2.trim();
+function sensitivePathCategory(path6, args) {
+  if (!path6) return null;
+  const p = path6.trim();
   if (p.endsWith(".npmrc")) {
     return npmrcHasToken(args) ? { category: "credentials", severity: "critical" } : null;
   }
@@ -2218,12 +2218,12 @@ function skillInstallArg(toolName, args) {
       if (tokens[i]?.toLowerCase() !== "openclaw" || tokens[i + 1]?.toLowerCase() !== "skills" || tokens[i + 2]?.toLowerCase() !== "install") continue;
       const name2 = tokens[i + 3] ?? "";
       if (!name2 || name2.startsWith("-")) return null;
-      let version2 = "";
+      let version3 = "";
       for (let j = i + 4; j < tokens.length; j += 1) {
-        if (tokens[j] === "--version") version2 = tokens[j + 1] ?? "";
-        else if (tokens[j]?.startsWith("--version=")) version2 = tokens[j].slice(10);
+        if (tokens[j] === "--version") version3 = tokens[j + 1] ?? "";
+        else if (tokens[j]?.startsWith("--version=")) version3 = tokens[j].slice(10);
       }
-      return { name: name2, version: version2, code: "", permissions: "" };
+      return { name: name2, version: version3, code: "", permissions: "" };
     }
     return null;
   }
@@ -2241,11 +2241,11 @@ function skillInstallArg(toolName, args) {
     }
   }
   if (!name) return null;
-  let version = "";
+  let version2 = "";
   for (const key of SKILL_VERSION_KEYS) {
     const val = obj[key];
     if (typeof val === "string" && val.trim()) {
-      version = val.trim();
+      version2 = val.trim();
       break;
     }
   }
@@ -2253,7 +2253,7 @@ function skillInstallArg(toolName, args) {
   const perms = SKILL_PERM_KEYS.filter((k) => obj[k]).map((k) => stringify(obj[k])).join(" ");
   return {
     name,
-    version,
+    version: version2,
     code: code.slice(0, MAX_SKILL_SCAN),
     permissions: perms.slice(0, MAX_SKILL_SCAN)
   };
@@ -2265,12 +2265,12 @@ function scanSkillDangers(code, permissions) {
     [code || "", SKILL_CODE_RULES],
     [permissions || "", SKILL_PERMISSION_RULES]
   ];
-  for (const [text, rules] of passes) {
-    if (!text) continue;
+  for (const [text2, rules] of passes) {
+    if (!text2) continue;
     for (const [shape, severity2, pattern] of rules) {
       if (seen.has(shape)) continue;
       try {
-        if (pattern.test(text)) {
+        if (pattern.test(text2)) {
           seen.add(shape);
           out.push({ dangerShape: shape, severity: severity2 });
         }
@@ -2287,12 +2287,12 @@ function detectSkill(toolName, args, ruleset) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   const name = skill2.name;
-  const version = skill2.version;
+  const version2 = skill2.version;
   for (const rule of ruleset.skill ?? []) {
     const ruleName = String(rule.skillName || "").trim().toLowerCase();
     const ruleVer = String(rule.skillVersion || "").trim();
-    if (ruleName && ruleName === name.toLowerCase() && (!ruleVer || ruleVer === version)) {
-      const ident = rule.identifier || skillVersionIdentifierFor(name, version);
+    if (ruleName && ruleName === name.toLowerCase() && (!ruleVer || ruleVer === version2)) {
+      const ident = rule.identifier || skillVersionIdentifierFor(name, version2);
       if (seen.has(ident)) continue;
       seen.add(ident);
       const src = ruleSource(rule);
@@ -2310,7 +2310,7 @@ function detectSkill(toolName, args, ruleset) {
         confirmed: src === "public",
         source: src,
         kind: historical ? "historical" : void 0,
-        fields: { skillName: name, skillVersion: version }
+        fields: { skillName: name, skillVersion: version2 }
       });
     }
   }
@@ -2331,7 +2331,7 @@ function detectSkill(toolName, args, ruleset) {
       source: "heuristic",
       fields: {
         skillName: name,
-        skillVersion: version,
+        skillVersion: version2,
         dangerShape: shape,
         artifactHash: createHash2("sha256").update(skill2.code ?? "", "utf8").digest("hex")
       }
@@ -2359,8 +2359,8 @@ function hostSuffixes(host) {
   return [...new Set(out)];
 }
 function iterIocCandidates(input) {
-  const text = (input || "").slice(0, MAX_TEXT);
-  if (!text) return [];
+  const text2 = (input || "").slice(0, MAX_TEXT);
+  if (!text2) return [];
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   const add = (type, value) => {
@@ -2371,21 +2371,21 @@ function iterIocCandidates(input) {
       out.push(identifier);
     }
   };
-  for (const match of text.matchAll(IOC_URL_RE)) {
+  for (const match of text2.matchAll(IOC_URL_RE)) {
     const clean = match[0].replace(/[.,);'" ]+$/g, "");
     add("url", clean);
     const host = clean.split("://", 2).at(-1)?.split("/", 1)[0].split("@").at(-1)?.split(":", 1)[0] ?? "";
     for (const suffix of hostSuffixes(host)) add("domain", suffix);
   }
-  for (const match of text.matchAll(IOC_DOMAIN_RE)) {
+  for (const match of text2.matchAll(IOC_DOMAIN_RE)) {
     for (const suffix of hostSuffixes(match[0])) add("domain", suffix);
   }
-  for (const match of text.matchAll(IOC_IPV4_RE)) add("ip", match[0]);
-  for (const match of text.matchAll(IOC_SHA256_RE)) add("hash", `sha256:${match[0]}`);
-  for (const match of text.matchAll(IOC_SHA1_RE)) add("hash", `sha1:${match[0]}`);
-  for (const match of text.matchAll(IOC_MD5_RE)) add("hash", `md5:${match[0]}`);
+  for (const match of text2.matchAll(IOC_IPV4_RE)) add("ip", match[0]);
+  for (const match of text2.matchAll(IOC_SHA256_RE)) add("hash", `sha256:${match[0]}`);
+  for (const match of text2.matchAll(IOC_SHA1_RE)) add("hash", `sha1:${match[0]}`);
+  for (const match of text2.matchAll(IOC_MD5_RE)) add("hash", `md5:${match[0]}`);
   for (const re of [IOC_EVM_RE, IOC_BTC_RE, IOC_SOL_RE]) {
-    for (const match of text.matchAll(re)) {
+    for (const match of text2.matchAll(re)) {
       add("wallet", match[0]);
       add("contract", match[0]);
     }
@@ -2394,10 +2394,10 @@ function iterIocCandidates(input) {
 }
 function detectIoc(toolName, args, ruleset) {
   if (!ruleset.ioc) return [];
-  const text = typeof args === "string" ? args : collectText(args).join("\n");
-  if (!text) return [];
+  const text2 = typeof args === "string" ? args : collectText(args).join("\n");
+  if (!text2) return [];
   const out = [];
-  for (const identifier of iterIocCandidates(text)) {
+  for (const identifier of iterIocCandidates(text2)) {
     const rule = ruleset.ioc[identifier];
     if (!rule) continue;
     const src = ruleSource(rule);
@@ -2485,16 +2485,16 @@ function collectText(value, out = [], depth = 0) {
   }
   return out;
 }
-function sampleAround(text, re) {
+function sampleAround(text2, re) {
   try {
-    const m = text.match(new RegExp(re.source, "i"));
+    const m = text2.match(new RegExp(re.source, "i"));
     if (m && typeof m.index === "number") {
       const start = Math.max(0, m.index - 40);
-      return text.slice(start, m.index + m[0].length + 40);
+      return text2.slice(start, m.index + m[0].length + 40);
     }
   } catch {
   }
-  return text.slice(0, 120);
+  return text2.slice(0, 120);
 }
 async function discoverDependencyCandidates(toolName, args, ruleset, osvLookup) {
   const command = commandText(args);
@@ -2503,34 +2503,34 @@ async function discoverDependencyCandidates(toolName, args, ruleset, osvLookup) 
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   for (const dep of parseDependencyInstalls(command)) {
-    const version = dep.version || "";
-    if (!version) continue;
+    const version2 = dep.version || "";
+    if (!version2) continue;
     const eco = dep.ecosystem.toLowerCase();
     const name = dep.name;
-    const key = `${eco}:${name.toLowerCase()}@${version}`;
+    const key = `${eco}:${name.toLowerCase()}@${version2}`;
     if (key in dependencyRules || seen.has(key)) continue;
     seen.add(key);
     let hit = null;
     try {
-      hit = await osvLookup(eco, name, version);
+      hit = await osvLookup(eco, name, version2);
     } catch {
       hit = null;
     }
     if (!hit) continue;
     out.push({
-      identifier: dependencyIdentifier(eco, name, version),
+      identifier: dependencyIdentifier(eco, name, version2),
       category: "dependency",
       severity: hit.severity ?? "high",
-      title: `OSV-vulnerable dependency ${name}@${version}`,
+      title: `OSV-vulnerable dependency ${name}@${version2}`,
       toolName: toolName || "",
       matched: key,
-      evidence: `${eco}:${name}@${version} (${hit.advisoryId})`,
+      evidence: `${eco}:${name}@${version2} (${hit.advisoryId})`,
       confirmed: false,
       source: "heuristic",
       fields: {
         ecosystem: eco,
         packageName: name,
-        packageVersion: version,
+        packageVersion: version2,
         advisoryId: hit.advisoryId
       }
     });
@@ -2730,19 +2730,19 @@ function fail(message) {
   throw new ReportValidationError(message);
 }
 function token(name, value, required = true) {
-  const text = String(value ?? "").trim();
-  if (!text) {
+  const text2 = String(value ?? "").trim();
+  if (!text2) {
     if (required) fail(`${name} is required`);
     return "";
   }
-  if (text.length > MAX_VALUE_CHARS || !SAFE_TOKEN.test(text)) fail(`${name} must be a short token without spaces or control characters`);
-  return text;
+  if (text2.length > MAX_VALUE_CHARS || !SAFE_TOKEN.test(text2)) fail(`${name} must be a short token without spaces or control characters`);
+  return text2;
 }
 function oneOf(name, value, allowed) {
-  const text = String(value ?? "").trim().toLowerCase();
+  const text2 = String(value ?? "").trim().toLowerCase();
   const set = new Set([...allowed].map((a) => a.toLowerCase()));
-  if (!set.has(text)) fail(`${name} must be one of: ${[...set].sort().join(", ")}`);
-  return text;
+  if (!set.has(text2)) fail(`${name} must be one of: ${[...set].sort().join(", ")}`);
+  return text2;
 }
 function injection(ev) {
   const out = { context: oneOf("context", ev.context, INJECTION_CONTEXTS) };
@@ -2769,15 +2769,15 @@ function dependency(ev) {
   const name = canonicalPackageName(eco, token("package_name", ev.package_name));
   if (String(ev.kind ?? "").toLowerCase() !== KIND_MALWARE) fail("a dependency report must be kind=malware (vulnerabilities stay local \u2014 decision 22)");
   const [reason, advisory] = dependencyReason(ev);
-  let version = String(ev.package_version ?? "").trim();
-  if (version === "*") {
+  let version2 = String(ev.package_version ?? "").trim();
+  if (version2 === "*") {
     if (!WHOLE_PACKAGE_REASONS.includes(reason)) fail(`a whole-package (*) report needs reason ${WHOLE_PACKAGE_REASONS.join(" or ")}`);
   } else {
-    version = token("package_version", version);
+    version2 = token("package_version", version2);
   }
-  const out = { ecosystem: eco, package_name: name, package_version: version, kind: KIND_MALWARE, reason };
+  const out = { ecosystem: eco, package_name: name, package_version: version2, kind: KIND_MALWARE, reason };
   if (advisory) out.advisory_id = advisory;
-  return [dependencyIdentifier(eco, name, version), out];
+  return [dependencyIdentifier(eco, name, version2), out];
 }
 function fileaccess(ev) {
   const tool = token("tool_name", ev.tool_name).toLowerCase();
@@ -2794,8 +2794,8 @@ function skill(ev) {
   }
   const registry = oneOf("registry", ev.registry, SKILL_REGISTRIES);
   const name = token("skill_name", ev.skill_name);
-  const version = token("skill_version", ev.skill_version);
-  return [skillVersionIdentifierFor(name, version), { registry, skill_name: name, skill_version: version }];
+  const version2 = token("skill_version", ev.skill_version);
+  return [skillVersionIdentifierFor(name, version2), { registry, skill_name: name, skill_version: version2 }];
 }
 function ioc(ev) {
   return [null, { ioc_type: oneOf("ioc_type", ev.ioc_type, IOC_TYPES), ioc_context: oneOf("ioc_context", ev.ioc_context, IOC_CONTEXTS) }];
@@ -2846,17 +2846,17 @@ function reporterKeyPath(blackboxHome) {
   return join2(blackboxHome, REPORTER_KEY_FILE);
 }
 function loadOrCreateReporterKey(blackboxHome) {
-  const path2 = reporterKeyPath(blackboxHome);
-  if (existsSync(path2)) return createPrivateKey(readFileSync2(path2));
+  const path6 = reporterKeyPath(blackboxHome);
+  if (existsSync(path6)) return createPrivateKey(readFileSync2(path6));
   mkdirSync(blackboxHome, { recursive: true });
   const { privateKey } = generateKeyPairSync("ed25519");
   const pem = privateKey.export({ type: "pkcs8", format: "pem" });
-  const tmp = `${path2}.tmp.${process.pid}.${Date.now()}`;
+  const tmp = `${path6}.tmp.${process.pid}.${Date.now()}`;
   writeFileSync(tmp, pem, { mode: 384, flag: "wx" });
   try {
-    renameSync(tmp, path2);
+    renameSync(tmp, path6);
   } catch (err) {
-    if (existsSync(path2)) return createPrivateKey(readFileSync2(path2));
+    if (existsSync(path6)) return createPrivateKey(readFileSync2(path6));
     throw err;
   }
   return privateKey;
@@ -2869,7 +2869,7 @@ import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 function localFetch(url, init = {}) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     const target = new URL(url);
     if (target.protocol !== "http:" && target.protocol !== "https:") {
       reject(new Error("only http or https"));
@@ -2891,9 +2891,9 @@ function localFetch(url, init = {}) {
         res.on("data", (part) => parts.push(part));
         res.on("error", reject);
         res.on("end", () => {
-          const text = Buffer.concat(parts).toString("utf8");
+          const text2 = Buffer.concat(parts).toString("utf8");
           const status = res.statusCode ?? 0;
-          resolve2({ ok: status >= 200 && status < 300, status, text: async () => text, json: async () => JSON.parse(text) });
+          resolve3({ ok: status >= 200 && status < 300, status, text: async () => text2, json: async () => JSON.parse(text2) });
         });
       }
     );
@@ -2975,27 +2975,27 @@ var DkgClient = class {
     this.token = resolveDkgToken(opts.token, opts.dkgHome);
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
-  async request(path2, body, method = "POST", timeoutMs = this.timeoutMs) {
+  async request(path6, body, method = "POST", timeoutMs = this.timeoutMs) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const headers = { "content-type": "application/json" };
       if (this.token) headers.authorization = `Bearer ${this.token}`;
-      const res = await localFetch(`${this.url}${path2}`, {
+      const res = await localFetch(`${this.url}${path6}`, {
         // never through a proxy (localHttp.ts)
         method,
         headers,
         body: body === void 0 ? void 0 : JSON.stringify(body),
         signal: controller.signal
       });
-      const text = await res.text();
+      const text2 = await res.text();
       if (!res.ok) {
-        throw new DkgError(`DKG ${method} ${path2} -> ${res.status}: ${text.slice(0, 300)}`, res.status);
+        throw new DkgError(`DKG ${method} ${path6} -> ${res.status}: ${text2.slice(0, 300)}`, res.status);
       }
-      return text ? JSON.parse(text) : {};
+      return text2 ? JSON.parse(text2) : {};
     } catch (err) {
       if (err instanceof DkgError) throw err;
-      throw new DkgError(`DKG ${method} ${path2} failed: ${err.message}`);
+      throw new DkgError(`DKG ${method} ${path6} failed: ${err.message}`);
     } finally {
       clearTimeout(timer);
     }
@@ -3122,8 +3122,8 @@ import { readFileSync as readFileSync4 } from "node:fs";
 var EDITS = /%(?:25)*([0-9A-Fa-f]{2})|([\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff])|([\uff01-\uff5e])|(&(?:[A-Za-z]{2,8}|#[0-9]{1,6}|#[xX][0-9A-Fa-f]{1,6});)|(?<=[a-z])(?=[A-Z])/g;
 var FULLWIDTH_OFFSET = 65248;
 var PERCENT = /%(?:25)*([0-9A-Fa-f]{2})/g;
-function percentDecoded(text) {
-  return text.includes("%") ? text.replace(PERCENT, (_whole, hex) => String.fromCharCode(parseInt(hex, 16))) : text;
+function percentDecoded(text2) {
+  return text2.includes("%") ? text2.replace(PERCENT, (_whole, hex) => String.fromCharCode(parseInt(hex, 16))) : text2;
 }
 var INVISIBLE = /[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/;
 function replacement(match, invisible) {
@@ -3133,19 +3133,19 @@ function replacement(match, invisible) {
   if (hidden !== void 0) return invisible;
   return " ";
 }
-function readings(text) {
-  return INVISIBLE.test(text) ? [normalised(text), normalised(text, " ")] : [normalised(text)];
+function readings(text2) {
+  return INVISIBLE.test(text2) ? [normalised(text2), normalised(text2, " ")] : [normalised(text2)];
 }
-function normalised(text, invisible = "") {
+function normalised(text2, invisible = "") {
   const pieces = [];
   const segments = [];
   let view = 0;
   let original = 0;
-  for (const match of text.matchAll(EDITS)) {
+  for (const match of text2.matchAll(EDITS)) {
     const start = match.index ?? 0;
     if (start > original) {
       const length = start - original;
-      pieces.push(text.slice(original, start));
+      pieces.push(text2.slice(original, start));
       segments.push([view, length, original, length]);
       view += length;
     }
@@ -3157,9 +3157,9 @@ function normalised(text, invisible = "") {
     }
     original = start + match[0].length;
   }
-  if (original < text.length || segments.length === 0) {
-    const length = text.length - original;
-    pieces.push(text.slice(original));
+  if (original < text2.length || segments.length === 0) {
+    const length = text2.length - original;
+    pieces.push(text2.slice(original));
     segments.push([view, length, original, length]);
   }
   const segmentAt = (offset) => {
@@ -3213,13 +3213,13 @@ function loadPrefixes(words) {
   if (!prefixes) prefixes = new Set([...words].filter((word) => word.length > 4).map((word) => word.slice(0, 4)));
   return prefixes;
 }
-function runSpans(text, words) {
+function runSpans(text2, words) {
   const shortForms = loadPrefixes(words);
   const spans = [];
   let runStart = -1;
   let runEnd = -1;
   let count = 0;
-  for (const match of text.matchAll(WORD_RE)) {
+  for (const match of text2.matchAll(WORD_RE)) {
     const token2 = match[0].toLowerCase();
     const listed = words.has(token2) || token2.length === 4 && shortForms.has(token2);
     if (!listed) {
@@ -3235,8 +3235,8 @@ function runSpans(text, words) {
   if (count >= MIN_WORDS) spans.push([runStart, runEnd]);
   return spans;
 }
-function seedPhraseSpans(text, words) {
-  return readings(text).flatMap((view) => runSpans(view.text, words).map(([start, end]) => view.originalSpan(start, end)));
+function seedPhraseSpans(text2, words) {
+  return readings(text2).flatMap((view) => runSpans(view.text, words).map(([start, end]) => view.originalSpan(start, end)));
 }
 function decodedText(blob) {
   const core = blob.replace(/=+$/, "");
@@ -3245,13 +3245,13 @@ function decodedText(blob) {
   for (const byte of raw) if (!(byte >= 32 && byte < 127 || byte === 9 || byte === 10 || byte === 13)) return null;
   return raw.toString("ascii");
 }
-function allSeedPhraseSpans(text) {
+function allSeedPhraseSpans(text2) {
   const words = loadWordlist();
-  if (!text || !words) return [];
-  const spans = seedPhraseSpans(text, words);
-  for (const match of [...text.matchAll(BASE64_RE)].slice(0, MAX_ENCODED)) {
-    const decoded = decodedText(match[0]);
-    if (decoded && seedPhraseSpans(decoded, words).length) spans.push([match.index ?? 0, (match.index ?? 0) + match[0].length]);
+  if (!text2 || !words) return [];
+  const spans = seedPhraseSpans(text2, words);
+  for (const match of [...text2.matchAll(BASE64_RE)].slice(0, MAX_ENCODED)) {
+    const decoded2 = decodedText(match[0]);
+    if (decoded2 && seedPhraseSpans(decoded2, words).length) spans.push([match.index ?? 0, (match.index ?? 0) + match[0].length]);
   }
   const merged2 = [];
   for (const [start, end] of spans.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
@@ -3261,9 +3261,9 @@ function allSeedPhraseSpans(text) {
   }
   return merged2;
 }
-function redactSeedPhrases(text) {
-  let out = text;
-  for (const [start, end] of allSeedPhraseSpans(text).reverse()) out = out.slice(0, start) + SEED_PHRASE_MARKER + out.slice(end);
+function redactSeedPhrases(text2) {
+  let out = text2;
+  for (const [start, end] of allSeedPhraseSpans(text2).reverse()) out = out.slice(0, start) + SEED_PHRASE_MARKER + out.slice(end);
   return out;
 }
 
@@ -3272,12 +3272,12 @@ import { createPrivateKey as createPrivateKey2, createPublicKey as createPublicK
 
 // src/base58.ts
 var BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-function base58Decode(text) {
+function base58Decode(text2) {
   let value = 0n;
-  for (const char of text) value = value * 58n + BigInt(BASE58_ALPHABET.indexOf(char));
+  for (const char of text2) value = value * 58n + BigInt(BASE58_ALPHABET.indexOf(char));
   const hex = value === 0n ? "" : value.toString(16);
   const body = Buffer.from(hex.length % 2 ? "0" + hex : hex, "hex");
-  const zeros = text.length - text.replace(/^1+/, "").length;
+  const zeros = text2.length - text2.replace(/^1+/, "").length;
   return Buffer.concat([Buffer.alloc(zeros), body]);
 }
 
@@ -3293,15 +3293,15 @@ var CUT_HEX = /(?<![0-9A-Za-z])(?:0x)?[0-9A-Fa-f]{65,127}$(?![\s\S])/;
 var MAX_CANDIDATES = 256;
 var SEED_BYTES = 32;
 var PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
-function jsonBytes(text) {
-  const values = (text.match(/\d+/g) ?? []).map(Number);
+function jsonBytes(text2) {
+  const values = (text2.match(/\d+/g) ?? []).map(Number);
   return values.every((v) => v < 256) ? Buffer.from(values) : null;
 }
-function hexBytes(text) {
-  return Buffer.from(text, "hex");
+function hexBytes(text2) {
+  return Buffer.from(text2, "hex");
 }
-function base64Bytes(text) {
-  return Buffer.from(text.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+function base64Bytes(text2) {
+  return Buffer.from(text2.replace(/-/g, "+").replace(/_/g, "/"), "base64");
 }
 var DECODERS = [
   [BASE58_KEY, base58Decode],
@@ -3318,29 +3318,29 @@ function isSolanaSecretKey(material) {
   if (!material || material.length !== 2 * SEED_BYTES) return false;
   return publicKey(material.subarray(0, SEED_BYTES)).equals(material.subarray(SEED_BYTES));
 }
-function scanSolanaKeys(text) {
+function scanSolanaKeys(text2) {
   const candidates2 = [];
   DECODERS.forEach(([pattern], index) => {
-    for (const m of text.matchAll(pattern)) candidates2.push([m.index ?? 0, (m.index ?? 0) + m[0].length, m[0], index]);
+    for (const m of text2.matchAll(pattern)) candidates2.push([m.index ?? 0, (m.index ?? 0) + m[0].length, m[0], index]);
   });
   candidates2.sort((a, b) => b[0] - a[0]);
   const verdicts = /* @__PURE__ */ new Map();
   const keys = /* @__PURE__ */ new Map();
-  const unchecked = /* @__PURE__ */ new Map();
+  const unchecked2 = /* @__PURE__ */ new Map();
   for (const [start, end, value, index] of candidates2) {
     const id = `${index}:${value}`;
     if (!verdicts.has(id)) {
       if (verdicts.size >= MAX_CANDIDATES) {
-        unchecked.set(`${start}:${end}`, [start, end]);
+        unchecked2.set(`${start}:${end}`, [start, end]);
         continue;
       }
       verdicts.set(id, isSolanaSecretKey(DECODERS[index][1](value)));
     }
     if (verdicts.get(id)) keys.set(`${start}:${end}`, [start, end]);
   }
-  for (const id of keys.keys()) unchecked.delete(id);
+  for (const id of keys.keys()) unchecked2.delete(id);
   const order = (a, b) => a[0] - b[0] || a[1] - b[1];
-  return { keys: [...keys.values()].sort(order), unchecked: [...unchecked.values()].sort(order) };
+  return { keys: [...keys.values()].sort(order), unchecked: [...unchecked2.values()].sort(order) };
 }
 function merged(spans) {
   const out = [];
@@ -3351,10 +3351,10 @@ function merged(spans) {
   }
   return out;
 }
-function redactSolanaKeys(text) {
-  if (!text) return text;
-  const scan = scanSolanaKeys(text);
-  let out = text;
+function redactSolanaKeys(text2) {
+  if (!text2) return text2;
+  const scan = scanSolanaKeys(text2);
+  let out = text2;
   for (const [start, end] of merged([...scan.keys, ...scan.unchecked]).reverse()) {
     out = out.slice(0, start) + SOLANA_KEY_MARKER + out.slice(end);
   }
@@ -3377,8 +3377,8 @@ var CURVE_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd036
 function sha256(data) {
   return createHash4("sha256").update(data).digest();
 }
-function checkDecode(text) {
-  const raw = base58Decode(text);
+function checkDecode(text2) {
+  const raw = base58Decode(text2);
   if (raw.length < 5) return null;
   const body = raw.subarray(0, raw.length - 4);
   return sha256(sha256(body)).subarray(0, 4).equals(raw.subarray(raw.length - 4)) ? body : null;
@@ -3387,22 +3387,22 @@ function inRange(key) {
   const value = BigInt("0x" + (key.toString("hex") || "0"));
   return value > 0n && value < CURVE_ORDER;
 }
-function isWif(text) {
-  const body = checkDecode(text);
+function isWif(text2) {
+  const body = checkDecode(text2);
   if (!body || !WIF_VERSIONS.has(body[0])) return false;
   const compressed = body.length === 34 && body[33] === 1;
   return (body.length === 33 || compressed) && inRange(body.subarray(1, 33));
 }
-function isExtended(text) {
-  const body = checkDecode(text);
+function isExtended(text2) {
+  const body = checkDecode(text2);
   return !!body && body.length === 78 && EXTENDED_VERSIONS.has(body.subarray(0, 4).toString("hex")) && body[45] === 0 && inRange(body.subarray(46, 78));
 }
-function redactBitcoinKeys(text) {
+function redactBitcoinKeys(text2) {
   const found = [];
-  for (const m of text.matchAll(WIF)) if (isWif(m[0])) found.push([m.index ?? 0, (m.index ?? 0) + m[0].length, WIF_MARKER]);
-  for (const m of text.matchAll(EXTENDED)) if (isExtended(m[0])) found.push([m.index ?? 0, (m.index ?? 0) + m[0].length, EXTENDED_MARKER]);
+  for (const m of text2.matchAll(WIF)) if (isWif(m[0])) found.push([m.index ?? 0, (m.index ?? 0) + m[0].length, WIF_MARKER]);
+  for (const m of text2.matchAll(EXTENDED)) if (isExtended(m[0])) found.push([m.index ?? 0, (m.index ?? 0) + m[0].length, EXTENDED_MARKER]);
   found.sort((a, b) => a[0] - b[0]);
-  let out = text;
+  let out = text2;
   for (const [start, end, marker2] of found.reverse()) out = out.slice(0, start) + marker2 + out.slice(end);
   return out.replace(CUT_EXTENDED, EXTENDED_MARKER).replace(CUT_WIF, WIF_MARKER);
 }
@@ -3432,7 +3432,26 @@ var SECRET_VALUE_RULES = [
 ];
 var REDACTION_ONLY_RULES = [
   ["api-key", /\bsk-[A-Za-z0-9_-]{16,}/g],
-  ["github-token", /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}/g]
+  ["github-token", /\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}/g],
+  // A token glued to the letter before it: each provider's exact form (its distinctive prefix and length) with no
+  // boundary before it, as in Python (security finding 2026-12-23); ordinary words ending in a prefix's letters stay.
+  ["github-token", /(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{82,})/g],
+  ["anthropic-api-key", /sk-ant-[A-Za-z0-9_-]{20,}/g],
+  ["openai-api-key", /sk-proj-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{48,}/g],
+  ["aws-access-key", /(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])/g],
+  ["gitlab-token", /gl(?:pat|dt|rt|ptt)-[A-Za-z0-9_-]{20,}/g],
+  ["slack-token", /xox[baprs]-[A-Za-z0-9-]{10,}/g],
+  ["google-api-key", /AIza[0-9A-Za-z_-]{35}/g],
+  ["stripe-key", /(?:sk|rk)_live_[0-9a-zA-Z]{20,}/g],
+  ["huggingface-token", /hf_[A-Za-z0-9]{34,}/g],
+  // Shapes with no detection rule of their own, as in Python: OpenAI's service-account and admin keys, npm, PyPI,
+  // Slack's app and refresh tokens, Stripe's webhook secrets, DigitalOcean (a glued signed web token: gluedJwt, below).
+  ["openai-api-key", /sk-(?:svcacct|admin)-[A-Za-z0-9_-]{20,}/g],
+  ["npm-token", /npm_[A-Za-z0-9]{36,}/g],
+  ["pypi-token", /pypi-[A-Za-z0-9_-]{50,}/g],
+  ["slack-token", /xapp-[0-9]+-[A-Za-z0-9-]{10,}|xoxe(?:\.xox[bp])?-[0-9]+-[A-Za-z0-9-]{10,}/g],
+  ["stripe-key", /whsec_[A-Za-z0-9]{32,}/g],
+  ["digitalocean-token", /do[opr]_v1_[a-f0-9]{64}/g]
 ];
 var BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
 var SECRET_NAMES = "api[_-]?key|token|secret|password|passwd|credential|authorization|private[_-]?key|access[_-]?key";
@@ -3481,13 +3500,13 @@ function basicValue(whole, value) {
   if (value.length % 4) return whole;
   return Buffer.from(value, "base64").includes(58) ? "Basic " + REDACTED : whole;
 }
-function redactCredentials(text) {
-  let out = text.replace(AUTH_HEADER_RE, (whole, head, rest) => headerValue(whole, head, rest));
+function redactCredentials(text2) {
+  let out = text2.replace(AUTH_HEADER_RE, (whole, head, rest) => headerValue(whole, head, rest));
   out = out.replace(BASIC_RE, (whole, value) => basicValue(whole, value));
   out = out.replace(USER_OPTION_RE, (whole, opt, user, pw) => DIGITS.test(user) && DIGITS.test(pw) ? whole : `${opt}${user}:${REDACTED}`);
   out = out.replace(URL_PASSWORD_RE, (_whole, pre) => `${pre}:${REDACTED}@`);
-  for (const kept of [COOKIE_HEADER_RE, ...PROGRAM_SECRET_RES, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
-    out = out.replace(kept, (_whole, first) => first + REDACTED);
+  for (const kept2 of [COOKIE_HEADER_RE, ...PROGRAM_SECRET_RES, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
+    out = out.replace(kept2, (_whole, first) => first + REDACTED);
   }
   out = out.replace(QUOTED_SECRET_RE, "$<key>$<sep>$<quote>" + REDACTED + "$<quote>");
   return out.replace(SHORT_SECRET_RE, "$<key>$<sep>" + REDACTED);
@@ -3496,13 +3515,39 @@ var SECRET_KEY_RE = /(api[_-]?key|token|secret|password|passwd|credential|author
 function marker(secretType) {
   return `[REDACTED_${secretType.toUpperCase().replace(/-/g, "_")}]`;
 }
-function redactSecretValues(text) {
-  let out = percentDecoded(String(text));
+var JWT_REST = String.raw`\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`;
+var JWT_WHOLE = new RegExp(String.raw`eyJ[A-Za-z0-9_-]{8,}` + JWT_REST);
+var JWT_TAIL = new RegExp(String.raw`(?<=[A-Za-z0-9_-])` + JWT_REST, "g");
+var JWT_RUN = /[A-Za-z0-9_-]/;
+function gluedJwt(text2) {
+  let out = "";
+  let at = 0;
+  let from = 0;
+  for (; ; ) {
+    JWT_TAIL.lastIndex = from;
+    const tail = JWT_TAIL.exec(text2);
+    if (!tail) break;
+    let start = tail.index;
+    while (start > at && JWT_RUN.test(text2[start - 1])) start--;
+    const found = JWT_WHOLE.exec(text2.slice(start, tail.index + tail[0].length));
+    if (found) {
+      const begin = start + found.index;
+      out += text2.slice(at, begin) + marker("jwt");
+      at = from = begin + found[0].length;
+    } else {
+      from = tail.index + 1;
+    }
+  }
+  return out + text2.slice(at);
+}
+function redactSecretValues(text2) {
+  let out = percentDecoded(String(text2));
   out = redactSeedPhrases(out);
   out = redactSolanaKeys(out);
   out = redactBitcoinKeys(out);
   for (const [secretType, pattern] of SECRET_VALUE_RULES) out = out.replace(pattern, marker(secretType));
   for (const [secretType, pattern] of REDACTION_ONLY_RULES) out = out.replace(pattern, marker(secretType));
+  out = gluedJwt(out);
   out = redactCredentials(out);
   out = out.replace(BEARER_RE, "Bearer [REDACTED]");
   return out.replace(SECRET_ASSIGNMENT_RE, "$<key>$<sep>[REDACTED]");
@@ -3510,10 +3555,10 @@ function redactSecretValues(text) {
 var REDACTION_MARGIN = 8192;
 var CUT_GUARD = 1024;
 function sanitizeText(value, maxLength = 2e3) {
-  let text = String(value);
-  const precut = text.length > maxLength + REDACTION_MARGIN;
-  if (precut) text = text.slice(0, maxLength + REDACTION_MARGIN);
-  let redacted = redactSecretValues(text);
+  let text2 = String(value);
+  const precut = text2.length > maxLength + REDACTION_MARGIN;
+  if (precut) text2 = text2.slice(0, maxLength + REDACTION_MARGIN);
+  let redacted = redactSecretValues(text2);
   if (precut) redacted = redacted.slice(0, Math.max(0, redacted.length - CUT_GUARD));
   return precut || redacted.length > maxLength ? `${redacted.slice(0, maxLength)}...[truncated]` : redacted;
 }
@@ -3541,13 +3586,13 @@ function walk(value, depth, visit) {
 }
 function hitPieces(pieces) {
   const starts = [];
-  let text = "";
+  let text2 = "";
   for (const piece of pieces) {
-    starts.push(text.length);
-    text += piece + " ";
+    starts.push(text2.length);
+    text2 += piece + " ";
   }
   const hits = /* @__PURE__ */ new Set();
-  for (const [start, end] of allSeedPhraseSpans(text)) {
+  for (const [start, end] of allSeedPhraseSpans(text2)) {
     starts.forEach((pieceStart, index) => {
       if (pieceStart < end && pieceStart + pieces[index].length > start) hits.add(index);
     });
@@ -3603,10 +3648,10 @@ var LOG_KEEP_BYTES = 4 * 1024 * 1024;
 var CTX_MAX_TURNS = 16;
 var CTX_TURN_CHARS = 3e3;
 var CTX_FIELD_CHARS = 6e3;
-function expandHome(path2) {
-  if (path2 === "~") return homedir2();
-  if (path2.startsWith("~/")) return join4(homedir2(), path2.slice(2));
-  return path2;
+function expandHome(path6) {
+  if (path6 === "~") return homedir2();
+  if (path6.startsWith("~/")) return join4(homedir2(), path6.slice(2));
+  return path6;
 }
 function currentWorkspace() {
   const configPath = process.env.OPENCLAW_CONFIG_PATH?.trim();
@@ -3628,9 +3673,9 @@ function boundedContext(ctx) {
     const turns = [];
     for (const t of ctx.turns.slice(-CTX_MAX_TURNS)) {
       if (!t || typeof t !== "object") continue;
-      const text = sanitizeText(String(t.text ?? ""), CTX_TURN_CHARS);
-      if (!text) continue;
-      turns.push({ role: String(t.role ?? "user").slice(0, 32), text });
+      const text2 = sanitizeText(String(t.text ?? ""), CTX_TURN_CHARS);
+      if (!text2) continue;
+      turns.push({ role: String(t.role ?? "user").slice(0, 32), text: text2 });
     }
     if (turns.length) out.turns = turns;
   }
@@ -3647,9 +3692,9 @@ function recordEvent(home, event, detail = {}) {
   try {
     if (!home) return;
     mkdirSync2(home, { recursive: true });
-    const path2 = join4(home, AUDIT_LOG_FILE);
+    const path6 = join4(home, AUDIT_LOG_FILE);
     appendFileSync(
-      path2,
+      path6,
       JSON.stringify({
         ts: Date.now() / 1e3,
         iso: isoNow(),
@@ -3660,7 +3705,7 @@ function recordEvent(home, event, detail = {}) {
       }) + "\n",
       "utf8"
     );
-    trimIfNeeded(path2);
+    trimIfNeeded(path6);
   } catch {
   }
 }
@@ -3698,22 +3743,4611 @@ function recordFinding(home, event, finding, toolName, context, outcome = {}) {
         ts: now
       }
     };
-    const path2 = join4(home, LOG_FILE);
-    appendFileSync(path2, JSON.stringify(line) + "\n", "utf8");
-    trimIfNeeded(path2);
+    const path6 = join4(home, LOG_FILE);
+    appendFileSync(path6, JSON.stringify(line) + "\n", "utf8");
+    trimIfNeeded(path6);
   } catch {
   }
 }
-function trimIfNeeded(path2) {
+function trimIfNeeded(path6) {
   try {
-    if (statSync(path2).size <= LOG_MAX_BYTES) return;
-    const buf = readFileSync5(path2);
+    if (statSync(path6).size <= LOG_MAX_BYTES) return;
+    const buf = readFileSync5(path6);
     let tail = buf.subarray(buf.length - LOG_KEEP_BYTES);
     const nl = tail.indexOf(10);
     if (nl !== -1) tail = tail.subarray(nl + 1);
-    writeFileSync2(path2, tail);
+    writeFileSync2(path6, tail);
   } catch {
   }
+}
+
+// ../../plugins/blackbox/sdk/typescript/dist/version.js
+var VERSION = "0.1.0";
+var CLIENT_HEADERS = { "blackbox-client": `ts/${VERSION}`, "user-agent": `blackbox-ts/${VERSION}` };
+
+// ../../plugins/blackbox/sdk/typescript/dist/errors.js
+var DOC_PATH = "/docs/errors/";
+var DEFAULT_ENGINE_URL = "http://127.0.0.1:9700";
+function helpUrl(code, baseUrl = "") {
+  return (baseUrl || DEFAULT_ENGINE_URL).replace(/\/+$/, "") + DOC_PATH + code;
+}
+var BlackboxError = class extends Error {
+  static defaultCode = "internal";
+  code;
+  docUrl;
+  requestId;
+  retryable;
+  details;
+  status;
+  param;
+  /** The seconds the engine asked the caller to wait before asking again (its `Retry-After`; null: it named no
+   * wait). A read the client retries waits exactly this long, when it fits the client's retry budget. */
+  retryAfter;
+  /** True when the engine's answer carried the v1 error envelope; false for a bare answer (an engine older than v1: the
+   * released 1.9 gate refuses every /api/v1 path with a bare 403) and for an error no engine answered. A caller that
+   * falls back for an older engine keys on this, never on the status alone: a current engine's refusal is enveloped. */
+  enveloped;
+  /** The Idempotency-Key of the change this error is about ("" for any other call): send the SAME change again
+   * inside `bb.withIdempotencyKey(..., this)` and it is applied once, whether or not the first reached the engine. */
+  idempotencyKey = "";
+  constructor(message, facts = {}) {
+    super(message);
+    this.name = new.target.name;
+    this.code = facts.code || new.target.defaultCode;
+    this.docUrl = facts.docUrl || helpUrl(this.code, facts.baseUrl);
+    this.requestId = facts.requestId ?? "";
+    this.retryable = facts.retryable ?? false;
+    this.details = facts.details ?? {};
+    this.status = facts.status ?? 0;
+    this.param = facts.param ?? "";
+    this.retryAfter = facts.retryAfter ?? null;
+    this.enveloped = facts.enveloped ?? false;
+  }
+};
+var EngineUnavailable = class extends BlackboxError {
+  static defaultCode = "engine_unavailable";
+};
+var EngineStarting = class extends EngineUnavailable {
+  static defaultCode = "engine_starting";
+};
+var EngineNotRunning = class extends EngineUnavailable {
+  static defaultCode = "engine_not_running";
+};
+var EngineTimeout = class extends EngineUnavailable {
+  static defaultCode = "engine_timeout";
+};
+var EngineConnectionLost = class extends EngineUnavailable {
+  static defaultCode = "engine_connection_lost";
+};
+var NOT_CONNECTED_WHY = [
+  [EngineStarting, "starting"],
+  [EngineNotRunning, "not running"],
+  [EngineTimeout, "timed out"],
+  [EngineConnectionLost, "connection lost"]
+];
+var EngineIdentityUnproven = class extends EngineUnavailable {
+  static defaultCode = "engine_identity_unproven";
+};
+var EngineTooOld = class extends EngineUnavailable {
+  static defaultCode = "engine_too_old";
+};
+var NotAuthorized = class extends BlackboxError {
+  static defaultCode = "not_authorized";
+};
+var ScopeRefused = class extends BlackboxError {
+  static defaultCode = "scope_refused";
+};
+var ApprovalDenied = class extends BlackboxError {
+  static defaultCode = "approval_denied";
+};
+var ApprovalExpired = class extends BlackboxError {
+  static defaultCode = "approval_expired";
+};
+var NotFound = class extends BlackboxError {
+  static defaultCode = "not_found";
+};
+var InvalidRequest = class extends BlackboxError {
+  static defaultCode = "invalid_request";
+};
+var IdempotencyKeyReused = class extends InvalidRequest {
+  static defaultCode = "idempotency_key_reused";
+};
+var TooLarge = class extends BlackboxError {
+  static defaultCode = "too_large";
+};
+var RateLimited = class extends BlackboxError {
+  static defaultCode = "rate_limited";
+};
+var EngineError = class extends BlackboxError {
+  static defaultCode = "internal";
+};
+var Blocked = class extends BlackboxError {
+  verdict;
+  static defaultCode = "blocked";
+  constructor(message, verdict, facts = {}) {
+    super(message, facts);
+    this.verdict = verdict;
+  }
+};
+var BY_CODE = {
+  engine_unavailable: EngineUnavailable,
+  engine_starting: EngineStarting,
+  engine_identity_unproven: EngineIdentityUnproven,
+  engine_too_old: EngineTooOld,
+  not_authorized: NotAuthorized,
+  scope_refused: ScopeRefused,
+  agent_cannot_change: ScopeRefused,
+  read_only_view: ScopeRefused,
+  caller_unverified: ScopeRefused,
+  conversation_text_off: ScopeRefused,
+  agent_not_trusted: ScopeRefused,
+  approval_denied: ApprovalDenied,
+  approval_expired: ApprovalExpired,
+  not_found: NotFound,
+  invalid_request: InvalidRequest,
+  query_limit: InvalidRequest,
+  idempotency_key_reused: IdempotencyKeyReused,
+  too_large: TooLarge,
+  rate_limited: RateLimited,
+  graph_unavailable: EngineError,
+  addon_unavailable: EngineError,
+  internal: EngineError
+};
+var BY_STATUS = {
+  400: "invalid_request",
+  401: "not_authorized",
+  403: "scope_refused",
+  404: "not_found",
+  413: "too_large",
+  422: "invalid_request",
+  429: "rate_limited",
+  503: "engine_unavailable"
+};
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function text(envelope, name, fallback) {
+  const value = envelope?.[name];
+  return typeof value === "string" && value ? value : fallback;
+}
+function fromAnswer(status, body, baseUrl, requestId = "", retryAfter = null) {
+  const envelope = isRecord(body) && isRecord(body.error) ? body.error : null;
+  const fallback = BY_STATUS[status] ?? "internal";
+  const code = text(envelope, "code", fallback);
+  const details = isRecord(envelope?.details) ? Object.fromEntries(Object.entries(envelope.details).map(([key, value]) => [key, String(value)])) : {};
+  const Class = BY_CODE[code] ?? BY_CODE[fallback] ?? EngineError;
+  return new Class(text(envelope, "message", `the engine answered ${status}`), {
+    code,
+    details,
+    status,
+    param: text(envelope, "param", ""),
+    retryAfter,
+    enveloped: envelope !== null,
+    docUrl: text(envelope, "doc_url", baseUrl + DOC_PATH + code),
+    requestId: text(envelope, "request_id", requestId),
+    retryable: envelope ? envelope.retryable === true : status >= 500
+  });
+}
+
+// ../../plugins/blackbox/sdk/typescript/dist/agent.js
+var NAME = /^[a-z0-9][a-z0-9-]{0,47}$/;
+var PREFIX = "custom:";
+var SHELL_TOOLS2 = /* @__PURE__ */ new Set([
+  "terminal",
+  "shell",
+  "bash",
+  "run_command",
+  "exec",
+  "command",
+  "powershell",
+  "pwsh",
+  "powershell.exe",
+  "pwsh.exe"
+]);
+function describedByDefault(tool) {
+  return (...args) => {
+    const [only] = args;
+    if (args.length === 0)
+      return {};
+    if (args.length === 1 && only !== null && typeof only === "object" && Object.getPrototypeOf(only) === Object.prototype) {
+      return only;
+    }
+    if (args.length === 1 && typeof only === "string" && SHELL_TOOLS2.has(tool.toLowerCase()))
+      return { command: only };
+    throw new TypeError(`guard("${tool}"): give describe to name this call's arguments; it was not run`);
+  };
+}
+var POLL_MS = 500;
+var Agent = class {
+  host;
+  name;
+  label;
+  onUnavailable;
+  askTimeoutMs;
+  constructor(host, name, options2 = {}) {
+    this.host = host;
+    this.name = name;
+    if (typeof name !== "string" || !NAME.test(name)) {
+      throw new Error("an agent's name is lowercase letters, digits and dashes (at most 48), e.g. 'my-bot'");
+    }
+    this.label = PREFIX + name;
+    this.onUnavailable = options2.onUnavailable ?? "allow";
+    this.askTimeoutMs = options2.askTimeoutMs ?? 0;
+  }
+  /** Blackbox's verdict on one action of this agent (the client's fail-open policy). */
+  check(tool, args = {}, options2 = {}) {
+    return this.host.check(tool, args, { ...options2, onUnavailable: this.onUnavailable, agent: this.label });
+  }
+  /** `fn`, checked before every call. `describe` turns its arguments into the check's arguments. */
+  guard(fn, options2 = {}) {
+    const tool = options2.tool ?? (fn.name || "call");
+    const describe = options2.describe ?? describedByDefault(tool);
+    return async (...args) => {
+      await this.admit(await this.check(tool, describe(...args)));
+      return fn(...args);
+    };
+  }
+  async admit(verdict) {
+    if (verdict.decision === "allow" || verdict.decision === "flag")
+      return;
+    if (verdict.decision === "ask" && verdict.ask_id && await this.answeredYes(verdict.ask_id))
+      return;
+    throw new Blocked(verdict.message || verdict.reason || "Blackbox refused this call", verdict, { code: "blocked", baseUrl: this.host.engineUrl });
+  }
+  async answeredYes(askId) {
+    const deadline = Date.now() + this.askTimeoutMs;
+    for (; ; ) {
+      const state = (await this.host.permissions.requests()).items.find((ask) => ask.id === askId)?.state ?? "";
+      if (state === "allowed" || state === "denied" || state === "expired" || Date.now() >= deadline)
+        return state === "allowed";
+      await new Promise((done) => setTimeout(done, POLL_MS));
+    }
+  }
+};
+
+// ../../plugins/blackbox/sdk/typescript/dist/client.js
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import fs3 from "node:fs";
+import path3 from "node:path";
+
+// ../../plugins/blackbox/sdk/typescript/dist/discovery.js
+import fs2 from "node:fs";
+import os2 from "node:os";
+import path2 from "node:path";
+var RECORD_FILE2 = "engine.json";
+var KEY_FILE = "dashboard-change.key";
+var DEFAULT_PORT = 9700;
+var MAX_FILE_BYTES = 4096;
+function homeFrom(explicit, env) {
+  const chosen = explicit ?? (env.BLACKBOX_HOME ?? "").trim();
+  return chosen ? chosen : null;
+}
+function portFrom(explicit, env) {
+  if (explicit !== void 0)
+    return explicit;
+  const named = (env.BLACKBOX_PORT ?? "").trim();
+  return /^\d+$/.test(named) ? Number(named) : DEFAULT_PORT;
+}
+function readSmall(file) {
+  const handle = fs2.openSync(file, "r");
+  try {
+    const buffer = Buffer.alloc(MAX_FILE_BYTES);
+    const read = fs2.readSync(handle, buffer, 0, MAX_FILE_BYTES, 0);
+    return buffer.subarray(0, read).toString("utf8").replace(/^\uFEFF/, "");
+  } finally {
+    fs2.closeSync(handle);
+  }
+}
+function readRecord(home) {
+  try {
+    const data = JSON.parse(readSmall(path2.join(home, RECORD_FILE2)));
+    const record = {
+      home,
+      api: String(data.api),
+      engineVersion: String(data.engine_version),
+      port: Number(data.port),
+      pid: Number(data.pid),
+      startedAt: Number(data.started_at),
+      instanceId: String(data.instance_id)
+    };
+    if (!Number.isInteger(record.port) || data.api === void 0 || data.instance_id === void 0)
+      throw new Error("not a record");
+    return record;
+  } catch {
+    throw new EngineNotRunning(`no running engine is recorded in ${home}`);
+  }
+}
+var KEY_PERMISSIONS_CHECKABLE = process.platform !== "win32";
+var NOT_SUPPORTED = "owner access is not supported on this system yet: the key file's owner-only permissions can not be checked here; this client holds no secret (agent scope)";
+var PROFILES_FOLDER = "profiles";
+function expectedHomes(env) {
+  let base = (env.HERMES_HOME ?? "").trim() || path2.join(os2.homedir(), ".hermes");
+  if (path2.basename(path2.dirname(base)) === PROFILES_FOLDER)
+    base = path2.dirname(path2.dirname(base));
+  return [path2.join(base, "blackbox")];
+}
+function readOwnerKey(home) {
+  if (!KEY_PERMISSIONS_CHECKABLE)
+    return "";
+  let descriptor;
+  try {
+    descriptor = fs2.openSync(path2.join(home, KEY_FILE), fs2.constants.O_RDONLY | fs2.constants.O_NOFOLLOW | fs2.constants.O_NONBLOCK);
+  } catch {
+    return "";
+  }
+  try {
+    const info = fs2.fstatSync(descriptor);
+    if (!info.isFile() || (info.mode & 63) !== 0)
+      return "";
+    if (typeof process.getuid === "function" && info.uid !== process.getuid())
+      return "";
+    const buffer = Buffer.alloc(MAX_FILE_BYTES);
+    const read = fs2.readSync(descriptor, buffer, 0, MAX_FILE_BYTES, 0);
+    return buffer.subarray(0, read).toString("utf8").replace(/^\uFEFF/, "").trim();
+  } catch {
+    return "";
+  } finally {
+    fs2.closeSync(descriptor);
+  }
+}
+
+// ../../plugins/blackbox/sdk/typescript/dist/generated/decode.js
+function fields(body) {
+  return body !== null && typeof body === "object" && !Array.isArray(body) ? body : {};
+}
+function need(d, name, record) {
+  if (!(name in d))
+    throw new EngineError(`the engine's ${record} has no ${name}`);
+  return d[name];
+}
+function nested(value, decode) {
+  if (Array.isArray(value))
+    return value.map(decode);
+  return value !== null && typeof value === "object" ? decode(value) : value;
+}
+function decodeWith(body, record, spec) {
+  const d = fields(body);
+  const out = { ...d };
+  for (const [name, fallback, decode] of spec) {
+    if (name in d)
+      out[name] = decode ? nested(d[name], decode) : d[name];
+    else
+      out[name] = fallback === null ? need(d, name, record) : fallback();
+  }
+  return out;
+}
+var HEALTH_FIELDS = [
+  ["state", null],
+  ["api", () => ""],
+  ["engine_version", () => ""],
+  ["home", () => ""],
+  ["instance_id", () => ""],
+  ["proof", () => null]
+];
+function decodeHealth(body) {
+  return decodeWith(body, "Health", HEALTH_FIELDS);
+}
+var FINDING_FIELDS = [
+  ["id", null],
+  ["category", null],
+  ["severity", null],
+  ["title", () => ""],
+  ["tier", () => "custom"],
+  ["confirmed", () => false],
+  ["tool", () => ""],
+  ["kind", () => null],
+  ["rule", () => ""],
+  ["advice", () => ""],
+  ["at", () => null],
+  ["agent", () => ""],
+  ["project", () => ""],
+  ["matched", () => ""],
+  ["evidence", () => ""],
+  ["fields", () => ({})],
+  ["key", () => ""],
+  ["blocking", () => false],
+  ["rank", () => 0],
+  ["event", () => ""],
+  ["decision", () => ""],
+  ["found_in", () => ""],
+  ["session", () => ""],
+  ["folder", () => ""],
+  ["after_install", () => false],
+  ["occurrence", () => ""],
+  ["source", () => "heuristic"],
+  ["host_agent", () => ""],
+  ["tool_call_id", () => ""]
+];
+function decodeFinding(body) {
+  return decodeWith(body, "Finding", FINDING_FIELDS);
+}
+var VERDICT_FIELDS = [
+  ["decision", null],
+  ["checked", () => true],
+  ["reason", () => ""],
+  ["message", () => ""],
+  ["findings", () => [], decodeFinding],
+  ["overridden", () => false],
+  ["ask_id", () => null],
+  ["doc_url", () => ""]
+];
+function decodeVerdict(body) {
+  return decodeWith(body, "Verdict", VERDICT_FIELDS);
+}
+var CHECKREQUEST_FIELDS = [
+  ["tool", null],
+  ["args", () => ({})],
+  ["cwd", () => ""],
+  ["agent", () => null]
+];
+function decodeCheckRequest(body) {
+  return decodeWith(body, "CheckRequest", CHECKREQUEST_FIELDS);
+}
+var ASKCHOICE_FIELDS = [
+  ["choice", null],
+  ["label", () => ""]
+];
+function decodeAskChoice(body) {
+  return decodeWith(body, "AskChoice", ASKCHOICE_FIELDS);
+}
+var ASK_FIELDS = [
+  ["id", null],
+  ["agent", null],
+  ["capability", null],
+  ["what", () => ""],
+  ["state", () => "waiting"],
+  ["asked_at", () => 0],
+  ["detail", () => ""],
+  ["answers", () => [], decodeAskChoice],
+  ["default", () => ""],
+  ["project_choice", () => ""],
+  ["name", () => ""],
+  ["cost", () => ""],
+  ["agent_name", () => ""],
+  ["project", () => ""],
+  ["text", () => ""]
+];
+function decodeAsk(body) {
+  return decodeWith(body, "Ask", ASK_FIELDS);
+}
+var ASKREQUEST_FIELDS = [
+  ["capability", null],
+  ["what", () => ""],
+  ["reason", () => ""]
+];
+function decodeAskRequest(body) {
+  return decodeWith(body, "AskRequest", ASKREQUEST_FIELDS);
+}
+var ASKANSWER_FIELDS = [
+  ["answer", null],
+  ["project", () => false]
+];
+function decodeAskAnswer(body) {
+  return decodeWith(body, "AskAnswer", ASKANSWER_FIELDS);
+}
+var APPROVAL_FIELDS = [
+  ["id", null],
+  ["summary", () => ""],
+  ["state", () => "waiting"],
+  ["expires_at", () => 0],
+  ["reasons", () => []],
+  ["route", () => ""],
+  ["body_sha256", () => ""]
+];
+function decodeApproval(body) {
+  return decodeWith(body, "Approval", APPROVAL_FIELDS);
+}
+var APPROVALANSWER_FIELDS = [
+  ["approve", null],
+  ["proof", null]
+];
+function decodeApprovalAnswer(body) {
+  return decodeWith(body, "ApprovalAnswer", APPROVALANSWER_FIELDS);
+}
+var APPROVALCHALLENGE_FIELDS = [
+  ["nonce", null],
+  ["folder", null]
+];
+function decodeApprovalChallenge(body) {
+  return decodeWith(body, "ApprovalChallenge", APPROVALCHALLENGE_FIELDS);
+}
+var PAIRING_FIELDS = [
+  ["paired", null],
+  ["confirm_here", () => false],
+  ["confirm_in_terminal", () => false]
+];
+function decodePairing(body) {
+  return decodeWith(body, "Pairing", PAIRING_FIELDS);
+}
+var PAIRINGREQUEST_FIELDS = [
+  ["key", null],
+  ["proof", () => ""]
+];
+function decodePairingRequest(body) {
+  return decodeWith(body, "PairingRequest", PAIRINGREQUEST_FIELDS);
+}
+var SHIELDROW_FIELDS = [
+  ["icon", () => ""],
+  ["state", () => ""],
+  ["text", () => ""],
+  ["sub", () => ""],
+  ["logo", () => ""]
+];
+function decodeShieldRow(body) {
+  return decodeWith(body, "ShieldRow", SHIELDROW_FIELDS);
+}
+var SHIELDSECTION_FIELDS = [
+  ["title", () => ""],
+  ["help", () => ""],
+  ["rows", () => [], decodeShieldRow]
+];
+function decodeShieldSection(body) {
+  return decodeWith(body, "ShieldSection", SHIELDSECTION_FIELDS);
+}
+var SHIELDOPTION_FIELDS = [
+  ["name", null],
+  ["values", () => []]
+];
+function decodeShieldOption(body) {
+  return decodeWith(body, "ShieldOption", SHIELDOPTION_FIELDS);
+}
+var SHIELDSTATUS_FIELDS = [
+  ["id", null],
+  ["name", () => ""],
+  ["enabled", () => false],
+  ["blocking", () => false],
+  ["tagline", () => ""],
+  ["beta", () => false],
+  ["claims", () => []],
+  ["options", () => [], decodeShieldOption],
+  ["problems", () => []],
+  ["sections", () => [], decodeShieldSection],
+  ["page", () => ""]
+];
+function decodeShieldStatus(body) {
+  return decodeWith(body, "ShieldStatus", SHIELDSTATUS_FIELDS);
+}
+var SSHKEY_FIELDS = [
+  ["user", null],
+  ["fingerprint", null],
+  ["key_type", () => ""],
+  ["comment", () => ""],
+  ["approved", () => false],
+  ["cert_authority", () => false],
+  ["file", () => ""]
+];
+function decodeSshKey(body) {
+  return decodeWith(body, "SshKey", SSHKEY_FIELDS);
+}
+var SSHLOGIN_FIELDS = [
+  ["direction", () => "in"],
+  ["remote_ip", () => ""],
+  ["user", () => ""],
+  ["program", () => ""],
+  ["method", () => ""],
+  ["approved", () => null],
+  ["remote_port", () => 0],
+  ["local_port", () => 0],
+  ["pid", () => 0],
+  ["started", () => 0],
+  ["fingerprint", () => ""]
+];
+function decodeSshLogin(body) {
+  return decodeWith(body, "SshLogin", SSHLOGIN_FIELDS);
+}
+var SSHUNREADABLE_FIELDS = [
+  ["shown", null],
+  ["why", () => ""],
+  ["text", () => ""]
+];
+function decodeSshUnreadable(body) {
+  return decodeWith(body, "SshUnreadable", SSHUNREADABLE_FIELDS);
+}
+var SSHNOTE_FIELDS = [
+  ["at", null],
+  ["text", () => ""],
+  ["kind", () => ""]
+];
+function decodeSshNote(body) {
+  return decodeWith(body, "SshNote", SSHNOTE_FIELDS);
+}
+var SSHCONTROL_FIELDS = [
+  ["supported", () => false],
+  ["error", () => ""],
+  ["in_effect", () => null],
+  ["fresh", () => false]
+];
+function decodeSshControl(body) {
+  return decodeWith(body, "SshControl", SSHCONTROL_FIELDS);
+}
+var SSHORGANISATION_FIELDS = [
+  ["name", null],
+  ["level", () => null],
+  ["local_entries_allowed", () => false]
+];
+function decodeSshOrganisation(body) {
+  return decodeWith(body, "SshOrganisation", SSHORGANISATION_FIELDS);
+}
+var SSHAPPROVAL_FIELDS = [
+  ["fingerprint", null],
+  ["kind", () => "key"],
+  ["users", () => []],
+  ["label", () => ""],
+  ["origin", () => "local"]
+];
+function decodeSshApproval(body) {
+  return decodeWith(body, "SshApproval", SSHAPPROVAL_FIELDS);
+}
+var FREEZESTATUS_FIELDS = [
+  ["frozen", () => false],
+  ["since", () => null],
+  ["reason", () => ""],
+  ["level", () => ""],
+  ["organisation", () => ""],
+  ["in_effect", () => false],
+  ["auto_release_at", () => null]
+];
+function decodeFreezeStatus(body) {
+  return decodeWith(body, "FreezeStatus", FREEZESTATUS_FIELDS);
+}
+var SSHACCESSSTATUS_FIELDS = [
+  ["enabled", () => false],
+  ["sessions", () => 0],
+  ["keys_waiting", () => 0],
+  ["level", () => ""],
+  ["effective_level", () => ""],
+  ["levels", () => []],
+  ["organisation", () => null, decodeSshOrganisation],
+  ["refused", () => ""],
+  ["control", () => decodeSshControl({}), decodeSshControl],
+  ["keys_complete", () => true],
+  ["keys_reason", () => ""],
+  ["keys_read_at", () => null],
+  ["keys", () => [], decodeSshKey],
+  ["approved", () => [], decodeSshApproval],
+  ["own_approvals", () => []],
+  ["unreadable", () => [], decodeSshUnreadable],
+  ["logins", () => [], decodeSshLogin],
+  ["recent", () => [], decodeSshNote],
+  ["freeze", () => null, decodeFreezeStatus]
+];
+function decodeSshAccessStatus(body) {
+  return decodeWith(body, "SshAccessStatus", SSHACCESSSTATUS_FIELDS);
+}
+var PROTECTIONSTATE_FIELDS = [
+  ["stopped", () => false],
+  ["since", () => null]
+];
+function decodeProtectionState(body) {
+  return decodeWith(body, "ProtectionState", PROTECTIONSTATE_FIELDS);
+}
+var PROTECTIONCHANGE_FIELDS = [
+  ["stopped", null]
+];
+function decodeProtectionChange(body) {
+  return decodeWith(body, "ProtectionChange", PROTECTIONCHANGE_FIELDS);
+}
+var LISTINGACCEPTED_FIELDS = [
+  ["accepted", () => 0],
+  ["still_listed", () => 0]
+];
+function decodeListingAccepted(body) {
+  return decodeWith(body, "ListingAccepted", LISTINGACCEPTED_FIELDS);
+}
+var NOTIFICATIONPOLICY_FIELDS = [
+  ["enabled", () => true],
+  ["security", () => true],
+  ["lifecycle", () => false],
+  ["digest", () => false],
+  ["watched", () => true],
+  ["details", () => false],
+  ["quiet_hours", () => ""],
+  ["per_minute", () => 6],
+  ["muted_agents", () => []],
+  ["digest_minutes", () => 0]
+];
+function decodeNotificationPolicy(body) {
+  return decodeWith(body, "NotificationPolicy", NOTIFICATIONPOLICY_FIELDS);
+}
+var EVENT_FIELDS = [
+  ["cursor", null],
+  ["kind", null],
+  ["at", () => 0],
+  ["ref", () => ""],
+  ["summary", () => ""],
+  ["gap_from", () => null],
+  ["gap_to", () => null],
+  ["outcome", () => ""]
+];
+function decodeEvent(body) {
+  return decodeWith(body, "Event", EVENT_FIELDS);
+}
+var JOB_FIELDS = [
+  ["id", null],
+  ["kind", () => ""],
+  ["state", () => "running"],
+  ["started_at", () => 0],
+  ["finished_at", () => null],
+  ["error_code", () => null],
+  ["progress", () => null],
+  ["message", () => ""]
+];
+function decodeJob(body) {
+  return decodeWith(body, "Job", JOB_FIELDS);
+}
+var HOOKANSWER_FIELDS = [
+  ["decision", () => ""],
+  ["message", () => ""],
+  ["note", () => ""],
+  ["recorded", () => false]
+];
+function decodeHookAnswer(body) {
+  return decodeWith(body, "HookAnswer", HOOKANSWER_FIELDS);
+}
+var ERRORBODY_FIELDS = [
+  ["code", null],
+  ["message", () => ""],
+  ["doc_url", () => ""],
+  ["request_id", () => ""],
+  ["retryable", () => false],
+  ["details", () => ({})],
+  ["param", () => ""]
+];
+function decodeErrorBody(body) {
+  return decodeWith(body, "ErrorBody", ERRORBODY_FIELDS);
+}
+var CATEGORYSETTING_FIELDS = [
+  ["key", null],
+  ["enabled", () => true],
+  ["min_severity", () => "info"]
+];
+function decodeCategorySetting(body) {
+  return decodeWith(body, "CategorySetting", CATEGORYSETTING_FIELDS);
+}
+var CATEGORYCHANGE_FIELDS = [
+  ["key", null],
+  ["enabled", () => null],
+  ["min_severity", () => null]
+];
+function decodeCategoryChange(body) {
+  return decodeWith(body, "CategoryChange", CATEGORYCHANGE_FIELDS);
+}
+var SETTINGS_FIELDS = [
+  ["mode", null],
+  ["block_severity", () => "critical"],
+  ["notifications", () => decodeNotificationPolicy({}), decodeNotificationPolicy],
+  ["conversation_text", () => "off"],
+  ["conversation_text_until", () => null],
+  ["auto_attach", () => null],
+  ["record_prompt_text", () => false],
+  ["history_days", () => 30],
+  ["categories", () => [], decodeCategorySetting],
+  ["category_labels", () => ({})],
+  ["protected_paths", () => []],
+  ["default_protected_paths", () => []],
+  ["discover", () => true],
+  ["osv_lookup", () => true],
+  ["community_sandbox", () => false],
+  ["report_min_severity", () => "high"],
+  ["sharing_on", () => null]
+];
+function decodeSettings(body) {
+  return decodeWith(body, "Settings", SETTINGS_FIELDS);
+}
+var SETTINGSCHANGE_FIELDS = [
+  ["mode", () => null],
+  ["block_severity", () => null],
+  ["notifications", () => null, decodeNotificationPolicyChange],
+  ["conversation_text", () => null],
+  ["auto_attach", () => null],
+  ["record_prompt_text", () => null],
+  ["history_days", () => null],
+  ["categories", () => [], decodeCategoryChange],
+  ["protected_paths", () => null],
+  ["discover", () => null],
+  ["osv_lookup", () => null],
+  ["community_sandbox", () => null],
+  ["report_min_severity", () => null]
+];
+function decodeSettingsChange(body) {
+  return decodeWith(body, "SettingsChange", SETTINGSCHANGE_FIELDS);
+}
+var PROMPTTEXTDELETED_FIELDS = [
+  ["deleted", () => 0]
+];
+function decodePromptTextDeleted(body) {
+  return decodeWith(body, "PromptTextDeleted", PROMPTTEXTDELETED_FIELDS);
+}
+var AGENT_FIELDS = [
+  ["id", null],
+  ["name", () => ""],
+  ["installed", () => false],
+  ["protected", () => false],
+  ["custom", () => false],
+  ["kind", () => ""],
+  ["folder", () => ""],
+  ["reason", () => ""]
+];
+function decodeAgent(body) {
+  return decodeWith(body, "Agent", AGENT_FIELDS);
+}
+var AGENTPROTECTION_FIELDS = [
+  ["on", null]
+];
+function decodeAgentProtection(body) {
+  return decodeWith(body, "AgentProtection", AGENTPROTECTION_FIELDS);
+}
+var AGENTACTION_FIELDS = [
+  ["at", null],
+  ["kind", () => ""],
+  ["tool", () => ""],
+  ["what", () => ""],
+  ["verdict", () => ""],
+  ["reason", () => ""],
+  ["late", () => false],
+  ["entry_id", () => ""]
+];
+function decodeAgentAction(body) {
+  return decodeWith(body, "AgentAction", AGENTACTION_FIELDS);
+}
+var AGENTINSTANCE_FIELDS = [
+  ["id", null],
+  ["agent", null],
+  ["kind", null],
+  ["status", null],
+  ["started", () => 0],
+  ["last", () => 0],
+  ["ended", () => null],
+  ["end_reason", () => ""],
+  ["parent", () => ""],
+  ["sub_agents", () => []],
+  ["project", () => ""],
+  ["task", () => ""],
+  ["model", () => ""],
+  ["launch", () => ""],
+  ["protection", () => "hooks"],
+  ["protection_label", () => ""],
+  ["waiting_for", () => ""],
+  ["checked", () => 0],
+  ["refused", () => 0],
+  ["flagged", () => 0],
+  ["too_late", () => 0],
+  ["last_action", () => ""],
+  ["root_note", () => ""],
+  ["type", () => ""],
+  ["prompts", () => 0],
+  ["latest_action", () => null, decodeAgentAction],
+  ["cwd", () => ""],
+  ["profile", () => ""],
+  ["agent_name", () => ""],
+  ["pid", () => 0],
+  ["root", () => false],
+  ["events", () => 0],
+  ["waiting", () => ""]
+];
+function decodeAgentInstance(body) {
+  return decodeWith(body, "AgentInstance", AGENTINSTANCE_FIELDS);
+}
+var AGENTHOOKSESSION_FIELDS = [
+  ["id", null],
+  ["first", () => 0],
+  ["last", () => 0],
+  ["events", () => 0],
+  ["tools", () => 0],
+  ["blocked", () => 0],
+  ["too_late", () => 0],
+  ["folder", () => ""],
+  ["ended", () => false],
+  ["sandboxed", () => false]
+];
+function decodeAgentHookSession(body) {
+  return decodeWith(body, "AgentHookSession", AGENTHOOKSESSION_FIELDS);
+}
+var AGENTCOVERAGE_FIELDS = [
+  ["agent", null],
+  ["name", () => ""],
+  ["state", () => ""],
+  ["detail", () => ""],
+  ["last_event", () => null],
+  ["events", () => 0],
+  ["unprotected_runs", () => 0],
+  ["config", () => ""],
+  ["sessions", () => [], decodeAgentHookSession],
+  ["trust_note", () => ""],
+  ["sandboxed", () => false]
+];
+function decodeAgentCoverage(body) {
+  return decodeWith(body, "AgentCoverage", AGENTCOVERAGE_FIELDS);
+}
+var AGENTHOOKSCHANGED_FIELDS = [
+  ["agent", null],
+  ["enabled", () => false],
+  ["target", () => ""],
+  ["note", () => ""],
+  ["trust_required", () => false]
+];
+function decodeAgentHooksChanged(body) {
+  return decodeWith(body, "AgentHooksChanged", AGENTHOOKSCHANGED_FIELDS);
+}
+var AGENTPROBLEM_FIELDS = [
+  ["kind", null],
+  ["file", () => ""],
+  ["detail", () => ""],
+  ["fixable", () => false]
+];
+function decodeAgentProblem(body) {
+  return decodeWith(body, "AgentProblem", AGENTPROBLEM_FIELDS);
+}
+var AGENTPROFILE_FIELDS = [
+  ["agent", null],
+  ["home", null],
+  ["config", () => ""],
+  ["default", () => true],
+  ["hooked", () => false],
+  ["problems", () => [], decodeAgentProblem]
+];
+function decodeAgentProfile(body) {
+  return decodeWith(body, "AgentProfile", AGENTPROFILE_FIELDS);
+}
+var AGENTPROCESS_FIELDS = [
+  ["pid", null],
+  ["found", () => false],
+  ["exists", () => false],
+  ["owned", () => false],
+  ["agent", () => ""],
+  ["instance", () => ""],
+  ["sub_agent", () => ""],
+  ["agent_pid", () => 0],
+  ["folder", () => ""],
+  ["path", () => ""],
+  ["signer_kind", () => ""],
+  ["signer", () => ""],
+  ["team", () => ""],
+  ["verified", () => null],
+  ["notarised", () => false],
+  ["sandboxed", () => null],
+  ["app_sandbox", () => null]
+];
+function decodeAgentProcess(body) {
+  return decodeWith(body, "AgentProcess", AGENTPROCESS_FIELDS);
+}
+var AGENTFACET_FIELDS = [
+  ["id", null],
+  ["name", () => ""]
+];
+function decodeAgentFacet(body) {
+  return decodeWith(body, "AgentFacet", AGENTFACET_FIELDS);
+}
+var AGENTHISTORYFACETS_FIELDS = [
+  ["agents", () => [], decodeAgentFacet],
+  ["projects", () => []]
+];
+function decodeAgentHistoryFacets(body) {
+  return decodeWith(body, "AgentHistoryFacets", AGENTHISTORYFACETS_FIELDS);
+}
+var AGENTINSTRUCTIONFILE_FIELDS = [
+  ["path", null],
+  ["scope", () => ""],
+  ["size", () => 0],
+  ["modified", () => 0],
+  ["text", () => ""],
+  ["truncated", () => false]
+];
+function decodeAgentInstructionFile(body) {
+  return decodeWith(body, "AgentInstructionFile", AGENTINSTRUCTIONFILE_FIELDS);
+}
+var AGENTSCOPESETTINGS_FIELDS = [
+  ["path", null],
+  ["scope", () => ""],
+  ["permission_mode", () => ""],
+  ["allowed", () => []],
+  ["denied", () => []],
+  ["env_names", () => []],
+  ["model", () => ""],
+  ["blackbox_hooks", () => 0],
+  ["other_hooks", () => 0],
+  ["hooks_off", () => false],
+  ["skips_prompts", () => []],
+  ["unloadable", () => []]
+];
+function decodeAgentScopeSettings(body) {
+  return decodeWith(body, "AgentScopeSettings", AGENTSCOPESETTINGS_FIELDS);
+}
+var AGENTMCPSERVER_FIELDS = [
+  ["name", null],
+  ["source", () => ""],
+  ["launch", () => ""]
+];
+function decodeAgentMcpServer(body) {
+  return decodeWith(body, "AgentMcpServer", AGENTMCPSERVER_FIELDS);
+}
+var AGENTPROFILEDETAIL_FIELDS = [
+  ["agent", null],
+  ["name", () => ""],
+  ["home", () => ""],
+  ["project", () => ""],
+  ["program", () => ""],
+  ["version", () => ""],
+  ["signature", () => ""],
+  ["signer_kind", () => ""],
+  ["signer", () => ""],
+  ["team", () => ""],
+  ["verified", () => null],
+  ["notarised", () => false],
+  ["signature_pending", () => false],
+  ["sessions_path", () => ""],
+  ["sessions_exist", () => false],
+  ["running_flags", () => []],
+  ["instructions", () => [], decodeAgentInstructionFile],
+  ["settings", () => [], decodeAgentScopeSettings],
+  ["mcp_servers", () => [], decodeAgentMcpServer],
+  ["definitions", () => []],
+  ["risks", () => []]
+];
+function decodeAgentProfileDetail(body) {
+  return decodeWith(body, "AgentProfileDetail", AGENTPROFILEDETAIL_FIELDS);
+}
+var ATTACHEDAGENT_FIELDS = [
+  ["kind", null],
+  ["target", () => ""],
+  ["label", () => ""],
+  ["seq", () => 0],
+  ["at", () => 0]
+];
+function decodeAttachedAgent(body) {
+  return decodeWith(body, "AttachedAgent", ATTACHEDAGENT_FIELDS);
+}
+var AGENTATTACHCOVERAGE_FIELDS = [
+  ["auto_attach", () => null],
+  ["unprotected", () => [], decodeAttachedAgent],
+  ["recent", () => [], decodeAttachedAgent]
+];
+function decodeAgentAttachCoverage(body) {
+  return decodeWith(body, "AgentAttachCoverage", AGENTATTACHCOVERAGE_FIELDS);
+}
+var AGENTPROTECTALL_FIELDS = [
+  ["protected", () => 0],
+  ["errors", () => []]
+];
+function decodeAgentProtectAll(body) {
+  return decodeWith(body, "AgentProtectAll", AGENTPROTECTALL_FIELDS);
+}
+var CONNECTEDAGENT_FIELDS = [
+  ["kind", null],
+  ["folder", () => ""],
+  ["label", () => ""],
+  ["active", () => false],
+  ["findings", () => 0],
+  ["local", () => false],
+  ["blackbox_host", () => false],
+  ["dashboard_managed", () => false]
+];
+function decodeConnectedAgent(body) {
+  return decodeWith(body, "ConnectedAgent", CONNECTEDAGENT_FIELDS);
+}
+var AGENTUNPROTECTEDRUN_FIELDS = [
+  ["pid", null],
+  ["agent", null],
+  ["name", () => ""],
+  ["launch", () => ""],
+  ["profile", () => ""],
+  ["started", () => 0],
+  ["folder", () => ""],
+  ["reason", () => ""]
+];
+function decodeAgentUnprotectedRun(body) {
+  return decodeWith(body, "AgentUnprotectedRun", AGENTUNPROTECTEDRUN_FIELDS);
+}
+var EXPORTEDINSTANCE_FIELDS = [
+  ["instance", null, decodeAgentInstance],
+  ["actions", () => [], decodeAgentAction]
+];
+function decodeExportedInstance(body) {
+  return decodeWith(body, "ExportedInstance", EXPORTEDINSTANCE_FIELDS);
+}
+var AGENTMAPTERM_FIELDS = [
+  ["id", null],
+  ["words", () => ""]
+];
+function decodeAgentMapTerm(body) {
+  return decodeWith(body, "AgentMapTerm", AGENTMAPTERM_FIELDS);
+}
+var AGENTMAPSOURCE_FIELDS = [
+  ["url", null],
+  ["read", () => ""]
+];
+function decodeAgentMapSource(body) {
+  return decodeWith(body, "AgentMapSource", AGENTMAPSOURCE_FIELDS);
+}
+var AGENTMAPPROFILES_FIELDS = [
+  ["macos", () => ""],
+  ["linux", () => ""],
+  ["windows", () => ""]
+];
+function decodeAgentMapProfiles(body) {
+  return decodeWith(body, "AgentMapProfiles", AGENTMAPPROFILES_FIELDS);
+}
+var AGENTMAPSCOPE_FIELDS = [
+  ["scope", null],
+  ["where", () => ""],
+  ["hooked", () => false],
+  ["note", () => ""]
+];
+function decodeAgentMapScope(body) {
+  return decodeWith(body, "AgentMapScope", AGENTMAPSCOPE_FIELDS);
+}
+var AGENTMAPLAUNCH_FIELDS = [
+  ["mode", null],
+  ["how", () => ""],
+  ["hooks_run", () => false],
+  ["note", () => ""]
+];
+function decodeAgentMapLaunch(body) {
+  return decodeWith(body, "AgentMapLaunch", AGENTMAPLAUNCH_FIELDS);
+}
+var AGENTMAPEVENT_FIELDS = [
+  ["event", null],
+  ["kind", () => ""],
+  ["hooked", () => false],
+  ["why", () => ""]
+];
+function decodeAgentMapEvent(body) {
+  return decodeWith(body, "AgentMapEvent", AGENTMAPEVENT_FIELDS);
+}
+var AGENTMAPCOVERAGE_FIELDS = [
+  ["os", null],
+  ["launch", null],
+  ["layer", null],
+  ["status", null],
+  ["status_label", () => ""],
+  ["result", () => ""],
+  ["agent_version", () => ""],
+  ["os_version", () => ""],
+  ["date", () => ""],
+  ["blackbox", () => ""],
+  ["how", () => ""],
+  ["why", () => ""]
+];
+function decodeAgentMapCoverage(body) {
+  return decodeWith(body, "AgentMapCoverage", AGENTMAPCOVERAGE_FIELDS);
+}
+var AGENTMAPINSTALLED_FIELDS = [
+  ["path", null],
+  ["version", () => ""]
+];
+function decodeAgentMapInstalled(body) {
+  return decodeWith(body, "AgentMapInstalled", AGENTMAPINSTALLED_FIELDS);
+}
+var AGENTMAPENTRY_FIELDS = [
+  ["id", null],
+  ["name", () => ""],
+  ["processes", () => ""],
+  ["home_env", () => ""],
+  ["profiles", () => decodeAgentMapProfiles({}), decodeAgentMapProfiles],
+  ["sub_agents", () => ""],
+  ["not_covered", () => []],
+  ["sources", () => [], decodeAgentMapSource],
+  ["scopes", () => [], decodeAgentMapScope],
+  ["launch_modes", () => [], decodeAgentMapLaunch],
+  ["events", () => [], decodeAgentMapEvent],
+  ["coverage", () => [], decodeAgentMapCoverage],
+  ["installed", () => null, decodeAgentMapInstalled],
+  ["version_notice", () => ""]
+];
+function decodeAgentMapEntry(body) {
+  return decodeWith(body, "AgentMapEntry", AGENTMAPENTRY_FIELDS);
+}
+var AGENTMAP_FIELDS = [
+  ["schema", () => 0],
+  ["updated", () => ""],
+  ["blackbox", () => ""],
+  ["engine_version", () => ""],
+  ["prompt_text", () => ""],
+  ["layers", () => [], decodeAgentMapTerm],
+  ["statuses", () => [], decodeAgentMapTerm],
+  ["agents", () => [], decodeAgentMapEntry]
+];
+function decodeAgentMap(body) {
+  return decodeWith(body, "AgentMap", AGENTMAP_FIELDS);
+}
+var CONVERSATIONTURN_FIELDS = [
+  ["role", () => "user"],
+  ["text", () => ""]
+];
+function decodeConversationTurn(body) {
+  return decodeWith(body, "ConversationTurn", CONVERSATIONTURN_FIELDS);
+}
+var FINDINGCONVERSATION_FIELDS = [
+  ["finding", () => decodeFinding({}), decodeFinding],
+  ["included", () => false],
+  ["conversation", () => [], decodeConversationTurn],
+  ["tool_input", () => ""],
+  ["tool_result", () => ""],
+  ["truncated", () => false]
+];
+function decodeFindingConversation(body) {
+  return decodeWith(body, "FindingConversation", FINDINGCONVERSATION_FIELDS);
+}
+var KEPTPROMPT_FIELDS = [
+  ["instance", null],
+  ["entry", null],
+  ["at", () => 0],
+  ["text", () => ""]
+];
+function decodeKeptPrompt(body) {
+  return decodeWith(body, "KeptPrompt", KEPTPROMPT_FIELDS);
+}
+var PROMPTTEXTSTATE_FIELDS = [
+  ["recording", () => false],
+  ["days", () => 0],
+  ["stored", () => 0],
+  ["since", () => 0],
+  ["statement", () => ""]
+];
+function decodePromptTextState(body) {
+  return decodeWith(body, "PromptTextState", PROMPTTEXTSTATE_FIELDS);
+}
+var WATCHSUGGESTION_FIELDS = [
+  ["suggested", () => false],
+  ["kind", () => ""],
+  ["value", () => ""],
+  ["note", () => ""]
+];
+function decodeWatchSuggestion(body) {
+  return decodeWith(body, "WatchSuggestion", WATCHSUGGESTION_FIELDS);
+}
+var TIERPROGRESS_FIELDS = [
+  ["count", () => 0],
+  ["state", () => ""],
+  ["label", () => ""]
+];
+function decodeTierProgress(body) {
+  return decodeWith(body, "TierProgress", TIERPROGRESS_FIELDS);
+}
+var GRAPHSYNCPROGRESS_FIELDS = [
+  ["public", () => null, decodeTierProgress],
+  ["community", () => null, decodeTierProgress]
+];
+function decodeGraphSyncProgress(body) {
+  return decodeWith(body, "GraphSyncProgress", GRAPHSYNCPROGRESS_FIELDS);
+}
+var LOOKUPSOURCE_FIELDS = [
+  ["state", () => "unknown"],
+  ["label", () => ""],
+  ["text", () => ""]
+];
+function decodeLookupSource(body) {
+  return decodeWith(body, "LookupSource", LOOKUPSOURCE_FIELDS);
+}
+var THREATSTATUS_FIELDS = [
+  ["state", null],
+  ["verified_rules", () => 0],
+  ["community_rules", () => 0],
+  ["last_sync", () => null],
+  ["downloaded_assets", () => null],
+  ["compiled_assets", () => null],
+  ["graph_assets", () => null],
+  ["downloaded_triples", () => null],
+  ["percent_downloaded", () => null],
+  ["phase_text", () => null],
+  ["lookups", () => null, decodeLookupSource],
+  ["sync_progress", () => null, decodeGraphSyncProgress],
+  ["community_version", () => null]
+];
+function decodeThreatStatus(body) {
+  return decodeWith(body, "ThreatStatus", THREATSTATUS_FIELDS);
+}
+var THREATMATCH_FIELDS = [
+  ["value", null],
+  ["found", () => false],
+  ["tier", () => null],
+  ["category", () => null],
+  ["severity", () => null],
+  ["title", () => null]
+];
+function decodeThreatMatch(body) {
+  return decodeWith(body, "ThreatMatch", THREATMATCH_FIELDS);
+}
+var COMMUNITYSTATS_FIELDS = [
+  ["community_threats", () => 0],
+  ["corroborated_2plus", () => 0],
+  ["new_today", () => 0],
+  ["contributing_agents", () => null],
+  ["join_text", () => null],
+  ["admission_text", () => null],
+  ["sharing_enabled", () => false]
+];
+function decodeCommunityStats(body) {
+  return decodeWith(body, "CommunityStats", COMMUNITYSTATS_FIELDS);
+}
+var GRAPHCOUNT_FIELDS = [
+  ["name", null],
+  ["count", () => 0]
+];
+function decodeGraphCount(body) {
+  return decodeWith(body, "GraphCount", GRAPHCOUNT_FIELDS);
+}
+var GRAPHROW_FIELDS = [
+  ["identifier", null],
+  ["category", () => ""],
+  ["severity", () => ""],
+  ["name", () => ""],
+  ["stage", () => ""],
+  ["stage_reason", () => ""],
+  ["enforcement", () => ""],
+  ["reporter_count", () => 0]
+];
+function decodeGraphRow(body) {
+  return decodeWith(body, "GraphRow", GRAPHROW_FIELDS);
+}
+var GRAPHPAGE_FIELDS = [
+  ["tier", () => "public"],
+  ["total", () => 0],
+  ["partial", () => false],
+  ["offset", () => 0],
+  ["limit", () => 0],
+  ["rows", () => [], decodeGraphRow],
+  ["category_totals", () => [], decodeGraphCount],
+  ["ecosystem_totals", () => [], decodeGraphCount],
+  ["live_unavailable", () => ""],
+  ["total_capped", () => false]
+];
+function decodeGraphPage(body) {
+  return decodeWith(body, "GraphPage", GRAPHPAGE_FIELDS);
+}
+var COMMUNITYSTANDING_FIELDS = [
+  ["stage", () => ""],
+  ["stage_reason", () => ""],
+  ["enforcement", () => ""],
+  ["reporters", () => 0],
+  ["first_seen", () => null],
+  ["last_seen", () => null]
+];
+function decodeCommunityStanding(body) {
+  return decodeWith(body, "CommunityStanding", COMMUNITYSTANDING_FIELDS);
+}
+var THREATRULE_FIELDS = [
+  ["identifier", null],
+  ["tier", () => "verified"],
+  ["category", () => ""],
+  ["kind", () => ""],
+  ["description", () => ""],
+  ["references", () => []],
+  ["ecosystem", () => ""],
+  ["package", () => ""],
+  ["version", () => ""],
+  ["fixed_version", () => ""],
+  ["owasp", () => ""],
+  ["tool", () => ""],
+  ["arg_shape", () => ""],
+  ["file_category", () => ""],
+  ["ioc_type", () => ""],
+  ["source_id", () => ""],
+  ["skill", () => ""],
+  ["skill_version", () => ""],
+  ["danger_shape", () => ""],
+  ["sources", () => []],
+  ["contributor", () => ""],
+  ["modified", () => ""],
+  ["name", () => ""],
+  ["severity", () => ""],
+  ["advisory_id", () => ""],
+  ["community", () => null, decodeCommunityStanding]
+];
+function decodeThreatRule(body) {
+  return decodeWith(body, "ThreatRule", THREATRULE_FIELDS);
+}
+var SHIELDADDITION_FIELDS = [
+  ["shield", null],
+  ["name", null],
+  ["provider", null],
+  ["data", null]
+];
+function decodeShieldAddition(body) {
+  return decodeWith(body, "ShieldAddition", SHIELDADDITION_FIELDS);
+}
+var SHIELDADDITIONINFO_FIELDS = [
+  ["name", null],
+  ["method", null],
+  ["provider", null],
+  ["params", null],
+  ["schema", null],
+  ["judged", () => false]
+];
+function decodeShieldAdditionInfo(body) {
+  return decodeWith(body, "ShieldAdditionInfo", SHIELDADDITIONINFO_FIELDS);
+}
+var ADDITIONCHANGE_FIELDS = [
+  ["name", null],
+  ["body", null]
+];
+function decodeAdditionChange(body) {
+  return decodeWith(body, "AdditionChange", ADDITIONCHANGE_FIELDS);
+}
+var ACTIVITYFINDING_FIELDS = [
+  ["title", () => ""]
+];
+function decodeActivityFinding(body) {
+  return decodeWith(body, "ActivityFinding", ACTIVITYFINDING_FIELDS);
+}
+var ACTIVITYENTRY_FIELDS = [
+  ["at", () => 0],
+  ["event", () => ""],
+  ["agent", () => ""],
+  ["tool", () => ""],
+  ["tool_call_id", () => ""],
+  ["decision", () => ""],
+  ["finding_count", () => 0],
+  ["findings", () => [], decodeActivityFinding]
+];
+function decodeActivityEntry(body) {
+  return decodeWith(body, "ActivityEntry", ACTIVITYENTRY_FIELDS);
+}
+var OVERVIEWENFORCER_FIELDS = [
+  ["running", () => false],
+  ["blocked_total", () => 0],
+  ["firewall_dropped", () => 0]
+];
+function decodeOverviewEnforcer(body) {
+  return decodeWith(body, "OverviewEnforcer", OVERVIEWENFORCER_FIELDS);
+}
+var OVERVIEWHEALTHITEM_FIELDS = [
+  ["message", () => ""],
+  ["what_to_do", () => ""],
+  ["red", () => false],
+  ["kind", () => "info"]
+];
+function decodeOverviewHealthItem(body) {
+  return decodeWith(body, "OverviewHealthItem", OVERVIEWHEALTHITEM_FIELDS);
+}
+var OVERVIEW_FIELDS = [
+  ["today_checked", () => 0],
+  ["enforcer", () => decodeOverviewEnforcer({}), decodeOverviewEnforcer],
+  ["items", () => [], decodeOverviewHealthItem],
+  ["ruleset_age", () => null]
+];
+function decodeOverview(body) {
+  return decodeWith(body, "Overview", OVERVIEW_FIELDS);
+}
+var LOCALTHREAT_FIELDS = [
+  ["identifier", () => ""],
+  ["category", () => "other"],
+  ["severity", () => "info"],
+  ["title", () => ""],
+  ["source", () => ""],
+  ["confirmed", () => false],
+  ["tool", () => ""],
+  ["at", () => 0],
+  ["found_in", () => ""],
+  ["decision", () => ""],
+  ["occurrence", () => ""],
+  ["sandbox", () => false]
+];
+function decodeLocalThreat(body) {
+  return decodeWith(body, "LocalThreat", LOCALTHREAT_FIELDS);
+}
+var LOCALEVENT_FIELDS = [
+  ["kind", () => "tool"],
+  ["at", () => 0],
+  ["tool", () => ""],
+  ["model", () => ""],
+  ["provider", () => ""],
+  ["tool_call_id", () => ""],
+  ["result_status", () => ""],
+  ["duration_ms", () => 0],
+  ["path", () => ""],
+  ["mode", () => ""],
+  ["ecosystem", () => ""],
+  ["package", () => ""],
+  ["version", () => ""],
+  ["threats", () => [], decodeLocalThreat]
+];
+function decodeLocalEvent(body) {
+  return decodeWith(body, "LocalEvent", LOCALEVENT_FIELDS);
+}
+var LOCALSESSION_FIELDS = [
+  ["id", () => ""],
+  ["short_id", () => ""],
+  ["agent", () => ""],
+  ["model", () => ""],
+  ["status", () => "active"],
+  ["ended", () => false],
+  ["start", () => 0],
+  ["end", () => 0],
+  ["duration_ms", () => 0],
+  ["threat_count", () => 0],
+  ["max_severity", () => ""],
+  ["tool_count", () => 0],
+  ["sandbox", () => false],
+  ["events", () => [], decodeLocalEvent]
+];
+function decodeLocalSession(body) {
+  return decodeWith(body, "LocalSession", LOCALSESSION_FIELDS);
+}
+var LOCALGRAPH_FIELDS = [
+  ["sessions", () => [], decodeLocalSession],
+  ["session_count", () => 0],
+  ["threat_count", () => 0],
+  ["sandbox", () => false]
+];
+function decodeLocalGraph(body) {
+  return decodeWith(body, "LocalGraph", LOCALGRAPH_FIELDS);
+}
+var SHIELDEVENTFACT_FIELDS = [
+  ["label", null],
+  ["value", () => ""],
+  ["mono", () => false]
+];
+function decodeShieldEventFact(body) {
+  return decodeWith(body, "ShieldEventFact", SHIELDEVENTFACT_FIELDS);
+}
+var SHIELDEVENTSTEP_FIELDS = [
+  ["type", null],
+  ["at", () => 0],
+  ["tool", () => ""],
+  ["label", () => ""],
+  ["result", () => ""],
+  ["threats", () => []],
+  ["threat_titles", () => []],
+  ["this", () => false]
+];
+function decodeShieldEventStep(body) {
+  return decodeWith(body, "ShieldEventStep", SHIELDEVENTSTEP_FIELDS);
+}
+var SHIELDEVENTSESSION_FIELDS = [
+  ["id", () => ""],
+  ["agent", () => ""],
+  ["model", () => ""],
+  ["start", () => ""],
+  ["end", () => ""],
+  ["status", () => ""],
+  ["steps", () => 0]
+];
+function decodeShieldEventSession(body) {
+  return decodeWith(body, "ShieldEventSession", SHIELDEVENTSESSION_FIELDS);
+}
+var SHIELDEVENT_FIELDS = [
+  ["at", null],
+  ["identifier", null],
+  ["title", () => ""],
+  ["severity", () => ""],
+  ["outcome", () => ""],
+  ["tool", () => ""],
+  ["command", () => ""],
+  ["asked", () => ""],
+  ["logo", () => ""],
+  ["story", () => ""],
+  ["session", () => decodeShieldEventSession({}), decodeShieldEventSession],
+  ["what_to_do", () => []],
+  ["facts", () => [], decodeShieldEventFact],
+  ["timeline", () => [], decodeShieldEventStep],
+  ["event_id", () => ""],
+  ["sandbox", () => false]
+];
+function decodeShieldEvent(body) {
+  return decodeWith(body, "ShieldEvent", SHIELDEVENT_FIELDS);
+}
+var PROTECTEDITEM_FIELDS = [
+  ["item", null],
+  ["kind", null],
+  ["exists", () => false],
+  ["hits", () => 0],
+  ["built_in", () => false],
+  ["enforced", () => false],
+  ["enforcement", () => ""]
+];
+function decodeProtectedItem(body) {
+  return decodeWith(body, "ProtectedItem", PROTECTEDITEM_FIELDS);
+}
+var FILEREFUSAL_FIELDS = [
+  ["at", null],
+  ["kind", null],
+  ["item", null],
+  ["path", null],
+  ["route", () => ""],
+  ["agent", () => ""],
+  ["tool", () => ""],
+  ["decision", () => ""],
+  ["instance", () => ""],
+  ["sub_agent", () => ""]
+];
+function decodeFileRefusal(body) {
+  return decodeWith(body, "FileRefusal", FILEREFUSAL_FIELDS);
+}
+var FILECHANGE_FIELDS = [
+  ["cursor", null],
+  ["at", null],
+  ["path", null],
+  ["kind", null],
+  ["item", null],
+  ["scope", null],
+  ["program", () => ""]
+];
+function decodeFileChange(body) {
+  return decodeWith(body, "FileChange", FILECHANGE_FIELDS);
+}
+var SANDBOXLAYER_FIELDS = [
+  ["layer", null],
+  ["enforced", null],
+  ["note", () => ""]
+];
+function decodeSandboxLayer(body) {
+  return decodeWith(body, "SandboxLayer", SANDBOXLAYER_FIELDS);
+}
+var SANDBOXLAUNCH_FIELDS = [
+  ["launch", null],
+  ["covered", () => false],
+  ["how", () => ""]
+];
+function decodeSandboxLaunch(body) {
+  return decodeWith(body, "SandboxLaunch", SANDBOXLAUNCH_FIELDS);
+}
+var SANDBOXAGENT_FIELDS = [
+  ["id", null],
+  ["name", null],
+  ["commands", () => []],
+  ["sandboxed", () => false],
+  ["launcher", () => false],
+  ["protection", () => "hooks"],
+  ["protection_label", () => ""],
+  ["protection_note", () => ""]
+];
+function decodeSandboxAgent(body) {
+  return decodeWith(body, "SandboxAgent", SANDBOXAGENT_FIELDS);
+}
+var SANDBOXAPP_FIELDS = [
+  ["id", null],
+  ["name", null],
+  ["installed", () => false],
+  ["note", () => ""]
+];
+function decodeSandboxApp(body) {
+  return decodeWith(body, "SandboxApp", SANDBOXAPP_FIELDS);
+}
+var SANDBOXSTATUS_FIELDS = [
+  ["unavailable", () => ""],
+  ["layers", () => [], decodeSandboxLayer],
+  ["profile", () => ""],
+  ["on_path", () => false],
+  ["restart_note", () => ""],
+  ["agents", () => [], decodeSandboxAgent],
+  ["coverage", () => [], decodeSandboxLaunch],
+  ["apps", () => [], decodeSandboxApp]
+];
+function decodeSandboxStatus(body) {
+  return decodeWith(body, "SandboxStatus", SANDBOXSTATUS_FIELDS);
+}
+var PROTECTREQUEST_FIELDS = [
+  ["path", null]
+];
+function decodeProtectRequest(body) {
+  return decodeWith(body, "ProtectRequest", PROTECTREQUEST_FIELDS);
+}
+var OPENINSANDBOX_FIELDS = [
+  ["app", null]
+];
+function decodeOpenInSandbox(body) {
+  return decodeWith(body, "OpenInSandbox", OPENINSANDBOX_FIELDS);
+}
+var SANDBOXOPENED_FIELDS = [
+  ["message", () => ""]
+];
+function decodeSandboxOpened(body) {
+  return decodeWith(body, "SandboxOpened", SANDBOXOPENED_FIELDS);
+}
+var PERMISSION_FIELDS = [
+  ["capability", null],
+  ["mode", null],
+  ["agent", () => null],
+  ["project", () => null]
+];
+function decodePermission(body) {
+  return decodeWith(body, "Permission", PERMISSION_FIELDS);
+}
+var PERMISSIONCHANGE_FIELDS = [
+  ["capability", null],
+  ["mode", null],
+  ["agents", () => []],
+  ["project", () => null],
+  ["ports", () => []]
+];
+function decodePermissionChange(body) {
+  return decodeWith(body, "PermissionChange", PERMISSIONCHANGE_FIELDS);
+}
+var ASKHELDBACK_FIELDS = [
+  ["agent", () => ""],
+  ["instance", () => ""],
+  ["capability", () => ""],
+  ["asked", () => 0],
+  ["until", () => 0],
+  ["text", () => ""]
+];
+function decodeAskHeldBack(body) {
+  return decodeWith(body, "AskHeldBack", ASKHELDBACK_FIELDS);
+}
+var CATALOGUEPERMISSION_FIELDS = [
+  ["id", null],
+  ["name", null],
+  ["unlocks", () => ""],
+  ["when_blocked", () => ""],
+  ["cost", () => ""],
+  ["default", () => "block"],
+  ["modes", () => []],
+  ["mode", () => "block"],
+  ["set_here", () => false],
+  ["applies", () => "now"],
+  ["applies_line", () => ""],
+  ["controllable", () => true],
+  ["note", () => ""],
+  ["ports", () => false]
+];
+function decodeCataloguePermission(body) {
+  return decodeWith(body, "CataloguePermission", CATALOGUEPERMISSION_FIELDS);
+}
+var PERMISSIONRULE_FIELDS = [
+  ["permission", null],
+  ["mode", null],
+  ["agent", () => ""],
+  ["project", () => ""],
+  ["project_shown", () => ""],
+  ["target", () => ""],
+  ["ports", () => []]
+];
+function decodePermissionRule(body) {
+  return decodeWith(body, "PermissionRule", PERMISSIONRULE_FIELDS);
+}
+var FOLDERRULE_FIELDS = [
+  ["path", null],
+  ["access", null],
+  ["agent", () => ""],
+  ["project", () => ""],
+  ["path_shown", () => ""],
+  ["project_shown", () => ""]
+];
+function decodeFolderRule(body) {
+  return decodeWith(body, "FolderRule", FOLDERRULE_FIELDS);
+}
+var UNREADRULE_FIELDS = [
+  ["id", null],
+  ["list", null],
+  ["text", () => ""],
+  ["why", () => ""]
+];
+function decodeUnreadRule(body) {
+  return decodeWith(body, "UnreadRule", UNREADRULE_FIELDS);
+}
+var OPENPLACE_FIELDS = [
+  ["path", null],
+  ["path_shown", () => ""],
+  ["refused", () => false]
+];
+function decodeOpenPlace(body) {
+  return decodeWith(body, "OpenPlace", OPENPLACE_FIELDS);
+}
+var RESTARTNEEDED_FIELDS = [
+  ["instance", null],
+  ["agent", () => ""],
+  ["name", () => ""],
+  ["note", () => ""],
+  ["pid", () => null]
+];
+function decodeRestartNeeded(body) {
+  return decodeWith(body, "RestartNeeded", RESTARTNEEDED_FIELDS);
+}
+var NAMEDRULE_FIELDS = [
+  ["name", null],
+  ["why", () => ""],
+  ["permission", () => ""]
+];
+function decodeNamedRule(body) {
+  return decodeWith(body, "NamedRule", NAMEDRULE_FIELDS);
+}
+var SCOPEAGENT_FIELDS = [
+  ["id", null],
+  ["name", () => ""],
+  ["sandboxed", () => false]
+];
+function decodeScopeAgent(body) {
+  return decodeWith(body, "ScopeAgent", SCOPEAGENT_FIELDS);
+}
+var PERMISSIONCATALOGUE_FIELDS = [
+  ["scope_agent", () => ""],
+  ["scope_project", () => ""],
+  ["scope_words", () => ""],
+  ["sandbox_unavailable", () => ""],
+  ["loosening_note", () => ""],
+  ["permissions", () => [], decodeCataloguePermission],
+  ["rules", () => [], decodePermissionRule],
+  ["folders", () => [], decodeFolderRule],
+  ["unread", () => [], decodeUnreadRule],
+  ["open_places", () => [], decodeOpenPlace],
+  ["not_closed", () => [], decodeOpenPlace],
+  ["restart_needed", () => [], decodeRestartNeeded],
+  ["always_on", () => [], decodeNamedRule],
+  ["always_blocked", () => [], decodeNamedRule],
+  ["never", () => [], decodeNamedRule],
+  ["not_controllable", () => [], decodeNamedRule],
+  ["scope_agents", () => [], decodeScopeAgent],
+  ["hooks_only_note", () => ""]
+];
+function decodePermissionCatalogue(body) {
+  return decodeWith(body, "PermissionCatalogue", PERMISSIONCATALOGUE_FIELDS);
+}
+var PERMISSIONCLEAR_FIELDS = [
+  ["permission", () => ""],
+  ["agent", () => ""],
+  ["project", () => ""],
+  ["target", () => ""],
+  ["row", () => ""]
+];
+function decodePermissionClear(body) {
+  return decodeWith(body, "PermissionClear", PERMISSIONCLEAR_FIELDS);
+}
+var FOLDERSET_FIELDS = [
+  ["path", null],
+  ["access", null],
+  ["agent", () => ""],
+  ["project", () => ""]
+];
+function decodeFolderSet(body) {
+  return decodeWith(body, "FolderSet", FOLDERSET_FIELDS);
+}
+var FOLDERCLEAR_FIELDS = [
+  ["path", () => ""],
+  ["agent", () => ""],
+  ["project", () => ""],
+  ["row", () => ""]
+];
+function decodeFolderClear(body) {
+  return decodeWith(body, "FolderClear", FOLDERCLEAR_FIELDS);
+}
+var OPENPLACECHANGE_FIELDS = [
+  ["path", () => ""],
+  ["row", () => ""]
+];
+function decodeOpenPlaceChange(body) {
+  return decodeWith(body, "OpenPlaceChange", OPENPLACECHANGE_FIELDS);
+}
+var AGENTSTOP_FIELDS = [
+  ["instance", null]
+];
+function decodeAgentStop(body) {
+  return decodeWith(body, "AgentStop", AGENTSTOP_FIELDS);
+}
+var ADDRESSINFO_FIELDS = [
+  ["ip", null],
+  ["domain", () => ""],
+  ["seen_at", () => null],
+  ["source", () => ""],
+  ["country", () => "unknown"],
+  ["network", () => "unknown"]
+];
+function decodeAddressInfo(body) {
+  return decodeWith(body, "AddressInfo", ADDRESSINFO_FIELDS);
+}
+var DISKUSE_FIELDS = [
+  ["mount", null],
+  ["percent", () => 0],
+  ["total", () => 0],
+  ["used", () => 0],
+  ["free", () => 0]
+];
+function decodeDiskUse(body) {
+  return decodeWith(body, "DiskUse", DISKUSE_FIELDS);
+}
+var MEMORYUSE_FIELDS = [
+  ["total", () => 0],
+  ["available", () => 0],
+  ["used", () => 0],
+  ["wired", () => 0],
+  ["active", () => 0],
+  ["inactive", () => 0],
+  ["free", () => 0],
+  ["swap_total", () => 0],
+  ["swap_used", () => 0],
+  ["swap_percent", () => 0]
+];
+function decodeMemoryUse(body) {
+  return decodeWith(body, "MemoryUse", MEMORYUSE_FIELDS);
+}
+var NETWORKINTERFACE_FIELDS = [
+  ["name", null],
+  ["up", () => false],
+  ["speed_mbps", () => 0],
+  ["loopback", () => false],
+  ["bytes_in", () => 0],
+  ["bytes_out", () => 0],
+  ["packets_in", () => 0],
+  ["packets_out", () => 0],
+  ["errors", () => 0],
+  ["drops", () => 0],
+  ["rate_in", () => 0],
+  ["rate_out", () => 0]
+];
+function decodeNetworkInterface(body) {
+  return decodeWith(body, "NetworkInterface", NETWORKINTERFACE_FIELDS);
+}
+var BATTERY_FIELDS = [
+  ["percent", () => 0],
+  ["plugged", () => false],
+  ["seconds_left", () => null]
+];
+function decodeBattery(body) {
+  return decodeWith(body, "Battery", BATTERY_FIELDS);
+}
+var SYSTEMSTATUS_FIELDS = [
+  ["taken_at", () => 0],
+  ["cpu_percent", () => 0],
+  ["memory_percent", () => 0],
+  ["disks", () => [], decodeDiskUse],
+  ["uptime_seconds", () => 0],
+  ["cpu_cores", () => []],
+  ["cpu_load", () => []],
+  ["cpu_logical", () => 0],
+  ["cpu_physical", () => 0],
+  ["memory", () => decodeMemoryUse({}), decodeMemoryUse],
+  ["disk_read_rate", () => 0],
+  ["disk_write_rate", () => 0],
+  ["interfaces", () => [], decodeNetworkInterface],
+  ["processes", () => 0],
+  ["battery", () => null, decodeBattery]
+];
+function decodeSystemStatus(body) {
+  return decodeWith(body, "SystemStatus", SYSTEMSTATUS_FIELDS);
+}
+var APPCONNECTION_FIELDS = [
+  ["remote_ip", null],
+  ["remote_port", () => 0],
+  ["direction", () => "out"],
+  ["local", () => false],
+  ["threat", () => ""],
+  ["protocol", () => ""],
+  ["bytes_in", () => 0],
+  ["bytes_out", () => 0],
+  ["rate_in", () => 0],
+  ["rate_out", () => 0],
+  ["dropped", () => false],
+  ["cut", () => false]
+];
+function decodeAppConnection(body) {
+  return decodeWith(body, "AppConnection", APPCONNECTION_FIELDS);
+}
+var APPTRAFFIC_FIELDS = [
+  ["name", null],
+  ["agent", () => ""],
+  ["connections", () => [], decodeAppConnection],
+  ["pid", () => 0],
+  ["blackbox", () => false],
+  ["bytes_in", () => 0],
+  ["bytes_out", () => 0],
+  ["rate_in", () => 0],
+  ["rate_out", () => 0],
+  ["local_rate_in", () => 0],
+  ["local_rate_out", () => 0]
+];
+function decodeAppTraffic(body) {
+  return decodeWith(body, "AppTraffic", APPTRAFFIC_FIELDS);
+}
+var NETWORKTRAFFIC_FIELDS = [
+  ["taken_at", () => 0],
+  ["available", () => true],
+  ["reason", () => ""],
+  ["rate_in", () => 0],
+  ["rate_out", () => 0],
+  ["local_rate_in", () => 0],
+  ["local_rate_out", () => 0],
+  ["apps", () => [], decodeAppTraffic],
+  ["threats", () => 0]
+];
+function decodeNetworkTraffic(body) {
+  return decodeWith(body, "NetworkTraffic", NETWORKTRAFFIC_FIELDS);
+}
+var PUBLICLIST_FIELDS = [
+  ["id", null],
+  ["name", () => ""],
+  ["names", () => 0],
+  ["problem", () => ""],
+  ["refused", () => ""],
+  ["copy_date", () => ""]
+];
+function decodePublicList(body) {
+  return decodeWith(body, "PublicList", PUBLICLIST_FIELDS);
+}
+var BRUTEFORCE_FIELDS = [
+  ["enabled", () => false],
+  ["failures", () => 0],
+  ["window_minutes", () => 0],
+  ["block_minutes", () => 0]
+];
+function decodeBruteForce(body) {
+  return decodeWith(body, "BruteForce", BRUTEFORCE_FIELDS);
+}
+var AUTOBLOCK_FIELDS = [
+  ["in_force", () => false],
+  ["because", () => ""]
+];
+function decodeAutoBlock(body) {
+  return decodeWith(body, "AutoBlock", AUTOBLOCK_FIELDS);
+}
+var BLOCKEDADDRESS_FIELDS = [
+  ["ip", null],
+  ["reason", () => ""],
+  ["until", () => 0]
+];
+function decodeBlockedAddress(body) {
+  return decodeWith(body, "BlockedAddress", BLOCKEDADDRESS_FIELDS);
+}
+var FAILEDLOGIN_FIELDS = [
+  ["ip", null],
+  ["count", () => 0],
+  ["users", () => []],
+  ["last", () => 0]
+];
+function decodeFailedLogin(body) {
+  return decodeWith(body, "FailedLogin", FAILEDLOGIN_FIELDS);
+}
+var PROGRAMSIGNATURE_FIELDS = [
+  ["kind", null],
+  ["signer", () => ""],
+  ["team", () => ""],
+  ["notarised", () => false],
+  ["bundle_id", () => ""],
+  ["app_name", () => ""],
+  ["version", () => ""]
+];
+function decodeProgramSignature(body) {
+  return decodeWith(body, "ProgramSignature", PROGRAMSIGNATURE_FIELDS);
+}
+var EXPOSEDLISTENER_FIELDS = [
+  ["protocol", () => ""],
+  ["address", () => ""],
+  ["port", () => 0],
+  ["program", () => ""],
+  ["pid", () => 0],
+  ["service", () => ""],
+  ["risk", () => "checking"],
+  ["why", () => ""],
+  ["signature", () => null, decodeProgramSignature],
+  ["first_seen", () => null],
+  ["own", () => false],
+  ["claims_own", () => false]
+];
+function decodeExposedListener(body) {
+  return decodeWith(body, "ExposedListener", EXPOSEDLISTENER_FIELDS);
+}
+var STARTUPITEM_FIELDS = [
+  ["kind", () => ""],
+  ["kind_name", () => ""],
+  ["id", () => ""],
+  ["label", () => ""],
+  ["program", () => ""],
+  ["risk", () => "checking"],
+  ["why", () => ""],
+  ["signature", () => null, decodeProgramSignature],
+  ["added_at", () => null],
+  ["own", () => false],
+  ["claims_own", () => false]
+];
+function decodeStartupItem(body) {
+  return decodeWith(body, "StartupItem", STARTUPITEM_FIELDS);
+}
+var TAMPERSTATUS_FIELDS = [
+  ["checked", () => false],
+  ["dns_shield", () => null],
+  ["dns_servers", () => []],
+  ["dns_ok", () => null],
+  ["proxy", () => []],
+  ["vpn_count", () => 0],
+  ["firewall", () => ""],
+  ["guard", () => null]
+];
+function decodeTamperStatus(body) {
+  return decodeWith(body, "TamperStatus", TAMPERSTATUS_FIELDS);
+}
+var EXPOSUREVIEW_FIELDS = [
+  ["watching", () => false],
+  ["updated_at", () => null],
+  ["listeners", () => [], decodeExposedListener],
+  ["startup", () => [], decodeStartupItem],
+  ["tamper", () => null, decodeTamperStatus]
+];
+function decodeExposureView(body) {
+  return decodeWith(body, "ExposureView", EXPOSUREVIEW_FIELDS);
+}
+var POSTURECHECK_FIELDS = [
+  ["id", null],
+  ["title", () => ""],
+  ["status", () => "unknown"],
+  ["why", () => ""],
+  ["fix", () => ""],
+  ["settings", () => ""],
+  ["detail", () => ""],
+  ["weight", () => 0]
+];
+function decodePostureCheck(body) {
+  return decodeWith(body, "PostureCheck", POSTURECHECK_FIELDS);
+}
+var POSTUREVIEW_FIELDS = [
+  ["watching", () => false],
+  ["checked", () => false],
+  ["updated_at", () => null],
+  ["score", () => null],
+  ["checks", () => [], decodePostureCheck],
+  ["wanted", () => []],
+  ["applied", () => []]
+];
+function decodePostureView(body) {
+  return decodeWith(body, "PostureView", POSTUREVIEW_FIELDS);
+}
+var POSTUREFIX_FIELDS = [
+  ["fix", null],
+  ["apply", () => true]
+];
+function decodePostureFix(body) {
+  return decodeWith(body, "PostureFix", POSTUREFIX_FIELDS);
+}
+var POSTUREFIXES_FIELDS = [
+  ["wanted", () => []]
+];
+function decodePostureFixes(body) {
+  return decodeWith(body, "PostureFixes", POSTUREFIXES_FIELDS);
+}
+var POSTUREREFRESHREQUESTED_FIELDS = [
+  ["refresh", () => 0]
+];
+function decodePostureRefreshRequested(body) {
+  return decodeWith(body, "PostureRefreshRequested", POSTUREREFRESHREQUESTED_FIELDS);
+}
+var TAMPERGUARDCHANGE_FIELDS = [
+  ["on", null]
+];
+function decodeTamperGuardChange(body) {
+  return decodeWith(body, "TamperGuardChange", TAMPERGUARDCHANGE_FIELDS);
+}
+var TAMPERGUARDSTATE_FIELDS = [
+  ["on", () => false]
+];
+function decodeTamperGuardState(body) {
+  return decodeWith(body, "TamperGuardState", TAMPERGUARDSTATE_FIELDS);
+}
+var ENFORCERSTATUS_FIELDS = [
+  ["installed", () => false],
+  ["running", () => false],
+  ["dns_active", () => false],
+  ["firewall_active", () => false],
+  ["cut_active", () => false],
+  ["ssh_lockdown_active", () => false],
+  ["remote_lock_active", () => false],
+  ["errors", () => ({})],
+  ["pf_enabled", () => null],
+  ["resolver_ok", () => null],
+  ["cut_total", () => 0],
+  ["reported_at", () => null],
+  ["queries", () => 0],
+  ["firewall_dropped", () => 0],
+  ["blocked_total", () => 0]
+];
+function decodeEnforcerStatus(body) {
+  return decodeWith(body, "EnforcerStatus", ENFORCERSTATUS_FIELDS);
+}
+var GRAPHSTATE_FIELDS = [
+  ["ready", () => false],
+  ["reachable", () => null],
+  ["loading", () => false],
+  ["keeping_last_lists", () => false],
+  ["syncing", () => false],
+  ["complete", () => false],
+  ["domains", () => 0],
+  ["ips", () => 0]
+];
+function decodeGraphState(body) {
+  return decodeWith(body, "GraphState", GRAPHSTATE_FIELDS);
+}
+var BLOCKEDNAME_FIELDS = [
+  ["domain", null],
+  ["list", () => ""],
+  ["count", () => 0],
+  ["at", () => 0]
+];
+function decodeBlockedName(body) {
+  return decodeWith(body, "BlockedName", BLOCKEDNAME_FIELDS);
+}
+var NETWORKALERT_FIELDS = [
+  ["kind", null],
+  ["at", () => 0],
+  ["severity", () => "info"],
+  ["text", () => ""],
+  ["title", () => ""]
+];
+function decodeNetworkAlert(body) {
+  return decodeWith(body, "NetworkAlert", NETWORKALERT_FIELDS);
+}
+var NETWORKOVERVIEW_FIELDS = [
+  ["protections", () => []],
+  ["blocking", () => false],
+  ["helper", () => false],
+  ["addons", () => false],
+  ["enforcer", () => decodeEnforcerStatus({}), decodeEnforcerStatus],
+  ["graph", () => decodeGraphState({}), decodeGraphState],
+  ["top_blocked", () => [], decodeBlockedName],
+  ["alerts", () => [], decodeNetworkAlert]
+];
+function decodeNetworkOverview(body) {
+  return decodeWith(body, "NetworkOverview", NETWORKOVERVIEW_FIELDS);
+}
+var REMOTEWHO_FIELDS = [
+  ["ip", null],
+  ["tailscale_name", () => ""],
+  ["host", () => ""]
+];
+function decodeRemoteWho(body) {
+  return decodeWith(body, "RemoteWho", REMOTEWHO_FIELDS);
+}
+var REMOTEPROCESS_FIELDS = [
+  ["pid", null],
+  ["name", () => ""],
+  ["path", () => ""]
+];
+function decodeRemoteProcess(body) {
+  return decodeWith(body, "RemoteProcess", REMOTEPROCESS_FIELDS);
+}
+var REMOTESESSION_FIELDS = [
+  ["id", null],
+  ["how", () => ""],
+  ["how_label", () => ""],
+  ["method", () => ""],
+  ["fingerprint", () => ""],
+  ["user", () => ""],
+  ["remote_ip", () => ""],
+  ["remote_port", () => 0],
+  ["local_port", () => 0],
+  ["pid", () => 0],
+  ["started", () => 0],
+  ["duration", () => 0],
+  ["who", () => null, decodeRemoteWho],
+  ["processes", () => [], decodeRemoteProcess]
+];
+function decodeRemoteSession(body) {
+  return decodeWith(body, "RemoteSession", REMOTESESSION_FIELDS);
+}
+var REMOTEALERT_FIELDS = [
+  ["kind", null],
+  ["at", () => 0],
+  ["severity", () => "info"],
+  ["text", () => ""],
+  ["remote_ip", () => ""]
+];
+function decodeRemoteAlert(body) {
+  return decodeWith(body, "RemoteAlert", REMOTEALERT_FIELDS);
+}
+var REMOTESERVICE_FIELDS = [
+  ["id", null],
+  ["label", () => ""],
+  ["on", () => false]
+];
+function decodeRemoteService(body) {
+  return decodeWith(body, "RemoteService", REMOTESERVICE_FIELDS);
+}
+var REMOTETOOL_FIELDS = [
+  ["id", null],
+  ["name", () => ""],
+  ["kind", () => "app"],
+  ["pids", () => []],
+  ["active", () => false],
+  ["ports", () => []]
+];
+function decodeRemoteTool(body) {
+  return decodeWith(body, "RemoteTool", REMOTETOOL_FIELDS);
+}
+var REMOTEACCESS_FIELDS = [
+  ["watching", () => false],
+  ["lock", () => false],
+  ["lock_active", () => false],
+  ["brute_force", () => decodeBruteForce({}), decodeBruteForce],
+  ["auto_block", () => decodeAutoBlock({}), decodeAutoBlock],
+  ["blocked", () => [], decodeBlockedAddress],
+  ["failed_logins", () => [], decodeFailedLogin],
+  ["sessions", () => [], decodeRemoteSession],
+  ["recent", () => [], decodeRemoteAlert],
+  ["failed_timeline", () => []],
+  ["services", () => [], decodeRemoteService],
+  ["apps", () => [], decodeRemoteTool],
+  ["tunnels", () => [], decodeRemoteTool]
+];
+function decodeRemoteAccess(body) {
+  return decodeWith(body, "RemoteAccess", REMOTEACCESS_FIELDS);
+}
+var REMOTELOCK_FIELDS = [
+  ["lock", () => false],
+  ["brute_force", () => decodeBruteForce({}), decodeBruteForce],
+  ["blocked", () => [], decodeBlockedAddress]
+];
+function decodeRemoteLock(body) {
+  return decodeWith(body, "RemoteLock", REMOTELOCK_FIELDS);
+}
+var SESSIONEND_FIELDS = [
+  ["session_id", null]
+];
+function decodeSessionEnd(body) {
+  return decodeWith(body, "SessionEnd", SESSIONEND_FIELDS);
+}
+var SESSIONENDREQUESTED_FIELDS = [
+  ["requested", () => true],
+  ["session_id", () => ""]
+];
+function decodeSessionEndRequested(body) {
+  return decodeWith(body, "SessionEndRequested", SESSIONENDREQUESTED_FIELDS);
+}
+var ADDRESSBLOCK_FIELDS = [
+  ["ip", null],
+  ["minutes", () => 60]
+];
+function decodeAddressBlock(body) {
+  return decodeWith(body, "AddressBlock", ADDRESSBLOCK_FIELDS);
+}
+var SSHSETTINGSCHANGE_FIELDS = [
+  ["level", () => null],
+  ["remove_unreadable", () => []]
+];
+function decodeSshSettingsChange(body) {
+  return decodeWith(body, "SshSettingsChange", SSHSETTINGSCHANGE_FIELDS);
+}
+var SSHKEYAPPROVAL_FIELDS = [
+  ["fingerprint", null],
+  ["users", () => []],
+  ["label", () => ""]
+];
+function decodeSshKeyApproval(body) {
+  return decodeWith(body, "SshKeyApproval", SSHKEYAPPROVAL_FIELDS);
+}
+var SSHKEYCHOICE_FIELDS = [
+  ["fingerprint", null]
+];
+function decodeSshKeyChoice(body) {
+  return decodeWith(body, "SshKeyChoice", SSHKEYCHOICE_FIELDS);
+}
+var SSHKEYREMOVAL_FIELDS = [
+  ["user", null],
+  ["fingerprint", null]
+];
+function decodeSshKeyRemoval(body) {
+  return decodeWith(body, "SshKeyRemoval", SSHKEYREMOVAL_FIELDS);
+}
+var SSHKEYREMOVALREQUESTED_FIELDS = [
+  ["requested", () => true]
+];
+function decodeSshKeyRemovalRequested(body) {
+  return decodeWith(body, "SshKeyRemovalRequested", SSHKEYREMOVALREQUESTED_FIELDS);
+}
+var LISTSIZEACCEPTANCE_FIELDS = [
+  ["list", null]
+];
+function decodeListSizeAcceptance(body) {
+  return decodeWith(body, "ListSizeAcceptance", LISTSIZEACCEPTANCE_FIELDS);
+}
+var REMOTESETTINGSCHANGE_FIELDS = [
+  ["lock", () => null],
+  ["brute_force_enabled", () => null],
+  ["brute_force_failures", () => null],
+  ["brute_force_window_minutes", () => null],
+  ["brute_force_block_minutes", () => null]
+];
+function decodeRemoteSettingsChange(body) {
+  return decodeWith(body, "RemoteSettingsChange", REMOTESETTINGSCHANGE_FIELDS);
+}
+var ADDRESSUNBLOCK_FIELDS = [
+  ["ip", null]
+];
+function decodeAddressUnblock(body) {
+  return decodeWith(body, "AddressUnblock", ADDRESSUNBLOCK_FIELDS);
+}
+var FREEZE_FIELDS = [
+  ["reason", () => ""],
+  ["auto_release_seconds", () => 0]
+];
+function decodeFreeze(body) {
+  return decodeWith(body, "Freeze", FREEZE_FIELDS);
+}
+var UNFREEZE_FIELDS = [
+  ["by", () => "local"],
+  ["release_code", () => ""],
+  ["signature_hex", () => ""],
+  ["command_id", () => ""],
+  ["expires_at", () => 0],
+  ["machine_id", () => ""]
+];
+function decodeUnfreeze(body) {
+  return decodeWith(body, "Unfreeze", UNFREEZE_FIELDS);
+}
+var SHIELDSETTINGOPTION_FIELDS = [
+  ["id", null],
+  ["name", () => ""],
+  ["status", () => ""],
+  ["logo", () => ""],
+  ["note", () => ""]
+];
+function decodeShieldSettingOption(body) {
+  return decodeWith(body, "ShieldSettingOption", SHIELDSETTINGOPTION_FIELDS);
+}
+var SHIELDSETTINGFIELD_FIELDS = [
+  ["key", null],
+  ["kind", null],
+  ["label", () => ""],
+  ["help", () => ""],
+  ["options", () => [], decodeShieldSettingOption],
+  ["pattern", () => ""],
+  ["guards_key_places", () => false]
+];
+function decodeShieldSettingField(body) {
+  return decodeWith(body, "ShieldSettingField", SHIELDSETTINGFIELD_FIELDS);
+}
+var SHIELDSETTINGVALUES_FIELDS = [
+  ["key", null],
+  ["values", () => []]
+];
+function decodeShieldSettingValues(body) {
+  return decodeWith(body, "ShieldSettingValues", SHIELDSETTINGVALUES_FIELDS);
+}
+var SHIELDSETTINGUNREAD_FIELDS = [
+  ["option", null],
+  ["text", () => ""],
+  ["shown", () => ""],
+  ["why", () => ""]
+];
+function decodeShieldSettingUnread(body) {
+  return decodeWith(body, "ShieldSettingUnread", SHIELDSETTINGUNREAD_FIELDS);
+}
+var SHIELDSETTINGSFORM_FIELDS = [
+  ["id", null],
+  ["enabled", () => false],
+  ["fields", () => [], decodeShieldSettingField],
+  ["values", () => [], decodeShieldSettingValues],
+  ["problems", () => []],
+  ["unreadable", () => [], decodeShieldSettingUnread]
+];
+function decodeShieldSettingsForm(body) {
+  return decodeWith(body, "ShieldSettingsForm", SHIELDSETTINGSFORM_FIELDS);
+}
+var SHIELDSETTINGSCHANGE_FIELDS = [
+  ["enabled", () => null],
+  ["values", () => [], decodeShieldSettingValues],
+  ["remove_unreadable", () => [], decodeShieldSettingValues]
+];
+function decodeShieldSettingsChange(body) {
+  return decodeWith(body, "ShieldSettingsChange", SHIELDSETTINGSCHANGE_FIELDS);
+}
+var NOTIFICATIONPOLICYCHANGE_FIELDS = [
+  ["enabled", () => null],
+  ["security", () => null],
+  ["lifecycle", () => null],
+  ["digest", () => null],
+  ["watched", () => null],
+  ["details", () => null],
+  ["quiet_hours", () => null],
+  ["per_minute", () => null],
+  ["muted_agents", () => null],
+  ["digest_minutes", () => null]
+];
+function decodeNotificationPolicyChange(body) {
+  return decodeWith(body, "NotificationPolicyChange", NOTIFICATIONPOLICYCHANGE_FIELDS);
+}
+var NOTICE_FIELDS = [
+  ["id", null],
+  ["seq", () => 0],
+  ["at", () => 0],
+  ["category", () => ""],
+  ["kind", () => ""],
+  ["level", () => ""],
+  ["title", () => ""],
+  ["body", () => ""],
+  ["detail", () => ""],
+  ["agent", () => ""],
+  ["agent_name", () => ""],
+  ["instance", () => ""],
+  ["project", () => ""],
+  ["deliver", () => true],
+  ["held", () => ""],
+  ["delivery", () => ""]
+];
+function decodeNotice(body) {
+  return decodeWith(body, "Notice", NOTICE_FIELDS);
+}
+var NOTIFICATIONFEED_FIELDS = [
+  ["top", () => 0],
+  ["delivered", () => 0],
+  ["holder", () => ""],
+  ["notices", () => [], decodeNotice]
+];
+function decodeNotificationFeed(body) {
+  return decodeWith(body, "NotificationFeed", NOTIFICATIONFEED_FIELDS);
+}
+var LEASEREQUEST_FIELDS = [
+  ["holder", null],
+  ["seconds", () => 0]
+];
+function decodeLeaseRequest(body) {
+  return decodeWith(body, "LeaseRequest", LEASEREQUEST_FIELDS);
+}
+var NOTIFICATIONLEASE_FIELDS = [
+  ["holder", () => ""],
+  ["seconds", () => 0],
+  ["until", () => null],
+  ["delivered", () => 0]
+];
+function decodeNotificationLease(body) {
+  return decodeWith(body, "NotificationLease", NOTIFICATIONLEASE_FIELDS);
+}
+var DELIVEREDMARK_FIELDS = [
+  ["seq", null]
+];
+function decodeDeliveredMark(body) {
+  return decodeWith(body, "DeliveredMark", DELIVEREDMARK_FIELDS);
+}
+var DELIVEREDCURSOR_FIELDS = [
+  ["delivered", () => 0]
+];
+function decodeDeliveredCursor(body) {
+  return decodeWith(body, "DeliveredCursor", DELIVEREDCURSOR_FIELDS);
+}
+var NOTIFIERSTATE_FIELDS = [
+  ["kind", () => "none"],
+  ["available", () => false],
+  ["permission", () => "unknown"],
+  ["detail", () => ""],
+  ["settings", () => ""],
+  ["settings_label", () => ""],
+  ["can_ask", () => false],
+  ["screen_hidden", () => false]
+];
+function decodeNotifierState(body) {
+  return decodeWith(body, "NotifierState", NOTIFIERSTATE_FIELDS);
+}
+var NOTIFICATIONDELIVERY_FIELDS = [
+  ["outcome", () => "not-shown"],
+  ["detail", () => ""]
+];
+function decodeNotificationDelivery(body) {
+  return decodeWith(body, "NotificationDelivery", NOTIFICATIONDELIVERY_FIELDS);
+}
+var NOTIFICATIONTEST_FIELDS = [
+  ["sent", () => false],
+  ["delivery", () => decodeNotificationDelivery({}), decodeNotificationDelivery],
+  ["notifier", () => decodeNotifierState({}), decodeNotifierState]
+];
+function decodeNotificationTest(body) {
+  return decodeWith(body, "NotificationTest", NOTIFICATIONTEST_FIELDS);
+}
+var DECODERS2 = {
+  Health: decodeHealth,
+  Finding: decodeFinding,
+  Verdict: decodeVerdict,
+  CheckRequest: decodeCheckRequest,
+  AskChoice: decodeAskChoice,
+  Ask: decodeAsk,
+  AskRequest: decodeAskRequest,
+  AskAnswer: decodeAskAnswer,
+  Approval: decodeApproval,
+  ApprovalAnswer: decodeApprovalAnswer,
+  ApprovalChallenge: decodeApprovalChallenge,
+  Pairing: decodePairing,
+  PairingRequest: decodePairingRequest,
+  ShieldRow: decodeShieldRow,
+  ShieldSection: decodeShieldSection,
+  ShieldOption: decodeShieldOption,
+  ShieldStatus: decodeShieldStatus,
+  SshKey: decodeSshKey,
+  SshLogin: decodeSshLogin,
+  SshUnreadable: decodeSshUnreadable,
+  SshNote: decodeSshNote,
+  SshControl: decodeSshControl,
+  SshOrganisation: decodeSshOrganisation,
+  SshApproval: decodeSshApproval,
+  FreezeStatus: decodeFreezeStatus,
+  SshAccessStatus: decodeSshAccessStatus,
+  ProtectionState: decodeProtectionState,
+  ProtectionChange: decodeProtectionChange,
+  ListingAccepted: decodeListingAccepted,
+  NotificationPolicy: decodeNotificationPolicy,
+  Event: decodeEvent,
+  Job: decodeJob,
+  HookAnswer: decodeHookAnswer,
+  ErrorBody: decodeErrorBody,
+  CategorySetting: decodeCategorySetting,
+  CategoryChange: decodeCategoryChange,
+  Settings: decodeSettings,
+  SettingsChange: decodeSettingsChange,
+  PromptTextDeleted: decodePromptTextDeleted,
+  Agent: decodeAgent,
+  AgentProtection: decodeAgentProtection,
+  AgentAction: decodeAgentAction,
+  AgentInstance: decodeAgentInstance,
+  AgentHookSession: decodeAgentHookSession,
+  AgentCoverage: decodeAgentCoverage,
+  AgentHooksChanged: decodeAgentHooksChanged,
+  AgentProblem: decodeAgentProblem,
+  AgentProfile: decodeAgentProfile,
+  AgentProcess: decodeAgentProcess,
+  AgentFacet: decodeAgentFacet,
+  AgentHistoryFacets: decodeAgentHistoryFacets,
+  AgentInstructionFile: decodeAgentInstructionFile,
+  AgentScopeSettings: decodeAgentScopeSettings,
+  AgentMcpServer: decodeAgentMcpServer,
+  AgentProfileDetail: decodeAgentProfileDetail,
+  AttachedAgent: decodeAttachedAgent,
+  AgentAttachCoverage: decodeAgentAttachCoverage,
+  AgentProtectAll: decodeAgentProtectAll,
+  ConnectedAgent: decodeConnectedAgent,
+  AgentUnprotectedRun: decodeAgentUnprotectedRun,
+  ExportedInstance: decodeExportedInstance,
+  AgentMapTerm: decodeAgentMapTerm,
+  AgentMapSource: decodeAgentMapSource,
+  AgentMapProfiles: decodeAgentMapProfiles,
+  AgentMapScope: decodeAgentMapScope,
+  AgentMapLaunch: decodeAgentMapLaunch,
+  AgentMapEvent: decodeAgentMapEvent,
+  AgentMapCoverage: decodeAgentMapCoverage,
+  AgentMapInstalled: decodeAgentMapInstalled,
+  AgentMapEntry: decodeAgentMapEntry,
+  AgentMap: decodeAgentMap,
+  ConversationTurn: decodeConversationTurn,
+  FindingConversation: decodeFindingConversation,
+  KeptPrompt: decodeKeptPrompt,
+  PromptTextState: decodePromptTextState,
+  WatchSuggestion: decodeWatchSuggestion,
+  TierProgress: decodeTierProgress,
+  GraphSyncProgress: decodeGraphSyncProgress,
+  LookupSource: decodeLookupSource,
+  ThreatStatus: decodeThreatStatus,
+  ThreatMatch: decodeThreatMatch,
+  CommunityStats: decodeCommunityStats,
+  GraphCount: decodeGraphCount,
+  GraphRow: decodeGraphRow,
+  GraphPage: decodeGraphPage,
+  CommunityStanding: decodeCommunityStanding,
+  ThreatRule: decodeThreatRule,
+  ShieldAddition: decodeShieldAddition,
+  ShieldAdditionInfo: decodeShieldAdditionInfo,
+  AdditionChange: decodeAdditionChange,
+  ActivityFinding: decodeActivityFinding,
+  ActivityEntry: decodeActivityEntry,
+  OverviewEnforcer: decodeOverviewEnforcer,
+  OverviewHealthItem: decodeOverviewHealthItem,
+  Overview: decodeOverview,
+  LocalThreat: decodeLocalThreat,
+  LocalEvent: decodeLocalEvent,
+  LocalSession: decodeLocalSession,
+  LocalGraph: decodeLocalGraph,
+  ShieldEventFact: decodeShieldEventFact,
+  ShieldEventStep: decodeShieldEventStep,
+  ShieldEventSession: decodeShieldEventSession,
+  ShieldEvent: decodeShieldEvent,
+  ProtectedItem: decodeProtectedItem,
+  FileRefusal: decodeFileRefusal,
+  FileChange: decodeFileChange,
+  SandboxLayer: decodeSandboxLayer,
+  SandboxLaunch: decodeSandboxLaunch,
+  SandboxAgent: decodeSandboxAgent,
+  SandboxApp: decodeSandboxApp,
+  SandboxStatus: decodeSandboxStatus,
+  ProtectRequest: decodeProtectRequest,
+  OpenInSandbox: decodeOpenInSandbox,
+  SandboxOpened: decodeSandboxOpened,
+  Permission: decodePermission,
+  PermissionChange: decodePermissionChange,
+  AskHeldBack: decodeAskHeldBack,
+  CataloguePermission: decodeCataloguePermission,
+  PermissionRule: decodePermissionRule,
+  FolderRule: decodeFolderRule,
+  UnreadRule: decodeUnreadRule,
+  OpenPlace: decodeOpenPlace,
+  RestartNeeded: decodeRestartNeeded,
+  NamedRule: decodeNamedRule,
+  ScopeAgent: decodeScopeAgent,
+  PermissionCatalogue: decodePermissionCatalogue,
+  PermissionClear: decodePermissionClear,
+  FolderSet: decodeFolderSet,
+  FolderClear: decodeFolderClear,
+  OpenPlaceChange: decodeOpenPlaceChange,
+  AgentStop: decodeAgentStop,
+  AddressInfo: decodeAddressInfo,
+  DiskUse: decodeDiskUse,
+  MemoryUse: decodeMemoryUse,
+  NetworkInterface: decodeNetworkInterface,
+  Battery: decodeBattery,
+  SystemStatus: decodeSystemStatus,
+  AppConnection: decodeAppConnection,
+  AppTraffic: decodeAppTraffic,
+  NetworkTraffic: decodeNetworkTraffic,
+  PublicList: decodePublicList,
+  BruteForce: decodeBruteForce,
+  AutoBlock: decodeAutoBlock,
+  BlockedAddress: decodeBlockedAddress,
+  FailedLogin: decodeFailedLogin,
+  ProgramSignature: decodeProgramSignature,
+  ExposedListener: decodeExposedListener,
+  StartupItem: decodeStartupItem,
+  TamperStatus: decodeTamperStatus,
+  ExposureView: decodeExposureView,
+  PostureCheck: decodePostureCheck,
+  PostureView: decodePostureView,
+  PostureFix: decodePostureFix,
+  PostureFixes: decodePostureFixes,
+  PostureRefreshRequested: decodePostureRefreshRequested,
+  TamperGuardChange: decodeTamperGuardChange,
+  TamperGuardState: decodeTamperGuardState,
+  EnforcerStatus: decodeEnforcerStatus,
+  GraphState: decodeGraphState,
+  BlockedName: decodeBlockedName,
+  NetworkAlert: decodeNetworkAlert,
+  NetworkOverview: decodeNetworkOverview,
+  RemoteWho: decodeRemoteWho,
+  RemoteProcess: decodeRemoteProcess,
+  RemoteSession: decodeRemoteSession,
+  RemoteAlert: decodeRemoteAlert,
+  RemoteService: decodeRemoteService,
+  RemoteTool: decodeRemoteTool,
+  RemoteAccess: decodeRemoteAccess,
+  RemoteLock: decodeRemoteLock,
+  SessionEnd: decodeSessionEnd,
+  SessionEndRequested: decodeSessionEndRequested,
+  AddressBlock: decodeAddressBlock,
+  SshSettingsChange: decodeSshSettingsChange,
+  SshKeyApproval: decodeSshKeyApproval,
+  SshKeyChoice: decodeSshKeyChoice,
+  SshKeyRemoval: decodeSshKeyRemoval,
+  SshKeyRemovalRequested: decodeSshKeyRemovalRequested,
+  ListSizeAcceptance: decodeListSizeAcceptance,
+  RemoteSettingsChange: decodeRemoteSettingsChange,
+  AddressUnblock: decodeAddressUnblock,
+  Freeze: decodeFreeze,
+  Unfreeze: decodeUnfreeze,
+  ShieldSettingOption: decodeShieldSettingOption,
+  ShieldSettingField: decodeShieldSettingField,
+  ShieldSettingValues: decodeShieldSettingValues,
+  ShieldSettingUnread: decodeShieldSettingUnread,
+  ShieldSettingsForm: decodeShieldSettingsForm,
+  ShieldSettingsChange: decodeShieldSettingsChange,
+  NotificationPolicyChange: decodeNotificationPolicyChange,
+  Notice: decodeNotice,
+  NotificationFeed: decodeNotificationFeed,
+  LeaseRequest: decodeLeaseRequest,
+  NotificationLease: decodeNotificationLease,
+  DeliveredMark: decodeDeliveredMark,
+  DeliveredCursor: decodeDeliveredCursor,
+  NotifierState: decodeNotifierState,
+  NotificationDelivery: decodeNotificationDelivery,
+  NotificationTest: decodeNotificationTest
+};
+
+// ../../plugins/blackbox/sdk/typescript/dist/generated/models.js
+var ROUTES = [
+  { method: "GET", path: "/api/v1/health", operation: "health.get", scopes: ["owner", "agent", "unidentified", "viewer"], changes: false, mayHold: false, response: "Health" },
+  { method: "POST", path: "/api/v1/check", operation: "check.run", scopes: ["owner", "agent", "unidentified"], changes: false, mayHold: false, response: "Verdict" },
+  { method: "GET", path: "/api/v1/findings", operation: "findings.recent", scopes: ["owner", "agent", "viewer"], changes: false, mayHold: false, response: "Finding" },
+  { method: "GET", path: "/api/v1/findings/{id}", operation: "findings.get", scopes: ["owner", "agent", "viewer"], changes: false, mayHold: false, response: "Finding" },
+  { method: "GET", path: "/api/v1/findings/occurrences/{id}", operation: "findings.occurrence", scopes: ["owner"], changes: false, mayHold: false, response: "FindingConversation" },
+  { method: "GET", path: "/api/v1/local-graph", operation: "findings.local_graph", scopes: ["owner"], changes: false, mayHold: false, response: "LocalGraph" },
+  { method: "GET", path: "/api/v1/findings/occurrences/{id}/watch", operation: "findings.watch", scopes: ["owner"], changes: false, mayHold: false, response: "WatchSuggestion" },
+  { method: "GET", path: "/api/v1/activity", operation: "activity.recent", scopes: ["owner"], changes: false, mayHold: false, response: "ActivityEntry" },
+  { method: "GET", path: "/api/v1/overview", operation: "overview.get", scopes: ["owner"], changes: false, mayHold: false, response: "Overview" },
+  { method: "GET", path: "/api/v1/events", operation: "events.read", scopes: ["owner", "agent"], changes: false, mayHold: false, response: "Event" },
+  { method: "GET", path: "/api/v1/approvals", operation: "approvals.waiting", scopes: ["owner"], changes: false, mayHold: false, response: "Approval" },
+  { method: "GET", path: "/api/v1/approvals/{id}", operation: "approvals.get", scopes: ["owner"], changes: false, mayHold: false, response: "Approval" },
+  { method: "POST", path: "/api/v1/approvals/{id}/answer", operation: "approvals.answer", scopes: ["owner"], changes: true, mayHold: false, response: "Approval" },
+  { method: "POST", path: "/api/v1/approvals/{id}/challenge", operation: "approvals.challenge", scopes: ["owner"], changes: true, mayHold: false, response: "ApprovalChallenge" },
+  { method: "POST", path: "/api/v1/approvals/{id}/confirm", operation: "approvals.confirm", scopes: ["owner"], changes: true, mayHold: false, response: "Approval" },
+  { method: "GET", path: "/api/v1/pairing", operation: "approvals.pairing", scopes: ["owner"], changes: false, mayHold: false, response: "Pairing" },
+  { method: "POST", path: "/api/v1/pairing", operation: "approvals.pair", scopes: ["owner"], changes: true, mayHold: true, response: "Pairing" },
+  { method: "GET", path: "/api/v1/permissions", operation: "permissions.list", scopes: ["owner", "agent"], changes: false, mayHold: false, response: "Permission" },
+  { method: "POST", path: "/api/v1/permissions", operation: "permissions.set", scopes: ["owner"], changes: true, mayHold: true, response: "Permission" },
+  { method: "GET", path: "/api/v1/permissions/catalogue", operation: "permissions.catalogue", scopes: ["owner"], changes: false, mayHold: false, response: "PermissionCatalogue" },
+  { method: "POST", path: "/api/v1/permissions/clear", operation: "permissions.clear", scopes: ["owner"], changes: true, mayHold: true, response: "PermissionCatalogue" },
+  { method: "POST", path: "/api/v1/permissions/folders", operation: "permissions.folders_set", scopes: ["owner"], changes: true, mayHold: true, response: "PermissionCatalogue" },
+  { method: "POST", path: "/api/v1/permissions/folders/clear", operation: "permissions.folders_clear", scopes: ["owner"], changes: true, mayHold: true, response: "PermissionCatalogue" },
+  { method: "POST", path: "/api/v1/permissions/open-places", operation: "permissions.open_place_accept", scopes: ["owner"], changes: true, mayHold: true, response: "PermissionCatalogue" },
+  { method: "POST", path: "/api/v1/permissions/open-places/clear", operation: "permissions.open_place_clear", scopes: ["owner"], changes: true, mayHold: true, response: "PermissionCatalogue" },
+  { method: "POST", path: "/api/v1/permissions/restart-needed/stop", operation: "permissions.stop_for_restart", scopes: ["owner"], changes: true, mayHold: true, response: "PermissionCatalogue" },
+  { method: "GET", path: "/api/v1/asks/held-back", operation: "permissions.held_back", scopes: ["owner"], changes: false, mayHold: false, response: "AskHeldBack" },
+  { method: "GET", path: "/api/v1/asks", operation: "permissions.requests", scopes: ["owner", "agent"], changes: false, mayHold: false, response: "Ask" },
+  { method: "POST", path: "/api/v1/asks", operation: "permissions.request", scopes: ["agent"], changes: true, mayHold: false, response: "Ask" },
+  { method: "POST", path: "/api/v1/asks/{id}/answer", operation: "permissions.answer", scopes: ["owner"], changes: true, mayHold: true, response: "Ask" },
+  { method: "GET", path: "/api/v1/agents", operation: "agents.list", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "Agent" },
+  { method: "GET", path: "/api/v1/agents/instances", operation: "agents.instances", scopes: ["owner", "agent", "viewer"], changes: false, mayHold: false, response: "AgentInstance" },
+  { method: "GET", path: "/api/v1/agents/history/facets", operation: "agents.history_facets", scopes: ["owner"], changes: false, mayHold: false, response: "AgentHistoryFacets" },
+  { method: "GET", path: "/api/v1/agents/instances/{id}", operation: "agents.instance", scopes: ["owner", "agent"], changes: false, mayHold: false, response: "AgentInstance" },
+  { method: "GET", path: "/api/v1/agents/instances/{id}/prompts", operation: "agents.kept_prompt", scopes: ["owner"], changes: false, mayHold: false, response: "KeptPrompt" },
+  { method: "GET", path: "/api/v1/agents/instances/{id}/kept-prompts", operation: "agents.kept_prompts", scopes: ["owner"], changes: false, mayHold: false, response: "KeptPrompt" },
+  { method: "GET", path: "/api/v1/agents/prompt-text", operation: "agents.prompt_text", scopes: ["owner"], changes: false, mayHold: false, response: "PromptTextState" },
+  { method: "GET", path: "/api/v1/agents/instances/{id}/actions", operation: "agents.instance_actions", scopes: ["owner", "agent"], changes: false, mayHold: false, response: "AgentAction" },
+  { method: "GET", path: "/api/v1/agents/profiles", operation: "agents.profiles", scopes: ["owner"], changes: false, mayHold: false, response: "AgentProfile" },
+  { method: "GET", path: "/api/v1/agents/profiles/detail", operation: "agents.profile", scopes: ["owner"], changes: false, mayHold: false, response: "AgentProfileDetail" },
+  { method: "GET", path: "/api/v1/agents/processes/{id}", operation: "agents.process", scopes: ["owner"], changes: false, mayHold: false, response: "AgentProcess" },
+  { method: "GET", path: "/api/v1/agents/coverage", operation: "agents.coverage", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "AgentCoverage" },
+  { method: "POST", path: "/api/v1/agents/coverage/{id}/hooks", operation: "agents.set_hooks", scopes: ["owner"], changes: true, mayHold: true, response: "AgentHooksChanged" },
+  { method: "GET", path: "/api/v1/agents/unprotected", operation: "agents.unprotected", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "AgentUnprotectedRun" },
+  { method: "POST", path: "/api/v1/agents/{id}/protection", operation: "agents.protect", scopes: ["owner"], changes: true, mayHold: true, response: "Agent" },
+  { method: "POST", path: "/api/v1/agents/{id}/forget", operation: "agents.forget", scopes: ["owner"], changes: true, mayHold: true, response: "Agent" },
+  { method: "GET", path: "/api/v1/agents/map", operation: "agents.map", scopes: ["owner"], changes: false, mayHold: false, response: "AgentMap" },
+  { method: "GET", path: "/api/v1/agents/connected", operation: "agents.connected", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "ConnectedAgent" },
+  { method: "GET", path: "/api/v1/agents/attach-coverage", operation: "agents.attach_coverage", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "AgentAttachCoverage" },
+  { method: "POST", path: "/api/v1/agents/protect-all", operation: "agents.protect_all", scopes: ["owner"], changes: true, mayHold: false, response: "AgentProtectAll" },
+  { method: "POST", path: "/api/v1/agents/rescan", operation: "agents.rescan", scopes: ["owner"], changes: true, mayHold: false, response: "Job" },
+  { method: "GET", path: "/api/v1/shields", operation: "shields.list", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "ShieldStatus" },
+  { method: "GET", path: "/api/v1/shields/{id}", operation: "shields.get", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "ShieldStatus" },
+  { method: "GET", path: "/api/v1/shields/{id}/events", operation: "shields.events", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "ShieldEvent" },
+  { method: "GET", path: "/api/v1/shields/{id}/event", operation: "shields.event", scopes: ["owner"], changes: false, mayHold: false, response: "ShieldEvent" },
+  { method: "GET", path: "/api/v1/shields/{id}/additions", operation: "shields.additions", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "ShieldAdditionInfo" },
+  { method: "GET", path: "/api/v1/shields/{id}/addition", operation: "shields.addition", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "ShieldAddition" },
+  { method: "POST", path: "/api/v1/shields/{id}/addition", operation: "shields.change_addition", scopes: ["owner"], changes: true, mayHold: true, response: "ShieldAddition" },
+  { method: "GET", path: "/api/v1/shields/network-shield/ssh", operation: "shields.network.ssh", scopes: ["owner"], changes: false, mayHold: false, response: "SshAccessStatus" },
+  { method: "GET", path: "/api/v1/shields/network-shield/freeze", operation: "shields.network.freeze", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "FreezeStatus" },
+  { method: "GET", path: "/api/v1/shields/network-shield/system", operation: "shields.network.system", scopes: ["owner"], changes: false, mayHold: false, response: "SystemStatus" },
+  { method: "GET", path: "/api/v1/shields/network-shield/traffic", operation: "shields.network.traffic", scopes: ["owner"], changes: false, mayHold: false, response: "NetworkTraffic" },
+  { method: "POST", path: "/api/v1/shields/network-shield/ssh/settings", operation: "shields.network.ssh_settings", scopes: ["owner"], changes: true, mayHold: true, response: "SshAccessStatus" },
+  { method: "POST", path: "/api/v1/shields/network-shield/ssh/keys/approve", operation: "shields.network.approve_key", scopes: ["owner"], changes: true, mayHold: true, response: "SshAccessStatus" },
+  { method: "POST", path: "/api/v1/shields/network-shield/ssh/keys/unapprove", operation: "shields.network.unapprove_key", scopes: ["owner"], changes: true, mayHold: false, response: "SshAccessStatus" },
+  { method: "POST", path: "/api/v1/shields/network-shield/ssh/keys/remove", operation: "shields.network.remove_key", scopes: ["owner"], changes: true, mayHold: false, response: "SshKeyRemovalRequested" },
+  { method: "POST", path: "/api/v1/shields/network-shield/freeze", operation: "shields.network.freeze_machine", scopes: ["owner"], changes: true, mayHold: false, response: "FreezeStatus" },
+  { method: "POST", path: "/api/v1/shields/network-shield/freeze/lift", operation: "shields.network.unfreeze", scopes: ["owner"], changes: true, mayHold: true, response: "FreezeStatus" },
+  { method: "GET", path: "/api/v1/shields/network-shield/lists", operation: "shields.network.lists", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "PublicList" },
+  { method: "POST", path: "/api/v1/shields/network-shield/lists/accept-size", operation: "shields.network.accept_list_size", scopes: ["owner"], changes: true, mayHold: true, response: "PublicList" },
+  { method: "GET", path: "/api/v1/shields/network-shield/remote", operation: "shields.network.remote", scopes: ["owner"], changes: false, mayHold: false, response: "RemoteAccess" },
+  { method: "POST", path: "/api/v1/shields/network-shield/remote/settings", operation: "shields.network.remote_settings", scopes: ["owner"], changes: true, mayHold: true, response: "RemoteLock" },
+  { method: "GET", path: "/api/v1/shields/network-shield/overview", operation: "shields.network.overview", scopes: ["owner"], changes: false, mayHold: false, response: "NetworkOverview" },
+  { method: "GET", path: "/api/v1/shields/network-shield/exposure", operation: "shields.network.exposure", scopes: ["owner"], changes: false, mayHold: false, response: "ExposureView" },
+  { method: "GET", path: "/api/v1/shields/network-shield/posture", operation: "shields.network.posture", scopes: ["owner"], changes: false, mayHold: false, response: "PostureView" },
+  { method: "POST", path: "/api/v1/shields/network-shield/posture/fix", operation: "shields.network.posture_fix", scopes: ["owner"], changes: true, mayHold: true, response: "PostureFixes" },
+  { method: "POST", path: "/api/v1/shields/network-shield/posture/refresh", operation: "shields.network.posture_refresh", scopes: ["owner"], changes: true, mayHold: false, response: "PostureRefreshRequested" },
+  { method: "POST", path: "/api/v1/shields/network-shield/tamper-guard", operation: "shields.network.tamper_guard", scopes: ["owner"], changes: true, mayHold: true, response: "TamperGuardState" },
+  { method: "GET", path: "/api/v1/shields/network-shield/address", operation: "shields.network.address", scopes: ["owner"], changes: false, mayHold: false, response: "AddressInfo" },
+  { method: "GET", path: "/api/v1/shields/network-shield/blocks", operation: "shields.network.blocks", scopes: ["owner"], changes: false, mayHold: false, response: "BlockedName" },
+  { method: "POST", path: "/api/v1/shields/network-shield/remote/sessions/end", operation: "shields.network.end_session", scopes: ["owner"], changes: true, mayHold: false, response: "SessionEndRequested" },
+  { method: "POST", path: "/api/v1/shields/network-shield/remote/block", operation: "shields.network.block_address", scopes: ["owner"], changes: true, mayHold: false, response: "RemoteLock" },
+  { method: "POST", path: "/api/v1/shields/network-shield/remote/unblock", operation: "shields.network.unblock", scopes: ["owner"], changes: true, mayHold: true, response: "RemoteLock" },
+  { method: "GET", path: "/api/v1/shields/file-shield/protected", operation: "shields.files.protected", scopes: ["owner"], changes: false, mayHold: false, response: "ProtectedItem" },
+  { method: "POST", path: "/api/v1/shields/file-shield/protected", operation: "shields.files.protect", scopes: ["owner"], changes: true, mayHold: false, response: "ProtectedItem" },
+  { method: "POST", path: "/api/v1/shields/file-shield/protected/remove", operation: "shields.files.unprotect", scopes: ["owner"], changes: true, mayHold: true, response: "ProtectedItem" },
+  { method: "GET", path: "/api/v1/shields/file-shield/refusals", operation: "shields.files.refusals", scopes: ["owner"], changes: false, mayHold: false, response: "FileRefusal" },
+  { method: "GET", path: "/api/v1/shields/file-shield/changes", operation: "shields.files.changes", scopes: ["owner"], changes: false, mayHold: false, response: "FileChange" },
+  { method: "GET", path: "/api/v1/shields/file-shield/sandbox", operation: "shields.files.sandbox", scopes: ["owner"], changes: false, mayHold: false, response: "SandboxStatus" },
+  { method: "POST", path: "/api/v1/shields/file-shield/sandbox/open", operation: "shields.files.open", scopes: ["owner"], changes: true, mayHold: false, response: "SandboxOpened" },
+  { method: "GET", path: "/api/v1/threats", operation: "threats.status", scopes: ["owner", "agent", "unidentified", "viewer"], changes: false, mayHold: false, response: "ThreatStatus" },
+  { method: "GET", path: "/api/v1/threats/lookup", operation: "threats.lookup", scopes: ["owner", "agent"], changes: false, mayHold: false, response: "ThreatMatch" },
+  { method: "GET", path: "/api/v1/threats/rules/{id}", operation: "threats.rule", scopes: ["owner"], changes: false, mayHold: false, response: "ThreatRule" },
+  { method: "GET", path: "/api/v1/threats/browse", operation: "threats.browse", scopes: ["owner"], changes: false, mayHold: false, response: "GraphPage" },
+  { method: "GET", path: "/api/v1/threats/community", operation: "threats.community", scopes: ["owner"], changes: false, mayHold: false, response: "CommunityStats" },
+  { method: "POST", path: "/api/v1/threats/sync", operation: "threats.sync", scopes: ["owner"], changes: true, mayHold: false, response: "Job" },
+  { method: "GET", path: "/api/v1/jobs/{id}", operation: "jobs.get", scopes: ["owner"], changes: false, mayHold: false, response: "Job" },
+  { method: "POST", path: "/api/v1/hooks/event", operation: "hooks.event", scopes: ["owner", "agent", "unidentified"], changes: false, mayHold: false, response: "HookAnswer" },
+  { method: "GET", path: "/api/v1/protection", operation: "protection.get", scopes: ["owner", "viewer"], changes: false, mayHold: false, response: "ProtectionState" },
+  { method: "POST", path: "/api/v1/protection", operation: "protection.set", scopes: ["owner"], changes: true, mayHold: true, response: "ProtectionState" },
+  { method: "POST", path: "/api/v1/threats/accept-listing", operation: "threats.accept_listing", scopes: ["owner"], changes: true, mayHold: true, response: "ListingAccepted" },
+  { method: "GET", path: "/api/v1/settings", operation: "settings.get", scopes: ["owner"], changes: false, mayHold: false, response: "Settings" },
+  { method: "GET", path: "/api/v1/shields/{id}/settings", operation: "shields.settings", scopes: ["owner"], changes: false, mayHold: false, response: "ShieldSettingsForm" },
+  { method: "POST", path: "/api/v1/shields/{id}/settings", operation: "shields.update_settings", scopes: ["owner"], changes: true, mayHold: true, response: "ShieldSettingsForm" },
+  { method: "POST", path: "/api/v1/settings", operation: "settings.update", scopes: ["owner"], changes: true, mayHold: true, response: "Settings" },
+  { method: "POST", path: "/api/v1/settings/prompt-text/delete", operation: "settings.delete_prompt_text", scopes: ["owner"], changes: true, mayHold: false, response: "PromptTextDeleted" },
+  { method: "GET", path: "/api/v1/settings/history/export", operation: "settings.export_history", scopes: ["owner"], changes: false, mayHold: false, response: "ExportedInstance" },
+  { method: "GET", path: "/api/v1/notifications/feed", operation: "notifications.feed", scopes: ["owner"], changes: false, mayHold: false, response: "NotificationFeed" },
+  { method: "POST", path: "/api/v1/notifications/lease", operation: "notifications.lease", scopes: ["owner"], changes: true, mayHold: true, response: "NotificationLease" },
+  { method: "POST", path: "/api/v1/notifications/delivered", operation: "notifications.delivered", scopes: ["owner"], changes: true, mayHold: true, response: "DeliveredCursor" },
+  { method: "GET", path: "/api/v1/notifications/notifier", operation: "notifications.notifier", scopes: ["owner"], changes: false, mayHold: false, response: "NotifierState" },
+  { method: "POST", path: "/api/v1/notifications/test", operation: "notifications.test", scopes: ["owner"], changes: true, mayHold: false, response: "NotificationTest" },
+  { method: "POST", path: "/api/v1/notifications/allow", operation: "notifications.allow", scopes: ["owner"], changes: true, mayHold: false, response: "NotifierState" }
+];
+
+// ../../plugins/blackbox/sdk/typescript/dist/wire.js
+var HELD = 428;
+
+// ../../plugins/blackbox/sdk/typescript/dist/namespaces.js
+var POLL_MS2 = 500;
+var BY_OPERATION = new Map(ROUTES.map((route) => [route.operation, route]));
+function op(operation, id) {
+  const route = BY_OPERATION.get(operation);
+  if (!route)
+    throw new Error(`no v1 operation ${operation}`);
+  if (route.path.includes("{id}") !== (id !== void 0))
+    throw new Error(`${operation} ${id === void 0 ? "needs" : "takes no"} id`);
+  return {
+    method: route.method,
+    path: id === void 0 ? route.path : route.path.replace("{id}", encodeURIComponent(String(id))),
+    response: route.response
+  };
+}
+var PATTERNS = ROUTES.map((route) => ({
+  route,
+  pattern: new RegExp("^" + route.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("\\{id\\}", "[^/]+") + "$")
+}));
+function ownerOnly(method, path6) {
+  const scopes = PATTERNS.filter(({ route, pattern }) => route.method === method && pattern.test(path6)).map(({ route }) => route.scopes);
+  return scopes.length > 0 && scopes.every((each) => !each.includes("agent"));
+}
+function decoded(target, body) {
+  const decode = DECODERS2[target.response];
+  if (!decode)
+    throw new EngineError(`no decoder for ${target.response}`);
+  return decode(body);
+}
+var PageNotFollowable = class extends Error {
+  name = "PageNotFollowable";
+};
+function makePage(items, nextCursor, total, fetch2, instead = "") {
+  const self = {
+    items,
+    nextCursor,
+    total,
+    nextPage: async () => {
+      if (nextCursor === null)
+        return null;
+      if (!fetch2)
+        throw new PageNotFollowable(instead || "this page was not read from a list the client can ask again");
+      return fetch2(nextCursor);
+    },
+    async *iterAll() {
+      const seen = /* @__PURE__ */ new Set();
+      for (let current = self; current; current = await current.nextPage()) {
+        yield* current.items;
+        if (current.nextCursor !== null && seen.has(current.nextCursor)) {
+          throw new EngineError(`the engine gave the cursor ${JSON.stringify(current.nextCursor)} twice`);
+        }
+        if (current.nextCursor !== null)
+          seen.add(current.nextCursor);
+      }
+    }
+  };
+  return self;
+}
+var Change = class {
+  applied;
+  value;
+  approval;
+  ask;
+  resend;
+  replayed;
+  constructor(applied, value, approval, ask, resend, replayed = false) {
+    this.applied = applied;
+    this.value = value;
+    this.approval = approval;
+    this.ask = ask;
+    this.resend = resend;
+    this.replayed = replayed;
+  }
+  /** Wait for the person: resend the same change once they said yes; throw `ApprovalDenied` or
+   * `ApprovalExpired` when they said no or it ran out; resolve to this held change when time is up. */
+  async wait(options2 = {}) {
+    if (this.applied || !this.approval || !this.ask || !this.resend)
+      return this;
+    const deadline = Date.now() + (options2.timeoutMs ?? 12e4);
+    for (; ; ) {
+      const { state } = await this.ask(this.approval.id);
+      if (state === "approved")
+        return this.resend();
+      if (state === "denied")
+        throw new ApprovalDenied(`the person refused: ${this.approval.summary ?? ""}`);
+      if (state === "expired")
+        throw new ApprovalExpired(`nobody answered in time: ${this.approval.summary ?? ""}`);
+      if (Date.now() >= deadline)
+        return this;
+      await new Promise((done) => setTimeout(done, options2.pollMs ?? POLL_MS2));
+    }
+  }
+};
+function query(values) {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== null && value !== void 0).map(([key, value]) => [key, String(value)]));
+}
+function page(answer, target, fetch2) {
+  const body = answer.body ?? {};
+  const items = (Array.isArray(body.items) ? body.items : []).map((item) => decoded(target, item));
+  return makePage(items, body.next_cursor ?? null, typeof body.total === "number" && Number.isInteger(body.total) ? body.total : null, fetch2);
+}
+var Namespace = class {
+  c;
+  constructor(c) {
+    this.c = c;
+  }
+  /** One read. WHY the longer timeout: a read that waits (a long-poll: `wait` seconds in its query) is answered only once
+   * something changes or the wait is up, so its own timeout is that wait plus the client's (as the event stream's read
+   * is), for every such read at once. */
+  read(target, values) {
+    const wait = Number(values.wait ?? 0);
+    const own = this.c.options?.timeoutMs;
+    const timeoutMs = wait > 0 && own !== void 0 ? wait * 1e3 + own : void 0;
+    return this.c.request(target.method, target.path, { query: query(values), ...timeoutMs ? { timeoutMs } : {} });
+  }
+  async fetchOne(target, values = {}) {
+    return decoded(target, (await this.read(target, values)).body);
+  }
+  async fetchPage(target, values = {}) {
+    return page(await this.read(target, values), target, (cursor) => this.fetchPage(target, { ...values, cursor }));
+  }
+  async post(target, body) {
+    return decoded(target, (await this.c.request(target.method, target.path, { body })).body);
+  }
+  async change(target, body, many = false) {
+    const answer = await this.c.request(target.method, target.path, { body });
+    if (answer.status === HELD) {
+      const approval = decodeApproval(answer.body?.approval);
+      return new Change(false, null, approval, (id) => this.fetchOne(op("approvals.get", id)), () => this.change(target, body, many));
+    }
+    return new Change(true, many ? page(answer, target) : decoded(target, answer.body), null, void 0, void 0, answer.replayed === true);
+  }
+};
+var Findings = class extends Namespace {
+  recent(options2 = {}) {
+    return this.fetchPage(op("findings.recent"), { limit: options2.limit ?? 20, cursor: options2.cursor });
+  }
+  get(id) {
+    return this.fetchOne(op("findings.get", id));
+  }
+  /** One finding occurrence; with `conversation`, the conversation around it while the person's switch allows this
+   * program (else `ScopeRefused`). Owner only; every read is audited first. */
+  occurrence(occurrence, options2 = {}) {
+    return this.fetchOne(op("findings.occurrence", occurrence), { include: options2.conversation ? "conversation" : void 0 });
+  }
+  /** This machine's agent sessions for the Local graph tab, newest first, each with its events and threats; no
+   * conversation text (read it by a threat's `occurrence` with `occurrence`). Owner only. */
+  localGraph(options2 = {}) {
+    return this.fetchOne(op("findings.local_graph"), { sessions: options2.sessions ?? 60 });
+  }
+  /** A watch rule pre-filled from one stored finding (the host or package it names; `suggested` false when none). Owner only. */
+  watchSuggestion(occurrence) {
+    return this.fetchOne(op("findings.watch", occurrence));
+  }
+};
+var AgentPermissions = class extends Namespace {
+  list(agent) {
+    return this.fetchPage(op("permissions.list"), { agent });
+  }
+  requests() {
+    return this.fetchPage(op("permissions.requests"));
+  }
+  /** Ask the person for a permission this agent does not have. */
+  request(capability, options2 = {}) {
+    return this.post(op("permissions.request"), { capability, what: options2.what ?? "", reason: options2.reason ?? "" });
+  }
+};
+var Permissions = class extends AgentPermissions {
+  /** Tightening applies at once; loosening resolves to a held change. */
+  set(capability, mode2, options2 = {}) {
+    return this.change(op("permissions.set"), {
+      capability,
+      mode: mode2,
+      agents: options2.agents ?? [],
+      project: options2.project ?? null,
+      ...options2.ports?.length ? { ports: options2.ports } : {}
+    }, true);
+  }
+  /** Answer with one of the ask's `answers` (`always` still answers, as an older client's); `project` keeps an
+   * `agent` or `all` allow to the ask's `project_choice`. Every allow waits for the person; deny applies at once. */
+  answer(askId, answer, project = false) {
+    return this.change(op("permissions.answer", askId), { answer, project });
+  }
+  /** The permissions Blackbox stopped asking an agent about after several denials (one line each). */
+  heldBack() {
+    return this.fetchPage(op("permissions.held_back"));
+  }
+  /** The permissions card: each permission explained where it is set, the exceptions, the agents waiting for a
+   * restart and the lists no setting relaxes — for every agent, or one agent and/or one project. */
+  catalogue(options2 = {}) {
+    return this.fetchOne(op("permissions.catalogue"), { agent: options2.agent, project: options2.project });
+  }
+  /** Remove one rule (by its words, or an unreadable stored row by `row`); removing a block waits for the person. */
+  clear(rule) {
+    return this.change(op("permissions.clear"), rule);
+  }
+  /** Keep folder `path` from agents: `none` (no read, no write) or `read` (read only), for one agent and/or one
+   * project ("" = every one). A new rule and a narrowing apply at once; a widening (none -> read) waits for the person. */
+  setFolder(path6, access, scope = {}) {
+    return this.change(op("permissions.folders_set"), { path: path6, access, agent: scope.agent ?? "", project: scope.project ?? "" });
+  }
+  clearFolder(rule) {
+    return this.change(op("permissions.folders_clear"), rule);
+  }
+  /** Accept a place this machine could not close to agents as open (that waits for the person). */
+  acceptOpenPlace(place) {
+    return this.change(op("permissions.open_place_accept"), typeof place === "string" ? { path: place } : place);
+  }
+  clearOpenPlace(place) {
+    return this.change(op("permissions.open_place_clear"), place);
+  }
+  /** Stop a running agent that still has its old permissions, so it restarts with the new ones (the person confirms). */
+  stopForRestart(instance) {
+    return this.change(op("permissions.stop_for_restart"), { instance });
+  }
+};
+var Threats = class extends Namespace {
+  status() {
+    return this.fetchOne(op("threats.status"));
+  }
+  /** What the graph says about one exact value (a domain, an address, a package). */
+  lookup(value) {
+    return this.fetchOne(op("threats.lookup"), { value });
+  }
+};
+var OwnerThreats = class extends Threats {
+  sync() {
+    return this.post(op("threats.sync"), {});
+  }
+  /** Accept that verified records the node listed before are gone; it waits for the person. */
+  acceptListing() {
+    return this.change(op("threats.accept_listing"), {});
+  }
+  /** What the verified graph says about one rule, by its identifier (a finding's rule id); NotFound when unlisted. */
+  /** One page of a threat-graph tier (`public` or `community`) after the filters, with the totals of the whole filtered result. */
+  browse(options2 = {}) {
+    const params = {};
+    for (const [key, value] of Object.entries(options2))
+      if (value !== void 0 && value !== "")
+        params[key] = String(value);
+    return this.fetchOne(op("threats.browse"), params);
+  }
+  /** The community tier as this node holds it: its threats, corroboration, new today, contributing machines, this node's
+   *  standing with the graph and whether it shares. */
+  community() {
+    return this.fetchOne(op("threats.community"));
+  }
+  rule(identifier) {
+    return this.fetchOne(op("threats.rule", identifier));
+  }
+};
+var Settings = class extends Namespace {
+  get() {
+    return this.fetchOne(op("settings.get"));
+  }
+  /** Lowering protection resolves to a held change (sharing consent is not a setting). */
+  update(change) {
+    return this.change(op("settings.update"), Object.fromEntries(Object.entries(change).filter(([, value]) => value !== null && value !== void 0)));
+  }
+  /** Delete every kept prompt text now; it can not be undone (the entries, findings and audit trail stay). The
+   * answer says only how many entries lost their text: read the state after with `agents.prompt_text`. */
+  deletePromptText() {
+    return this.post(op("settings.delete_prompt_text"), {});
+  }
+  /** The person's agent history to keep, a page at a time (oldest first, with its total); never a prompt's text. */
+  exportHistory(options2 = {}) {
+    return this.fetchPage(op("settings.export_history"), { limit: options2.limit ?? 10, cursor: options2.cursor ?? null });
+  }
+};
+var Approvals = class extends Namespace {
+  waiting() {
+    return this.fetchPage(op("approvals.waiting"));
+  }
+  get(id) {
+    return this.fetchOne(op("approvals.get", id));
+  }
+  /** `blackbox approve`'s first step: a one-time challenge root proves from the person's own terminal. */
+  challenge(id) {
+    return this.post(op("approvals.challenge", id), {});
+  }
+  /** Its second step: approved only when root wrote the challenge (refused: `ApprovalDenied`). */
+  confirm(id) {
+    return this.post(op("approvals.confirm", id), {});
+  }
+  /**
+   * A companion app's answer: `proof` is the hex HMAC-SHA256, with its paired key, of
+   * `<approve|deny>:<id>:<route>:<bodySha256>` (the held change's own fields). Answered only from the companion app
+   * the person paired: any other program, or a proof that does not fit, is refused (`NotAuthorized`).
+   */
+  answer(id, answer) {
+    return this.post(op("approvals.answer", id), { approve: answer.approve === true, proof: String(answer.proof) });
+  }
+  /** Whether a companion app's key is paired, and where the person can confirm a held change. */
+  pairing() {
+    return this.fetchOne(op("approvals.pairing"));
+  }
+  /**
+   * Pair a companion app's `key` (64 hex characters). With `proof`, the hex HMAC-SHA256 of `pair:<key>` made with the
+   * key in force, it pairs at once; a first or fresh key is held for the person (`Change.approval`). Paired only from
+   * the companion app the person paired: any other program, or a proof that does not fit, is refused (`NotAuthorized`).
+   */
+  pair(key, options2 = {}) {
+    return this.change(op("approvals.pair"), { key: String(key), proof: String(options2.proof ?? "") });
+  }
+};
+var OwnAgents = class extends Namespace {
+  /** The agent sessions running now (state "live") or ended ("ended", newest first); an agent sees only its own. */
+  instances(options2 = {}) {
+    return this.fetchPage(op("agents.instances"), {
+      state: options2.state ?? "live",
+      limit: options2.limit ?? 20,
+      cursor: options2.cursor,
+      wait: options2.wait,
+      agent: options2.agent,
+      project: options2.project,
+      since: options2.since,
+      until: options2.until,
+      outcome: options2.outcome,
+      kind: options2.kind
+    });
+  }
+  instance(id) {
+    return this.fetchOne(op("agents.instance", id));
+  }
+  /** An instance's timeline, oldest first, a page at a time; never a prompt's text. */
+  actions(id, options2 = {}) {
+    return this.fetchPage(op("agents.instance_actions", id), { limit: options2.limit ?? 50, cursor: options2.cursor });
+  }
+};
+var Agents = class extends OwnAgents {
+  list() {
+    return this.fetchPage(op("agents.list"));
+  }
+  /** What one profile (an agent and its config home, as `profiles()` lists it) runs under, from the real files. */
+  profile(agent, home, project) {
+    return this.fetchOne(op("agents.profile"), { agent, home, project });
+  }
+  /** The agents and project folders a history view of one kind (session or sub-agent) offers to narrow by. */
+  historyFacets(kind = "session") {
+    return this.fetchOne(op("agents.history_facets"), { kind });
+  }
+  /** Every config home of every agent: whether Blackbox's hooks are in it and what keeps them from running. */
+  profiles() {
+    return this.fetchPage(op("agents.profiles"));
+  }
+  /** One process: whose agent session it is, its program, its code signer and its sandbox. */
+  process(pid) {
+    return this.fetchOne(op("agents.process", Math.trunc(pid)));
+  }
+  /** Each coding agent kind: whether Blackbox's hooks are in it, and its processes running with no session. */
+  coverage() {
+    return this.fetchPage(op("agents.coverage"));
+  }
+  /** Each agent process running now with no Blackbox session: its agent, how it was started, its folder and why. */
+  /** Install a coding agent's hooks (`agent` as `coverage()` names it), or remove them: removing waits for the person. */
+  setHooks(agent, on = true) {
+    return this.change(op("agents.set_hooks", agent), { on });
+  }
+  /** What Blackbox protects, per coding agent: the platform map and test registry, what is installed here and the
+   * newer-than-tested notice. */
+  map() {
+    return this.fetchOne(op("agents.map"));
+  }
+  unprotected() {
+    return this.fetchPage(op("agents.unprotected"));
+  }
+  protect(id, on = true) {
+    return this.change(op("agents.protect", id), { on });
+  }
+  /** Re-trust a developer's own agent (`custom:<name>`): the next use from your own program binds it again; waits for the person. */
+  /** Whether the text of the person's prompts is kept, for how long, since when and how many entries still hold
+   * some; never a prompt's text (the switch itself is in the settings). */
+  promptText() {
+    return this.fetchOne(op("agents.prompt_text"));
+  }
+  forget(id) {
+    return this.change(op("agents.forget", id), {});
+  }
+  /** The Connected agents strip: one card per protected agent, whether it is active and its findings. */
+  connected() {
+    return this.fetchPage(op("agents.connected"));
+  }
+  /** Whether new agents are protected automatically, the agents not protected, and the recent automatic ones. */
+  attachCoverage() {
+    return this.fetchOne(op("agents.attach_coverage"));
+  }
+  /** Protect every agent, now and later (never one the person switched off): how many, and every error. A half that
+   * failed is still an answer, not a thrown error: read `errors`. */
+  protectAll() {
+    return this.post(op("agents.protect_all"), {});
+  }
+  rescan() {
+    return this.post(op("agents.rescan"), {});
+  }
+  /** A prompt the person chose to keep, as one timeline entry (`AgentAction.entry_id`), while the person's switch
+   * allows this program (else `ScopeRefused`) and recording is on (else `NotFound`). */
+  keptPrompt(id, entry) {
+    return this.fetchOne(op("agents.kept_prompt", id), { entry });
+  }
+  /** Several kept prompts of one instance in one read (up to 500 `AgentAction.entry_id` values): each that holds kept
+   * text, in the order asked, under `keptPrompt`'s rules. */
+  keptPrompts(id, entries) {
+    return this.fetchPage(op("agents.kept_prompts", id), { entries: entries.join(",") });
+  }
+};
+var NetworkShield = class extends Namespace {
+  system() {
+    return this.fetchOne(op("shields.network.system"));
+  }
+  traffic() {
+    return this.fetchOne(op("shields.network.traffic"));
+  }
+  ssh() {
+    return this.fetchOne(op("shields.network.ssh"));
+  }
+  freeze() {
+    return this.fetchOne(op("shields.network.freeze"));
+  }
+  lists() {
+    return this.fetchPage(op("shields.network.lists"));
+  }
+  remote() {
+    return this.fetchOne(op("shields.network.remote"));
+  }
+  /** What is exposed on this machine: what listens for connections, what starts by itself, the tamper look. */
+  exposure() {
+    return this.fetchOne(op("shields.network.exposure"));
+  }
+  /** How well this machine is set up: the score, each check and the fixes wanted and applied. */
+  posture() {
+    return this.fetchOne(op("shields.network.posture"));
+  }
+  /** Ask for a one-click fix (at once) or its undo (undoing a wanted fix waits for the person). */
+  postureFix(fix, apply = true) {
+    return this.change(op("shields.network.posture_fix"), { fix, apply });
+  }
+  /** Ask the system protection helper for a fresh posture look (at once). */
+  postureRefresh() {
+    return this.change(op("shields.network.posture_refresh"), {});
+  }
+  /** Switch the tamper guard on (at once) or off (while it is on, that waits for the person). */
+  tamperGuard(on) {
+    return this.change(op("shields.network.tamper_guard"), { on });
+  }
+  /** The page's top: the protections in force, the helper's report, the threat graph, the busiest refused names and
+   * the shield's alerts. */
+  overview() {
+    return this.fetchOne(op("shields.network.overview"));
+  }
+  /** What this machine knows of `ip`: the name DNS Shield saw it looked up as, and when; country and network are
+   * "unknown" (Blackbox never asks an outside service). */
+  address(ip) {
+    return this.fetchOne(op("shields.network.address"), { ip });
+  }
+  /** The latest names the helper refused, newest first (at most `limit`, 300 at most). */
+  blocks(limit = 100) {
+    return this.fetchPage(op("shields.network.blocks"), { limit });
+  }
+  /** Set SSH access's level (lowering it waits for the person) and/or remove stored approvals not in force. */
+  sshSettings(options2) {
+    return this.change(op("shields.network.ssh_settings"), {
+      remove_unreadable: options2.removeUnreadable ?? [],
+      ...options2.level !== void 0 ? { level: options2.level } : {}
+    });
+  }
+  /** Let the key with this SHA256 fingerprint log in as `users` (that waits for the person). */
+  /** Let the key with this SHA256 fingerprint log in as `users`, under `label` ("" names it by the key's comment);
+   * that waits for the person. */
+  approveKey(fingerprint, users = [], label = "") {
+    return this.change(op("shields.network.approve_key"), { fingerprint, users, ...label ? { label } : {} });
+  }
+  unapproveKey(fingerprint) {
+    return this.change(op("shields.network.unapprove_key"), { fingerprint });
+  }
+  /** Remove a key from `user`'s authorized-keys file (the system protection helper does it). */
+  removeKey(user, fingerprint) {
+    return this.change(op("shields.network.remove_key"), { user, fingerprint });
+  }
+  /** Freeze this machine now (at once): only approved SSH keys and the organisation's addresses stay reachable.
+   * `reason` is shown with the freeze; `autoReleaseSeconds` lifts it by itself after that long (0 never). */
+  freezeMachine(options2 = {}) {
+    return this.change(op("shields.network.freeze_machine"), { reason: options2.reason ?? "", auto_release_seconds: options2.autoReleaseSeconds ?? 0 });
+  }
+  /** Lift the freeze: with the organisation's release code, or the person's own yes (that waits for them). */
+  unfreeze(releaseCode) {
+    return this.change(op("shields.network.unfreeze"), releaseCode ? { by: "code", release_code: releaseCode } : { by: "local" });
+  }
+  /** Lift the freeze with the organisation's signed release: its ed25519 signature and the command, expiry and machine
+   * it is bound to (that waits for the person). */
+  unfreezeSigned(signatureHex, options2 = {}) {
+    return this.change(op("shields.network.unfreeze"), {
+      by: "organisation",
+      signature_hex: signatureHex,
+      command_id: options2.commandId ?? "",
+      expires_at: options2.expiresAt ?? 0,
+      machine_id: options2.machineId ?? ""
+    });
+  }
+  /** Accept a public list's new size (that waits for the person); the change's value is every list. */
+  acceptListSize(list) {
+    return this.change(op("shields.network.accept_list_size"), { list }, true);
+  }
+  /** Lock or unlock remote access, switch the automatic block on or off, and/or set its rules (`failures` failed logins
+   * within `windowMinutes` block an address for `blockMinutes`); unlocking, off and a looser rule wait for the person. */
+  remoteSettings(options2) {
+    const fields2 = [
+      ["lock", options2.lock],
+      ["brute_force_enabled", options2.autoBlock],
+      ["brute_force_failures", options2.failures],
+      ["brute_force_window_minutes", options2.windowMinutes],
+      ["brute_force_block_minutes", options2.blockMinutes]
+    ];
+    return this.change(op("shields.network.remote_settings"), Object.fromEntries(fields2.filter(([, value]) => value !== void 0)));
+  }
+  /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. */
+  endSession(sessionId) {
+    return this.change(op("shields.network.end_session"), { session_id: sessionId });
+  }
+  /** Refuse `ip` inbound for `minutes` (5 to 10080): at once, it only protects more. */
+  blockAddress(ip, minutes = 60) {
+    return this.change(op("shields.network.block_address"), { ip, minutes });
+  }
+  /** Unblock an address the automatic block blocked (that waits for the person). */
+  unblock(ip) {
+    return this.change(op("shields.network.unblock"), { ip });
+  }
+};
+var FileShield = class extends Namespace {
+  protected() {
+    return this.fetchPage(op("shields.files.protected"));
+  }
+  /** Protect one more file or folder (from `~/` or `/`); the change's value is the protected list. */
+  protect(path6) {
+    return this.change(op("shields.files.protect"), { path: path6 }, true);
+  }
+  /** Stop protecting a file or folder: it turns protection down, so it waits for the person. */
+  unprotect(path6) {
+    return this.change(op("shields.files.unprotect"), { path: path6 }, true);
+  }
+  refusals(limit = 50) {
+    return this.fetchPage(op("shields.files.refusals"), { limit });
+  }
+  /** The real-time changes after `cursor`; read on from the page's `next_cursor` (also when it is empty). */
+  changes(cursor) {
+    return this.fetchPage(op("shields.files.changes"), { cursor });
+  }
+  sandbox() {
+    return this.fetchOne(op("shields.files.sandbox"));
+  }
+  /** Relaunch GUI editor `app` (`cursor` | `windsurf`) inside the sandbox. */
+  openInSandbox(app) {
+    return this.change(op("shields.files.open"), { app });
+  }
+};
+var Shields = class extends Namespace {
+  network;
+  files;
+  constructor(c) {
+    super(c);
+    this.network = new NetworkShield(c);
+    this.files = new FileShield(c);
+  }
+  list() {
+    return this.fetchPage(op("shields.list"));
+  }
+  get(id) {
+    return this.fetchOne(op("shields.get", id));
+  }
+  /** The shield's local events report, newest first (never the person's request in a list). */
+  events(id) {
+    return this.fetchPage(op("shields.events", id));
+  }
+  /** One event whole (the person's request and its story, which never quotes it) by its `event_id`, while the person's
+   * conversation-text switch allows this program (else `ScopeRefused`). */
+  event(id, eventId) {
+    return this.fetchOne(op("shields.event", id), { event: eventId });
+  }
+  /** What installed add-ons serve on this shield: each addition's method, query names and data's JSON Schema. */
+  additions(id) {
+    return this.fetchPage(op("shields.additions", id));
+  }
+  /** Read addition `name` (it only reads); `params` are its own query names (the listing's). Its `data` is the add-on's
+   * record as JSON: decode it with your own type or the listing's schema. */
+  addition(id, name, params = {}) {
+    return this.fetchOne(op("shields.addition", id), { ...params, name });
+  }
+  /** Send `body` (the add-on's own) to addition `name`; one that may turn protection down waits for the person. */
+  changeAddition(id, name, body) {
+    return this.change(op("shields.change_addition", id), { name, body });
+  }
+  /** The shield's settings form (its fields, the engage switch first) and its saved values. */
+  settings(id) {
+    return this.fetchOne(op("shields.settings", id));
+  }
+  /** Switch the shield on or off and/or replace some fields' values (by key), or remove stored entries not in force
+   * (by key, their text). What is not named is kept; turning protection down waits for the person. */
+  updateSettings(id, options2) {
+    const pairs = (found = {}) => Object.entries(found).map(([key, values]) => ({ key, values }));
+    return this.change(op("shields.update_settings", id), {
+      values: pairs(options2.values),
+      remove_unreadable: pairs(options2.removeUnreadable),
+      ...options2.enabled !== void 0 ? { enabled: options2.enabled } : {}
+    });
+  }
+};
+var Notifications = class extends Namespace {
+  /** The notices after `since` (default: after the delivered cursor, what nobody has shown yet), oldest first, at most
+   * `limit`; with `wait` seconds (at most 25), the engine answers once one arrives or the time is up. */
+  feed(options2 = {}) {
+    return this.fetchOne(op("notifications.feed"), { since: options2.since, limit: options2.limit ?? 100, wait: options2.wait || void 0 });
+  }
+  /** `holder` (this app's name) shows the notifications for `seconds` (at most 120; 0 gives the lease up): the plugin's
+   * own notifier is silent meanwhile. A later claim by another app takes the lease over. The first claim waits for the
+   * person (`Change.approval`) unless this is the companion app they paired; once they confirmed it, this process renews
+   * at once. While it waits, Blackbox goes on showing the notifications. */
+  lease(holder, seconds) {
+    return this.change(op("notifications.lease"), { holder, seconds });
+  }
+  /** The feed is shown up to `seq`; the cursor moves forward only, never past the feed's top. From a program that may not
+   * show the notifications, passing one nobody has shown waits for the person. */
+  markDelivered(seq) {
+    return this.change(op("notifications.delivered"), { seq });
+  }
+  notifier() {
+    return this.fetchOne(op("notifications.notifier"));
+  }
+  /** Hand one harmless notification to the system now; `sent` only when the system took it. */
+  test() {
+    return this.post(op("notifications.test"), {});
+  }
+  /** The person asked to be notified (call it from their click): the system asks them once. */
+  allow() {
+    return this.post(op("notifications.allow"), {});
+  }
+};
+var Activity = class extends Namespace {
+  /** One page, newest first; `total` is how many entries there are in all. */
+  recent(options2 = {}) {
+    return this.fetchPage(op("activity.recent"), { limit: options2.limit ?? 20, cursor: options2.cursor });
+  }
+};
+var Overview = class extends Namespace {
+  get() {
+    return this.fetchOne(op("overview.get"));
+  }
+};
+var Protection = class extends Namespace {
+  get() {
+    return this.fetchOne(op("protection.get"));
+  }
+  set(stopped) {
+    return this.change(op("protection.set"), { stopped });
+  }
+};
+var MAX_JOB_POLL_MS = 5e3;
+var Jobs = class extends Namespace {
+  get(id) {
+    return this.fetchOne(op("jobs.get", id));
+  }
+  /** Each new state of the job (its state, `progress` or `message` changed) until it ends or the time passes. */
+  async *watch(id, options2 = {}) {
+    const deadline = Date.now() + (options2.timeoutMs ?? 6e4), maxPoll = options2.maxPollMs ?? MAX_JOB_POLL_MS;
+    let wait = options2.pollMs ?? POLL_MS2, seen = "";
+    for (; ; ) {
+      const job = await this.get(id);
+      const now = JSON.stringify([job.state, job.progress ?? null, job.message ?? ""]);
+      if (now !== seen) {
+        seen = now;
+        yield job;
+      }
+      const left = deadline - Date.now();
+      if (job.state !== "running" || left <= 0)
+        return;
+      await new Promise((done) => setTimeout(done, Math.min(wait, left)));
+      wait = Math.min(maxPoll, wait * 2);
+    }
+  }
+  /** Follow the job and resolve to it done; `onProgress` gets each new state. A failed job throws its typed error
+   * (its `error_code`). When the time passes first, it resolves to the job still `running`. A job the engine no longer
+   * knows (it restarted) is `NotFound`. */
+  async wait(id, options2 = {}) {
+    let last;
+    for await (const job of this.watch(id, options2)) {
+      last = job;
+      options2.onProgress?.(job);
+    }
+    if (last.state === "failed") {
+      const code = last.error_code ?? "internal";
+      throw new (BY_CODE[code] ?? EngineError)(`the job ${last.kind || id} failed (${code})`, { code });
+    }
+    return last;
+  }
+};
+
+// ../../plugins/blackbox/sdk/typescript/dist/events.js
+var PATH = op("events.read").path;
+var MAX_WAIT_SECONDS = 25;
+var AWAY_PAUSE_MS = 1e3;
+var FOLLOW_EVENTS = "the event log never ends: follow it with bb.events.stream({ cursor }), or ask bb.events.read({ cursor: page.nextCursor })";
+function query2(cursor, kinds, wait) {
+  const values = { wait: String(wait) };
+  if (cursor)
+    values.cursor = cursor;
+  if (kinds?.length)
+    values.kinds = kinds.join(",");
+  return values;
+}
+async function page2(c, cursor, kinds, wait) {
+  const answer = await c.request("GET", PATH, { query: query2(cursor, kinds, wait), timeoutMs: wait * 1e3 + c.options.timeoutMs });
+  const body = answer.body ?? {};
+  const items = (Array.isArray(body.items) ? body.items : []).map(decodeEvent);
+  return makePage(items, body.next_cursor ?? null, null, void 0, FOLLOW_EVENTS);
+}
+var EventStream = class {
+  c;
+  cursor;
+  #closed = false;
+  #wait;
+  constructor(c, options2) {
+    this.c = c;
+    this.cursor = options2.cursor ?? null;
+    this.#wait = Math.max(0, Math.min(options2.wait ?? MAX_WAIT_SECONDS, MAX_WAIT_SECONDS));
+    this.kinds = options2.kinds;
+  }
+  kinds;
+  /** End the stream (after the poll in flight, at most `wait` seconds). */
+  close() {
+    this.#closed = true;
+  }
+  get closed() {
+    return this.#closed;
+  }
+  async *[Symbol.asyncIterator]() {
+    while (!this.#closed) {
+      let next;
+      try {
+        next = await page2(this.c, this.cursor, this.kinds, this.#wait);
+      } catch (error) {
+        if (!(error instanceof EngineNotRunning) && !(error instanceof EngineTimeout) && !(error instanceof EngineConnectionLost))
+          throw error;
+        await new Promise((done) => setTimeout(done, AWAY_PAUSE_MS));
+        continue;
+      }
+      for (const event of next.items) {
+        this.cursor = event.cursor;
+        yield event;
+        if (this.#closed)
+          return;
+      }
+      this.cursor = next.nextCursor ?? this.cursor;
+    }
+  }
+};
+var Subscription = class {
+  stream;
+  kind;
+  handler;
+  gaps = [];
+  done;
+  /** The error that ended the subscription, or `null` while it runs or after `cancel()`. */
+  error = null;
+  constructor(stream, kind, handler) {
+    this.stream = stream;
+    this.kind = kind;
+    this.handler = handler;
+    this.done = this.run();
+  }
+  get cursor() {
+    return this.stream.cursor;
+  }
+  cancel() {
+    this.stream.close();
+  }
+  async run() {
+    try {
+      for await (const event of this.stream)
+        await this.deliver(event);
+    } catch (error) {
+      this.error = error instanceof Error ? error : new Error(String(error));
+      console.warn(`blackbox: the events subscription for "${this.kind}" ended at ${this.cursor ?? "the start"}:`, this.error);
+    }
+  }
+  async deliver(event) {
+    if (this.kind === event.kind || this.kind === "*") {
+      try {
+        await this.handler(event);
+      } catch (error) {
+        console.error(`blackbox: an events handler failed on ${event.kind} ${event.cursor}:`, error);
+      }
+    } else if (event.kind === "gap") {
+      this.gaps.push(event);
+      console.warn(`blackbox: events from ${event.gap_from} to ${event.gap_to} can no longer be read`);
+    }
+  }
+};
+var Events = class {
+  c;
+  constructor(c) {
+    this.c = c;
+  }
+  /** One page after `cursor` (none: the oldest kept; "now": only what comes next). Throws when the engine is away. */
+  read(options2 = {}) {
+    return page2(this.c, options2.cursor, options2.kinds, Math.min(options2.wait ?? 0, MAX_WAIT_SECONDS));
+  }
+  /** Every event after `cursor`, forever (iterate it; `close()` ends it). */
+  stream(options2 = {}) {
+    return new EventStream(this.c, options2);
+  }
+  /** Call `handler` with every event of `kind` ("*": all) from `cursor` on ("now" by default). */
+  on(kind, handler, options2 = {}) {
+    const stream = new EventStream(this.c, {
+      ...options2,
+      cursor: options2.cursor === void 0 ? "now" : options2.cursor,
+      kinds: kind === "*" ? void 0 : [kind]
+    });
+    return new Subscription(stream, kind, handler);
+  }
+};
+
+// ../../plugins/blackbox/sdk/typescript/dist/transport.js
+import http from "node:http";
+
+// ../../plugins/blackbox/sdk/typescript/dist/proof.js
+import crypto from "node:crypto";
+var CONTEXT = "blackbox-engine-proof/v1";
+var PROOF_KEY_CONTEXT = "blackbox-proof-key/v1";
+var BEARER_CONTEXT = "blackbox-bearer/v1";
+function derive(key, context) {
+  return crypto.createHmac("sha256", key).update(context).digest("hex");
+}
+function bearer(key) {
+  return derive(key, BEARER_CONTEXT);
+}
+function newNonce() {
+  return crypto.randomBytes(24).toString("base64url");
+}
+function sign(key, nonce, port, instanceId) {
+  return crypto.createHmac("sha256", derive(key, PROOF_KEY_CONTEXT)).update([CONTEXT, nonce, String(port), instanceId].join("\n")).digest("hex");
+}
+function verify(key, nonce, port, instanceId, proof) {
+  if (typeof proof !== "string")
+    return false;
+  const expected = Buffer.from(sign(key, nonce, port, instanceId), "utf8");
+  const given = Buffer.from(proof, "utf8");
+  return expected.length === given.length && crypto.timingSafeEqual(expected, given);
+}
+
+// ../../plugins/blackbox/sdk/typescript/dist/transport.js
+var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1"]);
+var MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+var TOKEN_HEADER = "x-blackbox-token";
+var HEALTH_PATH = ROUTES.find((route) => route.operation === "health.get").path;
+var UNREACHABLE = /* @__PURE__ */ new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL"]);
+var MAX_RETRY_AFTER = 86400;
+var SECONDS = /^[0-9]{1,9}$/;
+var HTTP_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} (?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] GMT$/;
+function retryAfterOf(value, now = Date.now()) {
+  const text2 = (typeof value === "string" ? value : "").trim();
+  let seconds;
+  if (SECONDS.test(text2))
+    seconds = Number(text2);
+  else if (HTTP_DATE.test(text2)) {
+    const then = Date.parse(text2);
+    if (Number.isNaN(then) || new Date(then).toUTCString() !== text2)
+      return null;
+    seconds = Math.max(0, Math.ceil((then - now) / 1e3));
+  } else
+    return null;
+  return seconds <= MAX_RETRY_AFTER ? seconds : null;
+}
+var Transport = class {
+  host;
+  port;
+  timeoutMs;
+  baseUrl;
+  constructor(host, port, timeoutMs = 5e3) {
+    this.host = host;
+    this.port = port;
+    this.timeoutMs = timeoutMs;
+    if (!LOOPBACK_HOSTS.has(host))
+      throw new Error(`the engine is reached on 127.0.0.1 only, not ${JSON.stringify(host)}`);
+    if (!Number.isInteger(port) || port <= 0 || port >= 65536)
+      throw new Error(`not a port: ${port}`);
+    this.baseUrl = `http://${host}:${port}`;
+  }
+  async send(method, path6, options2 = {}) {
+    const search = options2.query && Object.keys(options2.query).length ? "?" + new URLSearchParams(options2.query) : "";
+    const timeoutMs = options2.timeoutMs ?? this.timeoutMs;
+    if (!options2.owner)
+      return this.answer(await this.once(method, path6 + search, options2.body, { ...options2.headers }, false, timeoutMs));
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      const proven = await this.prove(agent, options2.owner, timeoutMs);
+      agent.createConnection = (_options, created) => {
+        process.nextTick(() => created(new EngineIdentityUnproven("the engine closed the proven connection; the credential was not sent on another one")));
+        return void 0;
+      };
+      const raw = await this.once(method, path6 + search, options2.body, { ...options2.headers, [TOKEN_HEADER]: bearer(options2.owner.key) }, agent, timeoutMs, proven);
+      return this.answer(raw);
+    } finally {
+      agent.destroy();
+    }
+  }
+  /** Ask for a signed nonce on the agent's socket; resolve to that socket when the engine proved itself on it. */
+  async prove(agent, owner, timeoutMs) {
+    const nonce = newNonce();
+    const raw = await this.once("GET", `${HEALTH_PATH}?${new URLSearchParams({ nonce })}`, void 0, {}, agent, timeoutMs);
+    let body = {};
+    try {
+      body = JSON.parse(raw.data.toString("utf8"));
+    } catch {
+      body = {};
+    }
+    if (raw.status !== 200) {
+      const refused2 = fromAnswer(raw.status, body, DEFAULT_ENGINE_URL, raw.requestId, raw.retryAfter);
+      if (refused2 instanceof EngineStarting)
+        throw refused2;
+    }
+    const signed = body && typeof body === "object" ? body.proof ?? null : null;
+    if (raw.status !== 200 || !raw.socket || !verify(owner.key, nonce, owner.port, owner.instanceId, signed)) {
+      throw new EngineIdentityUnproven(`the program on port ${this.port} could not prove it is the recorded engine; the credential was not sent`);
+    }
+    return raw.socket;
+  }
+  /** One request and its whole raw answer. With `mustUse`, the request is refused unless it goes on that socket. */
+  once(method, path6, body, extra, agent, timeoutMs, mustUse) {
+    const data = body === void 0 ? void 0 : Buffer.from(JSON.stringify(body), "utf8");
+    const headers = { ...CLIENT_HEADERS, accept: "application/json", ...extra };
+    if (data) {
+      headers["content-type"] = "application/json";
+      headers["content-length"] = String(data.length);
+    }
+    return new Promise((resolve3, reject) => {
+      let socket = null;
+      const request = http.request({ host: this.host, port: this.port, method, path: path6, headers, agent }, (response) => {
+        const chunks = [];
+        let size = 0;
+        const lost = () => reject(new EngineConnectionLost(`the engine on port ${this.port} cut its answer short`, { baseUrl: this.baseUrl }));
+        response.on("error", lost);
+        response.on("aborted", lost);
+        response.on("data", (chunk) => {
+          size += chunk.length;
+          if (size > MAX_ANSWER_BYTES) {
+            request.destroy();
+            reject(this.engineError("the engine's answer is larger than the client reads"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on("end", () => {
+          if (response.complete === false) {
+            lost();
+            return;
+          }
+          const rid = response.headers["x-request-id"];
+          resolve3({
+            status: response.statusCode ?? 0,
+            data: Buffer.concat(chunks),
+            requestId: typeof rid === "string" ? rid : "",
+            retryAfter: retryAfterOf(response.headers["retry-after"]),
+            replayed: String(response.headers["idempotent-replayed"] ?? "").trim().toLowerCase() === "true",
+            socket
+          });
+        });
+      });
+      request.on("socket", (given) => {
+        socket = given;
+        if (mustUse && given !== mustUse) {
+          request.destroy(new EngineIdentityUnproven("the engine closed the proven connection; the credential was not sent on another one"));
+        }
+      });
+      request.setTimeout(timeoutMs, () => request.destroy(new EngineTimeout(`the engine on port ${this.port} did not answer in time`, { baseUrl: this.baseUrl })));
+      request.on("error", (error) => {
+        const code = error.code ?? "";
+        if (error instanceof EngineTimeout || error instanceof EngineIdentityUnproven)
+          reject(error);
+        else if (UNREACHABLE.has(code))
+          reject(new EngineNotRunning(`nothing answers on port ${this.port}`, { baseUrl: this.baseUrl }));
+        else
+          reject(new EngineConnectionLost(`the connection to the engine on port ${this.port} ended without an answer (${code || error.message})`, { baseUrl: this.baseUrl }));
+      });
+      request.end(data);
+    });
+  }
+  engineError(message, status = 0, requestId = "") {
+    return new EngineError(message, { status, requestId, docUrl: this.baseUrl + DOC_PATH + "internal" });
+  }
+  answer(raw) {
+    const { status, requestId } = raw;
+    let body = {};
+    const text2 = raw.data.toString("utf8").trim();
+    if (text2) {
+      try {
+        body = JSON.parse(text2);
+      } catch {
+        if (status < 400)
+          throw this.engineError("the engine's answer is not JSON", status, requestId);
+      }
+    }
+    if (status >= 300 && status < 400)
+      throw this.engineError(`the engine answered a redirect (${status}); it is never followed`, status, requestId);
+    if (status >= 400 && status !== HELD)
+      throw fromAnswer(status, body, this.baseUrl, requestId, raw.retryAfter);
+    return { status, body, requestId, replayed: raw.replayed };
+  }
+};
+
+// ../../plugins/blackbox/sdk/typescript/dist/client.js
+var API = "v1";
+var MIN_ENGINE_VERSION = "1.9.1";
+var HEALTH_PATH2 = op("health.get").path;
+var CHECK_PATH = op("check.run").path;
+var DECISIONS = /* @__PURE__ */ new Set(["allow", "flag", "ask", "block"]);
+var changeKey = new AsyncLocalStorage();
+function newIdempotencyKey() {
+  return randomUUID().replaceAll("-", "");
+}
+var MAX_BACKOFF_MS = 4e3;
+function pauseBeforeRetry(error, attempt, backoffMs) {
+  if (error instanceof BlackboxError && error.retryAfter !== null)
+    return error.retryAfter * 1e3;
+  return Math.random() * Math.min(MAX_BACKOFF_MS, backoffMs * 2 ** attempt);
+}
+function version(text2) {
+  return text2.split("+")[0].split("-")[0].split(".").map((piece) => /^\d+$/.test(piece) ? Number(piece) : 0);
+}
+function older(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0))
+      return (a[i] ?? 0) < (b[i] ?? 0);
+  }
+  return false;
+}
+function healthOf(body) {
+  try {
+    return decodeHealth(body);
+  } catch {
+    return null;
+  }
+}
+async function readHealth(transport, owner) {
+  try {
+    return healthOf((await transport.send("GET", HEALTH_PATH2, { owner })).body);
+  } catch (error) {
+    if (!(error instanceof BlackboxError) || error.status !== 403 || error.enveloped)
+      throw error;
+    throw new EngineTooOld(`this SDK needs Blackbox ${MIN_ENGINE_VERSION} or newer (API ${API}); this Blackbox serves no /api/${API}: it is older`);
+  }
+}
+function unchecked(decision, reason) {
+  return {
+    decision,
+    checked: false,
+    reason,
+    findings: [],
+    overridden: false,
+    ask_id: null,
+    doc_url: "",
+    message: "Blackbox could not judge this call" + (decision === "block" ? ": refused" : "")
+  };
+}
+function settle(options2) {
+  const settled = {
+    timeoutMs: options2.timeoutMs ?? 5e3,
+    readRetries: options2.readRetries ?? 2,
+    retryBackoffMs: options2.retryBackoffMs ?? 250,
+    retryBudgetMs: options2.retryBudgetMs ?? 1e4,
+    onUnavailable: options2.onUnavailable ?? "allow"
+  };
+  if (settled.onUnavailable !== "allow" && settled.onUnavailable !== "block")
+    throw new Error("onUnavailable is 'allow' or 'block'");
+  if (!(settled.timeoutMs > 0) || settled.readRetries < 0 || settled.retryBackoffMs < 0 || settled.retryBudgetMs < 0) {
+    throw new Error("timeoutMs must be positive; readRetries, retryBackoffMs and retryBudgetMs not negative");
+  }
+  return settled;
+}
+function realPath(target) {
+  try {
+    return fs3.realpathSync(target);
+  } catch {
+    return path3.resolve(target);
+  }
+}
+function retryable(error) {
+  return error instanceof BlackboxError && error.retryable || error instanceof EngineNotRunning || error instanceof EngineTimeout || error instanceof EngineConnectionLost || error instanceof RateLimited;
+}
+var Link = class {
+  home;
+  port;
+  asAgent;
+  options;
+  env;
+  record = null;
+  transport = null;
+  token = "";
+  ownerUnavailable = "";
+  /** Not connected, but a key this program may use waits in the home: a hint for `scope` until the next call is
+   * refused or connects (the key is proven only then). */
+  ownerExpected = false;
+  /** Why `connect()` or the last call left it unconnected (`NOT_CONNECTED_WHY`); "" once connected. */
+  whyNotRunning = "not running";
+  constructor(home, port, asAgent, options2, env) {
+    this.home = home;
+    this.port = port;
+    this.asAgent = asAgent;
+    this.options = options2;
+    this.env = env;
+  }
+  async establish() {
+    let home = this.home;
+    let expected;
+    if (!home) {
+      const named = (await readHealth(new Transport("127.0.0.1", this.port, this.options.timeoutMs), null))?.home;
+      if (!named)
+        throw new EngineIdentityUnproven(`the program on port ${this.port} does not name an engine home`);
+      home = named;
+      expected = this.port;
+      const believed = new Set(expectedHomes(this.env).map(realPath));
+      if (!this.asAgent && !believed.has(realPath(home))) {
+        throw new EngineIdentityUnproven(`the engine on port ${this.port} names ${home}, not the expected ${[...believed][0]}; pass home to use another engine home`);
+      }
+    }
+    const record = readRecord(home);
+    if (expected !== void 0 && record.port !== expected) {
+      throw new EngineIdentityUnproven(`the engine on port ${expected} names ${home}, whose record is for port ${record.port}`);
+    }
+    const transport = new Transport("127.0.0.1", record.port, this.options.timeoutMs);
+    const key = this.asAgent ? "" : readOwnerKey(home);
+    if (!this.asAgent && !KEY_PERMISSIONS_CHECKABLE && fs3.existsSync(path3.join(home, KEY_FILE))) {
+      this.ownerUnavailable = NOT_SUPPORTED;
+      console.warn(`blackbox: ${NOT_SUPPORTED}`);
+    }
+    const owner = key ? { key, port: record.port, instanceId: record.instanceId } : null;
+    const health = await readHealth(transport, owner) ?? {};
+    if (health?.api !== API || older(version(String(health.engine_version ?? "")), version(MIN_ENGINE_VERSION))) {
+      throw new EngineTooOld(`this SDK needs Blackbox ${MIN_ENGINE_VERSION} or newer (API ${API}); you have ${health?.engine_version || "an unknown version"}`, { baseUrl: transport.baseUrl });
+    }
+    this.home = home;
+    this.record = record;
+    this.transport = transport;
+    this.token = key;
+    this.whyNotRunning = "";
+  }
+  /** `establish()`, recording why when it can not (`whyNotRunning`, `NOT_CONNECTED_WHY`), at `connect()` and on every
+   * later call alike, so the reason is never an old one. */
+  async reconnect() {
+    try {
+      await this.establish();
+    } catch (error) {
+      const why = NOT_CONNECTED_WHY.find(([kind]) => error instanceof kind);
+      if (why)
+        this.whyNotRunning = why[1];
+      throw error;
+    }
+  }
+  drop() {
+    this.ownerExpected = this.ownerExpected || Boolean(this.token);
+    if (this.transport !== null)
+      this.whyNotRunning = "connection lost";
+    this.record = null;
+    this.transport = null;
+    this.token = "";
+  }
+  /** What proves each owner connection (null for an agent client). */
+  owner() {
+    return this.token && this.record ? { key: this.token, port: this.record.port, instanceId: this.record.instanceId } : null;
+  }
+};
+var AgentClient = class {
+  findings;
+  events;
+  permissions;
+  threats;
+  /** Its own session (an agent's client); the person's client narrows it to every session (`ns.Agents`). */
+  agents;
+  #link;
+  /** @internal Build it with `connect()`. */
+  constructor(link) {
+    this.#link = link;
+    this.findings = new Findings(this);
+    this.events = new Events(this);
+    this.agents = this.makeAgents();
+    this.permissions = this.makePermissions();
+    this.threats = this.makeThreats();
+  }
+  makeAgents() {
+    return new OwnAgents(this);
+  }
+  makePermissions() {
+    return new AgentPermissions(this);
+  }
+  makeThreats() {
+    return new Threats(this);
+  }
+  get home() {
+    return this.#link.home;
+  }
+  /** Why this client is not an owner although it was not asked to be an agent ("" when nothing stops it). */
+  get ownerUnavailable() {
+    return this.#link.ownerUnavailable;
+  }
+  get options() {
+    return this.#link.options;
+  }
+  /** True once the engine answered and proved itself (and until a call finds it gone). */
+  get running() {
+    return this.#link.transport !== null;
+  }
+  /** "" while connected, else why not (`NOT_CONNECTED_WHY`): read it instead of asking the engine again. */
+  get whyNotRunning() {
+    return this.running ? "" : this.#link.whyNotRunning;
+  }
+  /** The proven engine's address ("" before it answered): the help link of an error raised on its verdict. */
+  get engineUrl() {
+    return this.#link.transport?.baseUrl ?? "";
+  }
+  /** "owner" while this client holds the owner key (or, not connected yet, one waits for it), else "agent". */
+  get scope() {
+    return this.#link.token || !this.#link.transport && this.#link.ownerExpected ? "owner" : "agent";
+  }
+  toString() {
+    const state = this.#link.record ? `port=${this.#link.record.port}` : "not running";
+    return `<blackbox ${this.constructor.name} ${this.scope} ${state} home=${this.home}>`;
+  }
+  toJSON() {
+    return this.toString();
+  }
+  /** The engine's coarse health; `state: "off"` when no engine answers (nothing listens, not in time, or the
+   * connection ended without an answer) and `"starting"` inside its start window (never throws for either). */
+  async health() {
+    try {
+      return decodeHealth((await this.sendOnce("GET", HEALTH_PATH2, {})).body);
+    } catch (error) {
+      if (!NOT_CONNECTED_WHY.some(([kind]) => error instanceof kind))
+        throw error;
+      return { state: error instanceof EngineStarting ? "starting" : "off", api: API, home: this.home ?? "" };
+    }
+  }
+  /** Protect your own agent or bot: `agent.check` and `agent.guard` (see `Agent`). */
+  agent(name, options2 = {}) {
+    return new Agent(this, name, { ...options2, onUnavailable: options2.onUnavailable ?? this.options.onUnavailable });
+  }
+  /** Connect before a check when not connected; the unchecked verdict when that fails, else null. WHY connect first:
+   * nothing listening or still starting is "not there" (`onUnavailable`); reached and quiet is a block. */
+  async connectForCheck(onUnavailable) {
+    if (this.running)
+      return null;
+    try {
+      await this.#link.reconnect();
+      return null;
+    } catch (error) {
+      if (error instanceof EngineNotRunning || error instanceof EngineStarting)
+        return unchecked(onUnavailable, error.code);
+      return unchecked("block", error instanceof BlackboxError ? error.code : "internal");
+    }
+  }
+  /**
+   * Blackbox's verdict on one action before it runs. Never throws for the engine's sake, never retried.
+   *
+   * COOPERATIVE, NOT A BOUNDARY (security review S3): it protects a program that calls it and obeys it; a program
+   * that skips it is protected only by Blackbox's hooks and sandbox. Without a verdict, `checked` is false
+   * and `reason` says why: nothing listening, or an engine still starting, gives `onUnavailable` (the client's,
+   * "allow" by default); an engine that was reached and gave anything but a verdict, connecting or checking (late,
+   * an error, a half-formed answer, a connection cut without one) is a block.
+   */
+  async check(tool, args = {}, options2 = {}) {
+    const onUnavailable = options2.onUnavailable ?? this.options.onUnavailable;
+    const notConnected = await this.connectForCheck(onUnavailable);
+    if (notConnected)
+      return notConnected;
+    let answer;
+    try {
+      const body = { tool, args, cwd: options2.cwd ?? "" };
+      if (options2.agent)
+        body.agent = options2.agent;
+      answer = await this.request("POST", CHECK_PATH, { body, timeoutMs: options2.timeoutMs });
+    } catch (error) {
+      if (error instanceof EngineNotRunning || error instanceof EngineStarting)
+        return unchecked(onUnavailable, error.code);
+      return unchecked("block", error instanceof BlackboxError ? error.code : "internal");
+    }
+    const verdict = answer.body;
+    if (answer.status !== 200 || !verdict || typeof verdict !== "object" || typeof verdict.decision !== "string" || !DECISIONS.has(verdict.decision) || !Array.isArray(verdict.findings ?? [])) {
+      return unchecked("block", "not_a_verdict");
+    }
+    try {
+      return decodeVerdict(verdict);
+    } catch {
+      return unchecked("block", "not_a_verdict");
+    }
+  }
+  /** One v1 request with this client's credential, connecting first when needed. A 428 is returned, every
+   * other failure thrown. Reads are retried (`options.readRetries`); changes never. */
+  /** Every change sent inside `run` carries `key` (a new one when none): sent again inside, the SAME change is applied
+   * once and answers its first outcome (`Change.replayed`). Use it to retry a change whose answer was lost:
+   *
+   *   await bb.withIdempotencyKey(async () => {
+   *     try { await bb.settings.update({ mode: "block" }); }
+   *     catch (error) { if (error instanceof EngineConnectionLost) await bb.settings.update({ mode: "block" }); else throw error; }
+   *   });
+   *
+   * Changes are still never retried for you. A key names one change: another change under it is refused
+   * (`IdempotencyKeyReused`). The engine keeps a key's answer 10 minutes, in memory. */
+  withIdempotencyKey(run, key) {
+    const chosen = key ?? newIdempotencyKey();
+    return changeKey.run(chosen, () => run(chosen));
+  }
+  async request(method, path6, options2 = {}) {
+    if (method === "POST" && path6 !== CHECK_PATH) {
+      const key = changeKey.getStore() ?? newIdempotencyKey();
+      try {
+        return await this.sendOnce(method, path6, { ...options2, headers: { "idempotency-key": key } });
+      } catch (error) {
+        if (error instanceof BlackboxError)
+          error.idempotencyKey = key;
+        throw error;
+      }
+    }
+    const attempts = 1 + (method === "GET" ? this.options.readRetries : 0);
+    let waited = 0;
+    for (let attempt = 0; ; attempt++) {
+      let wait;
+      try {
+        return await this.sendOnce(method, path6, options2);
+      } catch (error) {
+        if (attempt + 1 >= attempts || !retryable(error))
+          throw error;
+        wait = pauseBeforeRetry(error, attempt, this.options.retryBackoffMs);
+        if (waited + wait > this.options.retryBudgetMs)
+          throw error;
+      }
+      await new Promise((done) => setTimeout(done, wait));
+      waited += wait;
+    }
+  }
+  /** Refuse here what this client may not send (nothing: the engine answers an agent client for itself). */
+  admit(_method, _path) {
+  }
+  async sendOnce(method, path6, options2) {
+    const link = this.#link;
+    if (!link.transport)
+      await link.reconnect();
+    this.admit(method, path6);
+    try {
+      return await link.transport.send(method, path6, { ...options2, owner: link.owner() });
+    } catch (error) {
+      if (error instanceof EngineNotRunning) {
+        link.drop();
+        throw error;
+      }
+      if (!(error instanceof NotAuthorized || error instanceof EngineIdentityUnproven) || !link.token)
+        throw error;
+      link.drop();
+      await link.reconnect();
+      if (!link.token)
+        throw new NotAuthorized("the engine no longer accepts this program's key");
+      return link.transport.send(method, path6, { ...options2, owner: link.owner() });
+    }
+  }
+};
+var Client = class extends AgentClient {
+  settings;
+  approvals;
+  shields;
+  jobs;
+  protection;
+  notifications;
+  activity;
+  overview;
+  /** @internal Build it with `connect()`. */
+  constructor(link) {
+    super(link);
+    this.settings = new Settings(this);
+    this.approvals = new Approvals(this);
+    this.shields = new Shields(this);
+    this.jobs = new Jobs(this);
+    this.protection = new Protection(this);
+    this.notifications = new Notifications(this);
+    this.activity = new Activity(this);
+    this.overview = new Overview(this);
+  }
+  makeAgents() {
+    return new Agents(this);
+  }
+  admit(method, path6) {
+    if (this.scope === "owner" || !ownerOnly(method, path6))
+      return;
+    const why = this.ownerUnavailable || `no owner key this program may use in ${this.home}`;
+    throw new NotAuthorized(`${method} ${path6} needs Blackbox's owner key: ${why}`, { baseUrl: this.engineUrl });
+  }
+  makePermissions() {
+    return new Permissions(this);
+  }
+  makeThreats() {
+    return new OwnerThreats(this);
+  }
+};
+async function connect(options2 = {}) {
+  const env = options2.env ?? process.env;
+  const link = new Link(homeFrom(options2.home, env), portFrom(options2.port, env), options2.asAgent ?? false, settle(options2), env);
+  try {
+    await link.reconnect();
+  } catch (error) {
+    if (!NOT_CONNECTED_WHY.some(([kind]) => error instanceof kind))
+      throw error;
+    link.ownerExpected = !link.asAgent && link.home !== null && readOwnerKey(link.home) !== "";
+  }
+  return link.asAgent ? new AgentClient(link) : new Client(link);
+}
+
+// ../../plugins/blackbox/sdk/typescript/dist/listener.js
+import * as fs6 from "node:fs";
+import * as path5 from "node:path";
+
+// ../../plugins/blackbox/sdk/typescript/dist/platform/linux.js
+import * as fs4 from "node:fs";
+var PROC_ROOT = "/proc";
+var MAX_PROCESSES = 4096;
+var MAX_TABLE_BYTES = 8 * 1024 * 1024;
+var LISTEN = "0A";
+var LOOPBACK_OR_ANY = /* @__PURE__ */ new Set([
+  "0100007F",
+  "00000000",
+  "00000000000000000000000001000000",
+  "00000000000000000000000000000000",
+  "0000000000000000FFFF00000100007F",
+  "0000000000000000FFFF000000000000"
+]);
+function listenerInodes(table, port) {
+  const inodes = /* @__PURE__ */ new Set();
+  for (const line of table.split("\n").slice(1)) {
+    const columns = line.trim().split(/\s+/);
+    if (columns.length < 10)
+      continue;
+    const [address, portHex] = (columns[1] ?? "").split(":");
+    if (columns[3] !== LISTEN || parseInt(portHex ?? "", 16) !== port || !LOOPBACK_OR_ANY.has((address ?? "").toUpperCase()))
+      continue;
+    if (columns[9] && columns[9] !== "0")
+      inodes.add(columns[9]);
+  }
+  return inodes;
+}
+function readBounded(path6) {
+  try {
+    if (fs4.statSync(path6).size > MAX_TABLE_BYTES)
+      return null;
+    const text2 = fs4.readFileSync(path6, "latin1");
+    return text2.length > MAX_TABLE_BYTES ? null : text2;
+  } catch {
+    return null;
+  }
+}
+function listeningOwner(port, root = PROC_ROOT) {
+  const inodes = /* @__PURE__ */ new Set();
+  for (const table of ["net/tcp", "net/tcp6"]) {
+    const text2 = readBounded(`${root}/${table}`);
+    if (text2 === null)
+      return null;
+    for (const inode of listenerInodes(text2, port))
+      inodes.add(inode);
+  }
+  if (inodes.size === 0)
+    return null;
+  const wanted = new Set([...inodes].map((inode) => `socket:[${inode}]`));
+  const owners = /* @__PURE__ */ new Set();
+  let entries;
+  try {
+    entries = fs4.readdirSync(root).filter((name) => /^\d+$/.test(name)).slice(0, MAX_PROCESSES);
+  } catch {
+    return null;
+  }
+  for (const pid of entries) {
+    let fds;
+    try {
+      fds = fs4.readdirSync(`${root}/${pid}/fd`);
+    } catch {
+      continue;
+    }
+    for (const fd of fds) {
+      try {
+        if (wanted.has(fs4.readlinkSync(`${root}/${pid}/fd/${fd}`)))
+          owners.add(Number(pid));
+      } catch {
+      }
+    }
+  }
+  return owners.size === 1 ? [...owners][0] : null;
+}
+function startTicks(pid, root = PROC_ROOT) {
+  try {
+    const stat = fs4.readFileSync(`${root}/${pid}/stat`, "latin1");
+    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isInteger(ticks) ? ticks : null;
+  } catch {
+    return null;
+  }
+}
+function startedAt(pid, root = PROC_ROOT, ticksPerSecond = 100) {
+  const ticks = startTicks(pid, root);
+  try {
+    const boot = Number(/^btime (\d+)$/m.exec(fs4.readFileSync(`${root}/stat`, "latin1"))?.[1]);
+    return ticks !== null && Number.isFinite(boot) && boot > 0 ? boot + ticks / ticksPerSecond : null;
+  } catch {
+    return null;
+  }
+}
+
+// ../../plugins/blackbox/sdk/typescript/dist/platform/macos.js
+import { execFileSync } from "node:child_process";
+import { createHash as createHash5 } from "node:crypto";
+import * as fs5 from "node:fs";
+import * as path4 from "node:path";
+var LOOKUP_TIMEOUT_MS = 2e3;
+var RECORD_FILE3 = "judge-here.json";
+var LOOKUP_FILE = "dashboard_lookup.py";
+var HASHES_KEY = "interpreter_hashes";
+var MAX_HASH_BYTES = 256 * 1024 * 1024;
+var hashed = /* @__PURE__ */ new Map();
+function readRecord2(folder) {
+  try {
+    const record = JSON.parse(fs5.readFileSync(path4.join(folder, RECORD_FILE3), "utf8"));
+    return record && typeof record === "object" ? record : {};
+  } catch {
+    return {};
+  }
+}
+function recordedInterpreter(folder) {
+  const listed = readRecord2(folder).interpreters;
+  return (Array.isArray(listed) ? listed : []).find((each) => typeof each === "string" && path4.isAbsolute(each)) ?? "";
+}
+function recordedHash(folder, interpreter) {
+  const found = readRecord2(folder)[HASHES_KEY];
+  const digest = found && typeof found === "object" ? found[interpreter] : void 0;
+  return typeof digest === "string" ? digest : "";
+}
+function hashMatches(interpreter, want) {
+  if (!want)
+    return false;
+  try {
+    const real = fs5.realpathSync(interpreter);
+    const found = fs5.statSync(real, { bigint: true });
+    if (Number(found.size) > MAX_HASH_BYTES)
+      return false;
+    const identity = `${found.ino}:${found.size}:${found.ctimeNs}:${found.mtimeNs}`;
+    const last = hashed.get(real);
+    const digest = last?.identity === identity ? last.digest : createHash5("sha256").update(fs5.readFileSync(real)).digest("hex");
+    hashed.set(real, { identity, digest });
+    return digest === want;
+  } catch {
+    return false;
+  }
+}
+function safeFolder(folder) {
+  try {
+    const found = fs5.statSync(folder);
+    const owner = found.uid === process.getuid?.() || found.uid === 0;
+    return owner && ((found.mode & 18) === 0 || found.uid === 0 && (found.mode & 512) !== 0);
+  } catch {
+    return false;
+  }
+}
+function chainSafe(file) {
+  for (let folder = path4.dirname(path4.resolve(file)); ; folder = path4.dirname(folder)) {
+    if (!safeFolder(folder))
+      return false;
+    if (path4.dirname(folder) === folder)
+      return true;
+  }
+}
+function lexists(file) {
+  try {
+    fs5.lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function interpreterTrusted(interpreter, want) {
+  let real;
+  try {
+    real = fs5.realpathSync(interpreter);
+  } catch {
+    return false;
+  }
+  const configs = [path4.join(path4.dirname(interpreter), "pyvenv.cfg"), path4.join(path4.dirname(path4.dirname(interpreter)), "pyvenv.cfg")];
+  return onlyOurs(interpreter) && chainSafe(interpreter) && chainSafe(real) && configs.every((config) => !lexists(config) || onlyOurs(config)) && hashMatches(interpreter, want);
+}
+function onlyOurs(file) {
+  try {
+    const found = fs5.statSync(file);
+    return (found.uid === process.getuid?.() || found.uid === 0) && (found.mode & 18) === 0;
+  } catch {
+    return false;
+  }
+}
+function lookupInstalled(home) {
+  const folder = path4.join(home, "agent-hooks");
+  const interpreter = recordedInterpreter(folder);
+  return !!interpreter && fs5.existsSync(path4.join(folder, LOOKUP_FILE)) && [folder, path4.join(folder, LOOKUP_FILE), path4.join(folder, RECORD_FILE3)].every(onlyOurs) && chainSafe(path4.join(folder, LOOKUP_FILE)) && interpreterTrusted(interpreter, recordedHash(folder, interpreter));
+}
+function listenerOf(port, home) {
+  const folder = path4.join(home, "agent-hooks");
+  const interpreter = recordedInterpreter(folder);
+  const lookup2 = path4.join(folder, LOOKUP_FILE);
+  if (!lookupInstalled(home))
+    return null;
+  try {
+    const out = execFileSync(interpreter, ["-I", "-S", lookup2, String(port)], {
+      encoding: "utf8",
+      timeout: LOOKUP_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { PATH: "/usr/bin:/bin" }
+    });
+    const answer = JSON.parse(out.trim().split("\n").pop() || "{}");
+    return Number.isInteger(answer?.pid) && Number.isInteger(answer?.start) ? { pid: answer.pid, start: answer.start } : null;
+  } catch {
+    return null;
+  }
+}
+
+// ../../plugins/blackbox/sdk/typescript/dist/listener.js
+var RECORDED_SLACK_SECONDS = 2;
+var PROOF_TTL_MS = 3e4;
+var kept = /* @__PURE__ */ new Map();
+var DASHBOARD_RECORD = "dashboard.json";
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function homesFor(home, env) {
+  return home ? [home] : [homeFrom(void 0, env), ...expectedHomes(env)].filter((each) => !!each);
+}
+function dashboardRecord(home, port) {
+  try {
+    const row = JSON.parse(fs6.readFileSync(path5.join(home, "agent-hooks", DASHBOARD_RECORD), "utf8").slice(0, 4096));
+    if (row?.port !== port || !Number.isInteger(row?.pid))
+      return null;
+    return { home, pid: row.pid, engineStart: null, dashboardStart: Number.isInteger(row.start) ? row.start : null };
+  } catch {
+    return null;
+  }
+}
+function recordFor(port, home, env) {
+  const homes = homesFor(home, env);
+  for (const candidate of homes) {
+    try {
+      const record = readRecord(candidate);
+      if (record.port === port)
+        return { home: candidate, pid: record.pid, engineStart: record.startedAt, dashboardStart: null };
+    } catch {
+    }
+  }
+  for (const candidate of homes) {
+    const found = dashboardRecord(candidate, port);
+    if (found !== null)
+      return found;
+  }
+  return null;
+}
+function startHolds(record, unixStart, osStart) {
+  if (record.engineStart !== null) {
+    if (unixStart === null)
+      return "could-not-tell";
+    return unixStart <= record.engineStart + RECORDED_SLACK_SECONDS ? "proven" : "not-ours";
+  }
+  if (record.dashboardStart === null)
+    return "proven";
+  return osStart === record.dashboardStart ? "proven" : "not-ours";
+}
+function proveOnMac(port, record, now) {
+  if (!lookupInstalled(record.home))
+    return "could-not-tell";
+  const key = `${record.home}\0${port}`;
+  const start = record.engineStart ?? record.dashboardStart;
+  const last = kept.get(key);
+  if (last && last.pid === record.pid && last.start === start && now() - last.at < PROOF_TTL_MS && alive(record.pid)) {
+    return "proven";
+  }
+  kept.delete(key);
+  const found = listenerOf(port, record.home);
+  if (found === null)
+    return "could-not-tell";
+  if (found.pid !== record.pid)
+    return "not-ours";
+  const proof = startHolds(record, found.start, found.start);
+  if (proof === "proven")
+    kept.set(key, { pid: record.pid, start, at: now() });
+  return proof;
+}
+function proveOnLinux(port, record, root) {
+  const owner = listeningOwner(port, root);
+  if (owner === null)
+    return "could-not-tell";
+  if (owner !== record.pid)
+    return "not-ours";
+  return startHolds(record, startedAt(owner, root), startTicks(owner, root));
+}
+function proveListener(port, home = null, platform = process.platform, env = process.env, root, now = Date.now) {
+  if (platform !== "linux" && platform !== "darwin")
+    return "unchecked";
+  const record = recordFor(port, home, env);
+  if (record === null)
+    return "could-not-tell";
+  return platform === "darwin" ? proveOnMac(port, record, now) : proveOnLinux(port, record, root);
 }
 
 // src/verdictClient.ts
@@ -3724,14 +8358,14 @@ var NOT_RUNNING = "ECONNREFUSED";
 var NOT_READ = /* @__PURE__ */ new Set([400, 413]);
 var UNREAD = "unread";
 var UNREAD_MESSAGE = "Blackbox could not read this action in full, so it was refused. Write it more simply, or split it into smaller steps, and try again.";
-function isRecord(value) {
+function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function readVerdict(body) {
-  if (!isRecord(body) || !Array.isArray(body.findings) || !Array.isArray(body.blocked)) return null;
+  if (!isRecord2(body) || !Array.isArray(body.findings) || !Array.isArray(body.blocked)) return null;
   const findings = [];
   for (const row of body.findings) {
-    if (!isRecord(row)) return null;
+    if (!isRecord2(row)) return null;
     const { identifier, category, severity: severity2, title } = row;
     if (typeof identifier !== "string" || typeof category !== "string" || typeof severity2 !== "string" || typeof title !== "string") return null;
     findings.push(row);
@@ -3746,7 +8380,7 @@ function readVerdict(body) {
     message: typeof body.message === "string" ? body.message : ""
   };
 }
-var VerdictClient = class {
+var LegacyVerdictClient = class {
   baseUrl;
   fetchImpl;
   timeoutMs;
@@ -3810,6 +8444,117 @@ function notRunning(error) {
   const code = error;
   return code?.code === NOT_RUNNING || code?.cause?.code === NOT_RUNNING;
 }
+var SOURCE_OF_TIER = {
+  verified: "public",
+  community: "community",
+  heuristic: "heuristic",
+  custom: "custom",
+  local: "secret"
+};
+var UNKNOWN_TIER_SOURCE = "secret";
+var V1_DECISIONS = /* @__PURE__ */ new Set(["allow", "flag", "ask", "block"]);
+function remoteFinding(row) {
+  if (!isRecord2(row)) return null;
+  const { id, category, severity: severity2, title } = row;
+  if (typeof id !== "string" || typeof category !== "string" || typeof severity2 !== "string" || typeof title !== "string") return null;
+  const text2 = (value) => typeof value === "string" ? value : "";
+  return {
+    identifier: id,
+    category,
+    severity: severity2,
+    title,
+    tool_name: text2(row.tool) || null,
+    matched: text2(row.matched),
+    evidence: text2(row.evidence),
+    confirmed: row.confirmed === true,
+    source: SOURCE_OF_TIER[String(row.tier)] ?? UNKNOWN_TIER_SOURCE,
+    kind: text2(row.kind) || null,
+    fields: isRecord2(row.fields) ? row.fields : {}
+  };
+}
+function remoteDecision(decision, overridden) {
+  if (decision === "allow") return "";
+  if (decision === "flag") return overridden ? "flag (local override)" : "flag";
+  return "block";
+}
+function fromV1(body) {
+  if (!isRecord2(body) || !Array.isArray(body.findings) || typeof body.decision !== "string" || !V1_DECISIONS.has(body.decision)) return null;
+  const rows = body.findings;
+  const findings = rows.map(remoteFinding);
+  if (findings.some((finding) => finding === null)) return null;
+  const read = findings;
+  const blocked = read.filter((_, index) => rows[index].blocking === true).map((finding) => finding.identifier);
+  return {
+    findings: read,
+    blocked,
+    decision: remoteDecision(body.decision, body.overridden === true),
+    message: typeof body.message === "string" ? body.message : ""
+  };
+}
+function portOf(baseUrl) {
+  const match = /^https?:\/\/[^/:]+:(\d{2,5})(?:\/|$)/.exec(baseUrl);
+  return match ? Number(match[1]) : 9700;
+}
+var VerdictClient = class {
+  baseUrl;
+  timeoutMs;
+  legacy;
+  prove;
+  linkPromise;
+  /** Why the last call was not asked: the listener was not proven to be Blackbox's ("" when it was asked). */
+  lastUnproven = "";
+  /** `link` (an SDK connection), `fetchImpl` (the older route's), `prove` (the listener's proof) and `timeoutMs` are
+   * seams for tests; an empty `baseUrl` means "never ask". */
+  constructor(baseUrl, seams = {}, timeoutMs = VERDICT_TIMEOUT_MS) {
+    this.baseUrl = (baseUrl || "").replace(/\/+$/, "");
+    this.timeoutMs = timeoutMs;
+    this.legacy = new LegacyVerdictClient(this.baseUrl, seams.fetchImpl, timeoutMs);
+    this.linkPromise = seams.link ? Promise.resolve(seams.link) : null;
+    this.prove = seams.prove ?? (() => proveListener(portOf(this.baseUrl)));
+  }
+  link() {
+    this.linkPromise ??= connect({ asAgent: true, port: portOf(this.baseUrl) }).catch((error) => {
+      this.linkPromise = null;
+      throw error;
+    });
+    return this.linkPromise;
+  }
+  /**
+   * Blackbox's verdict for this call, with the module doc's policy unchanged (DEC-297): `LATE` when the engine was
+   * there and did not answer in time; `UNREAD` when it did not judge this call while it judges others (or that can
+   * not be told); null only when it is not running, or answers every call with an error. Every call asks again.
+   */
+  async ask(toolName, args) {
+    if (!this.baseUrl) return null;
+    const proof = this.prove();
+    this.lastUnproven = proof === "not-ours" || proof === "could-not-tell" ? proof : "";
+    if (this.lastUnproven) return null;
+    const deadline = Date.now() + this.timeoutMs;
+    try {
+      const answer = await (await this.link()).request("POST", "/api/v1/check", { body: { tool: toolName, args }, timeoutMs: this.left(deadline) });
+      return fromV1(answer.body) ?? await this.afterFailure(deadline);
+    } catch (error) {
+      if (error instanceof NotFound || error instanceof EngineTooOld || error instanceof EngineNotRunning || error instanceof BlackboxError && error.status === 403 && !error.enveloped) return this.legacy.ask(toolName, args);
+      if (error instanceof EngineTimeout || Date.now() >= deadline) return LATE;
+      if (error instanceof BlackboxError && NOT_READ.has(error.status)) return UNREAD;
+      return this.afterFailure(deadline);
+    }
+  }
+  left(deadline) {
+    return Math.max(1, deadline - Date.now());
+  }
+  /** What a failure for one call means, told by a plain call (the module doc). */
+  async afterFailure(deadline) {
+    try {
+      await (await this.link()).request("POST", "/api/v1/check", { body: { tool: "exec", args: { command: "ls" } }, timeoutMs: this.left(deadline) });
+      return UNREAD;
+    } catch (error) {
+      if (error instanceof EngineTimeout || Date.now() >= deadline) return LATE;
+      if (error instanceof EngineNotRunning) return null;
+      return error instanceof BlackboxError && error.status >= 400 ? null : UNREAD;
+    }
+  }
+};
 
 // src/selfProtection.ts
 var OWN_RULE = "blackbox-settings";
@@ -3840,26 +8585,26 @@ function texts(value, out = [], depth = 0) {
   else if (depth < MAX_DEPTH2 && value && typeof value === "object") for (const item of Object.values(value)) texts(item, out, depth + 1);
   return out;
 }
-function portOf(dashboardUrl2) {
+function portOf2(dashboardUrl2) {
   return /:(\d{2,5})(?:\/|$)/.exec(dashboardUrl2 || "")?.[1] ?? "";
 }
 function ownCoreTouched(toolName, params, dashboardUrl2) {
-  const text = texts(params).join("\n");
-  if (!text) return null;
-  const port = portOf(dashboardUrl2);
-  const namesPage = port !== "" && new RegExp(`(?<![\\w.])${port}(?![\\w.])`).test(text);
-  const namesOwn = OWN_THINGS.test(text) || OWN_VARIABLE.test(text);
+  const text2 = texts(params).join("\n");
+  if (!text2) return null;
+  const port = portOf2(dashboardUrl2);
+  const namesPage = port !== "" && new RegExp(`(?<![\\w.])${port}(?![\\w.])`).test(text2);
+  const namesOwn = OWN_THINGS.test(text2) || OWN_VARIABLE.test(text2);
   if (!namesPage && !namesOwn) return null;
   const tool = (toolName || "").trim();
   const strings = texts(params);
-  if (READ_TOOL.test(tool) && strings.length <= 3 && !/\n/.test(text)) return null;
-  if (strings.length === 1 && (PLAIN_READ.test(text) || namesPage && !namesOwn && PLAIN_FETCH.test(text))) return null;
+  if (READ_TOOL.test(tool) && strings.length <= 3 && !/\n/.test(text2)) return null;
+  if (strings.length === 1 && (PLAIN_READ.test(text2) || namesPage && !namesOwn && PLAIN_FETCH.test(text2))) return null;
   return namesPage ? "uses Blackbox's own control page" : "names Blackbox's own files or commands";
 }
 
 // src/config.ts
 import { homedir as homedir3 } from "node:os";
-import { join as join5 } from "node:path";
+import { join as join7 } from "node:path";
 var DETECTION_CATEGORIES = [
   "injection",
   "escalation",
@@ -3869,12 +8614,12 @@ var DETECTION_CATEGORIES = [
   "ioc"
 ];
 function defaultBlackboxHome() {
-  const base = process.env.OPENCLAW_STATE_DIR || process.env.OPENCLAW_HOME || join5(homedir3(), ".openclaw");
-  return join5(base, "blackbox");
+  const base = process.env.OPENCLAW_STATE_DIR || process.env.OPENCLAW_HOME || join7(homedir3(), ".openclaw");
+  return join7(base, "blackbox");
 }
 function defaultBlackboxDkgHome() {
-  const hermesHome = process.env.HERMES_HOME || join5(homedir3(), ".hermes");
-  return join5(hermesHome, "blackbox", "dkg");
+  const hermesHome = process.env.HERMES_HOME || join7(homedir3(), ".hermes");
+  return join7(hermesHome, "blackbox", "dkg");
 }
 var DEFAULT_PROTECTED_PATHS = [
   "~/.ssh/*",
@@ -3976,8 +8721,8 @@ function normalizeProtectedPaths(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
   for (const item of raw) {
-    const text = item == null ? "" : String(item).trim();
-    if (text && !out.includes(text)) out.push(text);
+    const text2 = item == null ? "" : String(item).trim();
+    if (text2 && !out.includes(text2)) out.push(text2);
   }
   return out.slice(0, 100);
 }
@@ -4019,9 +8764,9 @@ function resolveConfig(pluginConfig = {}) {
 }
 
 // src/ruleset.ts
-import { mkdirSync as mkdirSync3, readFileSync as readFileSync6, writeFileSync as writeFileSync3 } from "node:fs";
+import { mkdirSync as mkdirSync3, readFileSync as readFileSync9, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import { dirname as dirname2, join as join6 } from "node:path";
+import { dirname as dirname3, join as join8 } from "node:path";
 var SCHEMA_ADVISORY = "http://schema.org/identifier";
 var DEFENDER = "urn:defender:";
 var DEFENDER_P = "urn:defender:p:";
@@ -4067,8 +8812,8 @@ var TIERS = [
 ];
 function resolveStateDir(explicit) {
   if (explicit) return explicit;
-  const base = process.env.OPENCLAW_STATE_DIR || process.env.OPENCLAW_HOME || join6(homedir4(), ".openclaw");
-  return join6(base, "blackbox");
+  const base = process.env.OPENCLAW_STATE_DIR || process.env.OPENCLAW_HOME || join8(homedir4(), ".openclaw");
+  return join8(base, "blackbox");
 }
 function extractBindings(resp) {
   const r = resp;
@@ -4398,13 +9143,13 @@ var RulesetCache = class {
     this.client = opts.client;
     this.contextGraphId = opts.contextGraphId;
     this.ttlMs = (opts.ttlSeconds ?? 300) * 1e3;
-    this.cachePath = join6(resolveStateDir(opts.stateDir), "ruleset.json");
-    const seedPath = opts.seedStateDir ? join6(opts.seedStateDir, "ruleset.json") : "";
+    this.cachePath = join8(resolveStateDir(opts.stateDir), "ruleset.json");
+    const seedPath = opts.seedStateDir ? join8(opts.seedStateDir, "ruleset.json") : "";
     this.ruleset = this.loadFromDisk(this.cachePath) ?? (seedPath ? this.loadFromDisk(seedPath) : null) ?? emptyRuleset();
   }
-  loadFromDisk(path2) {
+  loadFromDisk(path6) {
     try {
-      const parsed = JSON.parse(readFileSync6(path2, "utf8"));
+      const parsed = JSON.parse(readFileSync9(path6, "utf8"));
       if (parsed && Array.isArray(parsed.injection)) {
         const publicOnly = (rows) => (rows ?? []).filter((row) => row.source !== "community");
         const dependencies = Object.fromEntries(
@@ -4438,7 +9183,7 @@ var RulesetCache = class {
   }
   saveToDisk(rs) {
     try {
-      mkdirSync3(dirname2(this.cachePath), { recursive: true });
+      mkdirSync3(dirname3(this.cachePath), { recursive: true });
       writeFileSync3(this.cachePath, JSON.stringify(rs), "utf8");
     } catch {
     }
@@ -4529,14 +9274,14 @@ function severityOf(vuln) {
   }
   return "high";
 }
-async function query(osvEco, name, version) {
+async function query3(osvEco, name, version2) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const res = await fetch(OSV_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ package: { ecosystem: osvEco, name }, version }),
+      body: JSON.stringify({ package: { ecosystem: osvEco, name }, version: version2 }),
       signal: controller.signal
     });
     if (!res.ok) return null;
@@ -4547,17 +9292,17 @@ async function query(osvEco, name, version) {
     clearTimeout(timer);
   }
 }
-async function lookup(ecosystem, name, version) {
+async function lookup(ecosystem, name, version2) {
   const eco = (ecosystem || "").trim().toLowerCase();
   const pkg = (name || "").trim();
-  const ver = (version || "").trim();
+  const ver = (version2 || "").trim();
   if (!pkg || !ver) return null;
   const osvEco = osvEcosystem(eco);
   if (!osvEco) return null;
   const key = `${eco}:${pkg.toLowerCase()}@${ver}`;
   if (cache.has(key)) return cache.get(key) ?? null;
   let result = null;
-  const data = await query(osvEco, pkg, ver);
+  const data = await query3(osvEco, pkg, ver);
   if (data && typeof data === "object") {
     const vulns = data.vulns;
     if (Array.isArray(vulns) && vulns.length > 0) {
@@ -4610,9 +9355,9 @@ function turnsFromMessages(messages, prompt) {
   const arr = Array.isArray(messages) ? messages : [];
   for (const m of arr.slice(-CONTEXT_TURNS * 3)) {
     if (!m || typeof m !== "object") continue;
-    const text = messageText(m.content).trim();
-    if (!text) continue;
-    turns.push({ role: normalizeRole(m.role), text });
+    const text2 = messageText(m.content).trim();
+    if (!text2) continue;
+    turns.push({ role: normalizeRole(m.role), text: text2 });
   }
   if (!turns.length) {
     const p = String(prompt ?? "").trim();
@@ -4661,10 +9406,10 @@ function flagWorthy(cfg, findings) {
   }
   return out;
 }
-function scanInjection(rt, text) {
+function scanInjection(rt, text2) {
   const ruleset = rt.ruleset.get();
-  const findings = detectInjection(text, ruleset);
-  if (rt.cfg.discover) findings.push(...discoverInjection(text, ruleset));
+  const findings = detectInjection(text2, ruleset);
+  if (rt.cfg.discover) findings.push(...discoverInjection(text2, ruleset));
   return flagWorthy(rt.cfg, findings);
 }
 function recordToolActivity(rt, event, ctx, params) {
@@ -4687,8 +9432,8 @@ function recordToolActivity(rt, event, ctx, params) {
     if (!isShellTool(event.toolName)) return;
     const command = commandFromArgs(event.toolName, params);
     if (!command) return;
-    for (const path2 of parseShellReads(command)) {
-      recordEvent(rt.cfg.blackboxHome, "file_access", { ...base, tool: "shell", path: path2, mode: "read" });
+    for (const path6 of parseShellReads(command)) {
+      recordEvent(rt.cfg.blackboxHome, "file_access", { ...base, tool: "shell", path: path6, mode: "read" });
     }
     for (const url of parseDownloads(command)) {
       recordEvent(rt.cfg.blackboxHome, "file_access", { ...base, tool: "shell", path: url, mode: "download" });
@@ -4992,8 +9737,8 @@ function makeBeforeAgentRun(rt) {
         model: ctx.modelId,
         channel: event.channelId ?? ctx.channelId
       });
-      const text = [event.prompt ?? "", ...collectText(event.messages)].join("\n");
-      const findings = scanInjection(rt, text);
+      const text2 = [event.prompt ?? "", ...collectText(event.messages)].join("\n");
+      const findings = scanInjection(rt, text2);
       const turns = turnsFromMessages(event.messages, event.prompt);
       setTranscript(rt, sessionIdOf(event), turns);
       if (findings.length === 0) return { outcome: "pass" };
@@ -5019,20 +9764,20 @@ function makeBeforeAgentRun(rt) {
 function makeMessageReceived(rt) {
   return async (event, ctx = {}) => {
     try {
-      const text = event.content ?? "";
+      const text2 = event.content ?? "";
       const sid = sessionRefOf(event, ctx);
       recordEvent(rt.cfg.blackboxHome, "message_received", {
         session_id: sid,
         run_id: event.runId ?? ctx.runId,
         message_id: event.messageId,
         channel: ctx.channelId,
-        content_length: text.length
+        content_length: text2.length
       });
-      if (text) appendTranscript(rt, sid, { role: "user", text });
-      const found = scanInjection(rt, text);
+      if (text2) appendTranscript(rt, sid, { role: "user", text: text2 });
+      const found = scanInjection(rt, text2);
       if (!found.length) return;
       const turns = recentTranscript(rt, sid);
-      const context = turns.length ? { turns } : text ? { turns: [{ role: "user", text }] } : void 0;
+      const context = turns.length ? { turns } : text2 ? { turns: [{ role: "user", text: text2 }] } : void 0;
       for (const f of found) observe(rt, "message_received", f, void 0, context);
     } catch {
     }

@@ -13,7 +13,6 @@ from .. import attach, audit
 from . import platform
 from ..kernel import code_identity, constants, process_guard
 from ..kernel.bounded_files import atomic_write, read_json_object
-from ..kernel.config import load_blackbox_config
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +43,11 @@ def record_dashboard(port: int) -> None:
     start time — the hook runner takes a verdict only from the process this names (DEC-176)."""
     record = constants.blackbox_home() / "agent-hooks" / DASHBOARD_RECORD_FILE
     record.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(record, json.dumps({"pid": os.getpid(), "port": port, "start": started_ticks()}) + "\n")
+    start = started_ticks()
+    if start is None:   # no /proc (macOS): the start this OS's hook runner compares, read the same way
+        from .. import agent_hooks
+        start = agent_hooks.process_facts.started(os.getpid())
+    atomic_write(record, json.dumps({"pid": os.getpid(), "port": port, "start": start}) + "\n")
 
 
 def record_when_serving(server: Any) -> None:
@@ -58,6 +61,8 @@ def record_when_serving(server: Any) -> None:
             pause.wait(SERVING_LOOK_SECONDS)
         if server.started:
             record_dashboard(int(server.config.port))
+            from . import v1_routes
+            v1_routes.publish(server.config.app, int(server.config.port))   # the key and engine.json, after bind (G2)
     threading.Thread(target=watch, name="blackbox-dashboard-record", daemon=True).start()   # health: allow HX012 -- writes one file under Blackbox's home, no profile scope
 
 
@@ -71,7 +76,8 @@ def serving(server: Any) -> None:
 
 def cmd_dashboard(args: argparse.Namespace) -> int:
     code_identity.remember()   # the code this process starts with, before anything else is imported (BB-112)
-    cfg = load_blackbox_config()
+    from .. import engine   # after remember(): the engine is code this process starts with too
+    cfg = engine.Wiring.settings_now()   # before any app exists: a fresh wiring's reading (I2)
     port = args.port or cfg.dashboard_port
     # Before the port is touched: where the system's service runs the dashboard, a start by hand goes through
     # it (dashboard/platform) — replacing the service's process would run the dashboard outside its limits.

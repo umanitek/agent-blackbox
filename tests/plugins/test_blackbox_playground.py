@@ -252,7 +252,7 @@ def test_the_sharing_tile_reads_the_sandbox_ledger_in_sandbox_mode(tmp_path, mon
                         lambda: _cfg(report=True, community_sandbox=True))
     monkeypatch.setattr(community, "read_membership_status", lambda client, graph: None)
     monkeypatch.setattr(community, "contributing_agent_count", lambda reports: 0)
-    community_routes.MEMBERSHIP_STATUS.clear()
+    community.MEMBERSHIP_STATUS.clear()
     with audit.sandbox_run():
         audit.record_share_outcome(identifier=IDENTIFIER, category="ioc", severity="high", subject="urn:r:1",
                                    asset_name="sandbox-1", ok=True, outcome="accepted")

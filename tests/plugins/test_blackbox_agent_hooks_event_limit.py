@@ -15,7 +15,7 @@ import urllib.request
 import pytest
 from fastapi.testclient import TestClient
 
-from plugins.blackbox.agent_hooks.protect import judge_here
+from plugins.blackbox.agent_hooks.protect import identity, judge_here
 from plugins.blackbox.dashboard import agent_hooks_routes, server
 
 
@@ -30,6 +30,7 @@ class _Reply(io.BytesIO):
 @pytest.fixture
 def runner_to_route(monkeypatch):
     """``judge_here.ask`` with its two HTTP requests answered by the real dashboard app in-process."""
+    monkeypatch.setattr(identity, "prove_dashboard", lambda url, lookup=None, body=None: None)   # this test's own listener, proven (the proof: test_blackbox_hook_runner_dashboard_identity)
     client = TestClient(server.create_app(), base_url="http://127.0.0.1")
 
     def urlopen(request, timeout=None):

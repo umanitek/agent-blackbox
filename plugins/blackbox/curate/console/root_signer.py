@@ -41,6 +41,7 @@ from typing import Callable, Iterator, Optional, Protocol
 
 from ...kernel import signing
 from ...kernel.bounded_files import atomic_write, file_lock
+from ...kernel.secret_compare import same_secret
 from ...kernel.signing import KeyManifest
 from .. import keys
 from ..context import CurateContext, ManifestDraft
@@ -108,7 +109,7 @@ class TotpSecondFactor:
             secret, last_step = state
             now = int(self._clock()) // TOTP_STEP_SECONDS
             for step in range(now - TOTP_DRIFT_STEPS, now + TOTP_DRIFT_STEPS + 1):
-                if step > last_step and hmac.compare_digest(totp_code(secret, step), code):
+                if step > last_step and same_secret(code, totp_code(secret, step)):   # as bytes: a non-ASCII code is wrong, never an error
                     self._write(secret, step)
                     return True
             return False

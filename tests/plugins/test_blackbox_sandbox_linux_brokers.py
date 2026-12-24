@@ -132,7 +132,7 @@ def test_the_broker_looks_for_linuxbrew_and_the_persons_managers_in_linuxs_place
 # Inside the sandbox no_new_privs makes the real sudo fail. The stand-in hands the whole command to Blackbox's admin
 # broker (sandbox permission admin-commands), which shows it in the system's password dialog (pkexec) and runs it
 # once outside; the broker refuses sudo's own options, hidden characters and a line too long to show. Lands after or
-# with eng/everyday-ask-elias (the broker is its).
+# with the everyday-ask branch (the broker is its).
 
 def test_sudo_hands_the_whole_command_to_the_admin_broker_word_for_word(tmp_path):
     python, called = _client(tmp_path)

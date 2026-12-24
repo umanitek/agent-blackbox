@@ -90,13 +90,16 @@ def test_zsh_c_like_an_ssh_command_finds_the_launcher_first(home):
 
 
 def test_each_agent_says_plainly_how_it_is_protected(home):
+    """``protection`` is the level a program branches on (sandboxed, shells or hooks, as the contract names them) and
+    ``protection_label`` the words a page shows (the contract review: the level carried the core's phrases)."""
     view = sandbox.sync(_mode(("claude-code", "hermes")))
     levels = {agent["id"]: agent["protection"] for agent in view["agents"]}
+    assert all(agent["protection_label"] == agent_hosts.PROTECTION_LABELS[agent["protection"]] for agent in view["agents"])
     if sandbox.platform.unavailable() is None:
-        assert levels["claude-code"] == agent_hosts.PROTECTION_SANDBOXED
+        assert levels["claude-code"] == "sandboxed"
         # The Hermes agent's shells and its execute_code Python both run inside (KI-580, round-3 finding).
-        assert levels["hermes"] == agent_hosts.PROTECTION_SANDBOXED
-    assert levels["gemini-cli"] == levels["codex"] == agent_hosts.PROTECTION_HOOKS
+        assert levels["hermes"] == "sandboxed"
+    assert levels["gemini-cli"] == levels["codex"] == "hooks"
 
 
 def _sandboxed_saved(agents: list) -> tuple:
@@ -172,7 +175,7 @@ def test_picking_the_hermes_agent_sets_its_execute_code_launcher_and_unpicking_c
     cover = sandbox.enter_hermes_process(_mode(("hermes",)), env)
     assert (cover.shells, cover.execute_code, cover.note) == (True, True, "")
     assert _hermes_launcher(env) == [str(sandbox.hermes_shell_dir() / sandbox.HERMES_CODE_LAUNCHER)]
-    assert sandbox.protection("hermes", True)["protection"] == agent_hosts.PROTECTION_SANDBOXED
+    assert sandbox.protection("hermes", True)["protection"] == "sandboxed"
     sandbox.sync(_mode(()))
     cover = sandbox.enter_hermes_process(_mode(()), env)
     assert (cover.shells, cover.execute_code) == (False, False)
@@ -197,7 +200,8 @@ def test_a_missing_launcher_keeps_execute_code_running_and_says_hooks_only_with_
     assert cover.shells is True and cover.execute_code is False and "launcher is missing" in cover.note
     assert _hermes_launcher(env) == []   # Hermes starts its Python directly: execute_code still runs
     view = sandbox.protection("hermes", True)
-    assert view["protection"] == agent_hosts.PROTECTION_SHELLS and "launcher is missing" in view["protection_note"]
+    assert (view["protection"], view["protection_label"]) == ("shells", agent_hosts.PROTECTION_SHELLS)
+    assert "launcher is missing" in view["protection_note"]
 
 
 @REAL

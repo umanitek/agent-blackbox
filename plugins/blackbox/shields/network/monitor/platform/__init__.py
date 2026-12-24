@@ -1,5 +1,5 @@
 """The operating-system seam of Network Shield's monitor: every program the monitor runs to see
-this machine is run here, one module per operating system (per-OS structure, Amos 2026-11-21).
+this machine is run here, one module per operating system (per-OS structure, product decision 2026-11-21).
 
 The monitor's other modules parse and combine; they never run a program themselves (a guard in
 ``tests/plugins/test_blackbox_platform_layout.py`` holds that). Each function answers the

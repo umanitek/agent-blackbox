@@ -23,7 +23,7 @@ from plugins.blackbox.approvals import store as store_mod, system_prompt, weaken
 from plugins.blackbox.approvals import terminal as approvals_terminal
 from plugins.blackbox.approvals.store import Approvals, answer_message, pair_message, sign
 from plugins.blackbox.dashboard import approval_routes as gate
-from tests.plugins._approvals import pair_confirmed
+from tests.plugins._approvals import UNPINNED, pair_confirmed, unpinned_store
 
 #: ``terminal.needed`` as the product has it (the dashboard fixture replaces it).
 REAL_TERMINAL_NEEDED = approvals_terminal.needed
@@ -44,7 +44,7 @@ def dashboard(monkeypatch):
     is one WITH a password dialog, whatever runs the test (a Linux CI runner has none, and its
     held message then names ``blackbox approve`` — test_blackbox_approvals_terminal.py's case)."""
     monkeypatch.setattr(approvals_terminal, "needed", lambda: False)
-    app, applied, approvals = FastAPI(), [], Approvals()
+    app, applied, approvals = FastAPI(), [], unpinned_store()   # the pin is its own test (companion_pin)
     BrowserBoundary(LOOPBACK_HOSTS, lambda _request: TOKEN).install(app)
 
     @app.post("/api/settings")
@@ -134,7 +134,9 @@ def test_only_the_paired_app_can_pair_a_new_key(dashboard):
     assert _approvals.approve_confirmed(first.json()["approval"]["id"])   # their password (or blackbox approve)
     assert client.post("/api/companion/approvals/pair", json={"key": KEY.hex()}).status_code == 200
     other = ("ab" * 32)
-    assert client.post("/api/companion/approvals/pair", json={"key": other}).status_code == 403          # an impostor
+    unproved = client.post("/api/companion/approvals/pair", json={"key": other})   # held for the person, not paired
+    assert unproved.status_code == gate.HELD_STATUS and unproved.json()["approval"]["reasons"][0].startswith(store_mod.REPAIR_REASON)
+    assert client.post("/api/companion/approvals/pair", json={"key": other, "proof": "00" * 32}).status_code == 403
     assert client.post("/api/companion/approvals/pair", json={"key": other, "proof": sign(KEY, pair_message(other))}).status_code == 200
     assert client.get("/api/companion/approvals").json()["paired"] is True
 
@@ -155,6 +157,7 @@ def test_an_unanswered_request_expires():
     ("/api/settings", {"categories": {"injection": {"enabled": False}}}),
     ("/api/settings", {"categories": {"injection": {"min_severity": "high"}}}),
     ("/api/settings", {"protected_paths": ["~/.ssh/*"]}),
+    ("/api/settings", {"report_min_severity": "critical"}),   # the heuristic flag floor raised (review)
     ("/api/settings", {"shields": {"network-shield": {"enabled": False}}}),
     ("/api/settings", {"shields": {"network-shield": {"protections": ["dns"]}}}),
     ("/api/agents/protection", {"targets": [{"kind": "hermes", "target": "default", "enabled": False}]}),
@@ -205,6 +208,29 @@ def test_the_real_dashboard_holds_block_to_audit_with_its_gate_inside_the_token_
     held = client.post("/api/settings", json={"mode": "audit"})
     assert held.status_code == gate.HELD_STATUS and client.get("/api/settings").json()["mode"] == "block"
     assert client.get("/approvals.js").status_code == 200
+
+
+def test_the_real_dashboard_holds_a_raised_heuristic_floor_and_applies_a_lowered_one():
+    """``report_min_severity`` is also the floor heuristic findings are flagged from (``guard.reporting``): the Save
+    raising it is held for the person; lowering it applies at once (review: it was applied unheld both ways)."""
+    from plugins.blackbox.dashboard import server
+
+    client = TestClient(server.create_app(), base_url="http://127.0.0.1")
+    client.headers["X-Blackbox-Token"] = client.get("/api/session").json()["token"]
+    assert client.post("/api/settings", json={"report_min_severity": "low"}).status_code == 200   # lower: at once
+    assert client.get("/api/settings").json()["report_min_severity"] == "low"
+    held = client.post("/api/settings", json={"report_min_severity": "critical"})
+    assert held.status_code == gate.HELD_STATUS
+    assert "Flag heuristic findings only at critical and above" in held.json()["approval"]["reasons"]
+    assert client.get("/api/settings").json()["report_min_severity"] == "low"
+
+
+def test_the_heuristic_floor_unchanged_or_lowered_asks_nothing():
+    now = weakening.Current(settings={**CURRENT.settings, "report_min_severity": "high"})
+    for floor in ("high", "HIGH", "medium", "info"):
+        assert weakening.reasons("/api/settings", {"report_min_severity": floor}, now) == [], floor
+    assert weakening.reasons("/api/settings", {"report_min_severity": "critical"}, now) == [
+        "Flag heuristic findings only at critical and above"]
 
 
 # ------------------------------------------------------------- without a companion app: the system's password prompt
@@ -268,10 +294,10 @@ def test_a_held_request_survives_the_companion_app_relaunching_with_a_new_key():
     old_key, new_key = bytes([1] * 32), bytes([2] * 32)
     assert pair_confirmed(store, old_key)
     held = store.hold("/api/settings", b'{"mode":"audit"}', ["Switch from Block to Audit mode"])
-    assert store.pair(new_key.hex(), sign(old_key, pair_message(new_key.hex())))
+    assert store.pair(new_key.hex(), sign(old_key, pair_message(new_key.hex())), caller=UNPINNED)
     assert [waiting.id for waiting in store.waiting()] == [held.id]
-    assert not store.answer(held.id, True, sign(old_key, answer_message("approve", held)))   # the old key is gone
-    assert store.answer(held.id, True, sign(new_key, answer_message("approve", held)))
+    assert not store.answer(held.id, True, sign(old_key, answer_message("approve", held)), caller=UNPINNED)   # the old key is gone
+    assert store.answer(held.id, True, sign(new_key, answer_message("approve", held)), caller=UNPINNED)
     assert store.consume("/api/settings", b'{"mode":"audit"}')
 
 
@@ -279,7 +305,7 @@ def test_a_stranger_cannot_re_pair_to_answer_the_waiting_requests():
     store = Approvals()
     pair_confirmed(store, bytes([1] * 32))
     held = store.hold("/api/settings", b"{}", ["x"])
-    assert not store.pair(bytes([9] * 32).hex(), "00")
+    assert not store.pair(bytes([9] * 32).hex(), "00", caller=UNPINNED)
     assert [waiting.id for waiting in store.waiting()] == [held.id]
 
 
@@ -297,7 +323,7 @@ def headless_linux(monkeypatch):
         return SimpleNamespace(returncode=127, stdout=b"",
                                stderr=b"Error executing command as another user: No authentication agent found.\n")
     monkeypatch.setattr(system_prompt.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(system_prompt.shutil, "which", lambda name: "/usr/bin/pkexec" if name == "pkexec" else None)
+    monkeypatch.setattr(system_prompt.admin_prompt, "system_pkexec", lambda: "/usr/bin/pkexec")   # the system's own
     monkeypatch.setattr(system_prompt.subprocess, "run", pkexec)
     monkeypatch.setattr(system_prompt, "NO_PROMPT_SEEN", threading.Event(), raising=False)
     return ran
@@ -319,7 +345,7 @@ def test_a_prompt_that_could_not_be_shown_leaves_the_terminal_approval_open(dash
 def test_a_refused_prompt_still_counts_as_the_one_attempt(dashboard, monkeypatch):
     client, applied, approvals = dashboard
     monkeypatch.setattr(system_prompt.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(system_prompt.shutil, "which", lambda name: "/usr/bin/pkexec" if name == "pkexec" else None)
+    monkeypatch.setattr(system_prompt.admin_prompt, "system_pkexec", lambda: "/usr/bin/pkexec")   # the system's own
     monkeypatch.setattr(system_prompt, "NO_PROMPT_SEEN", threading.Event(), raising=False)
     for code, said in ((126, b""), (127, b"Error executing command as another user: Not authorized\n")):
         monkeypatch.setattr(system_prompt.subprocess, "run", lambda argv, _c=code, _s=said, **k: SimpleNamespace(returncode=_c, stdout=b"", stderr=_s))

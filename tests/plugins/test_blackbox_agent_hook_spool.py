@@ -201,7 +201,7 @@ def test_a_call_refused_because_it_could_not_be_checked_in_time_is_spooled_and_r
     for package in (plugin / "agent_hooks", plugin / "agent_hooks" / "protect"):
         (package / "__init__.py").write_text("", encoding="utf-8")
     (plugin / "agent_hooks" / "protect" / "events.py").write_text(STUCK_EVENTS, encoding="utf-8")
-    script = Path(agent_hooks._runner())
+    script = Path(agent_hooks.install_runner())
     (script.parent / judge_here.JUDGE_HERE_FILE).write_text(json.dumps(
         {"plugin": str(plugin), "blackbox_home": str(machine / "bb"), judge_here.SPOOL_KEY: str(spool.folder())}), encoding="utf-8")
     done = subprocess.run([sys.executable, str(script), "claude-code", "pre_tool", DOWN], input=json.dumps(INSTALL),

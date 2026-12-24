@@ -17,38 +17,32 @@ from __future__ import annotations
 import argparse
 from typing import Any, TextIO
 
-from .approve_command import approve, open_terminal
-from .stop_command import HELD_STATUS, Approve, dashboard_url, send, token
+from .approve_command import _owner_client, confirm_held, held_change, open_terminal
+from .stop_command import Approve
 
-ROUTE = "/api/verified/accept-listing"
+NOT_RUNNING = ("Not accepted: Blackbox is not running. Start it with `blackbox dashboard`, then run "
+               "`blackbox accept-listing` again.")
 
 
-def accept_listing(url: str, tty: TextIO, confirm: Approve = approve) -> int:
-    """Accept through the dashboard at *url*, asking the person on *tty*. 0 when accepted (or nothing
-    was missing), 1 when not confirmed or refused, 2 when the dashboard is down."""
-    try:
-        change = token(url)
-        status, answer = send(url, change, ROUTE, {})
-        if status == HELD_STATUS:
-            print("Accepting the smaller list of verified threat records needs your confirmation.", file=tty)
-            if confirm(url, tty) != 0:
-                print("Not accepted: lookups go on saying they could not tell.", file=tty)
-                return 1
-            status, answer = send(url, change, ROUTE, {})
-    except (OSError, ValueError):
-        print("Not accepted: the Blackbox dashboard is not running. Start it with `blackbox dashboard`, "
-              "then run `blackbox accept-listing` again.", file=tty)
+def accept_listing(tty: TextIO, bb: Any = None, confirm: Approve = confirm_held) -> int:
+    """Accept through the engine (the bundled SDK client's owner connection; *bb*: tests pass fakes), asking the
+    person on *tty*. 0 when accepted (or nothing was missing), 1 when not confirmed or refused, 2 when the engine
+    is not running."""
+    bb = bb if bb is not None else _owner_client(tty, NOT_RUNNING)
+    if bb is None:
         return 2
-    if status == 200:
-        accepted, still_listed = int(answer.get("accepted") or 0), int(answer.get("still_listed") or 0)
-        said = [f"Accepted: {accepted} verified asset(s) are taken as gone at the next refresh."] if accepted else []
-        if still_listed:   # BB-097: never accepted while the node still lists them
-            said.append(f"Not accepted: {still_listed} asset{'' if still_listed == 1 else 's'} the node still lists "
-                        "unconfirmed; the node usually re-confirms them after a full sync or a node restart.")
-        print(" ".join(said) or "Nothing to accept: no verified asset is missing from the node's list.", file=tty)
-        return 0
-    print(f"Not accepted: {'; '.join(str(item) for item in answer.get('errors') or []) or 'the dashboard refused'}.", file=tty)
-    return 1
+    done = held_change(bb, tty, bb.threats.accept_listing, confirm=confirm,
+                       asking="Accepting the smaller list of verified threat records needs your confirmation.",
+                       declined="Not accepted: lookups go on saying they could not tell.", not_done="Not accepted")
+    if done is None:
+        return 1
+    accepted, still_listed = int(done.accepted), int(done.still_listed)
+    said = [f"Accepted: {accepted} verified asset(s) are taken as gone at the next refresh."] if accepted else []
+    if still_listed:   # BB-097: never accepted while the node still lists them
+        said.append(f"Not accepted: {still_listed} asset{'' if still_listed == 1 else 's'} the node still lists "
+                    "unconfirmed; the node usually re-confirms them after a full sync or a node restart.")
+    print(" ".join(said) or "Nothing to accept: no verified asset is missing from the node's list.", file=tty)
+    return 0
 
 
 def cmd_accept_listing(_args: argparse.Namespace) -> int:
@@ -58,7 +52,7 @@ def cmd_accept_listing(_args: argparse.Namespace) -> int:
         print("blackbox accept-listing needs your own terminal (it asks you there, and for your password).")
         return 2
     with tty:
-        return accept_listing(dashboard_url(), tty)
+        return accept_listing(tty)
 
 
 def add_accept_listing_parser(sub: Any) -> None:

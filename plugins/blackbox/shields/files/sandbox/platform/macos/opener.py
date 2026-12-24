@@ -6,7 +6,7 @@ outside, so only the broker's checked requests reach ``open``.
 
 Opened only: an app in a system app folder (:data:`APP_FOLDERS` — never ``~/Applications``) that
 root holds (:func:`trusted`: the bundle, its ``Contents``, ``Contents/MacOS`` with every program in
-it, and every folder above it — ``platform.root_owned``). The sandbox lets an agent write wherever
+it, and every folder above it — ``kernel.root_owned``). The sandbox lets an agent write wherever
 the person may, so an app the person could have built or changed (a bundle in ``~/Applications``, or
 one dragged into ``/Applications`` and owned by the person) could be the agent's own script, run
 outside the sandbox by the broker. Never opened either: an app that drives other apps or runs
@@ -31,7 +31,7 @@ import os
 import subprocess
 from typing import Sequence
 
-from ..root_owned import TRUSTED_OWNERS, entries_held, held_by, person_or_root
+from ......kernel.root_owned import TRUSTED_OWNERS, entries_held, held_by, person_or_root
 
 OPEN = "/usr/bin/open"
 TIMEOUT_SECONDS = 10

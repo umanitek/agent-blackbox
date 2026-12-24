@@ -29,14 +29,17 @@ Usage::
 
 from __future__ import annotations
 
-import re
+import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
 from ..kernel.agent_hosts import product_name
 from ..kernel.display_safety import Worded, counted, named
+from . import silencing
 from ..kernel.settings import CATEGORY_LABELS
-from .store import PrivacyReason, meaning_of
+from .held import PrivacyReason, meaning_of
+from .judged_routes import (ACCEPT_LISTING_ROUTE, AGENTS_ROUTE, CUSTOM_FORGET_ROUTE, HOOKS_ROUTE, SETTINGS_ROUTE, STOP_ROUTE,
+                            shield_write)
 
 #: Stronger modes rank higher.
 MODE_RANK = {"audit": 0, "block": 1}
@@ -70,7 +73,10 @@ class Current:
         except Exception:   # health: allow BLE001 -- unknown current value: a possibly weakening change asks
             view = {}
         try:
-            modes = {shield_id: entry.get("mode") or {} for shield_id, entry in shields.settings_view().items()}
+            # WHY drop an unreadable one: it reads as off with no lists, so judged against it a removal was
+            # invisible (security review AJ1); left out, its state is unknown and every protecting-list change asks.
+            modes = {shield_id: entry.get("mode") or {} for shield_id, entry in shields.settings_view().items()
+                     if not (entry.get("mode") or {}).get("unreadable")}
         except Exception:   # health: allow BLE001 -- as above
             modes = {}
         try:
@@ -106,6 +112,11 @@ def _settings(body: Mapping[str, Any], current: Current) -> list[str]:
     for key, what in PROTECTING_SWITCHES.items():
         if body.get(key) is False and now.get(key, True) is not False:
             out.append(f"Stop {what}")
+    # WHY: report_min_severity is the share floor AND the floor heuristic findings are flagged from (guard.reporting's
+    # meets_report_threshold), so raised it flags less; a floor that could not be read reads as info (LES-159).
+    floor = _saved_severity(body.get("report_min_severity"))
+    if floor and SEVERITY_RANK[floor] > SEVERITY_RANK.get(_saved_severity(now.get("report_min_severity")) or "info", 0):
+        out.append(f"Flag heuristic findings only at {floor} and above")
     out.extend(_categories(body.get("categories"), now.get("categories")))
     for key, judge in SECTION_JUDGES.items():   # a section another package owns (notifications)
         if key in body:
@@ -190,7 +201,12 @@ def _shield_lists(sections: Any, current: Current) -> list[str]:
                 continue
             was = now.get(option) if isinstance(now.get(option), list) else None
             if was is None and not now:
-                was = []   # current state unknown: judge against nothing (an allow-list addition asks)
+                if allow is None or option not in allow:
+                    # WHY: unknown takes the protective branch (LES-159). Judged against nothing, a removal is
+                    # invisible, so emptying a protecting list saved at once; what it would remove can not be told.
+                    out.append(_unknown_list(shield_id, option))
+                    continue
+                was = []   # an allow-list: judged against nothing, every entry is an addition and asks
             if was is None:
                 continue
             # Unknown direction (allow-lists not readable) judges both ways: fails toward asking.
@@ -205,6 +221,17 @@ def _shield_lists(sections: Any, current: Current) -> list[str]:
                 if dropped:
                     out.append(_describe(shield_id, option, dropped, False))
     return out
+
+
+def _unknown_list(shield_id: str, option: str) -> str:
+    """The person's sentence for a protecting list changed while what it holds now could not be read."""
+    from .. import shields
+    try:
+        shield = shields.get(shield_id)
+        label = next((field.label for field in shield.settings_fields() if field.key == option), "") if shield else ""
+    except Exception:   # health: allow BLE001 -- the fields unreadable: the option's own name still says which list
+        label = ""
+    return f"Change {_name(shield_id)}'s list \"{label or option}\" while what it holds now could not be read"
 
 
 def _folded(shield_id: str, option: str, values: list[Any]) -> list[str]:
@@ -289,31 +316,51 @@ def _accept_listing(_body: Mapping[str, Any], _current: Current) -> list[str]:
     return [ACCEPT_LISTING_REASON]
 
 
+def _custom_forget(body: Mapping[str, Any], _current: Current) -> list[str]:
+    """Forgetting which program a ``custom:<name>`` agent is bound to lets the NEXT program that uses the name become
+    it (its permissions and rules): always the person's to confirm. The engine checks the name is bound first."""
+    name = str(body.get("name") or "")
+    return [Worded(f"Let the next program that uses the name custom:{named(name)} become that agent, with its "
+                   "permissions and rules", [name])] if name else []
+
+
 Judge = Callable[[Mapping[str, Any], Current], list[str]]
 JUDGES: dict[str, Judge] = {
-    "/api/settings": _settings,
-    "/api/agents/protection": _agents,
-    "/api/agent-hooks/protection": _agent_hooks,
-    "/api/protection/stop": _protection_stop,
-    "/api/verified/accept-listing": _accept_listing,
+    SETTINGS_ROUTE: _settings,
+    AGENTS_ROUTE: _agents,
+    HOOKS_ROUTE: _agent_hooks,
+    STOP_ROUTE: _protection_stop,
+    ACCEPT_LISTING_ROUTE: _accept_listing,
+    CUSTOM_FORGET_ROUTE: _custom_forget,
+    silencing.SHOW_NOTICES_ROUTE: silencing.show_notices,
+    silencing.SKIP_NOTICES_ROUTE: silencing.skip_notices,
 }
-SHIELD_API = re.compile(r"/api/shields/([a-z0-9-]{1,48})/api/([a-z][a-z0-9-]{0,47})")
-
-
-def _shield_write(route: str) -> Optional[tuple[str, str]]:
-    match = SHIELD_API.fullmatch(route)
-    return (match.group(1), match.group(2)) if match else None
 
 
 def gated(route: str) -> bool:
     """True when a POST to *route* may turn protection down (it is then judged)."""
     if route in JUDGES:
         return True
-    write = _shield_write(route)
+    write = shield_write(route)
     if write is None:
         return False
     from .. import shields
     return shields.write_weakening(write[0], write[1], {}) is not None
+
+
+def bound_body(route: str, payload: Any, body: bytes) -> bytes:
+    """The bytes an approval of the change on *route* binds: *body*, or — for a shield write with fields it never lets
+    an approval keep (``ShieldApi.unbound``: a release code) — the payload without them, as canonical JSON."""
+    write = shield_write(route)
+    if write is None or not isinstance(payload, Mapping):
+        return body
+    from .. import shields
+    shield = shields.get(write[0])
+    unbound = shield.api.unbound.get(write[1], frozenset()) if shield is not None and shield.api is not None else ()
+    if not any(name in payload for name in unbound):
+        return body
+    kept = {name: value for name, value in payload.items() if name not in unbound}
+    return json.dumps(kept, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
 def judge(route: str, body: Any, current: Current) -> Verdict:
@@ -336,7 +383,7 @@ def _reasons(route: str, body: Any, current: Current) -> list[str]:
     route_judge = JUDGES.get(route)
     if route_judge is not None:
         return route_judge(body, current)
-    write = _shield_write(route)
+    write = shield_write(route)
     if write is None:
         return []
     from .. import shields

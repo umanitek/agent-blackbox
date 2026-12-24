@@ -104,7 +104,7 @@ def shield_events(limit: int = 100) -> list[ShieldEvent]:
     """The events as Network Shield's events window shows them."""
     out = []
     for event in recent(limit):
-        facts = tuple(EventFact(label, str(event[field]), mono=field in ("remote_ip", "fingerprint"))
+        facts = tuple(EventFact(label, str(event[field]), mono=field in ("remote_ip", "fingerprint"), identity=field == "user")
                       for field, label in (("user", "Account"), ("remote_ip", "Address"), ("fingerprint", "Key")) if event.get(field))
         out.append(ShieldEvent(
             ts=float(event["ts"]), identifier=f"network:{event['kind']}", title=event["text"].rstrip("."),

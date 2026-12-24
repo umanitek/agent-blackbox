@@ -29,6 +29,11 @@ def process_ancestry(pid: int, limit: int) -> list[tuple[int, int, float, str]] 
     return None   # cannot be asked this way: callers read the whole process list
 
 
+def process_started(_pid: int) -> int | None:
+    """Not answered on this system: None (a record without a start: the hook runner then checks only the pid)."""
+    return None
+
+
 def process_cwd(pid: int) -> str:
     return ""
 

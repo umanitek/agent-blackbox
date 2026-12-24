@@ -1,4 +1,4 @@
-//! Structure guard for the helper's per-OS layout (Amos 2026-11-21): every call the helper makes
+//! Structure guard for the helper's per-OS layout (product decision, 2026-11-21): every call the helper makes
 //! to the operating system lives under `src/platform/<os>/`, and only the build for that OS
 //! compiles it.
 //!

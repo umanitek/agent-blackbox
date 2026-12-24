@@ -74,8 +74,9 @@ from dataclasses import dataclass
 from .. import agent_hosts, shell_path
 from . import editors, hermes_plugins, package_settings, tool_start
 from .xdg_homes import moved
+from .real_places import Consulted, KeptReading, automounted, hook_key, one_snapshot, record_hook_inputs, with_real_spellings
 from .schedules import git_settings, schedules
-from .shell_lines import suspicious as suspicious_shell_lines
+from .shell_lines import flagged_lines as flagged_shell_lines, suspicious as suspicious_shell_lines
 from .run_later import FLAG, LINUX, MACOS, REFUSE, RUN_LATER_SETTINGS, RunLaterSetting, decided
 
 #: The places every OS has (OpenSSH's login files, the system cron table, XDG autostart, and fish's
@@ -144,9 +145,9 @@ def homebrew_folders(prefixes: tuple[str, ...] = HOMEBREW_PREFIXES, home: str = 
     ``<prefix>/bin/brew`` there). A ``{home}`` prefix is the person's at *home* (none without it)."""
     out = []
     for template in prefixes:
-        if "{home}" in template and not home:
-            continue
         prefix = template.replace("{home}", home.rstrip("/"))
+        if ("{home}" in template and not home) or automounted(prefix, (home,)):
+            continue
         if os.path.isdir(os.path.join(prefix, "Homebrew")) or os.path.exists(os.path.join(prefix, "bin", "brew")):
             out += [os.path.join(prefix, name) for name in HOMEBREW_OWNED]
     return out
@@ -265,31 +266,32 @@ class HookPlaces:
     shell: tuple[str, ...] = ()
 
 
-def hook_places(home: str, prefixes: tuple[str, ...] = HOMEBREW_PREFIXES) -> HookPlaces:
-    """:func:`startup_places` of EVERY OS, the shell startup files and Hermes' plugin folders at *home*, as the hooks read them."""
+def hook_places(home: str, prefixes: tuple[str, ...] = HOMEBREW_PREFIXES, seen: Consulted | None = None) -> HookPlaces:
+    """:func:`startup_places` of EVERY OS, the shell startup files and Hermes' plugin folders at *home*, as the hooks read them: worked out
+    once, again only when what it read changed (:mod:`.real_places`, BB-147); *seen* (a reading built on it) takes its record too."""
+    places, record = _HOOK_READING.get_with_record(hook_key(home, prefixes), lambda now: _hook_places_now(home, prefixes, now))
+    if seen is not None:
+        seen.include(record)
+    return places
+
+
+def _hook_places_now(home: str, prefixes: tuple[str, ...], seen) -> HookPlaces:
+    record_hook_inputs(home, prefixes, seen)   # before anything is read
     folders, files, globs = startup_places(home, prefixes, EVERY_SYSTEM)
     programs = tuple(homebrew_folders(prefixes, home))
-    starts = _with_real_spellings([place for place in folders if place not in programs] + files + globs + shell_startup_files(home)
-                                  + hermes_plugins.folders() + hermes_plugins.globs()) + git_settings.REPOSITORY_HOOKS   # hooks only
-    return HookPlaces(starts=starts, programs=_with_real_spellings(programs),
+    starts = with_real_spellings([place for place in folders if place not in programs] + files + globs + shell_startup_files(home)
+                                  + hermes_plugins.folders() + hermes_plugins.globs(), seen) + git_settings.REPOSITORY_HOOKS   # hooks only
+    return HookPlaces(starts=starts, programs=with_real_spellings(programs, seen),
                       shell=tuple(place for place in starts if is_shell_startup(place)))
+
+
+_HOOK_READING: KeptReading[HookPlaces] = KeptReading()
 
 
 def is_shell_startup(path: str) -> bool:
     """True for a file (or folder) a shell reads when it starts: zsh's, bash's and ``~/.profile``
     (:data:`..shell_path.STARTUP_FILES`), fish's ``config.fish`` / ``conf.d`` and the editors' (:mod:`.tool_start`)."""
     return os.path.basename(path.rstrip("/")) in shell_path.STARTUP_FILES or "/.config/fish/" in path + "/" or tool_start.is_start(path)
-
-
-def _with_real_spellings(places: list[str] | tuple[str, ...]) -> tuple[str, ...]:
-    """*places* and, beside each, the path the system resolves it to (``/etc/crontab`` is
-    ``/private/etc/crontab`` on macOS): an agent may write either spelling."""
-    out = []
-    for place in places:
-        out.append(place)
-        if "*" not in place:
-            out.append(os.path.realpath(place))
-    return tuple(dict.fromkeys(out))
 
 
 #: The ``fileaccess`` category of an agent writing one of these places (``fileaccess:<tool>:startup-item``).
@@ -376,17 +378,18 @@ __all__ = [
     "SUDO_RULES",
     "USER_TOOL_FOLDERS",
     "USER_TOOL_GLOBS",
-    "HookPlaces",
+    "Consulted", "HookPlaces",
     "RunLaterSetting",
     "agent_code_folders",
     "describe",
     "editors",
     "flagged_places",
+    "flagged_shell_lines",
     "git_settings",
     "homebrew_folders",
     "hook_places",
     "is_shell_startup",
-    "is_startup_item",
+    "is_startup_item", "one_snapshot",
     "places_of",
     "schedules",
     "shadowing_paths",

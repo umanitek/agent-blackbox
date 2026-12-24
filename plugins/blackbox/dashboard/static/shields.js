@@ -1,12 +1,21 @@
 /**
  * Shields on the dashboard: every registered shield drawn from the API alone.
  *
- * The page names no shield. Everything here is read from the server's records and drawn as given:
+ * The page names no shield. Everything here is read from the server's records and drawn as given, through the engine's
+ * v1 API, with the page's v1 client (index.html's cached `v1()`, handed in as deps.v1):
  *
- *   GET /api/shields                -> [{shield_id, name, tagline, beta, page, claims, mode, blocking, sections}]
- *   GET /api/shields/{id}/events    -> [ShieldEvent: ts, identifier, title, outcome, logo, story,
- *                                       what_to_do, facts, session, timeline, ...]
- *   GET/POST /api/settings          -> settings.shields = {id: {mode, fields}}; a save posts shields.<id>
+ *   engine().shields.list()            GET  /api/v1/shields              -> Page of ShieldStatus {id, name, tagline, beta,
+ *                                                                           page, claims, enabled, blocking, sections}
+ *   engine().shields.events(id)        GET  /api/v1/shields/{id}/events  -> Page of ShieldEvent {at, identifier, title,
+ *                                          outcome, logo, story, what_to_do, facts, session, timeline (each step's at)}
+ *   engine().shields.settings(id)      GET  /api/v1/shields/{id}/settings -> ShieldSettingsForm {id, enabled, fields,
+ *                                                                           values [{key, values}], unreadable}
+ *   engine().shields.updateSettings(id, {enabled, values, removeUnreadable})
+ *                                      POST /api/v1/shields/{id}/settings -> Change of ShieldSettingsForm: applied, or
+ *                                          held (428) — approvals.js wraps fetch and asks the person; kept on, the
+ *                                          Change comes back not applied. Engage sends only {enabled: true}; Save only
+ *                                          what the person changed; Remove only {removeUnreadable: {option: [text]}}.
+ *   (The page's other Settings sections are not here: index.html saves them through POST /api/settings.)
  *
  * Per shield: one "New: <name>" banner (while the shield is off, for a week from first sight,
  * dismissible), one card (its status sections, plus its recent events), one Settings group (one
@@ -20,13 +29,18 @@
  * (#shield-banners, #shield-cards, #set-shields) and one overlay appended to <body>; every
  * element is created hidden and shown only by a render.
  *
- *   var shieldsUI = BlackboxShields.mount({ esc, getJSON, postJSON, toast, shortWhen, openSettings,
- *                                           lockScroll, unlockScroll, onSettingsChange });
+ *   var shieldsUI = BlackboxShields.mount({ esc, v1, toast, shortWhen, openSettings,
+ *                                           lockScroll, unlockScroll, onSettingsChange, readOnlyText });
+ *   // readOnlyText(): the dashboard's words for a change the read-only view refused (optional)
+ *   // v1(): a promise of the page's v1 namespaces (index.html imports /v1-client.js once, again after a failure)
  *   shieldsUI.refresh();                    // re-read the cards (and each engaged shield's events)
  *   shieldsUI.onFindings(fresh);            // new findings arrived: refresh when a shield claims one
- *   shieldsUI.findingMark(finding, "big");  // a claimed finding's logo or glyph; "" when unclaimed
+ *   shieldsUI.findingMark(finding, "big");  // a claimed finding's logo or glyph; "" when unclaimed (its time: at, ts or time)
  *   shieldsUI.findingRows(finding, rows);   // [label, value] detail rows for a claimed finding
- *   shieldsUI.settings.load(view); .render(); .payload(); .pathRows();
+ *   shieldsUI.settings.load();              // a promise: every shield's form read (never rejects; a failure is drawn)
+ *   shieldsUI.settings.render(); .pathRows();
+ *   shieldsUI.settings.save();              // a promise of {saved, held, failed, complete, text}: each changed shield
+ *                                           // sent on its own, in turn; a shield that did not save says why beside it
  */
 (function (global) {
   "use strict";
@@ -45,6 +59,14 @@
   // shield's validator is the authority on a save (BB-SHIELDS-001).
   var UNPICKABLE = { unavailable: true, "needs-helper": "needs the system protection helper", planned: "not available" };
   var OUTCOMES = { blocked: 1, flagged: 1 };
+  // The Settings groups before (or without) a read: the shields in the v1 list's order and their cards, each one's
+  // form, draft and the draft as drawn (`started`), its entries not in force and the note beside it.
+  function emptySettings() {
+    return { order: [], settingsCards: {}, forms: {}, drafts: {}, started: {}, unread: {}, notes: {}, settingsFailed: false };
+  }
+  var NOT_LOADED = "Couldn't load these settings, so Save leaves them as they are. Close and open Settings to try again.";
+  var NOT_LOADED_ALL = "Couldn't load the shields' settings, so Save leaves them as they are. Close and open Settings to try again.";
+  var HELD_NOTE = "Not saved: you kept protection on, so this shield stays as it was.";
   var STEP_KIND = { api: "model", tool: "tool", file: "file", dependency: "install", threat: "threat", session: "session" };
   var GLYPH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
     '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
@@ -58,12 +80,18 @@
     var parsed = Date.parse(str(value));
     return isNaN(parsed) ? 0 : parsed / 1000;
   }
+  // A path on this dashboard only (no scheme, no host, no ".."): what a logo or a shield's page may be. The server
+  // serves both so already; the page checks again, so a link can never point elsewhere.
+  function localPath(url) {
+    url = str(url);
+    return /^\/[A-Za-z0-9_\/.-]+$/.test(url) && url.indexOf("..") < 0 && url.indexOf("//") < 0 ? url : "";
+  }
   function asCard(raw) {
     raw = obj(raw);
-    var id = str(raw.shield_id);
+    var id = str(raw.id);
     return { id: id, name: str(raw.name) || id, tagline: str(raw.tagline), beta: raw.beta === true,
-             page: str(raw.page), claims: list(raw.claims).map(str).filter(Boolean),
-             enabled: obj(raw.mode).enabled === true, blocking: raw.blocking === true,
+             page: localPath(raw.page), claims: list(raw.claims).map(str).filter(Boolean),
+             enabled: raw.enabled === true, blocking: raw.blocking === true,
              sections: list(raw.sections).map(function (section) {
                section = obj(section);
                return { title: str(section.title), help: str(section.help), rows: list(section.rows).map(obj) };
@@ -84,7 +112,7 @@
 
   function mount(deps) {
     var esc = deps.esc;
-    var state = { cards: [], events: {}, failed: false, drafts: {}, view: {} };
+    var state = Object.assign({ cards: [], events: {}, failed: false }, emptySettings());
     var win = { shield: "", events: [], selected: 0, lastFocus: null };
 
     function byId(id) { return document.getElementById(id); }
@@ -98,7 +126,7 @@
     }
     function logoHTML(url, label, cls) {
       // A local path only: the server serves logos as images from its own registry.
-      return /^\/[A-Za-z0-9_\/.-]+$/.test(url) && url.indexOf("..") < 0
+      return localPath(url)
         ? '<img class="wl ' + esc(cls || "") + '" src="' + esc(url) + '" alt="' + esc(label) + '" title="' + esc(label) + '" />'
         : '<span class="wl wl-mark ' + esc(cls || "") + '" aria-hidden="true">' + GLYPH + "</span>";
     }
@@ -142,21 +170,21 @@
     function engage(id, button) {
       var card = cardOf(id), name = card ? card.name : id;
       button.disabled = true; button.textContent = "Engaging…";
-      var body = { shields: {} };
-      body.shields[id] = { enabled: true };   // only the switch: an earlier choice is kept
-      deps.postJSON("/api/settings", body).then(function (res) {
-        var view = obj(obj(obj(obj(res && res.body).settings).shields)[id]);
-        var ok = !!(res && res.ok && obj(res.body).ok && obj(view.mode).enabled === true);
+      // Only the switch: an earlier choice is kept. Switching ON tightens, so it applies at once; the form it answers
+      // says whether the shield is on now (a held change, which switching on never is, reads as not engaged).
+      deps.v1().then(function (api) { return api.shields.updateSettings(id, { enabled: true }); }).then(function (change) {
+        var ok = !!(change && change.applied && obj(change.value).enabled === true);
         button.disabled = false;
         button.textContent = ok ? "Engaged ✓" : "Engage " + name;
         deps.toast(ok ? name + " is engaged." : "Couldn't engage " + name + ".", ok ? "ok" : "err");
         refresh();
         var section = document.querySelector('[data-shield-card="' + id + '"]');
         if (ok && section && section.scrollIntoView) setTimeout(function () { section.scrollIntoView({ behavior: "smooth", block: "start" }); }, 400);
-      }).catch(function (err) {   // a refused or failed request must never leave the button stuck on "Engaging…"
+      }).catch(function (error) {   // a refused or failed request must never leave the button stuck on "Engaging…"
         button.disabled = false;
         button.textContent = "Engage " + name;
-        deps.toast(err && err.readOnly ? err.message : "Couldn't engage " + name + ".", "err");
+        // The read-only view refuses every change (v1_client.js marks it): say so, in the dashboard's own words.
+        deps.toast(error && error.readOnly && deps.readOnlyText ? deps.readOnlyText() : "Couldn't engage " + name + ".", "err");
       });
     }
 
@@ -181,9 +209,8 @@
       var rows = list(events).slice(0, RECENT_EVENTS).map(function (e) {
         var outcome = OUTCOMES[str(e.outcome)] ? str(e.outcome) : "flagged";
         return '<button type="button" class="wp-ev" data-shield-events="' + esc(card.id) + '" data-event-id="' + esc(e.identifier) +
-          '" data-event-ts="' + esc(str(e.ts)) + '" title="Open the full report"><span class="o ' + outcome + '">' + esc(outcome) + "</span><span>" +
-          logoHTML(str(e.logo), str(e.title)) + esc(str(e.title) || str(e.identifier)) +
-          (e.sandbox ? ' <span class="sb-tag">SANDBOX</span>' : "") + '</span><span class="wp-sub">' + esc(deps.shortWhen(e.ts)) +
+          '" data-event-at="' + esc(str(e.at)) + '" title="Open the full report"><span class="o ' + outcome + '">' + esc(outcome) + "</span><span>" +
+          logoHTML(str(e.logo), str(e.title)) + esc(str(e.title) || str(e.identifier)) + '</span><span class="wp-sub">' + esc(deps.shortWhen(e.at)) +
           '</span><span class="wp-sub">' + esc(e.tool ? "via " + e.tool : "") + "</span></button>";
       });
       var body = events === undefined ? '<div class="wp-sub">Loading…</div>'
@@ -220,8 +247,8 @@
       });
     }
     function refresh() {
-      return deps.getJSON("/api/shields").then(function (payload) {
-        state.cards = list(payload).map(asCard).filter(function (card) { return card.id; });
+      return deps.v1().then(function (api) { return api.shields.list(); }).then(function (page) {
+        state.cards = list(obj(page).items).map(asCard).filter(function (card) { return card.id; });
         state.failed = false;
         renderAll();
         state.cards.forEach(function (card) { if (card.enabled) loadEvents(card.id); });
@@ -233,8 +260,8 @@
       });
     }
     function loadEvents(id) {
-      return deps.getJSON("/api/shields/" + encodeURIComponent(id) + "/events").then(function (events) {
-        state.events[id] = list(events).map(obj);
+      return deps.v1().then(function (api) { return api.shields.events(id); }).then(function (page) {
+        state.events[id] = list(obj(page).items).map(obj);
       }).catch(function () { state.events[id] = null; }).then(function () {
         var card = cardOf(id);
         if (card) renderCard(card);
@@ -258,12 +285,12 @@
     document.body.appendChild(overlay);
     var winList = overlay.querySelector("[data-window-list]"), winDetail = overlay.querySelector("[data-window-detail]");
 
-    function when(ts) {
-      try { return new Date(seconds(ts) * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }); }
+    function when(at) {
+      try { return new Date(seconds(at) * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }); }
       catch (_) { return ""; }
     }
-    function offset(ts, start) {
-      var s = Math.max(0, seconds(ts) - seconds(start));
+    function offset(at, start) {
+      var s = Math.max(0, seconds(at) - seconds(start));
       return s < 60 ? "+" + s.toFixed(1) + "s" : "+" + Math.floor(s / 60) + "m " + Math.round(s % 60) + "s";
     }
     function factsHTML(e) {
@@ -273,14 +300,14 @@
     }
     function timelineHTML(e) {
       var session = obj(e.session), steps = list(e.timeline).map(obj).slice();
-      var start = session.start || (steps[0] && steps[0].ts) || 0;
-      if (session.start) steps.unshift({ type: "session", ts: session.start, label: "Session started" });
-      if (session.end && session.status && session.status !== "active") steps.push({ type: "session", ts: session.end, label: "Session ended (" + session.status + ")" });
+      var start = session.start || (steps[0] && steps[0].at) || 0;
+      if (session.start) steps.unshift({ type: "session", at: session.start, label: "Session started" });
+      if (session.end && session.status && session.status !== "active") steps.push({ type: "session", at: session.end, label: "Session ended (" + session.status + ")" });
       return '<ol class="wev-steps">' + steps.map(function (step) {
         var flags = list(step.threats).filter(function (t) { return t !== step.result; });
         var label = step.type === "tool" ? (step.tool ? esc(step.tool) + ": " : "") + "<code>" + esc(step.label) + "</code>" : esc(step.label);
         if (step.type === "threat" && list(step.threat_titles).length) label += ": <b>" + esc(step.threat_titles.join("; ")) + "</b>";
-        return '<li class="wev-step' + (step.this ? " this" : "") + '"><span class="off">' + esc(offset(step.ts, start)) + '</span><span class="what"><span class="kind">' +
+        return '<li class="wev-step' + (step.this ? " this" : "") + '"><span class="off">' + esc(offset(step.at, start)) + '</span><span class="what"><span class="kind">' +
           esc(STEP_KIND[step.type] || step.type) + "</span>" + label + esc(step.result ? " → " + step.result : "") + esc(flags.length ? " · " + flags.join(", ") : "") +
           (step.this ? '<span class="here">← this event</span>' : "") + "</span></li>";
       }).join("") + "</ol>";
@@ -290,7 +317,7 @@
       if (!e) { winDetail.innerHTML = '<div class="wev-empty">No events yet.</div>'; return; }
       var outcome = OUTCOMES[str(e.outcome)] ? str(e.outcome) : "flagged";
       winDetail.innerHTML = logoHTML(str(e.logo), str(e.title), "huge") + '<div><span class="wev-chip ' + outcome + '">' + outcome + "</span></div><h3>" +
-        esc(str(e.title) || str(e.identifier)) + '</h3><div class="wev-when">' + esc(when(e.ts)) + (e.tool ? " · via " + esc(e.tool) : "") + "</div>" +
+        esc(str(e.title) || str(e.identifier)) + '</h3><div class="wev-when">' + esc(when(e.at)) + (e.tool ? " · via " + esc(e.tool) : "") + "</div>" +
         '<p class="wev-story">' + safeStory(e.story) + "</p>" +
         // The request is its own field (R5), drawn here only, as text: never inside the story.
         (str(e.asked) ? '<p class="wev-asked"><span class="k">What led to it</span> <q>' + esc(str(e.asked)) + "</q></p>" : "") +
@@ -305,20 +332,20 @@
         return '<button type="button" class="wev-item' + (e.isNew ? " fresh" : "") + '" data-event-index="' + i + '"' + (i === win.selected ? ' aria-current="true"' : "") + ">" +
           '<span class="wev-chip ' + outcome + '">' + outcome + "</span>" + (e.isNew ? '<span class="wev-new">New</span>' : "") +
           '<span class="t">' + logoHTML(str(e.logo), str(e.title)) + esc(str(e.title) || str(e.identifier)) + "</span>" +
-          '<span class="m">' + esc(deps.shortWhen(e.ts)) + (session.model ? " · " + esc(session.model) : "") + "</span>" +
+          '<span class="m">' + esc(deps.shortWhen(e.at)) + (session.model ? " · " + esc(session.model) : "") + "</span>" +
           (e.command ? "<code>" + esc(e.command) + "</code>" : "") + "</button>";
       }).join("");
     }
     function select(i) { win.selected = Math.max(0, Math.min(i, win.events.length - 1)); renderList(); renderDetail(); }
-    function pick(identifier, ts) {   // the event a row was clicked for: same rule, nearest time
+    function pick(identifier, at) {   // the event a row was clicked for: same rule, nearest time
       var best = 0, gap = Infinity;
       win.events.forEach(function (e, i) {
-        var g = Math.abs(seconds(e.ts) - ts);
+        var g = Math.abs(seconds(e.at) - at);
         if ((!identifier || e.identifier === identifier) && g < gap) { best = i; gap = g; }
       });
       return identifier ? best : 0;
     }
-    function openWindow(id, identifier, ts) {
+    function openWindow(id, identifier, at) {
       var card = cardOf(id);
       win.shield = id; win.lastFocus = document.activeElement;
       overlay.querySelector("[data-window-kicker]").textContent = card ? card.name + (card.beta ? " · Beta" : "") : "";
@@ -329,7 +356,7 @@
       loadEvents(id).then(function (events) {
         if (events === null) { winDetail.innerHTML = '<div class="wev-empty">The events could not be read right now.</div>'; return; }
         win.events = list(events);
-        select(pick(identifier, Number(ts) || 0));
+        select(pick(identifier, Number(at) || 0));
       });
     }
     function closeWindow() {
@@ -343,12 +370,12 @@
       if (!claimed.length) return;
       refresh();
       if (overlay.hidden) return;
-      var current = win.events[win.selected], newestBefore = win.events.length ? seconds(win.events[0].ts) : 0;
+      var current = win.events[win.selected], newestBefore = win.events.length ? seconds(win.events[0].at) : 0;
       loadEvents(win.shield).then(function (events) {
         if (!events) return;   // the next poll tries again
         win.events = events;
-        win.events.forEach(function (e) { e.isNew = seconds(e.ts) > newestBefore; });
-        win.selected = current ? pick(current.identifier, seconds(current.ts)) : 0;
+        win.events.forEach(function (e) { e.isNew = seconds(e.at) > newestBefore; });   // isNew: this page's own mark
+        win.selected = current ? pick(current.identifier, seconds(current.at)) : 0;
         renderList();
         if (!current) renderDetail();
       });
@@ -358,7 +385,7 @@
       var target = event.target && event.target.closest ? event.target : null;
       if (!target) return;
       var hit = target.closest("[data-shield-events]");
-      if (hit) { openWindow(hit.getAttribute("data-shield-events"), hit.getAttribute("data-event-id"), seconds(Number(hit.getAttribute("data-event-ts")) || 0)); return; }
+      if (hit) { openWindow(hit.getAttribute("data-shield-events"), hit.getAttribute("data-event-id"), seconds(Number(hit.getAttribute("data-event-at")) || 0)); return; }
       hit = target.closest("[data-event-index]");
       if (hit) { select(Number(hit.getAttribute("data-event-index"))); return; }
       if (target.closest("[data-window-close]")) { closeWindow(); return; }
@@ -381,10 +408,14 @@
     document.addEventListener("keydown", function (event) { if (event.key === "Escape") closeWindow(); });
 
     // ---------- findings elsewhere on the page ----------
+    // A finding's time: v1's `at`, or the `ts` (or `time`) of the findings rows index.html still hands in.
+    function findingTime(finding) {
+      return seconds(finding.at != null ? finding.at : finding.ts != null ? finding.ts : finding.time);
+    }
     function matchingEvent(card, finding) {
-      var ts = seconds(finding.ts != null ? finding.ts : finding.time);
+      var at = findingTime(finding);
       return list(state.events[card.id]).filter(function (e) {
-        return e.identifier === finding.identifier && Math.abs(seconds(e.ts) - ts) <= SAME_EVENT_SECONDS;
+        return e.identifier === finding.identifier && Math.abs(seconds(e.at) - at) <= SAME_EVENT_SECONDS;
       })[0] || null;
     }
     function findingMark(finding, cls) {
@@ -403,32 +434,53 @@
       }).map(function (fact) { return [str(fact.label), str(fact.value), !!fact.mono]; }));
     }
 
-    // ---------- Settings: one group per shield, from its fields ----------
-    function fieldsOf(id) { return list(obj(state.view[id]).fields).map(obj).filter(function (f) { return f.key; }); }
-    function loadSettings(view) {
-      state.view = obj(view);
-      state.drafts = {};
-      state.read = {};   // per shield: each field's value as served (KI-582), JSON — absent when not served
-      Object.keys(state.view).forEach(function (id) {
-        var mode = obj(obj(state.view[id]).mode), draft = {}, read = {};
-        fieldsOf(id).forEach(function (field) {
-          draft[field.key] = field.kind === "toggle" ? mode[field.key] === true : list(mode[field.key]).map(str);
-          if (Object.prototype.hasOwnProperty.call(mode, field.key)) read[field.key] = JSON.stringify(draft[field.key]);
-        });
-        state.drafts[id] = draft;
-        state.read[id] = read;
+    // ---------- Settings: one group per shield, from its v1 settings form ----------
+    // load() reads the form of every shield the v1 list serves; a shield whose form could not be read gets no draft,
+    // so a Save never sends it. Each draft starts as served (KI-582: a field not served starts at its default and is
+    // sent only when the person changes it — as every field is now: only what changed is sent).
+    function settingsCard(id) { return state.settingsCards[id] || cardOf(id) || asCard({ id: id }); }
+    function fieldsOf(id) { return list(obj(state.forms[id]).fields).map(obj).filter(function (f) { return f.key; }); }
+    function takeForm(id, form) {
+      form = obj(form);
+      var served = {}, draft = {};
+      list(form.values).map(obj).forEach(function (row) { served[str(row.key)] = list(row.values).map(str); });
+      state.forms[id] = form;
+      fieldsOf(id).forEach(function (field) {
+        draft[field.key] = field.kind === "toggle" ? form.enabled === true : list(served[field.key]).map(str);
       });
-      readUnread(state.view);
-      state.started = JSON.parse(JSON.stringify(state.drafts));
+      state.drafts[id] = draft;
+      state.started[id] = JSON.parse(JSON.stringify(draft));
+      state.unread[id] = list(form.unreadable).map(obj);
+    }
+    // WHY numbered: the page reads at start and again when Settings opens; an earlier read that answers later must
+    // never replace the drafts of the later one (it wiped what the person had typed since).
+    var settingsReads = 0;
+    function loadSettings() {
+      var read = ++settingsReads;
+      return deps.v1().then(function (api) {
+        return api.shields.list().then(function (page) {
+          return Promise.all(list(obj(page).items).map(asCard).filter(function (card) { return card.id; }).map(function (card) {
+            return api.shields.settings(card.id).then(function (form) { return [card, form]; }, function () { return [card, null]; });
+          }));
+        });
+      }).then(function (pairs) {
+        if (read !== settingsReads) return;
+        Object.assign(state, emptySettings());
+        pairs.forEach(function (pair) {
+          var id = pair[0].id;
+          state.order.push(id);
+          state.settingsCards[id] = pair[0];
+          if (pair[1]) takeForm(id, pair[1]);
+          else state.notes[id] = NOT_LOADED;
+        });
+      }, function () {
+        if (read === settingsReads) Object.assign(state, emptySettings(), { settingsFailed: true });
+      });
     }
     // Stored entries out of force (not valid, or past a list's limit): each by its text, shown safely by the
     // server, with why and a Remove button. The removal names the entry as stored; approvals.js asks when it weakens.
-    function readUnread(view) {
-      state.unread = {};
-      Object.keys(obj(view)).forEach(function (id) { state.unread[id] = list(obj(view[id]).unreadable).map(obj); });
-    }
     function unreadHTML(id) {
-      var rows = list(obj(state.unread)[id]);
+      var rows = list(state.unread[id]);
       if (!rows.length) return "";
       var labels = {};
       fieldsOf(id).forEach(function (field) { labels[field.key] = field.label; });
@@ -439,35 +491,35 @@
             '</span><button type="button" class="ts-btn" data-unread-shield="' + esc(id) + '" data-unread-index="' + index + '">Remove</button></div>';
         }).join("") + "</div></div>";
     }
+    // What a refused change says: the engine's own words when it answered with a refusal, else that it was not reached.
+    function refusal(error, otherwise) { return error && error.code && error.message ? str(error.message) : otherwise; }
     function removeUnread(id, index, button) {
-      var row = list(obj(state.unread)[id])[index];
+      var row = list(state.unread[id])[index];
       if (!row) return;
-      var gone = {}, body = { shields: {} };
+      var gone = {};
       gone[str(row.option)] = [str(row.text)];
-      body.shields[id] = { remove_unreadable: gone };
       button.disabled = true;
-      deps.postJSON("/api/settings", body).then(function (res) {
-        var result = obj(res && res.body), errors = list(result.errors);
-        if (res && res.ok && result.ok) {
-          readUnread(obj(obj(result.settings).shields));
+      deps.v1().then(function (api) { return api.shields.updateSettings(id, { removeUnreadable: gone }); }).then(function (change) {
+        if (change && change.applied) {
+          state.unread[id] = list(obj(change.value).unreadable).map(obj);
           renderSettings();
           deps.toast("Removed.", "ok");
-        } else {
+        } else {   // held, and the person kept protection on
           button.disabled = false;
-          deps.toast(errors.length ? errors.join(" · ") : "Couldn't remove it.", "err");
+          deps.toast("Not removed: you kept protection on.", "err");
         }
-      }).catch(function (err) {
+      }).catch(function (error) {
         button.disabled = false;
-        deps.toast(err && err.readOnly ? err.message : "Couldn't remove it.", "err");
+        deps.toast(refusal(error, "Couldn't remove it."), "err");
       });
     }
     document.addEventListener("click", function (event) {
       var button = event.target && event.target.closest && event.target.closest("[data-unread-shield]");
       if (button) removeUnread(button.getAttribute("data-unread-shield"), Number(button.getAttribute("data-unread-index")), button);
     });
-    function linesOf(id, field) {   // [kept, left out]: a line the field's pattern refuses is never sent
+    function linesOf(field, lines) {   // [kept, left out]: a line the field's pattern refuses is never sent
       var regex = field.pattern ? new RegExp(field.pattern) : null, kept = [], refused = 0;
-      list(state.drafts[id][field.key]).forEach(function (line) {
+      list(lines).forEach(function (line) {
         line = str(line).trim();
         if (!line) return;
         if (regex && !regex.test(line)) refused += 1;
@@ -503,7 +555,7 @@
     function renderLinesNote(group, id, field) {
       var note = group.querySelector('[data-lines-note="' + field.key + '"]');
       if (!note) return;
-      var counted = linesOf(id, field);
+      var counted = linesOf(field, state.drafts[id][field.key]);
       note.className = "set-addresses-note" + (counted[1] ? " bad" : "");
       note.textContent = counted[1] ? counted[1] + " line" + (counted[1] === 1 ? " is" : "s are") + " not accepted and left out — never saved or sent."
         : counted[0].length ? counted[0].length + " listed." : "";
@@ -511,14 +563,19 @@
     function renderSettings() {
       var host = byId("set-shields");
       if (!host) return;
-      host.innerHTML = Object.keys(state.drafts).map(function (id) {
-        var card = cardOf(id) || asCard({ shield_id: id }), on = state.drafts[id].enabled === true;
+      if (state.settingsFailed) {
+        host.innerHTML = '<div class="set-group"><div class="set-addresses-note bad">' + esc(NOT_LOADED_ALL) + "</div></div>";
+        return;
+      }
+      host.innerHTML = state.order.map(function (id) {
+        var card = settingsCard(id), draft = state.drafts[id], on = !!draft && draft.enabled === true, note = state.notes[id];
         return '<div class="set-group" data-shield-settings="' + esc(id) + '"><div class="set-glabel">' + esc(card.name) + (card.beta ? " · Beta" : "") + "</div>" +
-          fieldsOf(id).map(function (field, i) { return fieldHTML(id, card, field, on, i === 0); }).join("") + unreadHTML(id) + "</div>";
+          (note ? '<div class="set-addresses-note bad" data-shield-note="' + esc(id) + '">' + esc(note) + "</div>" : "") +
+          (draft ? fieldsOf(id).map(function (field, i) { return fieldHTML(id, card, field, on, i === 0); }).join("") + unreadHTML(id) : "") + "</div>";
       }).join("");
-      Object.keys(state.drafts).forEach(function (id) {
+      state.order.forEach(function (id) {
         var group = host.querySelector('[data-shield-settings="' + id + '"]');
-        fieldsOf(id).forEach(function (field) { if (field.kind === "lines") renderLinesNote(group, id, field); });
+        if (state.drafts[id]) fieldsOf(id).forEach(function (field) { if (field.kind === "lines") renderLinesNote(group, id, field); });
       });
     }
     function onSettingsInput(event) {
@@ -538,28 +595,58 @@
       }
       deps.onSettingsChange();
     }
-    function settingsPayload() {
-      var out = {};
-      Object.keys(state.drafts).forEach(function (id) {
-        var section = {};
-        var read = obj(obj(state.read)[id]), started = obj(obj(state.started)[id]);
-        fieldsOf(id).forEach(function (field) {
-          var value = state.drafts[id][field.key];
-          // KI-582: a field the server did not serve is posted only when the person changed it —
-          // never the default the page drew for it (a weakening the person never made).
-          var changed = JSON.stringify(value) !== JSON.stringify(started[field.key]);
-          if (!Object.prototype.hasOwnProperty.call(read, field.key) && !changed) return;
-          section[field.key] = field.kind === "toggle" ? value === true
-            : field.kind === "lines" ? linesOf(id, field)[0] : list(value).slice(0, list(field.options).length);
-        });
-        if (Object.keys(section).length) out[id] = section;
+    // What the person changed in *id*'s group, as engine().shields.updateSettings takes it ({enabled, values}), or null:
+    // only a field whose value differs from the one drawn at load is named (the switch as `enabled`, never a value).
+    function changeOf(id) {
+      var started = obj(state.started[id]), change = {}, values = {}, changed = false;
+      fieldsOf(id).forEach(function (field) {
+        var now = outgoing(id, field, state.drafts[id][field.key]), was = outgoing(id, field, started[field.key]);
+        var same = field.kind === "multi-pick" ? JSON.stringify(now.slice().sort()) === JSON.stringify(was.slice().sort())
+          : JSON.stringify(now) === JSON.stringify(was);
+        if (same) return;
+        changed = true;
+        if (field.kind === "toggle") change.enabled = now; else values[field.key] = now;
       });
-      return out;
+      if (Object.keys(values).length) change.values = values;
+      return changed ? change : null;
+    }
+    function outgoing(id, field, value) {
+      return field.kind === "toggle" ? value === true
+        : field.kind === "lines" ? linesOf(field, value)[0] : list(value).map(str).slice(0, list(field.options).length);
+    }
+    // Save: each changed shield on its own, one after the other — a held change opens approvals.js's dialog, and two
+    // dialogs must never stack. Resolves (never rejects) to {saved: [name], held: [name], failed: [[name, why]],
+    // complete, text}: what changed and what did not, said beside each shield that did not save (its typing kept).
+    function saveSettings() {
+      var report = { saved: [], held: [], failed: [] };
+      state.order.forEach(function (id) { if (state.drafts[id]) delete state.notes[id]; });
+      return state.order.reduce(function (done, id) {
+        var change = state.drafts[id] ? changeOf(id) : null, name = settingsCard(id).name;
+        if (!change) return done;
+        return done.then(function () {
+          return deps.v1().then(function (api) { return api.shields.updateSettings(id, change); }).then(function (answer) {
+            if (answer && answer.applied) { takeForm(id, answer.value); report.saved.push(name); }
+            else { state.notes[id] = HELD_NOTE; report.held.push(name); }
+          }, function (error) {
+            var why = refusal(error, "the engine could not be reached");
+            state.notes[id] = "Not saved: " + why;
+            report.failed.push([name, why]);
+          });
+        });
+      }, Promise.resolve()).then(function () {
+        renderSettings();
+        report.complete = !report.held.length && !report.failed.length;
+        report.text = [report.saved.length ? report.saved.join(", ") + " saved." : ""].concat(
+          report.held.map(function (held) { return held + " not saved: you kept protection on."; }),
+          report.failed.map(function (failed) { return failed[0] + " not saved: " + failed[1] + (/[.!?]$/.test(failed[1]) ? "" : "."); })
+        ).filter(Boolean).join(" ");
+        return report;
+      });
     }
     // What an engaged shield guards beyond the file patterns, read-only under Protected files.
     function pathRows() {
       return Object.keys(state.drafts).map(function (id) {
-        var card = cardOf(id) || asCard({ shield_id: id });
+        var card = settingsCard(id);
         if (state.drafts[id].enabled !== true) return "";
         var rows = [];
         fieldsOf(id).filter(function (field) { return field.kind === "multi-pick" && field.guards_key_places === true; }).forEach(function (field) {
@@ -577,8 +664,8 @@
     document.addEventListener("change", onSettingsInput);
     document.addEventListener("input", function (event) { if (event.target && event.target.tagName === "TEXTAREA") onSettingsInput(event); });
 
-    // The server caches /api/shields and its very first answer is the cache's empty default:
-    // ask again shortly until the cards arrive, so they are drawn at load, not 30 s later.
+    // A first answer can come back empty (no shield registered yet): ask again shortly until the cards arrive, so
+    // they are drawn at load, not 30 s later.
     (function firstLoad(triesLeft, delay) {
       setTimeout(function () {
         refresh().then(function () {
@@ -588,7 +675,7 @@
     })(FIRST_TRIES, 300);
     setInterval(refresh, REFRESH_MS);
     return { refresh: refresh, onFindings: onFindings, findingMark: findingMark, findingRows: findingRows,
-             settings: { load: loadSettings, render: renderSettings, payload: settingsPayload, pathRows: pathRows } };
+             settings: { load: loadSettings, render: renderSettings, save: saveSettings, pathRows: pathRows } };
   }
 
   global.BlackboxShields = { mount: mount };

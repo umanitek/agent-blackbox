@@ -89,6 +89,33 @@ _REDACTION_ONLY_RULES = (
     # Shorter/older provider keys than the detection rules above require.
     ("api-key", re.compile(r"\bsk-[A-Za-z0-9_-]{16,}")),
     ("github-token", re.compile(r"\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{16,}")),
+    # WHY: the shapes above begin with a word boundary, so a token written right after a letter ("x" or "é" before a
+    # GitHub token, a name run together with its key) matched nothing and was kept whole (security finding
+    # 2026-12-23). These match each provider's own exact form — its distinctive prefix and its length — with no
+    # boundary before it: a word merely ending in a prefix's letters ("task-…", "laughs_counter_…") is kept.
+    # Redaction only: a glued shape is never a detection finding by itself. Each starts at a literal prefix, so the
+    # pass stays linear on a long command (LES-271).
+    ("github-token", re.compile(r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{82,})")),
+    ("anthropic-api-key", re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")),
+    ("openai-api-key", re.compile(r"sk-proj-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{48,}")),
+    ("aws-access-key", re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])")),
+    ("gitlab-token", re.compile(r"gl(?:pat|dt|rt|ptt)-[A-Za-z0-9_-]{20,}")),
+    ("slack-token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}")),
+    ("google-api-key", re.compile(r"AIza[0-9A-Za-z_-]{35}")),
+    ("stripe-key", re.compile(r"(?:sk|rk)_live_[0-9a-zA-Z]{20,}")),
+    ("huggingface-token", re.compile(r"hf_[A-Za-z0-9]{34,}")),
+    # Shapes with no detection rule of their own (security review AM1, AM2, and the providers that had none): a signed
+    # web token with no boundary before it (a query's ``token%3DeyJ…`` once decoded, a name run into it), OpenAI's
+    # service-account and admin keys, npm, PyPI, Slack's app and refresh tokens, Stripe's webhook secrets, DigitalOcean.
+    ("openai-api-key", re.compile(r"sk-(?:svcacct|admin)-[A-Za-z0-9_-]{20,}")),
+    ("npm-token", re.compile(r"npm_[A-Za-z0-9]{36,}")),
+    ("pypi-token", re.compile(r"pypi-[A-Za-z0-9_-]{50,}")),
+    ("slack-token", re.compile(r"xapp-[0-9]+-[A-Za-z0-9-]{10,}|xoxe(?:\.xox[bp])?-[0-9]+-[A-Za-z0-9-]{10,}")),
+    ("stripe-key", re.compile(r"whsec_[A-Za-z0-9]{32,}")),
+    ("digitalocean-token", re.compile(r"do[opr]_v1_[a-f0-9]{64}")),
+    # Last, as the bridge runs it: with no boundary a token could start at every "eyJ" of a long run, so it is searched
+    # from the run's first start only (FirstInRun: what must follow the run first), in time that follows the text.
+    ("jwt", FirstInRun(r"eyJ[A-Za-z0-9_-]{8,}" + _JWT_REST, run="[A-Za-z0-9_-]", rest=_JWT_REST)),
 )
 _BEARER_RE = re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 #: THE words that mark a name as holding a secret, as regex fragments matched without regard

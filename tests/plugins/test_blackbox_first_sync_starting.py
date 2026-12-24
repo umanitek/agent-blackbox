@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from plugins.blackbox.dashboard.sync_meter.progress import STALL_SECONDS, SyncProgressWatch
+from plugins.blackbox.sync.meter.progress import STALL_SECONDS, SyncProgressWatch
 from plugins.blackbox.kernel import health
 
 

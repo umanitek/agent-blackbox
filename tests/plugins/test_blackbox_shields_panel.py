@@ -1,12 +1,13 @@
 """The dashboard draws every shield from the API alone (static/shields.js).
 
 index.html names no shield: each shield's banner, card, Settings group and the events window
-are drawn by ``shields.js`` from ``GET /api/shields``, ``GET /api/shields/{id}/events`` and the
-settings view, and render what the server says (story, what to do, facts, timeline) as given.
+are drawn by ``shields.js`` from ``GET /api/v1/shields``, ``GET /api/v1/shields/{id}/events`` and
+``GET /api/v1/shields/{id}/settings`` (drawn in test_blackbox_shield_cards_v1.py and test_blackbox_shield_settings_v1.py),
+and render what the server says (story, what to do, facts, timeline) as given.
 These tests carry the old wallet-protection panel's checks over to that file: every element
 it creates starts ``hidden`` and can actually be hidden; the markup each inline script wires
 precedes it, or is reached by delegation (LES-039); the first shield's banner keeps its
-storage keys. A real-browser replay of the captured ``/api/shields`` payload
+storage keys. A real-browser replay of the captured shields payload (served as v1 pages)
 (fixtures/shields_api_payload.json, LES-018) at 1440 and 390 asserts zero console errors,
 page errors and failed requests, no horizontal overflow, and every surface drawn.
 """
@@ -16,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -114,10 +114,9 @@ def test_the_first_shields_banner_keeps_its_storage_keys_and_week():
     assert "var BANNER_DAYS = 7;" in SCRIPT and '"blackbox.shield." + id + ".banner"' in SCRIPT
 
 
-def test_engage_and_settings_post_the_shields_shape():
-    assert "body.shields[id] = { enabled: true };" in SCRIPT
-    assert "shields: shieldsUI.settings.payload()" in _main_script()
-    assert "shieldsUI.settings.load(data && data.shields);" in _main_script()
+def test_the_first_shields_fields_are_each_kind_and_its_address_pattern_takes_no_raw_key():
+    # Engage and Settings read and save through v1 (/api/v1/shields/{id}/settings): test_blackbox_shield_cards_v1.py
+    # and test_blackbox_shield_settings_v1.py draw them.
     fields = {field.key: field for field in TRADER.settings_fields()}
     assert {field.kind for field in fields.values()} == {"toggle", "multi-pick", "lines"}
     assert re.fullmatch(fields["addresses"].pattern, "0x" + "ab" * 20)
@@ -251,67 +250,8 @@ def test_the_captured_payload_replays_clean_at_desktop_and_phone_widths(served, 
         assert ("coming soon" in settings_text) == HAS_UNSUPPORTED_PACK, (width, settings_text)
         # A refused line is named as left out, and the save carries only the accepted one.
         assert "1 line is not accepted" in found["linesNote"]["text"], (width, found["linesNote"])
-        assert found["linesSent"] == ["0x" + "a" * 40], (width, found["linesSent"])
+        # Only a changed shield is sent and the desktop save stands, so the phone adds a second address to it.
+        assert found["linesSent"] == ["0x" + "a" * 40] + ([] if width > 1000 else ["0x" + "b" * 40]), (width, found["linesSent"])
         assert not found["offBanner"]["hidden"] and "engage trader shield" in found["offBanner"]["text"].lower()
         assert found["offCard"]["hidden"]
         assert found["sparse"] == [0, 1, 1, 0], (width, found["sparse"])
-
-
-# ------------------------------------------------------------------ Settings picks, drawn in Node
-
-RENDER = Path(__file__).with_name("shields_settings_render.mjs")
-NODE = shutil.which("node")
-
-
-def _render_settings(view: dict, tmp_path: Path) -> dict:
-    view_file = tmp_path / "view.json"
-    view_file.write_text(json.dumps(view), encoding="utf-8")
-    result = subprocess.run([NODE, str(RENDER), str(STATIC / "shields.js"), str(view_file)],
-                            capture_output=True, text=True, timeout=60, check=False)
-    assert result.returncode == 0, result.stderr[-2000:]
-    return json.loads(result.stdout)
-
-
-@pytest.mark.skipif(NODE is None, reason="node draws the Settings picks")
-def test_only_a_really_unavailable_choice_is_drawn_greyed_out(tmp_path):
-    """BB-SHIELDS-001: a choice with no status, or one not installed yet, stays pickable; only
-    ``unavailable`` / ``needs-helper`` / ``planned`` are greyed, with the server's reason."""
-    options = [{"id": "a", "name": "Agent A", "status": "supported"},
-               {"id": "b", "name": "Agent B", "status": "not installed", "note": "not installed on this machine yet"},
-               {"id": "c", "name": "Agent C", "status": ""},
-               {"id": "d", "name": "Agent D", "status": "unavailable", "note": "This Mac has no sandbox-exec."},
-               {"id": "e", "name": "Agent E", "status": "needs-helper"}]
-    view = {"file-shield": {"mode": {"enabled": True, "sandboxed": ["b"]},
-                            "fields": [{"key": "enabled", "kind": "toggle", "label": "Engage"},
-                                       {"key": "sandboxed", "kind": "multi-pick", "label": "Sandbox", "options": options}]}}
-    drawn = _render_settings(view, tmp_path)
-    labels = {re.search(r"Agent [A-E]", label).group(0): label
-              for label in re.findall(r'<label class="wallet-pick.*?</label>', drawn["settings"])}
-    pickable = {name for name, label in labels.items() if 'data-option="' in label and "disabled" not in label}
-    assert pickable == {"Agent A", "Agent B", "Agent C"}, labels
-    assert "checked" in labels["Agent B"] and "not installed" in labels["Agent B"]
-    assert "This Mac has no sandbox-exec." in labels["Agent D"] and "needs the system protection helper" in labels["Agent E"]
-    assert drawn["pathRows"] == ""   # a sandboxed agent is not a key place: no "everywhere it keeps its keys" row
-
-
-@pytest.mark.skipif(NODE is None, reason="node draws the Settings picks")
-def test_the_real_file_shield_choices_are_pickable_where_the_sandbox_runs(tmp_path, monkeypatch):
-    from plugins.blackbox.shields.files import sandbox
-    monkeypatch.setattr(sandbox.platform, "unavailable", lambda: None)
-    view = {"file-shield": shields.settings_view()["file-shield"]}
-    view["file-shield"]["mode"]["enabled"] = True
-    drawn = _render_settings(view, tmp_path)
-    assert 'class="wallet-pick soon"' not in drawn["settings"] and 'data-option="hermes"' in drawn["settings"]
-
-
-@pytest.mark.skipif(NODE is None, reason="node draws the Settings picks")
-def test_a_shield_field_the_server_did_not_serve_is_never_posted_as_a_default(tmp_path):
-    """KI-582 (FIX-0364): Save must post the values the page read (or the person's changes), never a default
-    for a field it was not served — the page once posted a weakening the person never made."""
-    fields = [{"key": "enabled", "kind": "toggle", "label": "Engage"},
-              {"key": "sandboxed", "kind": "multi-pick", "label": "Sandbox", "options": [{"id": "a", "name": "A", "status": "supported"}]},
-              {"key": "protected", "kind": "lines", "label": "Protected"}]
-    view = {"file-shield": {"mode": {"enabled": True, "sandboxed": ["a"]}, "fields": fields}}
-    assert _render_settings(view, tmp_path)["payload"] == {"file-shield": {"enabled": True, "sandboxed": ["a"]}}
-    view = {"file-shield": {"mode": {"enabled": True, "sandboxed": ["a"], "protected": ["~/Vault"]}, "fields": fields}}
-    assert _render_settings(view, tmp_path)["payload"] == {"file-shield": {"enabled": True, "sandboxed": ["a"], "protected": ["~/Vault"]}}

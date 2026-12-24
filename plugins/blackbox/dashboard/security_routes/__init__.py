@@ -6,6 +6,7 @@ where it is edited.
   the threat checks (each detection category on or off and its minimum severity), the limits (the
   hook size limit, when the settings serve it) and what is always on (the self-protection rules
   and the never-list, read-only, each with its reason).
+* ``GET /permission-card-v1.js`` — the card's data from the engine's v1 API (DEC-302), for both pages;
 * ``GET /permission-card.js`` — the one drawing of the sandbox permissions, shared with File
   Shield's page (``static/permission_card.js``).
 
@@ -29,6 +30,8 @@ FILES = {
     "/security": (STATIC / "security.html", "text/html"),
     "/security.js": (STATIC / "security.js", "application/javascript"),
     "/permission-card.js": (STATIC / "permission_card.js", "application/javascript"),
+    # the card's data from the engine's v1 API (DEC-302): an ES module, imported by both pages
+    "/permission-card-v1.js": (STATIC / "permission_card_v1.js", "application/javascript"),
 }
 
 Cache = Callable[..., Any]

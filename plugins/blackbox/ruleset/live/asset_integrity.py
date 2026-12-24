@@ -108,7 +108,9 @@ _COUNT_DIFFERS = "count-differs"
 _SLICES = 4
 #: What the store gives for an asset graph that holds nothing (no row comes back for it).
 EMPTY = "0" + ":0" * _SLICES
-#: Verified assets asked for before "clean" (:func:`.lookup.missing_from_store`).
+#: How many verified assets, chosen at random, are asked whether they are still in the store: before a lookup that
+#: found nothing answers "clean" (``presence``) and by the store-health re-measure (``lookup``). How long an "all
+#: there" is believed is ``presence.WITNESS_SECONDS``, not this.
 WITNESSES = 8
 #: The store client's reason for a query that ran past its timeout.
 _TIMEOUT = "timeout"

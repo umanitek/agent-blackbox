@@ -198,3 +198,20 @@ def test_the_installer_checks_the_running_code_in_its_final_check():
     final = text[text.index("verify_install() {"):text.index("\n}\n", text.index("verify_install() {"))]
     assert "blackbox_dashboard_runs_installed_code" in final
     assert (REPO / "scripts" / "blackbox-install.sh").read_text(encoding="utf-8") == text
+
+
+# -- security review Q2: new code runs sooner, and a writer can not force restart after restart ------------------------
+
+def test_new_code_is_looked_for_often_enough_to_run_within_about_ten_seconds():
+    assert code_identity.CHECK_SECONDS <= 5   # seen twice: a restart within two looks
+
+
+def test_a_service_restarts_for_new_code_at_most_a_few_times_an_hour(tmp_path, monkeypatch):
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
+    clock = {"now": 10_000.0}
+    monkeypatch.setattr(code_identity.time, "time", lambda: clock["now"])
+    allowed = [code_identity.may_restart("the dashboard") for _ in range(code_identity.MAX_RESTARTS_PER_HOUR + 2)]
+    assert allowed == [True] * code_identity.MAX_RESTARTS_PER_HOUR + [False, False]
+    assert code_identity.may_restart("the store read front")   # counted per service
+    clock["now"] += 3601
+    assert code_identity.may_restart("the dashboard")           # an hour later: again

@@ -115,7 +115,7 @@ def _reports() -> tuple[ReaderQuery, ...]:
                     2 * _REPORT_SUBJECTS, _REPORT_ROWS)
         for verified in (False, True)
     ) + (ReaderQuery("sealed names", statement.sealed_names_sparql(SAMPLE_GRAPH, [_COPY], _REPORT_ROWS),
-                     _REPORT_SUBJECTS, _REPORT_ROWS),)
+                     2 * _REPORT_ROWS, _REPORT_ROWS),)   # one (number, record beginning) pair per copy read
 
 
 def _lanes() -> tuple[ReaderQuery, ...]:

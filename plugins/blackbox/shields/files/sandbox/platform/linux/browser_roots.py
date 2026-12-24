@@ -7,7 +7,7 @@ without the browser. So each sandbox sync looks instead (:func:`check`, called b
 that appears after the first look while no matching browser is installed was prepared BEFORE the
 browser existed — an agent planting a profile (with its extension) for the person's first run, which
 the dashboard's pairing would then trust. One HIGH finding per root. A root made while its browser is
-installed by root in the system's own program folders (``platform.root_owned``: a distribution package,
+installed by root in the system's own program folders (``kernel.root_owned``: a distribution package,
 a system snap, a system Flatpak known by its app id) raises none; a browser in the person's own folders
 (``~/.local/bin``, a ``flatpak --user`` install) does not count, since an agent can put one there. The
 first look only records what is there.
@@ -27,7 +27,7 @@ from pathlib import Path
 
 from ......kernel import protected_defaults
 from ......kernel.bounded_files import atomic_write, read_small_text
-from ..root_owned import held_by_root
+from ......kernel.root_owned import held_by_root
 
 #: The finding a root made without its browser raises.
 FINDING_ID = "agent:browser-profile-prepared"
@@ -66,7 +66,7 @@ def _programs(root: str) -> tuple[str, ...]:
 
 def _installed(programs: tuple[str, ...], folders: tuple[str, ...] = SYSTEM_PROGRAM_FOLDERS) -> bool:
     """Whether any of *programs* is installed: an executable of that name in one of *folders* (the
-    system's own), held by root all the way up (``platform.root_owned.held_by_root``, the opener's rule)."""
+    system's own), held by root all the way up (``kernel.root_owned.held_by_root``, the opener's rule)."""
     for program in programs:
         found = shutil.which(program, path=os.pathsep.join(folders))
         if found and held_by_root(found):

@@ -31,6 +31,7 @@ from plugins.blackbox.approvals import system_prompt as approvals_system_prompt
 from plugins.blackbox.approvals import terminal as approvals_terminal
 from plugins.blackbox.approvals.store import Approvals, answer_message, sign
 from plugins.blackbox.dashboard import approval_routes as gate
+from tests.plugins._approvals import UNPINNED, unpinned_store
 from plugins.blackbox.kernel.browser_boundary import LOOPBACK_HOSTS, BrowserBoundary
 
 TOKEN = "session-token"
@@ -44,7 +45,7 @@ def dashboard(monkeypatch):
     """The dashboard's token boundary and approval gate, with NO companion app paired: the public
     core alone, or the moment after a dashboard restart."""
     monkeypatch.setattr(approvals_terminal, "needed", lambda: False)
-    app, applied, approvals = FastAPI(), [], Approvals()
+    app, applied, approvals = FastAPI(), [], unpinned_store()   # the pin is its own test (companion_pin)
     BrowserBoundary(LOOPBACK_HOSTS, lambda _request: TOKEN).install(app)
 
     @app.post("/api/settings")
@@ -92,7 +93,7 @@ def test_the_persons_prompt_names_the_key_it_pairs():
     """Review of FIX-0853: one prompt for every held pairing could not tell the person's app from a
     program's key; each names its key's fingerprint, which the app shows too."""
     approvals = Approvals()
-    held = approvals.hold_pair(PROGRAMS_KEY.hex())
+    held = approvals.hold_pair(PROGRAMS_KEY.hex(), caller=UNPINNED)
     assert store_mod.fingerprint(PROGRAMS_KEY) in " ".join(held.reasons)
     assert len(store_mod.fingerprint(PROGRAMS_KEY).replace("-", "")) * 4 >= 64   # too long to grind a match
 

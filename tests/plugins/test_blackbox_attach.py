@@ -957,11 +957,11 @@ def test_a_profile_named_like_blackbox_without_the_managed_soul_is_listed(fake_e
 
 def test_the_chat_command_dashboard_and_agent_list_share_one_profile_name():
     from plugins.blackbox.chat import command as chat_command
-    from plugins.blackbox.dashboard import server
+    from plugins.blackbox.dashboard import background
     from plugins.blackbox.kernel import constants
 
     assert chat_command._BLACKBOX_CHAT_PROFILE == constants.BLACKBOX_CHAT_PROFILE
-    assert server._BLACKBOX_PROFILE == constants.BLACKBOX_CHAT_PROFILE
+    assert background.runtime._BLACKBOX_PROFILE == constants.BLACKBOX_CHAT_PROFILE
 
 
 # --- KI-492: an automatic sweep honours auto_attach itself (default off) ---

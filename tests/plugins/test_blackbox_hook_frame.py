@@ -43,7 +43,7 @@ def _installed(tmp_path: Path, events: str) -> Path:
     for package in (plugin / "agent_hooks", plugin / "agent_hooks" / "protect"):
         (package / "__init__.py").write_text("", encoding="utf-8")
     (plugin / "agent_hooks" / "protect" / "events.py").write_text(events, encoding="utf-8")
-    folder = Path(agent_hooks._runner()).parent
+    folder = Path(agent_hooks.install_runner()).parent
     (folder / judge_here.JUDGE_HERE_FILE).write_text(json.dumps({"plugin": str(plugin), judge_here.SPOOL_KEY: str(spool.folder()),
                                                                "blackbox_home": os.environ["BLACKBOX_HOME"]}), encoding="utf-8")
     return folder / "runner.py"
@@ -141,8 +141,10 @@ def test_the_dashboard_is_asked_directly_whatever_proxy_the_environment_names(ma
         for server in servers:
             server.shutdown()
     assert proxy.seen == []
-    if sys.platform != "linux":   # on Linux an unproven listener is not asked at all (DEC-176), and is judged here
-        assert dashboard.seen == ["/api/agent-hooks/event"] and _refused(done)
+    if sys.platform in ("linux", "darwin"):   # an unproven listener is not asked at all (DEC-176; macOS since U3)
+        assert dashboard.seen == []
+    else:
+        assert dashboard.seen == ["/api/v1/hooks/event"] and _refused(done)   # the v1 contract (DEC-283)
 
 
 def test_nothing_is_left_running_when_the_agent_stops_the_hook_early(machine):
@@ -179,7 +181,7 @@ FORK_UNSAFE = ("_scproxy", "_ssl", "ssl", "http.client", "urllib.request", "_has
 
 
 def test_nothing_that_is_unsafe_across_a_fork_is_loaded_before_the_frame_forks(machine):
-    folder = Path(agent_hooks._runner()).parent
+    folder = Path(agent_hooks.install_runner()).parent
     probe = (f"import sys, threading; sys.path.insert(0, {str(folder)!r}); import runner; runner.process_age(); "
              f"print(threading.active_count(), sorted(set(sys.modules) & set({FORK_UNSAFE!r})))")
     done = subprocess.run([sys.executable, "-I", "-S", "-c", probe], capture_output=True, text=True, timeout=60, check=True)
@@ -201,7 +203,7 @@ framed(["runner.py", "claude-code", "pre_tool", "http://127.0.0.1:9"], time.time
 
 @pytest.mark.parametrize("again, said", [("answers", '{"answered": "again"}'), ("refuses", "REFUSED")])
 def test_a_crash_of_the_fork_is_judged_again_in_a_fresh_process(machine, tmp_path, again, said):
-    folder = Path(agent_hooks._runner()).parent
+    folder = Path(agent_hooks.install_runner()).parent
     (tmp_path / "frame.py").write_text(FRAME, encoding="utf-8")
     done = subprocess.run([sys.executable, "-I", "-S", str(tmp_path / "frame.py"), str(folder), again], input=b"{}", capture_output=True, timeout=60, check=False)
     assert done.stdout.decode().startswith(said), done.stdout + done.stderr
@@ -300,7 +302,7 @@ def test_a_note_that_could_not_be_kept_leaves_a_journal_mark_the_replay_reports(
 
 def test_a_rerun_of_the_plain_call_that_is_only_slow_refuses_never_lets_the_call_pass(machine, tmp_path):
     """A late crash of the judging fork and a slow plain rerun are not a broken Blackbox: the refusal stands."""
-    folder = Path(agent_hooks._runner()).parent
+    folder = Path(agent_hooks.install_runner()).parent
     sys.path.insert(0, str(folder))
     try:
         import judge_apart as installed

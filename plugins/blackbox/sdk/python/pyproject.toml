@@ -1,0 +1,28 @@
+# The Blackbox engine client for Python (blackbox). Standard library only; it imports nothing of the
+# Blackbox plugin it lives beside. Its version is blackbox.__version__ (a test keeps the two equal).
+# Not yet published to PyPI or npm: the "Private :: Do Not Upload" classifier makes package indexes refuse it.
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-blackbox"
+version = "0.1.0"
+description = "The Blackbox engine client: the standard way an application uses the local Blackbox engine."
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+classifiers = [
+    "Private :: Do Not Upload",
+    "Programming Language :: Python :: 3",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+]
+
+[tool.setuptools]
+packages = ["blackbox", "blackbox._models", "blackbox._models.network", "blackbox._models.overview", "blackbox._engine_floor", "blackbox._link", "blackbox._namespaces", "blackbox.platform", "blackbox.testing"]
+
+# The package's annotations are its types (PEP 561): mypy and pyright read them only with this marker.
+[tool.setuptools.package-data]
+blackbox = ["py.typed", "*.pyi"]

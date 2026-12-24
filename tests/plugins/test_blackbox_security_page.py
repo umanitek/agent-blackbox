@@ -24,6 +24,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _v1_card import card_answers, catalogue_answer
 
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.shields import ShieldApiError
@@ -33,7 +34,7 @@ from plugins.blackbox.shields.files.sandbox.permissions import catalogue
 STATIC = Path(__file__).resolve().parents[2] / "plugins" / "blackbox" / "dashboard" / "static"
 RENDER = Path(__file__).with_name("security_page_render.mjs")
 NODE = shutil.which("node")
-API = "/api/shields/file-shield/api/permissions"
+API = "/api/v1/permissions/catalogue"   # the card reads through v1 (DEC-302)
 SETTINGS = {"mode": "block", "block_severity": "high", "severity_order": ["info", "low", "medium", "high", "critical"],
             "categories": {"injection": {"enabled": True, "min_severity": "info"}, "secret": {"enabled": True, "min_severity": "low"}},
             "category_labels": {"injection": "Prompt injection", "secret": "Secret exposure"}}
@@ -108,7 +109,8 @@ def _flat(outline: list[str]) -> str:
 
 
 def _answers(view: dict, settings: dict = SETTINGS) -> list:
-    return [["/api/settings", settings], [API, view]]
+    """The page's reads: the settings, and the card's v1 answers built from File Shield's real *view*."""
+    return [["/api/settings", settings], *card_answers(view)]
 
 
 @pytest.mark.skipif(NODE is None, reason="node draws the page")
@@ -139,12 +141,12 @@ def test_a_change_for_one_agent_posts_its_rule_and_a_held_one_waits_for_approval
     view = api.API.reads["permissions"](None, {})
     scoped = api.API.reads["permissions"](None, {"agent": "claude-code"})
     held = {"ok": False, "approval": {"id": "a" * 24, "reasons": ["Let Claude Code use Homebrew installs (was: block)"]}}
-    drawn = _render(tmp_path, {"answers": [*_answers(view), [API + "?agent=claude-code", scoped]],
-                               "post": {"/api/shields/file-shield/api/permission-set": [428, held]},
+    drawn = _render(tmp_path, {"answers": [*_answers(view), [API + "?agent=claude-code", catalogue_answer(scoped)]],
+                               "post": {"/api/v1/permissions": [428, held]},
                                "actions": [["change", "sec-perm-scope", "claude-code"], ["click", "sec-perms", "Allow"]]})
     assert API + "?agent=claude-code" in drawn["gets"]
     url, body = drawn["posts"][0]
-    assert url.endswith("/permission-set") and body["agent"] == "claude-code" and body["mode"] == "allow" and "project" not in body
+    assert url == "/api/v1/permissions" and body["mode"] == "allow" and body["agents"] == ["claude-code"] and body["project"] is None
     note = "\n".join(drawn["hosts"]["sec-perm-note"])
     assert "Waiting for your approval" in note and "Homebrew" in note
     assert "Use the wider setting" in "\n".join(drawn["hosts"]["sec-perms"])   # docker is set for exactly this agent
@@ -163,3 +165,27 @@ def test_the_mode_a_check_and_the_limit_are_each_saved_as_one_field(entry, tmp_p
         {"categories": {"injection": {"enabled": False, "min_severity": "info"}, "secret": {"enabled": True, "min_severity": "low"}}},
         {"hook_payload_limit_mb": 64}]
     assert all(url == "/api/settings" for url, _ in drawn["posts"])
+
+
+@pytest.mark.skipif(NODE is None, reason="node draws the page")
+def test_an_agents_ask_is_drawn_from_v1_with_the_shields_answers_and_deny_posts_v1s_deny(entry, tmp_path):
+    """The card's asks moved onto v1 with the rest (DEC-302): an open ask, built from File Shield's own request row
+    through the engine's mapping, shows the answers the shield offers; Deny posts v1's ``deny`` (the shield's
+    keep-blocked) for that ask, and no project rides on it. The always-on lists survive the asks read."""
+    import dataclasses
+
+    from plugins.blackbox.engine import asks as engine_asks
+    from plugins.blackbox.shields import front
+    from plugins.blackbox.shields.files.sandbox.permissions import answers, model
+    asked = model.PermissionRequest(id="r-1", permission="docker", agent="codex", instance="codex:1",
+                                    project="/Users/me/shop", what="build the image", digest="d", pid=4242, created=5.0)
+    ask = dataclasses.asdict(engine_asks._ask(front.OpenAsk.of(answers.row(asked))))
+    view = api.API.reads["permissions"](None, {})
+    reads = [row for row in _answers(view) if row[0] != "/api/v1/asks"] + [["/api/v1/asks", {"items": [ask], "next_cursor": None}]]
+    drawn = _render(tmp_path, {"answers": reads, "post": {"/api/v1/asks/r-1/answer": [200, {**ask, "state": "denied"}]},
+                               "actions": [["click", "sec-asks", "Deny"]]})
+    shown = "\n".join(drawn["hosts"]["sec-asks"])
+    assert all(each["label"] in shown for each in answers.offered(asked))
+    assert drawn["posts"][0] == ["/api/v1/asks/r-1/answer", {"answer": "deny", "project": False}]
+    always = "\n".join(drawn["hosts"]["sec-always"])
+    assert all(each.name in always for each in catalogue.ALWAYS_ON)   # the asks read no longer empties them

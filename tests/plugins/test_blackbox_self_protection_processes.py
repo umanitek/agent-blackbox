@@ -163,7 +163,7 @@ def test_with_the_dashboard_down_a_refused_call_is_still_refused(home, monkeypat
 
 
 def test_the_installed_runner_copy_judges_with_the_plugin_it_names(home, tmp_path):
-    folder = Path(agent_hooks._runner()).parent
+    folder = Path(agent_hooks.install_runner()).parent
     where = json.loads((folder / judge_here.JUDGE_HERE_FILE).read_text(encoding="utf-8"))
     assert Path(where["plugin"]) == REPO / "plugins" / "blackbox" and where["hermes_home"] == str(home / ".hermes")
     payload = {"session_id": "l1", "cwd": str(home), "hook_event_name": "PreToolUse", "tool_name": "Bash",
@@ -175,7 +175,7 @@ def test_the_installed_runner_copy_judges_with_the_plugin_it_names(home, tmp_pat
 
 
 def test_genuine_breakage_still_fails_open(home, tmp_path):
-    folder = Path(agent_hooks._runner()).parent
+    folder = Path(agent_hooks.install_runner()).parent
     (folder / judge_here.JUDGE_HERE_FILE).write_text(json.dumps({"plugin": str(tmp_path / "gone")}), encoding="utf-8")
     payload = {"session_id": "l1", "cwd": str(home), "hook_event_name": "PreToolUse", "tool_name": "Bash",
                "tool_input": {"command": "rm -rf ~/.hermes/plugins/blackbox"}, "tool_use_id": "t5"}

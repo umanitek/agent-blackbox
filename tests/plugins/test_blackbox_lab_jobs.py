@@ -136,7 +136,7 @@ def test_strip_query(identifier, stored):
     assert jobs.strip_query(identifier) == stored
 
 
-@pytest.mark.parametrize("requester", ["amos@example.test", "Amos Thomas", "", "0x" + "1" * 40])
+@pytest.mark.parametrize("requester", ["alex@example.test", "A Person", "", "0x" + "1" * 40])
 def test_the_requester_must_be_a_peer_id(store, requester):
     with pytest.raises(LabJobError, match="peer id"):
         _request(store, by=requester)

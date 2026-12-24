@@ -141,3 +141,17 @@ def test_every_declared_add_on_is_loaded_in_name_order(tmp_path):
         _write_addon(tmp_path, "def register(registrar):\n    pass\n", name=name)
     extensions.load("plugins.blackbox", tmp_path / "blackbox")
     assert extensions.providers() == ["first_addon", "second_addon"]
+
+
+def test_an_extension_keeps_the_shields_fields_an_approval_never_binds():
+    """LES-330 (259b3bb200): Network Shield's unfreeze never binds the organisation's release code into a held
+    approval. Merging an add-on's endpoints rebuilt the shield's API without that list, so with any add-on installed
+    the approval bound the code again."""
+    from plugins.blackbox import approvals
+    extensions.use(_addon())
+    network = shields.get(network_mode.SHIELD_ID)
+    assert network.api.unbound.get("unfreeze") == frozenset({"release_code"})
+    route = "/api/shields/network-shield/api/unfreeze"
+    payload = {"release_code": "123456", "reason": "lift"}
+    bound = approvals.weakening.bound_body(route, payload, b'{"release_code":"123456","reason":"lift"}')
+    assert b"123456" not in bound

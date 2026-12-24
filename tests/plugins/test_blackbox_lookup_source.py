@@ -1,4 +1,4 @@
-"""Where a verified answer came from is never silent (DKG-lookup, Amos 2026-10-10):
+"""Where a verified answer came from is never silent (DKG-lookup, product decision 2026-10-10):
 the panel line, the status text and the finding itself say when the local index
 answered because the graph store was down."""
 
@@ -7,7 +7,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from plugins.blackbox import detection
-from plugins.blackbox.dashboard import sync_meter
+from plugins.blackbox.sync import meter as the_meter
 from plugins.blackbox.ruleset import compiler, live
 
 
@@ -17,15 +17,15 @@ def _health(degraded: bool, reason: str = "timeout", since: float = 1_791_600_00
 
 def test_lookup_status_names_each_state():
     ready = live.VerifiedScope(store_url="http://127.0.0.1:7878/query", assertion_graphs=frozenset({"g"}))
-    assert sync_meter.lookup_status(None, _health(False))["state"] == "not-live"
-    assert sync_meter.lookup_status(live.VerifiedScope(), _health(False))["state"] == "not-live"
-    assert sync_meter.lookup_status(ready, _health(False)) == {
+    assert the_meter.lookup_status(None, _health(False))["state"] == "not-live"
+    assert the_meter.lookup_status(live.VerifiedScope(), _health(False))["state"] == "not-live"
+    assert the_meter.lookup_status(ready, _health(False)) == {
         "state": "live", "label": "Live from graph", "text": "Verified checks are answered live from the graph on this node."}
-    paused = sync_meter.lookup_status(ready, _health(True))
+    paused = the_meter.lookup_status(ready, _health(True))
     assert paused["label"] == "Checks paused · graph down"
     assert paused["state"] == "paused" and "PAUSED" in paused["text"] and "timeout" in paused["text"] and "UTC" in paused["text"]
     indexed = live.VerifiedScope(**{**ready.__dict__, "fallback": "index"})
-    fallback = sync_meter.lookup_status(indexed, _health(True, "http 503"))
+    fallback = the_meter.lookup_status(indexed, _health(True, "http 503"))
     assert fallback["label"] == "Local index · graph down"
     assert fallback["state"] == "fallback" and "local index" in fallback["text"] and "http 503" in fallback["text"]
 
@@ -37,9 +37,9 @@ def test_the_meter_payload_carries_the_lookup_status(monkeypatch):
     monkeypatch.setattr(ruleset.live.HEALTH, "read", lambda: _health(True))
     monkeypatch.setattr(ruleset, "verified_download_totals", lambda client, cg, timeout=None: None)
     monkeypatch.setattr(ruleset, "verified_progress", lambda cg: None)
-    monkeypatch.setattr(sync_meter, "read_recovery_backlog", lambda home, cg: None)
+    monkeypatch.setattr(the_meter, "read_recovery_backlog", lambda home, cg: None)
     cfg = SimpleNamespace(context_graph_id="cg", dkg_url="http://127.0.0.1:9320", dkg_home="/tmp/x")
-    meter = sync_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=3)
+    meter = the_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=3)
     assert meter.lookups["state"] == "paused" and meter.verified_rules == 3
 
 
@@ -77,8 +77,8 @@ def test_an_unreachable_node_is_never_shown_as_live(monkeypatch):
     monkeypatch.setattr(ruleset, "peek", lambda cfg: compiler.Ruleset(verified_scope=scope))
     monkeypatch.setattr(ruleset.live.HEALTH, "read", lambda: _health(False))
     monkeypatch.setattr(ruleset, "verified_progress", lambda cg: None)
-    monkeypatch.setattr(sync_meter, "read_recovery_backlog", lambda home, cg: None)
+    monkeypatch.setattr(the_meter, "read_recovery_backlog", lambda home, cg: None)
     cfg = SimpleNamespace(context_graph_id="cg", dkg_url="http://127.0.0.1:9320", dkg_home="/tmp/x")
-    meter = sync_meter.read_sync_meter(cfg, node_reachable=False, verified_rules=1)
+    meter = the_meter.read_sync_meter(cfg, node_reachable=False, verified_rules=1)
     assert meter.state == "unavailable" and meter.lookups["state"] == "unknown"
     assert meter.lookups["label"] == "Node not answering"

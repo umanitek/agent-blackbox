@@ -36,7 +36,7 @@ def installed(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / ".blackbox"))
     agent_hooks._write_judge_here()
-    return agent_hooks._python(), agent_hooks._runner()
+    return agent_hooks._python(), agent_hooks.install_runner()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the hook command is a /bin/sh line on macOS and Linux")

@@ -171,8 +171,12 @@ WeakeningJudge = Callable[[Mapping[str, Any]], list[str]]
 class ShieldApi:
     """A shield's named endpoints: *reads* answer GET, *writes* answer POST. *weakening* names
     the writes that can turn protection down and how to tell (:data:`WeakeningJudge`); a write
-    without a judge never weakens anything."""
+    without a judge never weakens anything. *unbound* names, per write, the body fields a held
+    approval never binds or keeps (a release code): the change still reaches the shield whole."""
 
     reads: Mapping[str, ReadHandler] = field(default_factory=dict)
     writes: Mapping[str, WriteHandler] = field(default_factory=dict)
     weakening: Mapping[str, WeakeningJudge] = field(default_factory=dict)
+    #: WHY: the approvals store keeps a plain SHA-256 of what an approval binds, and a short secret
+    #: is guessed back from it; the shield checks the secret itself when the change applies.
+    unbound: Mapping[str, frozenset[str]] = field(default_factory=dict)

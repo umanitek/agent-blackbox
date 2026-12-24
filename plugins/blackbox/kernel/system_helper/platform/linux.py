@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import stat
 from pathlib import Path
+from typing import Optional
 
 HOME = Path("/var/lib/blackbox/netd")
 BINARY = Path("/usr/local/libexec/blackbox/blackbox-netd")
@@ -25,6 +26,27 @@ RECEIPT = Path("/var/lib/blackbox/netd-installed")
 #: The key's file name (``system_helper.KEY_FILE_NAME``; spelled here too: the package entry imports
 #: this module first).
 _KEY_FILE = "plan.key"
+
+
+#: The fixed key folder, below a home (BB-LINUX-094).
+_KEY_FOLDER = Path(".config") / "blackbox" / "helper"
+
+
+def account_key_folder() -> Optional[Path]:
+    """The FIXED key folder below this account's home as the password database names it (``~/.config/blackbox/helper``),
+    never ``$HOME`` and never ``$XDG_CONFIG_HOME``; None when the account is unknown or its home is not an absolute
+    folder below ``/``. Root writes the plan key here at Set up (``--key-for``). WHY neither variable: both are the
+    caller's to set, and an agent that set one (``XDG_CONFIG_HOME`` at a folder of its own with a planted key, which
+    :func:`user_key_folder`'s old-place rule would follow) would have root hand it the key that signs the helper's
+    plans (the 1.10 security sweep, finding 3). Once root wrote it here, :func:`user_key_folder` reads this one too."""
+    import pwd   # WHY here: a module that imports this one is also read on Windows (no pwd there)
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir   # windows-footgun: ok -- Linux only
+    except KeyError:
+        return None
+    if not home or not os.path.isabs(home) or os.path.normpath(home) == "/":
+        return None
+    return Path(os.path.normpath(home)) / _KEY_FOLDER
 
 
 def user_key_folder() -> Path:

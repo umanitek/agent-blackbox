@@ -204,6 +204,28 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// The longest a start waits for a live helper's mark that never comes is max(*wait*, *alive_wait*), both
+    /// measured from the start, never their sum (review of e79885b3e9: the keeping tests' start deadline is built on
+    /// it). Timed with a gap a sum would cross: 400 ms + 800 ms returns at about 800 ms, and 800 ms + 200 ms at about
+    /// 800 ms.
+    #[test]
+    fn a_live_helper_that_never_binds_is_given_up_on_at_the_longer_of_the_two_waits() {
+        let folder = std::env::temp_dir().join(format!("bb-scope-bound-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();   // the helper is alive: its folder is there, its mark never comes
+        let unit = "blackbox-agent-0123456789ab-9.scope";
+        for (wait, alive_wait) in [(400, 800), (800, 200)] {
+            let (wait, alive_wait) = (Duration::from_millis(wait), Duration::from_millis(alive_wait));
+            let started = Instant::now();
+            assert_eq!(wait_ready(&folder, unit, true, wait, alive_wait, &mut || {}), Ready::NotBound);
+            let took = started.elapsed();
+            let longer = wait.max(alive_wait);
+            assert!(took >= longer, "gave up after {took:?}, before the longer wait {longer:?}");
+            assert!(took < wait + alive_wait - Duration::from_millis(50), "waited {took:?}: the two waits were added");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn a_start_without_its_rules_is_never_silent_when_the_helper_is_installed() {
         let folder = std::env::temp_dir().join(format!("bb-scope-ready-{}", std::process::id()));

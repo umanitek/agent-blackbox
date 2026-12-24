@@ -35,7 +35,7 @@ from .app_runners import detect_app_runner, detect_backup_exclusion, detect_quar
 from .paths.protected import detect_custom_fileaccess
 from .secrets_handled.exposure import (detect_exchange_key_misdirection, detect_model_request_secrets, detect_own_wallet_keys,
                                        detect_secret_exposure)
-from ..kernel import constants, threat_ids
+from ..kernel import constants, persistence_places, threat_ids
 
 logger = logging.getLogger(__name__)
 
@@ -360,10 +360,11 @@ def detect_all(tool_name: str, args: Any, ruleset: Any, discover: bool = True) -
         ("detect_quarantine_removal", detect_quarantine_removal), ("detect_backup_exclusion", detect_backup_exclusion),
     ]
     findings: list[Finding] = []
-    for label, check in asks_rules:
-        findings.extend(run_call_check(label, check, tool_name, args, plain=PLAIN_LOOKUP))
-    for label, check in reads_the_call:
-        findings.extend(run_call_check(label, check, tool_name, args))
+    with persistence_places.one_snapshot():   # the whole call judged against one reading of the disk (BB-147)
+        for label, check in asks_rules:
+            findings.extend(run_call_check(label, check, tool_name, args, plain=PLAIN_LOOKUP))
+        for label, check in reads_the_call:
+            findings.extend(run_call_check(label, check, tool_name, args))
     if not discover:
         findings = [f for f in findings if f.source != "heuristic"]
     return findings

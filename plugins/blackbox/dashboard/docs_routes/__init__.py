@@ -8,6 +8,8 @@ Routes (added by :func:`register`, one of the dashboard's route packages):
 * ``GET /api/docs/agents`` — "What Blackbox protects": the platform map and test registry of the
   coding agents (:mod:`.agent_registry`), with what is installed here and a notice when an
   installed agent is newer than the last tested version.
+* :func:`read_agents_map` — the same as ``engine.models.AgentMap``, for v1's ``agents.map`` (``create_app`` wires it
+  into the engine: :mod:`.agents_map`).
 * ``GET /api/docs`` — the live data the page draws (:mod:`.payload`): shields, their packs with
   each wallet's stores and sources, browser folders, the tested attack tables and the
   real-machine test runs. Cached briefly through the dashboard's cache like ``/api/shields``.
@@ -19,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .agent_registry import docs_section
+from .agents_map import read as read_agents_map
 from .payload import build_payload
 
 HERE = Path(__file__).resolve().parent
@@ -55,3 +58,6 @@ def register(app: Any, swr: Cache) -> None:
     def docs_data() -> Any:
         return swr(CACHE_KEY, build_payload, {"version": "", "shields": [], "settings": {"permissions": [], "always_blocked": [], "always_on": []},
                                               "field_tests": []}, CACHE_TTL_SECONDS)
+
+
+__all__ = ["ASSETS", "CACHE_KEY", "CACHE_TTL_SECONDS", "HERE", "NO_CACHE", "PAGE", "read_agents_map", "register"]

@@ -30,7 +30,6 @@ Usage::
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import threading
 from pathlib import Path
@@ -46,22 +45,23 @@ from .contract import (
     Capability,
     Pack,
     Shield, ShieldAlert,
-    ShieldEvent,
+    ShieldEvent, event_id,
     ShieldMode,
     ShieldsSnapshot,
     ShieldStatus,
 )
-from .extensions import Registrar, ShieldExtension
+from .extensions import Registrar, ShieldExtension, V1Addition
+from .v1_additions import RESERVED_PARAM as V1_ADDITION_PARAM   # the query name the v1 route reads (which addition)
 from .files.mode import one_resolution
 from .alerting import alerts
 from .json_records import JsonValue
-from .local_only import LOCAL_ONLY_SOURCE, LOCAL_ONLY_SOURCES, local_only as _local_only
+from .modes import mode_of as _mode_of
+from .local_only import local_only as _local_only
 from .network.lockdown import hosts_in   # the hosts a call names, as Network Shield reads them (watch rules)
 from .packs import TABLE_MAX_BYTES, ShieldData, load_shield_data, read_json_file
 from .self_test import SELF_TESTS, SelfTest
 from .setting_lists import removals
-from .shield_api import MAX_WRITE_BYTES as API_MAX_WRITE_BYTES
-from .shield_api import NAME_PATTERN as API_NAME_PATTERN
+from .shield_api import MAX_WRITE_BYTES as API_MAX_WRITE_BYTES, NAME_PATTERN as API_NAME_PATTERN
 from .shield_api import (
     AssistantAnswer,
     InstanceRef,
@@ -75,15 +75,19 @@ from .shield_api import (
 
 logger = logging.getLogger(__name__)
 
+from . import front, helper_link   # the engine's front (engine SDK I1; it reads call_api, below, at call time); the helper's proofs (v1 plan reads)
+from .front import answer_permission, freeze_status, permission_requests, permissions_view, request_permission, set_permission, ssh_status
+from .files.front import card_view, card_write, file_changes, file_refusals, held_back_asks, open_in_sandbox, protect_item, protected_items, sandbox_view, unprotect_item
+
 __all__ = ["AGENT_PERMISSIONS", "AGENT_SANDBOX", "ALWAYS_ON", "API_MAX_WRITE_BYTES", "API_NAME_PATTERN", "ASK_ALLOWED", "ASK_WAITING",
-    "PACKAGE_INSTALLS", "AssistantAnswer", "BrowserRoot", "Capability", "HookPermissions", "InstanceRef", "Pack", "Peer", "RawAnswer", "Registrar",
+    "PACKAGE_INSTALLS", "V1_ADDITION_PARAM", "AssistantAnswer", "BrowserRoot", "Capability", "HookPermissions", "InstanceRef", "Pack", "Peer", "RawAnswer", "Registrar",
     "RunningAgent", "SelfTest", "Shield", "ShieldAlert", "ShieldApi", "ShieldApiError", "ShieldContext", "ShieldEvent", "ShieldExtension",
-    "ShieldMode", "ShieldStatus", "ShieldsSnapshot", "addon_routes", "agent_sandbox_weakening", "alerts", "all_shields", "allow_lists", "allows",
-    "apply_sandbox_default", "ask_once", "attack_table", "browser_roots", "call_api", "check", "check_agent_session", "describe_change",
-    "enter_hermes_process", "events", "get", "guard_path_block", "hook_permissions", "hosts_in", "judge_git_config_with", "loaded_packs",
-    "one_resolution", "pack_logo", "package_installs_weakening", "permission_refused", "permission_retry_route", "prompt_findings",
-    "protection_name", "reload_registry", "removals", "remove_sandbox_placeholders", "run_hides_socket", "sandboxed_agents", "self_tests",
-    "session_refusal", "settings_validators", "settings_view", "shield_name", "snapshot", "statuses", "sync_sandbox", "unlocked", "write_weakening"]
+    "ShieldMode", "ShieldStatus", "ShieldsSnapshot", "V1Addition", "addon_routes", "agent_sandbox_weakening", "alerts", "all_shields", "allow_lists", "allows", "answer_permission",
+    "apply_sandbox_default", "ask_once", "attack_table", "browser_roots", "call_api", "card_view", "card_write", "check", "check_agent_session", "describe_change",
+    "enter_hermes_process", "event_id", "events", "file_changes", "file_refusals", "freeze_status", "front", "get", "guard_path_block", "held_back_asks", "helper_link", "hook_permissions", "hosts_in", "judge_git_config_with", "loaded_packs",
+    "one_resolution", "open_in_sandbox", "pack_logo", "package_installs_weakening", "permission_refused", "permission_requests", "permission_retry_route", "permissions_view", "prompt_findings", "protect_item", "protected_items",
+    "protection_name", "reload_registry", "removals", "remove_sandbox_placeholders", "request_permission", "run_hides_socket", "sandbox_view", "sandboxed_agents", "self_tests",
+    "session_refusal", "set_permission", "settings_validators", "settings_view", "shield_name", "snapshot", "ssh_status", "statuses", "sync_sandbox", "unlocked", "unprotect_item", "v1_additions", "write_weakening"]
 
 #: File Shield's sandbox for the Hermes agent's own shells, at each Hermes session start (fail-open).
 enter_hermes_process = files.sandbox.enter_hermes_session
@@ -200,14 +204,6 @@ def unlocked(shield_id: str) -> frozenset[str]:
     """The options of *shield_id* an installed add-on makes available."""
     _registry()
     return extensions.unlocked(shield_id)
-
-
-def _mode_of(shield: Shield) -> ShieldMode:
-    try:
-        return shield.mode()
-    except Exception as exc:   # a mode that cannot be read is off (fails toward OFF)
-        logger.warning("blackbox: shield %s mode could not be read: %s", shield.id, exc)
-        return ShieldMode(enabled=False)
 
 
 def snapshot() -> ShieldsSnapshot:
@@ -372,6 +368,12 @@ def _spoken_list(names: list[str]) -> str:
     if len(names) < 2:
         return "".join(names) or "no pack"
     return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def v1_additions(shield_id: str) -> list[tuple[str, V1Addition]]:
+    """(add-on package, addition) for each typed v1 addition of *shield_id* that may be served (:mod:`.v1_additions`)."""
+    shield = get(shield_id)
+    return extensions.additions_of(shield) if shield is not None else []
 
 
 def call_api(shield_id: str, method: str, name: str, context: ShieldContext, data: Any) -> JsonValue:

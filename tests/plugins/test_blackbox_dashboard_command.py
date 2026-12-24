@@ -72,7 +72,7 @@ def test_an_unreadable_process_is_never_ours(monkeypatch, killed):
 def test_the_command_exits_without_binding_when_the_port_is_a_strangers(monkeypatch):
     bound: list[int] = []
     monkeypatch.setattr(command, "_replace_existing_dashboard", lambda port: False)
-    monkeypatch.setattr(command, "load_blackbox_config", lambda: SimpleNamespace(dashboard_port=9700))
+    monkeypatch.setattr("plugins.blackbox.kernel.config.load_blackbox_config", lambda: SimpleNamespace(dashboard_port=9700))
     from plugins.blackbox.dashboard import server
     monkeypatch.setattr(server, "start_dashboard", lambda port, prepare=None: bound.append(port))
 
@@ -135,7 +135,7 @@ def _started(monkeypatch, answer):
     from plugins.blackbox.dashboard import platform as dashboard_platform
     calls = []
     monkeypatch.setattr(dashboard_platform, "start_through_service", lambda port: answer)
-    monkeypatch.setattr(command, "load_blackbox_config", lambda: SimpleNamespace(dashboard_port=9700))
+    monkeypatch.setattr("plugins.blackbox.kernel.config.load_blackbox_config", lambda: SimpleNamespace(dashboard_port=9700))
     monkeypatch.setattr(command, "_replace_existing_dashboard", lambda port: calls.append("replace") or False)
     return command.cmd_dashboard(SimpleNamespace(port=None)), calls
 
