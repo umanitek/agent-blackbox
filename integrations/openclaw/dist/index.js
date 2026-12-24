@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:f214ba02b9ce09bd4fdd8fb444490961bc131a90f7c37905a7b1bde4de37d30a */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:e07a1ff4cf9e0134facf96ed044c0a03d3c67fdbfcadee57838e67b5015085ad */
 
 // src/consent.ts
 import { readFileSync } from "node:fs";
@@ -7649,7 +7649,7 @@ var Transport = class {
 
 // ../../plugins/blackbox/sdk/typescript/dist/client.js
 var API = "v1";
-var MIN_ENGINE_VERSION = "1.9.1";
+var MIN_ENGINE_VERSION = "1.10.0";
 var HEALTH_PATH2 = op("health.get").path;
 var CHECK_PATH = op("check.run").path;
 var DECISIONS = /* @__PURE__ */ new Set(["allow", "flag", "ask", "block"]);

@@ -15,7 +15,7 @@ Both packages are not yet published to PyPI or npm.
 
 ## 0.1.0 (unreleased)
 
-Needs Blackbox 1.9.1 or newer (API v1): the version of the Blackbox tree it ships in, raised with it at
+Needs Blackbox 1.10.0 or newer (API v1): the version of the Blackbox tree it ships in, raised with it at
 each release.
 
 - `bb.shields.network.address(ip)` (both clients; `GET /api/v1/shields/network-shield/address`, owner only): what

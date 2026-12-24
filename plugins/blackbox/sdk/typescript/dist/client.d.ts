@@ -20,7 +20,7 @@ import * as ns from "./namespaces.ts";
 import { type Answer } from "./transport.ts";
 export declare const API = "v1";
 /** The oldest engine this client works with: the engine its own install runs (the release raises both). */
-export declare const MIN_ENGINE_VERSION = "1.9.1";
+export declare const MIN_ENGINE_VERSION = "1.10.0";
 /** A fresh key for one change (a random UUID's 32 hex digits). */
 export declare function newIdempotencyKey(): string;
 /** The longest computed pause between two read attempts; the engine's own Retry-After is not capped. */

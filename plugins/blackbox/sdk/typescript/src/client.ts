@@ -29,7 +29,7 @@ import { Transport, type Answer, type OwnerProof } from "./transport.ts";
 
 export const API = "v1";
 /** The oldest engine this client works with: the engine its own install runs (the release raises both). */
-export const MIN_ENGINE_VERSION = "1.9.1";
+export const MIN_ENGINE_VERSION = "1.10.0";
 // From the generated route table, like every other path (S1).
 const HEALTH_PATH = ns.op("health.get").path;
 const CHECK_PATH = ns.op("check.run").path;

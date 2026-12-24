@@ -18,7 +18,7 @@ from ..transport import OwnerProof, Transport
 API = "v1"
 #: The oldest engine this client works with: the engine its own install runs (the release raises both, and a
 #: guard test keeps the minimum never above the tree's engine). An engine that serves no /api/v1 fails the API check.
-MIN_ENGINE_VERSION = "1.9.1"
+MIN_ENGINE_VERSION = "1.10.0"
 HEALTH_PATH = namespaces._op("health.get").path   # the route table (S1)
 
 

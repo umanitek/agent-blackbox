@@ -1185,7 +1185,7 @@ puts back what is missing. For a catalog install, run `hermes blackbox setup`.
 
 ## Versions
 
-- **Current:** 1.9.2 (2026-12-22). The version is the same in `plugin.yaml`,
+- **Current:** 1.10.0 (2026-12-24). The version is the same in `plugin.yaml`,
   `kernel/constants.py` and [CHANGELOG.md](CHANGELOG.md).
 - **How versions work** ([Semantic Versioning](https://semver.org/)): a **patch** (1.6.**2**) is
   fixes only; a **minor** (1.**6**) adds behaviour that works with everything before; a **major**
