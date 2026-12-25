@@ -8,41 +8,65 @@
  * are group-writable by that group, which holds only them. The runner lookup's file checks refused every group-write,
  * so on a stock Ubuntu desktop the listener proof could never run and OpenClaw's calls were judged by the plugin. A
  * group-writable file is still the person's alone when its group is THEIR private group: their primary group, named
- * after them, with no members listed, and no other account whose primary group it is. Any shared group (a `users`,
- * `staff` or project group) still refuses.
+ * after them, with no members, and no other account whose primary group it is. Any shared group (a `users`, `staff`
+ * or project group) still refuses.
  *
- * What it reads: `/etc/group` and `/etc/passwd`, fixed paths, never chosen by an environment variable (this code runs
- * in an agent's own process, which sets its environment). A group or account that lives only in a directory service
- * (LDAP, sssd) is not listed there: such a group is not proven private, and refuses. The Python client's
- * `platform/owner_group.py` reads the same files by the same rule.
+ * What it asks: the system's own account lookups, never the account files themselves (the catalogue's security scan
+ * refuses a plugin that reads them, and the lookups see a directory service, LDAP or sssd, too). Node has no getgrgid,
+ * so the system's `getent` answers, run by its fixed places (never PATH, which the agent's process sets), with an
+ * empty environment, a time bound and a size bound: `getent group` and `getent passwd` list every group and account
+ * the system enumerates (one group of that number, one account whose primary group it is), and `getent group <gid>`
+ * is the answer the system itself gives for the number (it must name the same group with no members). Any lookup
+ * that can not answer refuses. A directory that does not enumerate its accounts is not seen by the listing: what it
+ * serves under the same number is refused only when the number's own answer shows it. The Python client's
+ * `platform/owner_group.py` asks the same lookups (grp, pwd) by the same rule.
  *
- * The system's own group lookup is asked too (`getent group <gid>`, the system's program by its fixed path: glibc's
- * NSS, a directory service included; Node has no getgrgid), and the group is refused when that answer lists members
- * or another name than `/etc/group` does, or when it can not be asked (security review of 09410ff75b): a
- * directory-service group with the same number and other members is never taken for the private one.
+ * Pattern: Strategy. `AccountLookups` is the source the rule reads; `systemLookups()` is the real one, and a test
+ * gives its own `getent` stand-in to `lookupsFrom`.
  */
 
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 
-/** What the system's group lookup says of a group: its name and members; null when it can not answer. */
-export type GroupLookup = (gid: number) => { name: string; members: string[] } | null;
-
-/** Where the accounts are listed, and the system's group lookup; tests pass their own. */
-export interface AccountFiles {
-  group: string;
-  passwd: string;
-  lookup?: GroupLookup;
+/** One group as the system lists it. */
+export interface GroupEntry {
+  name: string;
+  gid: number;
+  members: string[];
 }
+
+/** One account as the system lists it: its name, number and primary group. */
+export interface UserEntry {
+  name: string;
+  uid: number;
+  gid: number;
+}
+
+/** The account lookups the rule reads; each answers null when it can not. */
+export interface AccountLookups {
+  /** Every group the system lists. */
+  groups: () => GroupEntry[] | null;
+  /** Every account the system lists. */
+  users: () => UserEntry[] | null;
+  /** The system's own answer for group *gid*. */
+  group: (gid: number) => GroupEntry | null;
+}
+
+/** Runs `getent` with *args* and gives its output; null when it can not answer. */
+export type Getent = (args: string[]) => string | null;
 
 /** The system's getent, by its fixed places (never PATH, which the agent's process sets). */
 const GETENT_PLACES = ["/usr/bin/getent", "/bin/getent"];
 /** How long one lookup may take (NSS may ask a directory service). */
 const GETENT_TIMEOUT_MS = 2000;
+/** The most one listing may print (a machine's are a few KiB; a bigger one refuses). */
+const MAX_LISTING_BYTES = 4 * 1024 * 1024;
+/** A number as the system writes it: ASCII digits, the whole field. */
+const NUMBER = /^[0-9]+$/;
 
-/** `getent group <gid>` (module doc); null when there is no getent, it fails, or its answer is not one group line. */
-export function systemGroup(gid: number): { name: string; members: string[] } | null {
+/** The real `getent` (module doc); null when there is none, it fails, takes too long or prints too much. */
+export function systemGetent(args: string[]): string | null {
   const getent = GETENT_PLACES.find((place) => {
     try {
       return fs.statSync(place).isFile();
@@ -52,40 +76,61 @@ export function systemGroup(gid: number): { name: string; members: string[] } | 
   });
   if (getent === undefined) return null;
   try {
-    const line = execFileSync(getent, ["group", String(gid)], { encoding: "utf8", timeout: GETENT_TIMEOUT_MS, env: {}, stdio: ["ignore", "pipe", "ignore"] }).trim();
-    const fields = line.split(":");
-    if (line.includes("\n") || fields.length < 4 || fields[2] !== String(gid)) return null;
-    return { name: fields[0], members: fields[3].split(",").filter((member) => member !== "") };
+    return execFileSync(getent, args, {
+      encoding: "utf8", timeout: GETENT_TIMEOUT_MS, maxBuffer: MAX_LISTING_BYTES, env: {}, stdio: ["ignore", "pipe", "ignore"],
+    });
   } catch {
     return null;
   }
 }
 
-export const ACCOUNT_FILES: AccountFiles = { group: "/etc/group", passwd: "/etc/passwd", lookup: systemGroup };
-/** The most of one account file read (a machine's are a few KiB). */
-const MAX_ACCOUNT_BYTES = 4 * 1024 * 1024;
-const NUMBER = /^\d+$/;
-
-function entries(file: string): string[][] | null {
-  try {
-    if (fs.statSync(file).size > MAX_ACCOUNT_BYTES) return null;
-    return fs.readFileSync(file, "utf8").split("\n").filter((line) => line && !line.startsWith("#")).map((line) => line.split(":"));
-  } catch {
-    return null;
-  }
+function lines(text: string | null): string[][] | null {
+  return text === null ? null : text.split("\n").filter((line) => line !== "").map((line) => line.split(":"));
 }
 
-/** Whether *gid* is this user's own private group (module doc); false when the account files can not be read. */
-export function personalGroup(gid: number, files: AccountFiles = ACCOUNT_FILES): boolean {
+function groupsOf(text: string | null): GroupEntry[] | null {
+  return lines(text)?.filter((fields) => fields.length >= 4 && NUMBER.test(fields[2]))
+    .map((fields) => ({ name: fields[0], gid: Number(fields[2]), members: fields[3].split(",").filter((member) => member !== "") })) ?? null;
+}
+
+function usersOf(text: string | null): UserEntry[] | null {
+  return lines(text)?.filter((fields) => fields.length >= 4 && NUMBER.test(fields[2]) && NUMBER.test(fields[3]))
+    .map((fields) => ({ name: fields[0], uid: Number(fields[2]), gid: Number(fields[3]) })) ?? null;
+}
+
+/** The lookups *getent* answers; each listing is asked once for the life of the returned object (one proof). */
+export function lookupsFrom(getent: Getent): AccountLookups {
+  let groups: GroupEntry[] | null | undefined;
+  let users: UserEntry[] | null | undefined;
+  const asked = new Map<number, GroupEntry | null>();
+  return {
+    groups: () => (groups === undefined ? (groups = groupsOf(getent(["group"]))) : groups),
+    users: () => (users === undefined ? (users = usersOf(getent(["passwd"]))) : users),
+    group: (gid) => {
+      if (!asked.has(gid)) {
+        const found = groupsOf(getent(["group", String(gid)]));
+        asked.set(gid, found !== null && found.length === 1 && found[0].gid === gid ? found[0] : null);
+      }
+      return asked.get(gid) ?? null;
+    },
+  };
+}
+
+/** The system's lookups, fresh for one proof (nothing is kept past it). */
+export function systemLookups(): AccountLookups {
+  return lookupsFrom(systemGetent);
+}
+
+/** Whether *gid* is this user's own private group (module doc); false when a lookup can not answer. */
+export function personalGroup(gid: number, lookups: AccountLookups = systemLookups()): boolean {
   const uid = process.getuid?.();
   if (uid === undefined || gid !== process.getgid?.()) return false;
-  const groups = entries(files.group);
-  const users = entries(files.passwd);
-  if (groups === null || users === null) return false;
-  const listed = groups.filter((fields) => fields.length >= 4 && NUMBER.test(fields[2]) && Number(fields[2]) === gid);
-  if (listed.length !== 1 || listed[0][0] !== os.userInfo().username || listed[0][3].trim() !== "") return false;
-  const primary = users.filter((fields) => fields.length >= 4 && NUMBER.test(fields[3]) && Number(fields[3]) === gid);
-  if (!(primary.length === 1 && NUMBER.test(primary[0][2]) && Number(primary[0][2]) === uid)) return false;
-  const system = (files.lookup ?? systemGroup)(gid);
-  return system !== null && system.name === listed[0][0] && system.members.length === 0;
+  const me = os.userInfo().username;
+  const groups = lookups.groups();
+  const listed = groups?.filter((group) => group.gid === gid) ?? [];
+  if (listed.length !== 1 || listed[0].name !== me || listed[0].members.length !== 0) return false;
+  const primary = lookups.users()?.filter((user) => user.gid === gid) ?? [];
+  if (primary.length !== 1 || primary[0].uid !== uid) return false;
+  const system = lookups.group(gid);
+  return system !== null && system.name === me && system.members.length === 0;
 }

@@ -20,12 +20,12 @@
  * is this user's own private group, as Ubuntu's umask 002 leaves the person's folders (`owner_group.ts`). The Python
  * client's `platform/macos.py` alike.
  */
-import { type AccountFiles } from "./owner_group.ts";
+import { type AccountLookups } from "./owner_group.ts";
 /** How long one lookup may take (it lists this user's processes' sockets: a few milliseconds, plus Python's start). */
 export declare const LOOKUP_TIMEOUT_MS = 2000;
 /** Whether this home has the hook runner's lookup and an interpreter recorded to run it, all of them files only this
  * user or root can change (module doc). */
-export declare function lookupInstalled(home: string, given?: AccountFiles): boolean;
+export declare function lookupInstalled(home: string, files?: AccountLookups): boolean;
 /** The lookup's answer for *args*: the last line it printed, parsed as JSON; null when it is not installed as
  * :func:`lookupInstalled` requires, did not answer in time, or printed no JSON. */
 export declare function runLookup(home: string, args: string[]): unknown;

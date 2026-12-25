@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:53401780f70107fcf0b98e6c316a7945973d0f99ff9a3f5d8e92b6245ccfdc43 */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:a4c9836cdcae4aea1c7790582147ce1d49800b7d920288a15b42dc84fc768813 */
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -18,7 +18,7 @@ var __export = (target, all) => {
 import { execFileSync } from "node:child_process";
 import * as fs3 from "node:fs";
 import * as os3 from "node:os";
-function systemGroup(gid) {
+function systemGetent(args) {
   const getent = GETENT_PLACES.find((place) => {
     try {
       return fs3.statSync(place).isFile();
@@ -29,50 +29,68 @@ function systemGroup(gid) {
   if (getent === void 0)
     return null;
   try {
-    const line = execFileSync(getent, ["group", String(gid)], { encoding: "utf8", timeout: GETENT_TIMEOUT_MS, env: {}, stdio: ["ignore", "pipe", "ignore"] }).trim();
-    const fields2 = line.split(":");
-    if (line.includes("\n") || fields2.length < 4 || fields2[2] !== String(gid))
-      return null;
-    return { name: fields2[0], members: fields2[3].split(",").filter((member) => member !== "") };
+    return execFileSync(getent, args, {
+      encoding: "utf8",
+      timeout: GETENT_TIMEOUT_MS,
+      maxBuffer: MAX_LISTING_BYTES,
+      env: {},
+      stdio: ["ignore", "pipe", "ignore"]
+    });
   } catch {
     return null;
   }
 }
-function entries(file) {
-  try {
-    if (fs3.statSync(file).size > MAX_ACCOUNT_BYTES)
-      return null;
-    return fs3.readFileSync(file, "utf8").split("\n").filter((line) => line && !line.startsWith("#")).map((line) => line.split(":"));
-  } catch {
-    return null;
-  }
+function lines(text2) {
+  return text2 === null ? null : text2.split("\n").filter((line) => line !== "").map((line) => line.split(":"));
 }
-function personalGroup(gid, files = ACCOUNT_FILES) {
+function groupsOf(text2) {
+  return lines(text2)?.filter((fields2) => fields2.length >= 4 && NUMBER.test(fields2[2])).map((fields2) => ({ name: fields2[0], gid: Number(fields2[2]), members: fields2[3].split(",").filter((member) => member !== "") })) ?? null;
+}
+function usersOf(text2) {
+  return lines(text2)?.filter((fields2) => fields2.length >= 4 && NUMBER.test(fields2[2]) && NUMBER.test(fields2[3])).map((fields2) => ({ name: fields2[0], uid: Number(fields2[2]), gid: Number(fields2[3]) })) ?? null;
+}
+function lookupsFrom(getent) {
+  let groups2;
+  let users;
+  const asked = /* @__PURE__ */ new Map();
+  return {
+    groups: () => groups2 === void 0 ? groups2 = groupsOf(getent(["group"])) : groups2,
+    users: () => users === void 0 ? users = usersOf(getent(["passwd"])) : users,
+    group: (gid) => {
+      if (!asked.has(gid)) {
+        const found = groupsOf(getent(["group", String(gid)]));
+        asked.set(gid, found !== null && found.length === 1 && found[0].gid === gid ? found[0] : null);
+      }
+      return asked.get(gid) ?? null;
+    }
+  };
+}
+function systemLookups() {
+  return lookupsFrom(systemGetent);
+}
+function personalGroup(gid, lookups = systemLookups()) {
   const uid = process.getuid?.();
   if (uid === void 0 || gid !== process.getgid?.())
     return false;
-  const groups2 = entries(files.group);
-  const users = entries(files.passwd);
-  if (groups2 === null || users === null)
+  const me = os3.userInfo().username;
+  const groups2 = lookups.groups();
+  const listed = groups2?.filter((group) => group.gid === gid) ?? [];
+  if (listed.length !== 1 || listed[0].name !== me || listed[0].members.length !== 0)
     return false;
-  const listed = groups2.filter((fields2) => fields2.length >= 4 && NUMBER.test(fields2[2]) && Number(fields2[2]) === gid);
-  if (listed.length !== 1 || listed[0][0] !== os3.userInfo().username || listed[0][3].trim() !== "")
+  const primary = lookups.users()?.filter((user) => user.gid === gid) ?? [];
+  if (primary.length !== 1 || primary[0].uid !== uid)
     return false;
-  const primary = users.filter((fields2) => fields2.length >= 4 && NUMBER.test(fields2[3]) && Number(fields2[3]) === gid);
-  if (!(primary.length === 1 && NUMBER.test(primary[0][2]) && Number(primary[0][2]) === uid))
-    return false;
-  const system = (files.lookup ?? systemGroup)(gid);
-  return system !== null && system.name === listed[0][0] && system.members.length === 0;
+  const system = lookups.group(gid);
+  return system !== null && system.name === me && system.members.length === 0;
 }
-var GETENT_PLACES, GETENT_TIMEOUT_MS, ACCOUNT_FILES, MAX_ACCOUNT_BYTES, NUMBER;
+var GETENT_PLACES, GETENT_TIMEOUT_MS, MAX_LISTING_BYTES, NUMBER;
 var init_owner_group = __esm({
   "../../plugins/blackbox/sdk/typescript/dist/platform/owner_group.js"() {
     "use strict";
     GETENT_PLACES = ["/usr/bin/getent", "/bin/getent"];
     GETENT_TIMEOUT_MS = 2e3;
-    ACCOUNT_FILES = { group: "/etc/group", passwd: "/etc/passwd", lookup: systemGroup };
-    MAX_ACCOUNT_BYTES = 4 * 1024 * 1024;
-    NUMBER = /^\d+$/;
+    MAX_LISTING_BYTES = 4 * 1024 * 1024;
+    NUMBER = /^[0-9]+$/;
   }
 });
 
@@ -163,17 +181,7 @@ function onlyOurs(file, files) {
     return false;
   }
 }
-function onceEachGroup(files) {
-  const ask = files.lookup ?? systemGroup;
-  const answered = /* @__PURE__ */ new Map();
-  return { ...files, lookup: (gid) => {
-    if (!answered.has(gid))
-      answered.set(gid, ask(gid));
-    return answered.get(gid) ?? null;
-  } };
-}
-function lookupInstalled(home, given = ACCOUNT_FILES) {
-  const files = onceEachGroup(given);
+function lookupInstalled(home, files = systemLookups()) {
   const folder = path3.join(home, "agent-hooks");
   const interpreter = recordedInterpreter(folder);
   return !!interpreter && fs4.existsSync(path3.join(folder, LOOKUP_FILE)) && [folder, path3.join(folder, LOOKUP_FILE), path3.join(folder, RECORD_FILE3)].every((each) => onlyOurs(each, files)) && chainSafe(path3.join(folder, LOOKUP_FILE), files) && interpreterTrusted(interpreter, recordedHash(folder, interpreter), files);
@@ -258,13 +266,13 @@ function listeningOwner(port, root = PROC_ROOT) {
     return null;
   const wanted = new Set([...inodes].map((inode) => `socket:[${inode}]`));
   const owners = /* @__PURE__ */ new Set();
-  let entries2;
+  let entries;
   try {
-    entries2 = fs5.readdirSync(root).filter((name) => /^\d+$/.test(name)).slice(0, MAX_PROCESSES);
+    entries = fs5.readdirSync(root).filter((name) => /^\d+$/.test(name)).slice(0, MAX_PROCESSES);
   } catch {
     return null;
   }
-  for (const pid of entries2) {
+  for (const pid of entries) {
     let fds;
     try {
       fds = fs5.readdirSync(`${root}/${pid}/fd`);
@@ -7758,8 +7766,8 @@ var Sessions = class extends AgentSessions {
   }
   /** Several kept prompts of one instance in one read (up to 500 `AgentAction.entry_id` values): each that holds kept
    * text, in the order asked, under `keptPrompt`'s rules. */
-  keptPrompts(id, entries2) {
-    return this.fetchPage(op("agents.kept_prompts", id), { entries: words("entries", entries2).join(",") });
+  keptPrompts(id, entries) {
+    return this.fetchPage(op("agents.kept_prompts", id), { entries: words("entries", entries).join(",") });
   }
   /** Whether the text of the person's prompts is kept, for how long, since when and how many entries still hold
    * some; never a prompt's text (the switch itself is `settings.set({ recordPromptText })`). */
@@ -9088,7 +9096,7 @@ function resolveConfig(pluginConfig = {}) {
 }
 
 // src/ruleset.ts
-import { mkdirSync as mkdirSync3, readFileSync as readFileSync10, writeFileSync as writeFileSync3 } from "node:fs";
+import { mkdirSync as mkdirSync3, readFileSync as readFileSync9, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname3, join as join8 } from "node:path";
 var SCHEMA_ADVISORY = "http://schema.org/identifier";
@@ -9473,7 +9481,7 @@ var RulesetCache = class {
   }
   loadFromDisk(path6) {
     try {
-      const parsed = JSON.parse(readFileSync10(path6, "utf8"));
+      const parsed = JSON.parse(readFileSync9(path6, "utf8"));
       if (parsed && Array.isArray(parsed.injection)) {
         const publicOnly = (rows) => (rows ?? []).filter((row) => row.source !== "community");
         const dependencies = Object.fromEntries(

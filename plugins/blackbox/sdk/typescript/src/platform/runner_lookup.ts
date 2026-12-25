@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { ACCOUNT_FILES, type AccountFiles, type GroupLookup, personalGroup, systemGroup } from "./owner_group.ts";
+import { type AccountLookups, personalGroup, systemLookups } from "./owner_group.ts";
 
 /** How long one lookup may take (it lists this user's processes' sockets: a few milliseconds, plus Python's start). */
 export const LOOKUP_TIMEOUT_MS = 2000;
@@ -77,13 +77,13 @@ function hashMatches(interpreter: string, want: string): boolean {
 
 /** Whether only this user (or root) may write what *found* describes: no group or other write, or a group write by
  * this user's own private group on a file of theirs (`owner_group.ts`: Ubuntu's umask 002). */
-function writableOnlyByOwner(found: fs.Stats, files: AccountFiles): boolean {
+function writableOnlyByOwner(found: fs.Stats, files: AccountLookups): boolean {
   if ((found.mode & 0o022) === 0) return true;
   return (found.mode & 0o002) === 0 && found.uid === process.getuid?.() && personalGroup(found.gid, files);
 }
 
 /** A folder above a trusted file: this user's or root's and nobody else may write it, or root's sticky one. */
-function safeFolder(folder: string, files: AccountFiles): boolean {
+function safeFolder(folder: string, files: AccountLookups): boolean {
   try {
     const found = fs.statSync(folder);
     const owner = found.uid === process.getuid?.() || found.uid === 0;
@@ -94,7 +94,7 @@ function safeFolder(folder: string, files: AccountFiles): boolean {
 }
 
 /** Every folder above *file*, up to the root, is a safe one. */
-function chainSafe(file: string, files: AccountFiles): boolean {
+function chainSafe(file: string, files: AccountLookups): boolean {
   for (let folder = path.dirname(path.resolve(file)); ; folder = path.dirname(folder)) {
     if (!safeFolder(folder, files)) return false;
     if (path.dirname(folder) === folder) return true;
@@ -112,7 +112,7 @@ function lexists(file: string): boolean {
 }
 
 /** The interpreter, its link's folders and its binary's folders, a venv's pyvenv.cfg, and its binary's hash. */
-function interpreterTrusted(interpreter: string, want: string, files: AccountFiles): boolean {
+function interpreterTrusted(interpreter: string, want: string, files: AccountLookups): boolean {
   let real: string;
   try {
     real = fs.realpathSync(interpreter);
@@ -126,7 +126,7 @@ function interpreterTrusted(interpreter: string, want: string, files: AccountFil
 
 /** Whether *file* (followed through links) belongs to this user or root and no group or other may write it (but this
  * user's own private group: `writableOnlyByOwner`). */
-function onlyOurs(file: string, files: AccountFiles): boolean {
+function onlyOurs(file: string, files: AccountLookups): boolean {
   try {
     const found = fs.statSync(file);
     return (found.uid === process.getuid?.() || found.uid === 0) && writableOnlyByOwner(found, files);
@@ -135,22 +135,9 @@ function onlyOurs(file: string, files: AccountFiles): boolean {
   }
 }
 
-/** *files* whose system group lookup answers each group once for this one proof. WHY: the lookup runs `getent` (a
- * process) and a proof checks every folder above the lookup and its interpreter, most of one group; the answer is
- * kept only while this proof runs, so a later proof asks again. */
-function onceEachGroup(files: AccountFiles): AccountFiles {
-  const ask = files.lookup ?? systemGroup;
-  const answered = new Map<number, ReturnType<GroupLookup>>();
-  return { ...files, lookup: (gid: number) => {
-    if (!answered.has(gid)) answered.set(gid, ask(gid));
-    return answered.get(gid) ?? null;
-  } };
-}
-
 /** Whether this home has the hook runner's lookup and an interpreter recorded to run it, all of them files only this
  * user or root can change (module doc). */
-export function lookupInstalled(home: string, given: AccountFiles = ACCOUNT_FILES): boolean {
-  const files = onceEachGroup(given);
+export function lookupInstalled(home: string, files: AccountLookups = systemLookups()): boolean {
   const folder = path.join(home, "agent-hooks");
   const interpreter = recordedInterpreter(folder);
   return !!interpreter && fs.existsSync(path.join(folder, LOOKUP_FILE))

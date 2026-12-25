@@ -13,7 +13,7 @@
  * without a rebuild fails the ordinary test run — no Node or esbuild needed to notice.
  *
  * Usage (from integrations/openclaw):
- *   npm install --no-save --no-audit --no-fund --ignore-scripts esbuild@0.25.10
+ *   npm install --no-save --no-audit --no-fund --ignore-scripts esbuild@0.28.1   # the version the repository locks
  *   npm run build            # writes dist/index.js and dist/bip39-english.txt
  *   npm run build -- --check # exit 1 if dist/ is not what src/ builds to (writes nothing)
  */
