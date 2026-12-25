@@ -135,6 +135,7 @@ class _Lexer:
     def __init__(self, text: str) -> None:
         self.text, self.index = text, 0
         self.words: list[str] = []
+        self.literal_spans: list[tuple[int, int]] = []   # each '…' and $'…' (quotes included): the shell runs none of it
         self.current: list[str] = []
         self.started = self.windows = self.unresolved = self.undecodable = False
         self._reset_word()
@@ -206,6 +207,7 @@ class _Lexer:
             if end < 0:
                 raise _Unbalanced(text)
             self.add(text[self.index + 1:end])
+            self.literal_spans.append((self.index, end + 1))
             self.index = end + 1
         elif char == '"':
             self.double_quoted()
@@ -245,8 +247,7 @@ class _Lexer:
             self.index = at + 1
 
     def ansi_c(self) -> None:
-        """``$'…'`` as bash decodes it (BB-123); one that can not be read as text — or that decodes to the lexer's own
-        brace marks — adds nothing and leaves the line unread."""
+        """``$'…'`` as bash decodes it (BB-123); one not readable as text, or decoding to the brace marks, leaves the line unread."""
         end = quoted.ansi_c_end(self.text, self.index + 2)
         if end < 0:
             raise _Unbalanced(self.text)
@@ -254,6 +255,7 @@ class _Lexer:
         if value is None or any(mark in value for mark in (_OPEN, _COMMA, _CLOSE)):
             self.undecodable, value = True, ""
         self.add(value)
+        self.literal_spans.append((self.index, end + 1))
         self.index = end + 1
 
     def double_quoted(self) -> None:

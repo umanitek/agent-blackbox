@@ -330,14 +330,14 @@ def rows() -> list[AgentRow]:
     return out
 
 
-def set_protection(agent_id: str, enabled: bool) -> dict[str, Any]:
-    """Protect *agent_id* (install its hooks) or stop (remove them and keep them off)."""
+def set_protection(agent_id: str, enabled: bool, retrust: bool = True) -> dict[str, Any]:
+    """Protect *agent_id* (install its hooks) or stop (remove them, keep them off); *retrust*: the person's own Protect only (BB-171)."""
     host = BY_ID.get(agent_id)
     if host is None:
         return {"ok": False, "kind": agent_id, "error": "unknown agent"}
-    if enabled:
-        agent_installs.protect(host)      # this agent's install only, from the command its attach recorded (BB-074)
-        _write_judge_here(retrust=True)   # the person's own Protect re-trusts the interpreters (runner_record.hashes)
+    if enabled:   # BB-074: an install recorded, from the command its attach recorded, and the interpreters trusted
+        agent_installs.protect(host) if retrust else agent_installs.record([host])   # record: only where none is yet
+        _write_judge_here(retrust=retrust)
     results = [install(variant) if enabled else _uninstall(variant) for variant in _variants(host)]
     result = next((item for item in results if not item.ok), results[0])   # the default home's, or the first failure
     if result.ok:

@@ -104,6 +104,37 @@ def _program(word: str) -> str:
 _LOGIN_ITEM = re.compile(r"\blogin\s+item\b", re.IGNORECASE)
 
 
+#: The words an ``at`` time can start with (POSIX ``at`` and the Linux and macOS ones): the named times, days and
+#: months. A time that starts with any other plain word is one ``at`` refuses ("Garbled time"): no job (BB-167).
+AT_TIME_WORDS = frozenset({
+    "now", "noon", "midnight", "teatime", "today", "tomorrow", "next",
+    "mon", "tue", "wed", "thu", "fri", "sat", "sun",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "january", "february", "march",
+    "april", "june", "july", "august", "september", "october", "november", "december"})
+#: ``at`` options that take a value (queue, file, user); ``-t`` gives the time itself.
+_AT_VALUE_OPTIONS = frozenset({"-q", "-f", "-u"})
+
+
+def _at_schedules(rest: list[str]) -> bool:
+    """Whether ``at`` with words *rest* leaves a job: past its options, a look (``-l -r -c -d``) is none; ``-t`` names
+    the time; else the job's time is the first other word, and a time that starts with a plain word ``at`` does not know
+    (``at least one file changed``, read from a string in a script) is one ``at`` refuses. WHY only then: anything else
+    (digits, ``+``, a variable, a quote, no time written at all) stays a job, the protective side."""
+    index = 0
+    while index < len(rest) and rest[index].startswith("-") and rest[index] != "-":
+        word = rest[index]
+        if word in _ONLY_LOOK["at"]:
+            return False
+        if word.startswith("-t"):
+            return True
+        index += 2 if word in _AT_VALUE_OPTIONS else 1
+    if index >= len(rest):
+        return True
+    first = rest[index].lower()
+    return not (first.isascii() and first.isalpha() and first not in AT_TIME_WORDS)
+
+
 def schedules(name: str, rest: list[str]) -> bool:
     """True when command *name* (its program name, lower case) with words *rest* leaves a job that
     starts by itself later: ``crontab -``, ``at now + 1 hour``, ``launchctl submit …``,
@@ -119,6 +150,8 @@ def schedules(name: str, rest: list[str]) -> bool:
     if name in _RUNS_ANOTHER:   # ``xargs launchctl load``: the command it runs, with its words
         found = next((index for index, word in enumerate(rest) if _program(word) in _SCHEDULERS), None)
         return found is not None and schedules(_program(rest[found]), rest[found + 1:])
+    if name == "at":
+        return _at_schedules(rest)
     if name in _ONLY_LOOK:
         return not (rest and rest[0] in _ONLY_LOOK[name])
     if name == "launchctl":

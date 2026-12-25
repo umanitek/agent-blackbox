@@ -811,7 +811,7 @@ Example answer:
 
 `GET /api/v1/shields/network-shield/blocks`
 
-The latest names the helper refused, newest first.
+The latest names the helper refused, newest first, a page at a time (the latest 300 are kept).
 
 - **Who may call it:** the person's own programs (owner)
 - **Changes Blackbox:** no, it only reads
@@ -819,7 +819,8 @@ The latest names the helper refused, newest first.
 
 | Parameter | In | Required | Type | What it is |
 |---|---|---|---|---|
-| `limit` | query | no | whole number | How many (at most 300; 100 when not given). |
+| `limit` | query | no | whole number | How many on this page (1 to 300; 100 when not given). |
+| `cursor` | query | no | text | Where the previous page ended. |
 
 Example answer:
 

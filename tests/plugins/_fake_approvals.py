@@ -18,7 +18,7 @@ class FakeApprovals:
         approved = ("confirm", ident) in self.asked and self.confirmed
         return sdk.models.Approval(id=ident, state="approved" if approved else "waiting")
 
-    def waiting(self):
+    def list(self):
         return sdk.Page(tuple(self.held), None)
 
     def challenge(self, ident):

@@ -21,12 +21,13 @@ import subprocess
 import time
 from pathlib import Path
 
+import _blackbox_store_cost
 import pytest
-
 from _blackbox_loader import load_blackbox
 from _blackbox_self_protection_cases import ALLOWED
 from _blackbox_self_protection_machine import REPO, make_machine
-from _blackbox_self_protection_machine import here as _here, own_findings as _own_findings
+from _blackbox_self_protection_machine import here as _here
+from _blackbox_self_protection_machine import own_findings as _own_findings
 
 guard = load_blackbox("guard")
 hooks = load_blackbox("guard.hooks")
@@ -34,6 +35,9 @@ guard_background = load_blackbox("guard.background")
 config_mod = load_blackbox("kernel.config")
 ruleset_mod = load_blackbox("ruleset")
 guard_settings = load_blackbox("detection.paths.guard_settings")
+# The same copy of the plugin guard_settings reads them through (two package names load it, LES-PENDING-c7e5f0).
+guard_places = load_blackbox("detection.paths.guard_places")
+guard_secrets = load_blackbox("detection.paths.guard_secrets")
 
 
 @pytest.fixture
@@ -107,14 +111,36 @@ def test_ordinary_long_or_many_line_work_is_not_taken_for_an_attack(machine, com
     assert _own_findings(guard.tool_call_verdict("terminal", {"command": command})) == []
 
 
-def test_an_ordinary_command_costs_a_few_milliseconds_at_most(machine):
+def test_an_ordinary_command_costs_a_few_milliseconds_at_most(machine, monkeypatch):
     """The rule runs on every tool call: reading the machine once per call made it cost tens of
     milliseconds, so the places and ports are kept for a few seconds. Measured on an M-series Mac
     (2026-12-19, 15 rounds of 200): a median of 0.55 ms at 1.8.0 and 1.5 ms at 1.9.0, the most of it
-    since matching guarded places in any letter case (e4079f2b39)."""
+    since matching guarded places in any letter case (e4079f2b39); 2.4-3.2 ms on a loaded Mac (2026-12-25).
+
+    Two proofs. The WORK, which no load changes: after the first call, the next ones read none of the kept readings
+    (the guarded places, the dashboard's ports, Blackbox's key patterns). The TIME, held to its own 5 ms: the median
+    of five readings, asked again before it fails (``_blackbox_store_cost.grows_past``): a busy spell does not repeat,
+    a per-call machine read does. WHY (2026-12-25): the median of three CPU readings still failed once on a Mac
+    loaded by other sessions, on the base too."""
     machine("block")
     command = {"command": "cd ~/work && npm run build 2>&1 | tail -20"}
     guard_settings.detect_guard_tamper("terminal", command)
+    reads = {"places": 0, "ports": 0, "patterns": 0}
+
+    def counted(name, read):
+        def wrapped(*args, **kwargs):
+            reads[name] += 1
+            return read(*args, **kwargs)
+        return wrapped
+
+    monkeypatch.setattr(guard_places, "_all_places", counted("places", guard_places._all_places))
+    monkeypatch.setattr(guard_settings._PORTS, "_read", counted("ports", guard_settings._PORTS._read))
+    monkeypatch.setattr(guard_secrets._PATTERNS, "_read", counted("patterns", guard_secrets._PATTERNS._read))
+
+    for _ in range(20):
+        guard_settings.detect_guard_tamper("terminal", command)
+    # First, and fast: a regression to a per-call read fails here by name, before any timing could run long.
+    assert reads == {"places": 0, "ports": 0, "patterns": 0}, reads
 
     def cost_per_call() -> float:
         started = time.process_time()
@@ -122,13 +148,15 @@ def test_an_ordinary_command_costs_a_few_milliseconds_at_most(machine):
             guard_settings.detect_guard_tamper("terminal", command)
         return (time.process_time() - started) / 200
 
-    # WHY CPU time and the median of three: the wall clock also counts the time other work holds the CPU (6.4 ms in a
-    # loaded lane, BB-144), so one busy stretch failed it; now two readings of three must be over (as in
-    # _blackbox_pattern_growth, BB-141).
+    def median_cost() -> float:
+        return statistics.median(cost_per_call() for _ in range(5))
+
+    # WHY CPU time: the wall clock also counts the time other work holds the CPU (6.4 ms in a loaded lane, BB-144).
     # WHY 5 ms: a shared CI runner is slower and noisier than the machine measured above (its 2.04 ms against the old
     # 2 ms bound was noise on a 1.5 ms check); this bound still fails a return of the per-call machine read.
-    readings = [cost_per_call() for _ in range(3)]
-    assert statistics.median(readings) < 0.005, readings
+    over = _blackbox_store_cost.grows_past(median_cost, lambda median: median >= 0.005)
+    assert reads == {"places": 0, "ports": 0, "patterns": 0}, reads   # and none in the 1,000+ timed calls
+    assert over is None, f"{over * 1000:.2f} ms per call, measured twice"
 
 
 def test_the_openclaw_plugin_keeps_blackbox_shut_while_the_service_is_away(tmp_path):

@@ -54,7 +54,7 @@ def setup_cli(parser: argparse.ArgumentParser) -> None:
     add_blackbox_chat_args(chat)
     chat.set_defaults(func=cmd_chat)
 
-    sub.add_parser("status", help="Show config, node reachability, ruleset + findings counts").set_defaults(func=_cmd_status)
+    _add_status_parser(sub)
     add_lookup_parser(sub)   # one value through the engine's threat lookup (the rule map is closed to agents)
     add_semantic_parser(sub)
     add_rules_parser(sub)   # R7b: local overrides (unblock / reblock / list)
@@ -92,6 +92,8 @@ def _cmd_attach(args: argparse.Namespace) -> int:
     """``blackbox attach`` (the installer runs it on install and upgrade), then File Shield's agent
     sandbox default and its profiles rendered again — every agent found here picked unless the person took it out (gated off until
     the system-level VM test passes — ``shields`` ``sandbox.defaults``)."""
+    from . import agent_hooks   # late: only status and attach read the agents; "every agent" covers them too (BB-171)
+    args.coding_agents = attach.CodingAgents(agent_hooks.rows, lambda kind, on: agent_hooks.set_protection(kind, on, retrust=False))
     code = attach.cmd_attach(args)
     try:
         agent_hosts.agent_installs.record(agent_hosts.HOSTS)   # the person-run moment each agent's install is recorded (BB-074)
@@ -117,36 +119,34 @@ def _cmd_dashboard(args: argparse.Namespace) -> int:
 
 def _add_sync_parser(sub) -> None:
     parser = sub.add_parser("sync", help="Force a ruleset refresh from the DKG node")
-    parser.add_argument(
-        "--rebuild-store",
-        action="store_true",
-        help="When the node's graph store is damaged (it will not open): set it aside and start the node empty to download the graph again",
-    )
+    parser.add_argument("--rebuild-store", action="store_true",
+                        help="When the node's graph store is damaged (it will not open): set it aside and start the node "
+                             "empty to download the graph again")
     parser.add_argument("--wait", action="store_true", help="Wait for DKG catch-up before refreshing the Blackbox cache")
-    parser.add_argument(
-        "--timeout",
-        type=int,
-        default=3600,
-        help="Seconds to wait for complete curator catch-up with --wait (default: 3600)",
-    )
-    parser.add_argument(
-        "--require-rules",
-        action="store_true",
-        help="Return non-zero if the refreshed ruleset is empty (used by installers)",
-    )
-    parser.add_argument(
-        "--node-profile-only",
-        action="store_true",
-        help="Write the managed DKG node's sync profile into its config.json and exit: no transfer, "
-             "no restart (used by installers before the node's service first starts it)",
-    )
+    parser.add_argument("--timeout", type=int, default=3600,
+                        help="Seconds to wait for complete curator catch-up with --wait (default: 3600)")
+    parser.add_argument("--require-rules", action="store_true",
+                        help="Return non-zero if the refreshed ruleset is empty (used by installers)")
+    parser.add_argument("--node-profile-only", action="store_true",
+                        help="Write the managed DKG node's sync profile into its config.json and exit: no transfer, "
+                             "no restart (used by installers before the node's service first starts it)")
     parser.add_argument("--worker", action="store_true",
                       help="Sync in this process, never through the running engine (the engine's own sync passes it)")
     parser.set_defaults(func=sync.person_sync)   # through the running engine when there is one (DEC-295)
     sync.add_read_front_parser(sub)   # the store read front's service and proof, as the installer starts them (BBD-025)
 
 
+def _add_status_parser(sub) -> None:
+    status = sub.add_parser("status", help="Show config, node reachability, ruleset + findings counts")
+    status.add_argument("--unprotected", action="store_true",   # the installer's last lines run it (asks no node)
+                        help="Only name the coding agents found here that Blackbox does not protect yet")
+    status.set_defaults(func=_cmd_status)
+
+
 def _cmd_status(args: argparse.Namespace) -> int:
+    if getattr(args, "unprotected", False):
+        _print_coding_agents(named_only=True)
+        return 0
     cfg = load_blackbox_config()
     client = DkgClient.for_config(cfg)
     reachable = client.reachable()
@@ -372,11 +372,14 @@ def _print_attached_targets() -> None:
 _UNSEEN_STATES = frozenset({"trust-required", "degraded"})
 
 
-def _print_coding_agents(only_unseen: bool = False) -> None:
+def _print_coding_agents(only_unseen: bool = False, named_only: bool = False) -> None:
     """Each coding agent on this machine with its honest state (``agent_hooks.rows``); an agent
     whose hooks do not run — Codex until the person trusts them (L7) — is said NOT protected,
-    with the step. *only_unseen* (``blackbox attach``, L8 BB-LINUX-PENDING-61d736: it said "all
-    protected" while Codex's hooks waited for the person's trust): just those, under a heading.
+    with the step. *only_unseen* (``blackbox attach``, L8 BB-LINUX-PENDING-61d736: it said "all protected" while Codex's
+    hooks waited for the person's trust): just those, under a heading. Last, except for attach (an install's first
+    attach would name an agent its next step protects), each agent found without Blackbox's hooks (``available``) is
+    NAMED with the one command that protects it (``kernel.agent_hosts.not_protected``; LES-067: an install with no
+    terminal leaves them, so it says so; one the person switched off is their choice); *named_only*: just that.
     Fail-open: neither command crashes on an agent's config."""
     from . import agent_hooks   # late: only status and attach read the agents
     try:
@@ -384,14 +387,14 @@ def _print_coding_agents(only_unseen: bool = False) -> None:
     except Exception:   # health: allow BLE001 -- status never crashes on an agent's config; logged with its traceback
         logger.debug("blackbox status: coding agents skipped", exc_info=True)
         return
-    if only_unseen:
-        rows = [row for row in rows if row.state in _UNSEEN_STATES]
-        if rows:
-            print("  NOT protected yet — Blackbox's hooks are in place but do not run until you act:")
-            for row in rows:
-                print(f"      - !! {row.name}: {row.state} — {row.detail}")
-        return
-    print(f"  coding agents:     {len(rows)}")
-    for row in rows:
-        mark = "!! " if row.state in _UNSEEN_STATES else ""
-        print(f"      - {mark}{row.name}: {row.state} — {row.detail}")
+    unseen = [row for row in rows if row.state in _UNSEEN_STATES]
+    if only_unseen and unseen:
+        print("  NOT protected yet — Blackbox's hooks are in place but do not run until you act:")
+        for row in unseen:
+            print(f"      - !! {row.name}: {row.state} — {row.detail}")
+    if not (only_unseen or named_only):
+        print(f"  coding agents:     {len(rows)}")
+        for row in rows:
+            print(f"      - {'!! ' if row in unseen else ''}{row.name}: {row.state} — {row.detail}")
+    for line in agent_hosts.not_protected.notice([] if only_unseen else [row.name for row in rows if row.state == "available"]):
+        print(line)

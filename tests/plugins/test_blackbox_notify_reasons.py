@@ -62,3 +62,80 @@ def test_linux_does_not_offer_macos_only_controls():
     applescript = by_id["applescript"]
     assert not applescript.controllable and "macOS only" in applescript.note
     assert "open -a" not in by_id["open-apps"].unlocks + by_id["open-apps"].when_blocked
+
+
+# -- BB-160 seen again (final round 2026-12-25): the notifier reads STORED rows ------------------------------------------
+# The audit keeps no ``matched`` and keeps ``fields`` only for the person's own rules (source "custom"), so a reason
+# keyed on ``matched`` passed the tests above (rows from Finding.to_dict()) and missed every real notification. These
+# go through the audit's own writer and reader, as the notifier does.
+
+#: The live round's stored row for the retry held as package-unchecked (findings.claude-code.jsonl), verbatim.
+STORED_UNCHECKED = (
+    '{"ts": 1798162672.9122415, "iso": "2026-12-25T01:37:52Z", "event": "pre_tool_call", "workspace": "/home/admin/work/ask-one", '
+    '"framework": "claude-code", "detail": {"session_id": "claude-code:6b30c4746aa5c749", "tool_name": "terminal", '
+    '"tool_call_id": "toolu_01NAvWZ2bvCVzyisQUNUB2bh", "args": {"command": "npm install is-odd; echo \\"EXIT_STATUS=$?\\""}, '
+    '"decision": "block", "blocked": ["blackbox:package-unchecked"]}, "findingCount": 1, "findings": [{"identifier": '
+    '"blackbox:package-unchecked", "occurrence": "d06790b656917239b8906ed8b5eebe60", "category": "dependency", "severity": '
+    '"medium", "title": "Package not checked against the verified threat graph: http 502", "framework": "claude-code", '
+    '"tool_name": "terminal", "evidence": "npm:is-odd", "confirmed": false, "candidate": true, "source": "package-unchecked", '
+    '"ts": 1798162672.9131052, "sighting": {}, "found_in": "", "advice": "Blackbox asked the person to allow this install '
+    'once; tell them, and run it again after they allow it \\u2014 or once the check is back."}]}\n')
+
+
+@pytest.fixture
+def stored(tmp_path, monkeypatch):
+    """A Blackbox home whose audit the real writer and reader use; returns the notice for the newest stored row."""
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
+    from plugins.blackbox import audit
+
+    def notice():
+        [row] = audit.read_findings(limit=1)
+        return wording.finding(row)
+    return notice
+
+
+def test_the_live_rounds_stored_unchecked_row_is_never_said_to_be_on_the_threat_list(stored):
+    from plugins.blackbox.kernel import constants as kernel_constants
+    folder = kernel_constants.blackbox_home()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "findings.claude-code.jsonl").write_text(STORED_UNCHECKED, encoding="utf-8")
+    body = stored().body
+    assert "threat list" not in body and "a Blackbox rule covers it" not in body and "could not check" in body, body
+
+
+def _record(finding: dict, framework: str = "claude-code") -> None:
+    from plugins.blackbox import audit
+    audit.record_for(framework, event="pre_tool_call", workspace="/home/admin/work/x", findings=[finding],
+                     detail={"tool_name": "terminal", "tool_call_id": "t1", "decision": "block"})
+
+
+def test_a_stored_outside_sandbox_refusal_is_said_as_that(stored):
+    from plugins.blackbox.detection import Finding
+    from plugins.blackbox.shields.files.sandbox import session_check
+    _record(Finding(identifier=f"fileaccess:sandbox:{session_check.FINDING}", category="fileaccess", severity="high",
+                    title="This AI agent is not proven to run inside Blackbox's sandbox", advice=session_check.ADVICE,
+                    matched=session_check.FINDING, evidence="not-sandboxed", confirmed=True, source="custom",
+                    fields={}).to_dict())
+    body = stored().body
+    assert "sensitive file" not in body and "your own rules" not in body and "sandbox" in body, body
+
+
+@pytest.mark.parametrize("pattern, target, said, not_said", [
+    ("~/.ssh/*", "~/.ssh/id_rsa", "Blackbox protects by default", "your own rules"),
+    ("~/my-secrets/*", "~/my-secrets/token.txt", "one of your own rules covers it", "by default"),
+], ids=["default path", "the person's own path"])
+def test_a_stored_protected_path_is_said_as_default_or_the_persons_own(stored, pattern, target, said, not_said):
+    patterns = sorted({*config.DEFAULT_PROTECTED_PATHS, pattern})
+    found, = protected.detect_custom_fileaccess("read_file", {"path": target}, patterns)
+    _record(found.to_dict(), framework="openclaw")
+    body = stored().body
+    assert said in body and not_said not in body, body
+
+
+def test_a_stored_threat_graph_outage_is_said_as_that_never_an_install_or_the_persons_rule(stored):
+    from plugins.blackbox import audit
+    from plugins.blackbox.dashboard.sync_meter import lookup_alarm
+    audit.record(event="threat_graph_unavailable", findings=[lookup_alarm.finding("http 502", since=1798162620.0)])
+    body = stored().body
+    assert "tried to install" not in body and "threat list" not in body and "your own rules" not in body, body
+    assert "threat graph" in body, body

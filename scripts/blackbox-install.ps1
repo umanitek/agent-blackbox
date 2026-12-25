@@ -2273,8 +2273,8 @@ function Protect-AllAgents {
         }
     }
     if ($every -eq "true") {
-        Write-Step "Protecting every Hermes profile and OpenClaw workspace, now and later ..."
-        & $HermesBin blackbox attach --all --auto
+        Write-Step "Protecting every agent here, now and later (Hermes profiles, OpenClaw workspaces and coding agents like Claude Code) ..."
+        & $HermesBin blackbox attach --all --auto --leave-switched-off
         if ($LASTEXITCODE -eq 0) {
             Write-Ok "Every agent you add later is protected automatically (switch: dashboard Settings -> Agents)"
         } else {
@@ -2284,7 +2284,7 @@ function Protect-AllAgents {
     }
     if (@('1', 'true', 'yes') -contains "$env:BLACKBOX_ATTACH_ALL".ToLower()) {
         Write-Step "BLACKBOX_ATTACH_ALL is set: protecting every Hermes home + OpenClaw workspace found ..."
-        & $HermesBin blackbox attach --all
+        & $HermesBin blackbox attach --all --leave-switched-off
         if ($LASTEXITCODE -ne 0) { Write-Warn2 "Could not protect every agent (this is non-fatal)." }
         return
     }
@@ -2294,6 +2294,15 @@ function Protect-AllAgents {
 }
 
 # ── Guided next steps (single source of truth) ──────────────────────────────
+# The coding agents found here that Blackbox does not protect yet, named in the install's last lines with the one
+# command that protects them (kernel.agent_hosts.not_protected, the same words as `blackbox status`). WHY (decided
+# with LES-067 / KI-429): with no console to ask on, an install protects no other agent without a yes; it must not
+# leave that silent.
+function Show-UnprotectedAgents {
+    if (-not $HermesBin -or -not (Test-Path $HermesBin)) { return }
+    try { & $HermesBin blackbox status --unprotected 2>$null | Write-Host } catch { }
+}
+
 function Show-NextSteps {
     $docsUrl = $RepoUrl -replace '\.git$',''
     $mode = if ($script:BlackboxSelectedMode) { $script:BlackboxSelectedMode } else { Get-BlackboxMode }
@@ -2329,6 +2338,7 @@ function Show-NextSteps {
   Turn it on (this records your agreement to the reporter terms):
        blackbox report --enable-sharing      (or the dashboard's sharing toggle)
 "@ | Write-Host
+        Show-UnprotectedAgents
         Write-Host ""
         return
     }
@@ -2369,6 +2379,7 @@ $(Get-ProtectionSummary)
   Turn it on (this records your agreement to the reporter terms):
        blackbox report --enable-sharing      (or the dashboard's sharing toggle)
 "@ | Write-Host
+    Show-UnprotectedAgents
     Write-Host ""
 }
 

@@ -47,21 +47,34 @@ _LEVEL = {"critical": "critical", "high": "warning", "medium": "warning"}
 
 
 #: The finding of an agent not proven to run inside Blackbox's sandbox (``shields.files.sandbox.session_check.FINDING``,
-#: its ``matched``; notify reads the finding, not the shield's module).
+#: its kind; notify reads the finding, not the shield's module).
 OUTSIDE_SANDBOX = "agent-outside-sandbox"
+#: The finding that Blackbox's threat graph is not answering (``dashboard.sync_meter.lookup_alarm``, its kind).
+GRAPH_UNAVAILABLE = "threat-graph-unavailable"
 #: Whose rule protected a path (``detection``'s protected-path finding, ``fields["protected_by"]``): Blackbox's default.
 PROTECTED_BY_DEFAULT = "default"
 
 
+def _kind(row: Mapping[str, Any]) -> str:
+    """The finding's own kind: its ``matched``, else the last part of its identifier (``blackbox:package-unchecked``).
+    WHY both: the audit keeps no ``matched`` (BB-160 seen again on the final round: every stored row fell through to
+    its category's words), while a finding not yet stored has it."""
+    return str(row.get("matched") or "") or str(row.get("identifier") or "").rsplit(":", 1)[-1]
+
+
 def _reason(row: Mapping[str, Any], what: str, why: str) -> tuple[str, str]:
-    """(what it did, why) from the finding's OWN kind, where its category and source alone would name a neighbouring
-    reason (BB-160): an install Blackbox could not check, an agent not proven inside the sandbox, a default path."""
-    matched, fields = str(row.get("matched") or ""), row.get("fields") or {}
-    if matched == constants.UNCHECKED_PACKAGE:
+    """(what it did, why) from the finding's OWN kind (:func:`_kind`), where its category and source alone would name a
+    neighbouring reason (BB-160): an install Blackbox could not check, an agent not proven inside the sandbox, the
+    threat graph not answering, a default path (``fields`` the audit keeps for the person's own rules)."""
+    kind, fields = _kind(row), row.get("fields") or {}
+    if kind == constants.UNCHECKED_PACKAGE:
         return "tried to install a package Blackbox could not check against the threat graph", "Blackbox could not check it"
-    if matched == OUTSIDE_SANDBOX:
+    if kind == OUTSIDE_SANDBOX:
         return ("acted without being proven to run inside Blackbox's sandbox",
                 "an agent here runs inside the sandbox, and this one could not be shown to")
+    if kind == GRAPH_UNAVAILABLE:
+        return ("could not have its packages and addresses checked: Blackbox's threat graph is not answering",
+                "Blackbox watches that its threat graph answers")
     if isinstance(fields, Mapping) and fields.get("protected_by") == PROTECTED_BY_DEFAULT:
         return what, "it is a file Blackbox protects by default"
     return what, why

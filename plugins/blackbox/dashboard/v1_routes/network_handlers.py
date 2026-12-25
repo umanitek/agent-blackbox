@@ -33,7 +33,12 @@ def _unfreeze(call: Call) -> Any:
 
 def _blocks(call: Call) -> Any:
     limit = query_values.whole_value(call.query.get("limit"), "limit")   # BadQueryValue: a 400 naming it
-    return answers.page(call.front.network.recent_blocks(min(100 if limit is None else limit, MAX_BLOCKS)), None)
+    limit = 100 if limit is None else limit
+    if not 1 <= limit <= MAX_BLOCKS:   # a page of none, or one past what is kept, is refused, never cut silently
+        return answers.error(call.request, 400, "invalid_request", f"limit is 1 to {MAX_BLOCKS}", param="limit")
+    offset = query_values.page_offset(call.query.get("cursor"))
+    items, more = call.front.network.recent_blocks(limit, offset)
+    return answers.page(items, str(offset + limit) if more and offset + limit < MAX_BLOCKS else None)
 
 
 def _address(call: Call) -> Any:

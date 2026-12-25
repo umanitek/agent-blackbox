@@ -75,8 +75,10 @@ NETWORK_ROUTES: tuple[Route, ...] = (
           "What this machine knows of an address: the name DNS Shield saw it looked up as, and when (never an outside "
           "lookup).", _OWNER, "AddressInfo", params=(Param("ip", "The IP address (v4 or v6).", required=True),)),
     Route("GET", _NETWORK + "blocks", "shields.network.blocks", "shields",
-          "The latest names the helper refused, newest first.", _OWNER, "BlockedName", many=True,
-          params=(Param("limit", "How many (at most 300; 100 when not given).", kind="integer"),)),
+          "The latest names the helper refused, newest first, a page at a time (the latest 300 are kept).", _OWNER,
+          "BlockedName", many=True,
+          params=(Param("limit", "How many on this page (1 to 300; 100 when not given).", kind="integer"),
+                  Param("cursor", "Where the previous page ended."))),
     Route("POST", _NETWORK + "remote/sessions/end", "shields.network.end_session", "shields",
           "End a live remote session (the system protection helper ends it; at once: it only protects more).", _OWNER,
           "SessionEndRequested", "SessionEnd", changes=True, judged_as=shield_route(_NETWORK_SHIELD, "end-session")),

@@ -58,6 +58,7 @@ from typing import Any, Callable, Iterable, NamedTuple, Optional, TypeVar
 
 from ...kernel import action_context, path_spelling
 from ...kernel.bounded_files import read_small_text
+from ..command_line import quoted
 from ..shell_shapes import command_from_args
 from .fed import fed_scripts
 from .judged import Judged
@@ -335,7 +336,9 @@ def as_call(path: str, content: str, argv: tuple[str, ...] = (), runner: str = "
                                            if int(found.group(1)) <= len(argv) else found.group(0), text)}
     # node's own argv starts with the script: process.argv[2] is the first argument, as when run from its file.
     args = ((path,) if language == "node" else ()) + tuple(argv)
-    return {"command": " ".join([language, _INLINE[language], shlex.quote(text), *map(shlex.quote, args)])}
+    # One word on one line (BB-168): every check reads line by line, and code holds newlines.
+    return {"command": " ".join([language, _INLINE[language], quoted.one_line_word(text), *map(shlex.quote, args)])}
+
 
 
 def language_of(run: ScriptRun) -> str:

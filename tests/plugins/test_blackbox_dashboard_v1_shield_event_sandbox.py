@@ -146,3 +146,20 @@ def test_the_engines_one_event_read_for_any_other_reader_never_finds_a_test_even
     with pytest.raises(conversation.Refused) as refused:
         conversation.shield_event("trader", event_id, asker=asker)
     assert refused.value.status == 404
+
+
+def test_a_test_event_says_it_is_a_playground_test_in_its_title_and_story(v1, monkeypatch):
+    """Final round 2026-12-25: a Playground test in the Trader Shield window read "In an agent session, your agent tried
+    to…", a real agent's words. Every test event says it is one, in the list and in the one-event read; real events
+    are unchanged."""
+    monkeypatch.setenv("BLACKBOX_COMMUNITY_SANDBOX", "true")
+    story = "In an agent session, your agent tried to run a terminal command that would have handled a seed phrase."
+    _reports(monkeypatch, real=[_event(3.0, "real-new", story=story)], tests=[_event(2.0, "test-one", story=story)])
+    _serving_on(monkeypatch)
+    as_plain_program(v1)
+    items = {item["identifier"]: item for item in _list(v1)["items"]}
+    test, real = items["test-one"], items["real-new"]
+    assert test["title"].startswith("Playground test: ") and test["story"].startswith("<b>A Playground test")
+    assert real["title"] == "real-new" and real["story"] == story
+    whole = _one(v1, test["event_id"]).json()
+    assert whole["title"].startswith("Playground test: ") and whole["story"].startswith("<b>A Playground test")

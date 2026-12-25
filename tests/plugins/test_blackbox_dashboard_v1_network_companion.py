@@ -334,7 +334,7 @@ def test_the_overview_carries_the_pages_enforcer_graph_busiest_names_alerts_and_
 def test_the_recent_blocks_are_a_page_newest_first(page_v1):
     answer = _send(page_v1, "GET", "blocks?limit=1").json()
     assert answer == {"items": [{"domain": "bad.example", "list": "verified", "count": 1, "at": 41.0}],
-                      "next_cursor": None}
+                      "next_cursor": "1"}   # one of two: the page says more remain (the SDK's page gaps)
 
 
 def test_an_agent_is_refused_the_overview_and_the_blocks(page_v1):

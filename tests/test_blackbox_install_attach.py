@@ -9,6 +9,11 @@ installer's own home. BLACKBOX_AUTO_ATTACH=1/0 answers for scripts and for Herme
 an earlier yes is kept on a re-run, and the one writer of the setting is
 `blackbox attach --all --auto` (tests/plugins/test_blackbox_attach_auto.py). These tests run the
 installer's real functions with a fake `hermes` that records what it is asked.
+
+2026-12-25 (BB-171, decided by the PM): ``blackbox attach --all`` now protects the coding agents found too. An
+installer's run is automatic (a saved answer, a variable, or a question whose silence is yes), so it passes
+``--leave-switched-off``: a coding agent the person switched off stays off; only their own ``blackbox attach --all``
+protects it again.
 """
 
 from __future__ import annotations
@@ -67,7 +72,7 @@ def _own(tmp_path: Path) -> str:
 
 
 def test_a_yes_protects_every_agent_now_and_later(tmp_path):
-    assert _run(tmp_path, answer="yes") == [_own(tmp_path), "blackbox attach --all --auto", "<asked>"]
+    assert _run(tmp_path, answer="yes") == [_own(tmp_path), "blackbox attach --all --auto --leave-switched-off", "<asked>"]
 
 
 def test_a_no_changes_nothing_more_and_is_asked_once(tmp_path):
@@ -81,7 +86,7 @@ def test_with_no_terminal_only_the_installers_own_home_is_protected(tmp_path):
 
 @pytest.mark.parametrize("value", ["1", "true", "YES", "on"])
 def test_blackbox_auto_attach_answers_yes_without_asking(tmp_path, value):
-    assert _run(tmp_path, env={"BLACKBOX_AUTO_ATTACH": value}) == [_own(tmp_path), "blackbox attach --all --auto"]
+    assert _run(tmp_path, env={"BLACKBOX_AUTO_ATTACH": value}) == [_own(tmp_path), "blackbox attach --all --auto --leave-switched-off"]
 
 
 @pytest.mark.parametrize("value", ["0", "false", "no"])
@@ -90,13 +95,13 @@ def test_blackbox_auto_attach_answers_no_without_asking(tmp_path, value):
 
 
 def test_an_earlier_yes_is_kept_on_a_rerun_without_asking(tmp_path):
-    assert _run(tmp_path, answer="no", saved="true") == [_own(tmp_path), "blackbox attach --all --auto"]
+    assert _run(tmp_path, answer="no", saved="true") == [_own(tmp_path), "blackbox attach --all --auto --leave-switched-off"]
 
 
 @pytest.mark.parametrize("value", ["1", "true", "YES"])
 def test_attach_all_still_protects_every_agent_now_after_a_no(tmp_path, value):
     calls = _run(tmp_path, answer="no", env={"BLACKBOX_ATTACH_ALL": value})
-    assert calls == [_own(tmp_path), "blackbox attach --all", "<asked>"]
+    assert calls == [_own(tmp_path), "blackbox attach --all --leave-switched-off", "<asked>"]
 
 
 def test_the_question_says_now_and_later_and_defaults_to_yes():
@@ -109,8 +114,8 @@ def test_the_windows_installer_asks_the_same_once_and_uses_the_same_writer():
     text = INSTALL_PS1.read_text(encoding="utf-8-sig")
     body = text[text.index("function Get-AutoAttachAnswer"):text.index("# ── Guided next steps")]
     calls = [line.strip() for line in body.splitlines() if line.strip().startswith("& $HermesBin blackbox attach")]
-    assert calls == ["& $HermesBin blackbox attach $HermesHome", "& $HermesBin blackbox attach --all --auto",
-                     "& $HermesBin blackbox attach --all"]
+    assert calls == ["& $HermesBin blackbox attach $HermesHome", "& $HermesBin blackbox attach --all --auto --leave-switched-off",
+                     "& $HermesBin blackbox attach --all --leave-switched-off"]
     assert "[Y/n]" in body and "BLACKBOX_AUTO_ATTACH" in body and "IsInputRedirected" in body
     assert "-notmatch '^(n|no)$'" in body   # only an explicit no declines
 

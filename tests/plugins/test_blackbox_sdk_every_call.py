@@ -174,17 +174,33 @@ def test_an_engine_still_starting_gives_each_call_its_typed_error(path, fake):
         fake._failures.pop(op, None)   # a call that did not send it leaves no failure for the next test
 
 
-@pytest.mark.parametrize("path", sorted(set(MADE) - RESUMES))
-def test_an_engine_that_is_gone_gives_each_call_engine_not_running(path, fake, tmp_path):
-    with socket.socket() as probe:   # a port nothing listens on, named by the engine's record
+def _gone(fake, home):
+    """*home* holding the fake's record and key, the record naming a port nothing listens on: the engine is gone."""
+    with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     record = json.loads((fake.home / discovery.RECORD_FILE).read_text(encoding="utf-8"))
-    (tmp_path / discovery.RECORD_FILE).write_text(json.dumps({**record, "port": port}), encoding="utf-8")
-    shutil.copy2(fake.home / discovery.KEY_FILE, tmp_path / discovery.KEY_FILE)   # the owner's key: gone, not keyless
-    bb = blackbox.connect(home=tmp_path, read_retries=0, as_agent=_agent_only(path))
+    (home / discovery.RECORD_FILE).write_text(json.dumps({**record, "port": port}), encoding="utf-8")
+    shutil.copy2(fake.home / discovery.KEY_FILE, home / discovery.KEY_FILE)   # the owner's key: gone, not keyless
+    return home
+
+
+@pytest.mark.parametrize("path", sorted(set(MADE) - RESUMES))
+def test_an_engine_that_is_gone_gives_each_call_engine_not_running(path, fake, tmp_path):
+    bb = blackbox.connect(home=_gone(fake, tmp_path), read_retries=0, as_agent=_agent_only(path))
     with pytest.raises(errors.EngineNotRunning):
         make(bb, path, _entry(path, fake))
+
+
+@pytest.mark.parametrize("as_agent", [False, True], ids=["owner", "agent"])
+@pytest.mark.parametrize("on_unavailable", ["allow", "block"])
+def test_an_agents_check_with_the_engine_down_answers_its_unchecked_verdict_and_never_raises(
+        on_unavailable, as_agent, fake, tmp_path):
+    """Agent.check is fail-open by default: no engine is "not there", and the work goes on (on_unavailable="block"
+    stops it instead). Either way the verdict says it was not checked and why, and nothing raises."""
+    bb = blackbox.connect(home=_gone(fake, tmp_path), read_retries=0, as_agent=as_agent)
+    verdict = bb.agent("my-bot", on_unavailable=on_unavailable).check("exec", {"command": "ls"})
+    assert (verdict.decision, verdict.checked, verdict.reason) == (on_unavailable, False, "engine_not_running")
 
 
 @pytest.mark.parametrize("path", sorted(set(MADE) - RESUMES))

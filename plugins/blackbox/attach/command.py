@@ -18,8 +18,10 @@ the engine it is run from, compared by content. Exit 0 only when every copy matc
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from .. import attach
 from ..kernel import settings
 from ..kernel.display_safety import show_hidden
@@ -48,6 +50,8 @@ def add_attach_parsers(sub: argparse._SubParsersAction) -> None:
     attach_p.add_argument("--refresh", dest="refresh_copies", action="store_true",
                           help="After an update: bring the plugin copy of each protected Hermes home (the named "
                                "ones, or all) in line with this engine; exit 1 unless every copy matches")
+    attach_p.add_argument("--leave-switched-off", dest="attach_leave_off", action="store_true",
+                          help="For an automatic run (an installer's): a coding agent you switched off stays off")
     attach_p.add_argument("--hermes-only", action="store_true", help="Only attach to Hermes homes")
     attach_p.add_argument("--openclaw-only", action="store_true", help="Only attach to OpenClaw workspaces")
     new_agents = attach_p.add_mutually_exclusive_group()
@@ -65,12 +69,62 @@ def add_attach_parsers(sub: argparse._SubParsersAction) -> None:
     detach_p.set_defaults(func=cmd_detach)
 
 
+logger = logging.getLogger(__name__)
+
+
+@dataclasses.dataclass(frozen=True)
+class CodingAgents:
+    """The coding agents a person's "protect every agent" covers (BB-171), as the CLI hands them in: ``attach`` may not
+    import ``agent_hooks``, so the composing CLI passes two of its calls (Strategy, injected). *rows*: ``agent_hooks.rows``
+    (each agent found or hooked, with its state); *protect*: ``(id, True)`` → ``{ok, note}``, protecting WITHOUT re-trusting
+    (``set_protection(…, retrust=False)``: a recorded install and interpreter fingerprints are kept, BB-074; the person's
+    own Protect on the dashboard re-trusts). Protecting is strengthening: no approval; taking it off stays held there."""
+
+    rows: Callable[[], list[Any]]
+    protect: Callable[[str, bool], dict[str, Any]]
+
+    def waiting(self) -> dict[str, str]:
+        """``{id: name}`` of the agents found with no hooks of Blackbox's, a switched-off one named so; {} when the agents'
+        configs could not be read (logged: attach goes on for the Hermes homes, the installer's step must not fail)."""
+        try:
+            rows = list(self.rows())
+        except Exception:   # health: allow BLE001 -- an agent's config never fails an install's attach
+            logger.warning("blackbox attach: the coding agents could not be read", exc_info=True)
+            return {}
+        return {row.id: row.name + (SWITCHED_OFF if row.state == "off" else "") for row in rows if row.state in _UNHOOKED}
+
+    def protect_all(self, waiting: dict[str, str]) -> int:
+        """Protect each of *waiting* now, one failure never stopping the next (logged); prints a line each. 0 when every
+        one was protected, else 1."""
+        failed = 0
+        for agent_id, name in waiting.items():
+            try:
+                row = self.protect(agent_id, True)
+            except Exception as exc:   # health: allow BLE001 -- one agent's config must not leave the others unprotected
+                logger.warning("blackbox attach: %s could not be protected", agent_id, exc_info=True)
+                row = {"ok": False, "note": str(exc)}
+            failed += not row.get("ok")
+            note = f": {row['note']}" if row.get("note") else ""
+            print(f"  {'Protected' if row.get('ok') else '! Could not protect'} {name.removesuffix(SWITCHED_OFF)} (coding agent){note}")
+        return 1 if failed else 0
+
+
+#: The states of ``agent_hooks.rows`` with no hooks of Blackbox's: found and not hooked, or switched off by the person.
+_UNHOOKED = frozenset({"available", "off"})
+#: How the question names an agent the person switched off (DEC-414: their explicit yes protects it again).
+SWITCHED_OFF = " (switched off by you)"
+
+
 def cmd_attach(args: argparse.Namespace) -> int:
     """Attach the named homes, or every discovered agent on ``--all`` / a terminal "yes".
     Exit 0 when everything asked for is protected (or the operator said no), 1 when a
     named path is not an agent, an attach failed, or there was no terminal to ask on."""
     kinds = {"hermes": not args.openclaw_only, "openclaw": not args.hermes_only}
     named = list(getattr(args, "attach_homes", None) or [])
+    coding: CodingAgents | None = getattr(args, "coding_agents", None)
+    waiting = coding.waiting() if coding and not named and not (args.openclaw_only or args.hermes_only) else {}
+    if getattr(args, "attach_leave_off", False):   # an installer's automatic run: only the person's own word re-protects
+        waiting = {agent: name for agent, name in waiting.items() if not name.endswith(SWITCHED_OFF)}
     if getattr(args, "refresh_copies", False):
         return _refresh_copies(named)
     if named and args.attach_every_agent:
@@ -86,11 +140,14 @@ def cmd_attach(args: argparse.Namespace) -> int:
     elif args.attach_every_agent or args.dry_run:
         report = attach.attach_all(dry_run=args.dry_run, explicit=True, **kinds)
     else:
-        choice = _confirm_every_agent(kinds)
+        choice = _confirm_every_agent(kinds, waiting)
         if choice != "yes":
             return 1 if choice == "no-terminal" else 0
         report = attach.attach_all(explicit=True, **kinds)
-    return _print_attach_report(report, dry_run=args.dry_run)
+    code = _print_attach_report(report, dry_run=args.dry_run)
+    if coding and waiting and not args.dry_run and (args.attach_every_agent or not named):   # every agent: coding ones too
+        code = max(code, coding.protect_all(waiting))
+    return code
 
 
 def _refresh_copies(named: list[str]) -> int:
@@ -122,22 +179,25 @@ def _save_new_agents(protect: bool) -> bool:
     return True
 
 
-def _confirm_every_agent(kinds: dict[str, bool]) -> str:
-    """List every discovered agent and ask whether to protect the ones not protected yet.
-    Returns ``"yes"``, ``"no"``, ``"nothing-to-do"`` or ``"no-terminal"``."""
+def _confirm_every_agent(kinds: dict[str, bool], coding: dict[str, str] | None = None) -> str:
+    """List every discovered agent — the coding agents waiting (*coding*, ``{id: name}``) too (BB-171) — and ask
+    whether to protect the ones not protected yet. Returns ``"yes"``, ``"no"``, ``"nothing-to-do"`` or ``"no-terminal"``."""
+    coding = coding or {}
     found = attach.attach_all(dry_run=True, explicit=True, **kinds)
     rows = found.get("hermes", []) + found.get("openclaw", [])
     waiting = [row for row in rows if not row.get("protected")]
-    if not rows:
-        print("No Hermes home or OpenClaw workspace found on this machine.")
-    elif not waiting:
+    if not rows and not coding:
+        print("No Hermes home, OpenClaw workspace or coding agent found on this machine.")
+    elif not waiting and not coding:
         print(f"All {len(rows)} agent(s) found are protected.")
-    if not waiting:
+    if not waiting and not coding:
         return "nothing-to-do"
-    print(f"Found {len(rows)} agent(s):")
+    print(f"Found {len(rows) + len(coding)} agent(s):")
     for row in rows:
         print(f"  - {show_hidden(row.get('target'))} ({row.get('kind')}, {_protection_state(row)})")
-    answer = _ask_terminal(f"Protect the {len(waiting)} not protected yet? [y/N] ")
+    for name in coding.values():
+        print(f"  - {name.removesuffix(SWITCHED_OFF)} (coding agent, {'switched off by you' if name.endswith(SWITCHED_OFF) else 'not protected'})")
+    answer = _ask_terminal(f"Protect the {len(waiting) + len(coding)} not protected yet? [y/N] ")
     if answer is None:
         print("\nNo terminal to ask on, so nothing was changed.\n" + _HOW_TO_CHOOSE)
         return "no-terminal"

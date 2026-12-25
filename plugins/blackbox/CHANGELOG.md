@@ -38,7 +38,7 @@ that the two version fields agree.
 
 ## [Unreleased]
 
-## [1.10.0] - 2026-12-24
+## [1.10.0] - 2026-12-25
 
 A feature release. Blackbox becomes an engine other programs can build on: a versioned local API
 (`/api/v1`) with official Python and TypeScript clients, and the dashboard's own screens now run on
@@ -205,6 +205,15 @@ confirmed with your system password instead.
 - **Playground tests stay out of the findings table.** In sandbox mode, Playground test findings no
   longer appear in the findings table, its counts or its notifications; the Local graph tab still
   shows them.
+- **"Protect every agent" covers coding agents at once.** `blackbox attach --all`, or a yes to
+  `blackbox attach` in a terminal, now protects the coding agents it finds (Claude Code, Codex, Cursor
+  and others) straight away, one you switched off included. Before, they waited for the dashboard's
+  next sweep, and without a dashboard they stayed unprotected. It never re-trusts an agent whose
+  program changed; that stays with Protect in the dashboard. An installer's own run uses the new
+  `--leave-switched-off` option, so an upgrade leaves an agent you switched off alone.
+- **An install says what it left unprotected.** The installer's last lines and `blackbox status` name
+  each coding agent found that Blackbox does not protect yet, with the one command that protects them.
+  `blackbox status --unprotected` prints only that.
 
 ### Fixed
 
@@ -268,6 +277,15 @@ confirmed with your system password instead.
 - **Community reports on busy curator nodes.** A curator node holding many of an author's assets now
   finds the report's own record and publishes it; the curator console refuses a second-factor code
   with characters it can not read instead of failing.
+- **Allow once covers the agent's retry.** An Allow once for an install Blackbox could not check now
+  covers the same install when the agent tries it again with harmless shell around it (an `echo` of the
+  exit status, output sent to `/dev/null`). Another package, registry, folder or variable still asks
+  again.
+- **Words in a script are not read as commands.** A script that prints "at least one file changed", or
+  a JavaScript template such as `${size / 1024} KB`, was refused as a scheduled job or as a change to
+  Blackbox's settings. Real commands inside a script are still caught.
+- **Playground tests say they are tests.** A Playground test's shield event says so in its title and
+  its story, so it no longer reads as a real agent's action.
 
 ### Security
 

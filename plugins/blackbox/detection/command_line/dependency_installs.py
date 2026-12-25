@@ -156,6 +156,8 @@ def parse_dependency_installs(command: str) -> list[dict[str, str]]:
     if not command or not _MANAGER_WORD.search(re.sub(r"[\"'\\]", "", command)):
         return []
     words = shell_words.words(command)
+    # A redirection's stream number, operator and target are never packages (BB-164: ``2>&1`` read as "2" and "1").
+    redirected = {each for group in redirection_groups(words, command) for each in group}
     out: list[dict[str, str]] = []
     seen: set[str] = set()
     index = 0
@@ -170,6 +172,8 @@ def parse_dependency_installs(command: str) -> list[dict[str, str]]:
         while index < len(words) and words[index] not in shell_words.SEPARATORS:
             word = words[index]
             index += 1
+            if index - 1 in redirected:
+                continue
             named: list[str] = [word]
             if word.startswith("-"):
                 option, glued, value = word.partition("=")
@@ -195,4 +199,86 @@ def parse_dependency_installs(command: str) -> list[dict[str, str]]:
     return out
 
 
-__all__ = ["parse_dependency_installs"]
+
+
+#: The commands an install's binding may leave out (:func:`install_binding`): each only shows text. WHY a short list
+#: of what is known to be safe (LES-238): anything else might change the install, so it stays in the binding.
+OUTPUT_ONLY = frozenset({"echo", "printf", "head", "tail"})
+#: Words that join two simple commands; any other shell operator (a subshell, the background) binds the whole text.
+_JOINS = frozenset({";", "&&", "||", "|"})
+#: The redirection operators as the shell lexer gives them (its stream number, ``2`` in ``2>&1``, is a word before).
+REDIRECTIONS = frozenset({">", ">>", "<", ">&", "<&", "&>", "&>>", ">|", "<>", "<<", "<<<"})
+#: Redirections that change no file: output thrown away, or one output stream sent to the other.
+_DROPPED = {(">", "/dev/null"), (">>", "/dev/null"), ("&>", "/dev/null"), ("&>>", "/dev/null"), (">&", "1"), (">&", "2")}
+
+
+def redirection_groups(words: list[str], command: str) -> list[tuple[int, ...]]:
+    """The word indexes of each redirection in *words* (split from *command*): its stream number when it has one, the
+    operator and its target. The word after an operator is always its target, never a package. A lone number before an
+    operator is its stream number only when *command* writes the two glued (``2>&1``) and never apart (``2 >&1`` passes
+    ``2`` as an argument); the lexer splits both alike."""
+    groups: list[tuple[int, ...]] = []
+    for index, word in enumerate(words):
+        if word not in REDIRECTIONS:
+            continue
+        group = [index] + ([index + 1] if index + 1 < len(words) else [])
+        before = words[index - 1] if index > 0 else ""
+        if before.isdigit() and before + word in command and f"{before} {word}" not in command:
+            group.insert(0, index - 1)
+        groups.append(tuple(group))
+    return groups
+
+
+def install_binding(command: str) -> str:
+    """The text a person's "allow once" for *command*'s install is bound to: the command as Blackbox reads it, less
+    what can not change the install. WHY (BB-164): the agent's retry of an allowed install, in a new session, spelled
+    it another way (``npm install is-odd 2>&1; echo "exit status: $?"``), so a grant bound to the raw text was lost.
+
+    Left out: an :data:`OUTPUT_ONLY` command named bare, with no variable in front, no command substitution or
+    ``${``, no redirection left, no option to ``printf``, and nothing piped from it into the next command; and a redirection to ``/dev/null`` or of one output stream to the
+    other. Everything else stays: every package and flag, a variable in front of the manager, a change of folder, any
+    other command, a file redirect. A subshell, a background job or any other operator binds the whole text, as
+    before (pentest 2026-12-03: one allow never covers a longer list or another registry).
+
+    Usage::
+
+        install_binding('npm install is-odd 2>&1; echo "exit status: $?"')   # -> "npm install is-odd"
+    """
+    words = shell_words.words(command)
+    whole = " ".join(command.split())
+    if any(word in shell_words.SEPARATORS and word not in _JOINS and word not in REDIRECTIONS for word in words):
+        return whole
+    groups = redirection_groups(words, command)
+    if any(len(group) < 2 or group[-1] == group[-2] for group in groups):
+        return whole   # an operator with no target
+    dropped = {index for group in groups if (words[group[-2]], words[group[-1]]) in _DROPPED for index in group}
+    segments: list[list[str]] = [[]]
+    joins: list[str] = []
+    for index, word in enumerate(words):
+        if word in _JOINS:
+            segments.append([])
+            joins.append(word)
+        elif index not in dropped:
+            segments[-1].append(word)
+    # A segment piping into the next feeds it input (``echo y | npm install …``): it stays.
+    keep = [not _output_only(each) or (index < len(joins) and joins[index] == "|") for index, each in enumerate(segments)]
+    text = ""
+    for index, each in enumerate(segments):
+        if keep[index]:
+            text += " ".join(each) + (" | " if index < len(joins) and joins[index] == "|" and keep[index + 1] else " ; ")
+    return text.rstrip(" ;")
+
+
+def _output_only(segment: list[str]) -> bool:
+    """Whether *segment* only shows text: an :data:`OUTPUT_ONLY` program named bare (``/tmp/x/echo`` is any program),
+    no command substitution, no ``${`` (``${NAME:=…}`` assigns a variable; ``$?`` and ``$NAME`` only read), no
+    redirection left, and for ``printf`` no option at all (``printf -v NAME`` sets a variable, which an exported
+    ``npm_config_registry`` or ``PIP_INDEX_URL`` turns into another registry; security review of c0d6785876)."""
+    if not segment or segment[0] not in OUTPUT_ONLY:
+        return False
+    if segment[0] == "printf" and any(word.startswith("-") for word in segment[1:]):
+        return False
+    return not any("$(" in word or "`" in word or "${" in word or word in REDIRECTIONS for word in segment)
+
+
+__all__ = ["OUTPUT_ONLY", "REDIRECTIONS", "install_binding", "parse_dependency_installs", "redirection_groups"]

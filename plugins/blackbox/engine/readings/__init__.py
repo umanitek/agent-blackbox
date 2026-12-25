@@ -208,21 +208,31 @@ def _clean(value: object, cap: int = MAX_EVENT_TEXT) -> str:
     return display_safety.strip_controls(str(value))[:cap]
 
 
+#: How a Playground test's event says it is one (final round 2026-12-25: a test in the Trader Shield window read "In an
+#: agent session, your agent tried to…", a real agent's words). The title's prefix is text; the story's is the story's
+#: own HTML-safe form (a bold span), put in front of a shield's words that were written for a real agent.
+TEST_TITLE_PREFIX = "Playground test: "
+TEST_STORY_PREFIX = "<b>A Playground test — no real agent did this.</b> "
+
+
 def shield_event_record(event: Any, shield_id: str, *, whole: bool = False, sandbox: bool = False) -> models.ShieldEvent:
     """A shield's event (``shields.ShieldEvent``) as the LIST serves it: never the person's request — ``asked`` is
     always "", and ``story`` is "" when the event holds a request (Trader Shield writes it into the sentence; R5:
     never strip a quote out of finished text). Facts and steps are the agent's own actions and Blackbox's words.
     ``event_id`` is *shield_id*'s one id for it (``shields.event_id``). *whole*: with the request and the story, for
     the gated one-event read only (``engine.conversation.shield_event``), never a list. *sandbox*: a Playground test
-    (:func:`shield_event_records`)."""
+    (:func:`shield_event_records`): its title and story say so (:data:`TEST_TITLE_PREFIX`, :data:`TEST_STORY_PREFIX`)."""
     from ... import shields
     from ...kernel import display_safety
     session = event.session
+    marked = (TEST_TITLE_PREFIX, TEST_STORY_PREFIX) if sandbox else ("", "")   # put on before the caps: a cap holds whole
+    story = _clean(marked[1] + event.story) if (whole or not event.asked) and event.story else ""
+    title = _clean(marked[0] + event.title)
     return models.ShieldEvent(
-        at=float(event.ts), identifier=_clean(event.identifier, MAX_EVENT_IDENTIFIER), title=_clean(event.title),
+        at=float(event.ts), identifier=_clean(event.identifier, MAX_EVENT_IDENTIFIER), title=title,
         severity=_clean(event.severity), outcome=_clean(event.outcome), tool=_clean(event.tool), command=_clean(event.command),
         asked=_clean(event.asked) if whole else "", logo=display_safety.local_url(event.logo),
-        story=_clean(event.story) if whole or not event.asked else "",
+        story=story,
         session=models.ShieldEventSession(id=_clean(session.id), agent=_clean(session.agent), model=_clean(session.model),
                                           start=_clean(session.start), end=_clean(session.end), status=_clean(session.status),
                                           steps=int(session.steps)),

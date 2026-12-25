@@ -925,6 +925,8 @@ def test_a_bare_attach_on_a_terminal_protects_every_agent_only_on_yes(fake_env, 
 
 def test_a_bare_attach_asks_nothing_when_every_agent_is_protected(fake_env, monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
+    # A coding agent waiting is a question too (BB-171): the host's own agents on PATH are not this fake home's.
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
     attach.attach_all(explicit=True)
     monkeypatch.setattr(attach_command, "_ask_terminal", lambda prompt: pytest.fail("asked although nothing waits"))
 

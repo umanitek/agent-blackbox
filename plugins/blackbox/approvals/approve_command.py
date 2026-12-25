@@ -47,7 +47,7 @@ def approve(engine: Any, tty: TextIO, run: Run = _sudo) -> int:
     namespace (``bb.approvals`` of an owner client; tests pass a fake); *run* runs sudo (tests pass a fake)."""
     from ..kernel import bundled_sdk
     errors = bundled_sdk.client().errors
-    waiting = list(engine.waiting().items)
+    waiting = list(engine.list().items)
     if not waiting:
         print("Nothing is waiting for your confirmation.", file=tty)
         return 0

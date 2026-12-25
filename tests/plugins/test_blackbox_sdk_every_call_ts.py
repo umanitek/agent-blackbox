@@ -82,7 +82,7 @@ const camel = (p) => p.split(".").map((part) => part.replace(/_([a-z])/g, (_, c)
 const fake = await FakeEngine.start();
 fake.addFinding(%(finding)s);
 fake.scriptJob("job-1", [{ id: "job-1", kind: "sync", state: "done" }]);
-const out = { reach: {}, unserved: {}, scope: {}, held: {}, starting: {}, gone: {}, slow: {}, wrong: {} };
+const out = { reach: {}, unserved: {}, scope: {}, held: {}, starting: {}, gone: {}, slow: {}, wrong: {}, agentDown: {} };
 const name = (error) => error?.constructor?.name ?? String(error);
 
 async function entryArgs(p, target) {
@@ -179,6 +179,16 @@ for (const p of %(not_resuming)s) {
   const client = await connect({ home: goneHome, readRetries: 0, asAgent: agentOnly.has(p) });
   try { await make(client, p); out.gone[p] = "answered"; } catch (error) { out.gone[p] = name(error); }
 }
+for (const asAgent of [false, true]) {
+  for (const onUnavailable of ["allow", "block"]) {
+    const key = (asAgent ? "agent" : "owner") + "-" + onUnavailable;
+    try {
+      const client = await connect({ home: goneHome, readRetries: 0, asAgent });
+      const verdict = await client.agent("my-bot", { onUnavailable }).check("exec", { command: "ls" });
+      out.agentDown[key] = { decision: verdict.decision, checked: verdict.checked, reason: verdict.reason };
+    } catch (error) { out.agentDown[key] = { raised: name(error) + ": " + error?.message }; }
+  }
+}
 const dispatch = fake.dispatch;
 for (const p of %(not_resuming)s) {
   const client = await connect({ home: fake.home, readRetries: 0, timeoutMs: 300, asAgent: agentOnly.has(p) });
@@ -261,3 +271,10 @@ def test_a_typescript_list_mapping_or_switch_of_the_wrong_type_is_refused_before
     """The Python twin's: a word is never walked letter by letter as a mapping, "yes" is never read as false."""
     assert made["wrong"][case] == {"error": made["wrong"][case]["error"], "named": True, "sent": False}, made["wrong"][case]
     assert made["wrong"][case]["error"].startswith("TypeError"), made["wrong"][case]
+
+
+@pytest.mark.parametrize("case", ["owner-allow", "owner-block", "agent-allow", "agent-block"])
+def test_a_typescript_agents_check_with_the_engine_down_answers_its_unchecked_verdict_and_never_raises(case, made):
+    """The Python twin's: fail-open by default, closed with onUnavailable "block", never a throw."""
+    assert made["agentDown"][case] == {"decision": case.split("-")[1], "checked": False, "reason": "engine_not_running"}, \
+        made["agentDown"][case]

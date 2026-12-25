@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, Iterable, List
 from . import action_parsing
 from . import osv
 from . import shell_shapes
+from .command_line.dependency_installs import install_binding
 from .command_line.unread import PLAIN_LOOKUP, run_call_check
 from .finding import ANSWERED_BY_FALLBACK, FALLBACK_REASON, Finding, _rule_source, mark_answered_by, rule_subject
 from .injection_detection import detect_injection, discover_injection, injection_scan_text
@@ -83,11 +84,12 @@ def dependency_answer(ruleset: Any, candidates: list[Any]) -> tuple[dict[str, di
 def _unchecked(tool_name: str, installs: list[dict[str, str]], reason: str, command: str = "") -> Finding:
     """The MEDIUM finding for installs the verified graph could not answer for (FIX-0619): flagged in
     every mode, never shared; in Block mode the guard holds the call for the person's OK. ``fields
-    ["call"]`` is a digest of the WHOLE command, so the person's allow-once covers exactly this
-    command — every package and every flag (a registry, an index) — never a wider one (pentest
-    2026-12-03); the command itself is never kept."""
+    ["call"]`` is a digest of the install's binding (``command_line.dependency_installs.install_binding``: the
+    whole command less output-only parts), so the person's allow-once covers exactly this install — every package
+    and every flag (a registry, an index), anything that could change it — never a wider one (pentest 2026-12-03),
+    and the agent's retry spelled with an exit-status echo still matches (BB-164); the command itself is never kept."""
     shown = ", ".join(f"{dep['ecosystem']}:{dep['name']}" + (f"@{dep['version']}" if dep.get("version") else "") for dep in installs)
-    call = hashlib.sha256(" ".join(command.split()).encode("utf-8", "replace")).hexdigest()[:16]
+    call = hashlib.sha256(install_binding(command).encode("utf-8", "replace")).hexdigest()[:16]   # BB-164
     return Finding(identifier=f"blackbox:{constants.UNCHECKED_PACKAGE}", category="dependency", severity="medium",
                    title=f"Package not checked against the verified threat graph: {reason}", tool_name=tool_name or "",
                    matched=constants.UNCHECKED_PACKAGE, evidence=shown if len(shown) <= 300 else shown[:297] + "…", confirmed=False,

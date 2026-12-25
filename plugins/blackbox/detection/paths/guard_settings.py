@@ -46,7 +46,7 @@ import re
 from typing import Any, Optional
 
 from .. import action_parsing, script_files, shell_shapes
-from ..command_line import heredocs
+from ..command_line import heredocs, quoted
 from ..command_line.read_once import read_once
 from ..finding import Finding
 from ...kernel import action_context, addons as guarded_extra, agent_hosts, path_spelling, shell_path, store as node_store, threat_ids
@@ -373,9 +373,9 @@ def _run_tampers(run: script_files.ScriptRun, call: dict[str, str]) -> str:
     lines, code as code with its arguments. WHY (KI-692, R8): code read as shell once named the home and was refused."""
     if script_files.language_of(run) == "shell":
         return tampering("terminal", call)[1]
-    text = run.text or ""
-    runs_commands = bool(_RUNS_COMMANDS.search(text)) and any(
-        " " in literal.group(2) and _text_tampers(literal.group(2)) for literal in _LITERAL.finditer(text))
+    text, language = run.text or "", script_files.language_of(run)   # JavaScript's ${…} in a template is code (BB-168)
+    literals = quoted.code_literals(text, len(text) or 1, language) if language in quoted.JS_INTERPRETERS else (m.group(2) for m in _LITERAL.finditer(text))
+    runs_commands = bool(_RUNS_COMMANDS.search(text)) and any(" " in literal and _text_tampers(literal) for literal in literals)
     return "code" if _code_tampers(text, run.argv) or runs_commands or guard_commands.imports_root_step(text) else ""
 
 

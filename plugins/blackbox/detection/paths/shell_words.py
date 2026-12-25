@@ -21,12 +21,13 @@ Pure and deterministic; reads no files.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 from dataclasses import dataclass
 
 from ..command_line import heredocs, parameters
-from ..command_line.lexer import split_words
+from ..command_line.lexer import _Lexer, _Unbalanced, split_words
 
 #: The words that end one simple command: the list operators, pipes, redirects and a subshell's brackets.
 SEPARATORS = _SEPARATORS = frozenset({";", "&&", "||", "|", "&", ">", ">>", "<", "|&", "(", ")"})
@@ -75,6 +76,30 @@ def home_as_tilde(path: str) -> str:
 
 
 _home_as_tilde = home_as_tilde
+
+
+def outside_single_quotes(command: str) -> str:
+    """*command* with each stretch the ONE lexer reads as ``'…'`` or ``$'…'`` (quotes included) blanked to spaces, the
+    same length: where a ``$(…)`` or backtick there can not run. WHY the lexer's (security review of eeb9d8c12a): a second
+    quote reader hid commands bash runs (an escaped quote in double quotes, an apostrophe in a comment). Where it can not
+    tell — a quote nothing closes, or a heredoc, whose unquoted body runs ``$(…)`` whatever its quotes — *command* comes
+    back as is, and every ``$(`` counts (LES-238)."""
+    return _blanked(command)
+
+
+@functools.lru_cache(maxsize=8)
+def _blanked(command: str) -> str:
+    lexer = _Lexer(command)
+    try:
+        words = lexer.run()
+    except _Unbalanced:
+        return command
+    if "<<" in words:
+        return command
+    out = list(command)
+    for start, end in lexer.literal_spans:
+        out[start:end] = " " * (end - start)
+    return "".join(out)
 
 
 def words(command: str) -> list[str]:

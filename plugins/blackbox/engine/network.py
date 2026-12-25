@@ -241,12 +241,15 @@ def address(ip: str) -> models.AddressInfo:
                               country=str(found.get("country") or "unknown"), network=str(found.get("network") or "unknown"))
 
 
-def recent_blocks(limit: int = 100) -> tuple[models.BlockedName, ...]:
-    """The latest refused names, newest first (at most *limit*)."""
+def recent_blocks(limit: int = 100, offset: int = 0) -> tuple[tuple[models.BlockedName, ...], bool]:
+    """The latest refused names, newest first: at most *limit* of them after the first *offset*, and whether more
+    remain after those (the shield keeps its latest 300). WHY one more is asked: a page that says nothing of the rest
+    reads as the whole list (the SDK's page gaps, 2026-12-25)."""
     from .. import shields
-    limit = max(0, limit)
-    found = _blocked_names(json_map(shields.front.network_read("blocks", {"limit": str(limit)})).get("recent"), "ts")
-    return found[:limit]   # the shield slices too; the answer holds to the limit whatever it sent
+    limit, offset = max(0, limit), max(0, offset)
+    asked = {"limit": str(offset + limit + 1)}
+    found = _blocked_names(json_map(shields.front.network_read("blocks", asked)).get("recent"), "ts")
+    return found[offset:offset + limit], len(found) > offset + limit   # the shield slices too; this holds to the page
 
 
 def _remote_lock(answer: Any) -> models.RemoteLock:
