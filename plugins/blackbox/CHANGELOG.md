@@ -104,15 +104,17 @@ confirmed with your system password instead.
   approved, denied, dropped or expired). The newest 5,000 events are kept in a file only you can read.
 - **Look up one value in the threat graph.** The engine and the new `blackbox lookup <value>` command
   say what the threat graph holds for one exact value: a domain, an address, a URL, a hash, a wallet
-  or a package (`ecosystem:name@version`). The answer is listed, not listed or "could not tell" (the
-  command exits 1, 0 or 3); a lookup that could not finish is never called clean, and there is no
-  partial-text search.
+  or a package (`ecosystem:name@version`). A bare name is looked up as a package in every ecosystem
+  and, when it could be one, as a domain. The answer is listed, not listed or "could not tell" (the
+  command exits 1, 0 or 3), and it says what was checked, what matched and how to ask exactly. A lookup
+  that could not finish is never called clean, and there is no partial-text search.
 - **Set up finishes in your system's password window.** On a new macOS or Linux install, Set up in
   the dashboard no longer stops at the system protection helper: it first names the helper's version
   and checksum, then opens your system's own password window to install it. Blackbox never sees the
   password, the window is refused when an agent is behind it, and every Set up writes an audit row.
   If it can not finish, you are told to run `hermes blackbox setup` in a terminal. On Linux the
-  window names Blackbox and what it is setting up.
+  window names Blackbox and what it is setting up, and a confirmation shows Blackbox's own message
+  instead of the system's generic "run /bin/true".
 - **Your own scripts as agents.** Your scripts can check actions under a `custom:<name>` agent name.
   The name is bound to the program and script that first used it; another program using it is
   refused and recorded as a HIGH finding, and code run from the command line (`python -c`,
@@ -122,6 +124,10 @@ confirmed with your system password instead.
   how to start it), its version and health, whether protection is stopped (and that `blackbox start`
   turns it back on), and how many changes wait for `blackbox approve`. The installation checks below
   it still work when the engine is down.
+- **You see when an agent is waiting for you.** While an AI agent waits for your answer, the
+  dashboard's main page shows a banner and Blackbox sends a notification. Its text is Blackbox's own
+  words, never what the agent claims. The Security page's asks card says when it could not read the
+  agents' questions, instead of showing nothing.
 - **Notifications for companion apps.** A companion app can take over showing Blackbox's
   notifications once you confirm it (the companion app you paired is not asked again); until then
   Blackbox keeps showing them. The notification settings can be read and changed one field at a time.
@@ -211,6 +217,25 @@ confirmed with your system password instead.
   previous launcher back.
 - **Sync status is accurate.** A failed or running sync no longer blanks when the last finished sync
   ended, and the threat-graph status and the automatic-sync log no longer show "0 community" rules.
+- **The first sync finishes on slow machines.** A first download of the verified graph that runs past
+  the threat-graph node's one-hour job limit is picked up again at once instead of backing off every
+  hour, and its failures are counted in the sync record. `threats.status` says syncing, not synced,
+  while that first download is still arriving, and it counts as done only once its completion is
+  recorded.
+- **OpenClaw keeps its own plugin settings.** Attaching never creates a plugin allow-list in
+  OpenClaw's config: Blackbox is added only to a list you already have. Detaching removes a list that
+  is left empty.
+- **Notifications give the right reason.** Each refusal's notification gives that finding's own
+  reason, never a neighbouring one, and Linux's Security page no longer offers macOS-only controls.
+- **Linux pairing on desktop sessions.** A browser started on GNOME or a default Linux desktop can
+  pair again: the login's own ssh-agent, the person's service manager and a snap's own preload no
+  longer refuse it. Blackbox finds the asking program by the one readable holder of the connection's
+  socket. It does not confuse a holder that is busy or forking with a second program, and it refuses
+  when an unreadable parent or child may hold a copy of the connection.
+- **OpenClaw on a stock Ubuntu desktop.** The checks on the hook runner's lookup accept a group write
+  from your own private group, which a stock Ubuntu account has, after confirming that group with the
+  system's own lookup. The installer removes group and other write from the folders above the lookup
+  and its Python.
 - **"Already reported" no longer hides a finding.** A finding is marked reported only after the audit
   log really kept it; a full disk or locked log could silence it for an hour.
 - **Events are no longer lost.** An event is kept, not dropped, while another process holds the event
@@ -266,6 +291,14 @@ confirmed with your system password instead.
   and is refused every change. Agents can not run the system protection helper's setup step or read
   its one-time ticket, and a hook wait an agent's config cuts below the minimum is put back and
   recorded as a HIGH finding.
+- **Block mode refuses what it could not check.** Where the local rule map can not be read, every
+  lookup answers "could not tell", so Block mode refuses a package install it could not check. The
+  hook's refusal then says Blackbox could not check it, never that you were asked.
+- **The owner key from an agent's sandbox is named for what it is.** A use of the owner key from
+  inside an agent's sandbox is recorded as a program in that sandbox. The owner key's HIGH findings
+  name the agent they came from, or say Blackbox could not identify the program.
+- **API writes check their numbers.** A `/api/v1` write refuses a negative, NaN or infinite number
+  anywhere in its body, including records nested in lists, and names the field.
 - **The password window is the system's own.** Confirmations use only the system's own `pkexec`
   (Linux) or `osascript` (macOS), and `sudo` from its fixed place, never a program of the same name
   found earlier on the path; without the system `pkexec`, Linux offers `blackbox approve` instead.
