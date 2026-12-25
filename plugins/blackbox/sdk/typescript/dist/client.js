@@ -20,9 +20,12 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import * as discovery from "./discovery.js";
+import { loadPlatformCode } from "./listener.js";
 import { Events } from "./events.js";
 import { decodeHealth, decodeVerdict } from "./generated/decode.js";
+import * as agentNs from "./agent_namespaces.js";
 import * as ns from "./namespaces.js";
+import * as shieldNs from "./shield_namespaces.js";
 import { Transport } from "./transport.js";
 export const API = "v1";
 /** The oldest engine this client works with: the engine its own install runs (the release raises both). */
@@ -201,19 +204,21 @@ export class AgentClient {
     events;
     permissions;
     threats;
-    /** Its own session (an agent's client); the person's client narrows it to every session (`ns.Agents`). */
+    /** Its own sessions (an agent's client: `agents.sessions`); the person's client narrows it to every agent and every
+     * session (`Agents`). */
     agents;
     #link;
     /** @internal Build it with `connect()`. */
     constructor(link) {
         this.#link = link;
-        this.findings = new ns.Findings(this);
+        this.findings = this.makeFindings();
         this.events = new Events(this);
         this.agents = this.makeAgents();
         this.permissions = this.makePermissions();
         this.threats = this.makeThreats();
     }
-    makeAgents() { return new ns.OwnAgents(this); }
+    makeFindings() { return new ns.AgentFindings(this); }
+    makeAgents() { return new agentNs.OwnAgents(this); }
     makePermissions() { return new ns.AgentPermissions(this); }
     makeThreats() { return new ns.Threats(this); }
     get home() { return this.#link.home; }
@@ -313,8 +318,8 @@ export class AgentClient {
      * once and answers its first outcome (`Change.replayed`). Use it to retry a change whose answer was lost:
      *
      *   await bb.withIdempotencyKey(async () => {
-     *     try { await bb.settings.update({ mode: "block" }); }
-     *     catch (error) { if (error instanceof EngineConnectionLost) await bb.settings.update({ mode: "block" }); else throw error; }
+     *     try { await bb.settings.set({ mode: "block" }); }
+     *     catch (error) { if (error instanceof EngineConnectionLost) await bb.settings.set({ mode: "block" }); else throw error; }
      *   });
      *
      * Changes are still never retried for you. A key names one change: another change under it is refused
@@ -395,14 +400,15 @@ export class Client extends AgentClient {
         super(link);
         this.settings = new ns.Settings(this);
         this.approvals = new ns.Approvals(this);
-        this.shields = new ns.Shields(this);
+        this.shields = new shieldNs.Shields(this);
         this.jobs = new ns.Jobs(this);
         this.protection = new ns.Protection(this);
         this.notifications = new ns.Notifications(this);
         this.activity = new ns.Activity(this);
         this.overview = new ns.Overview(this);
     }
-    makeAgents() { return new ns.Agents(this); }
+    makeFindings() { return new ns.Findings(this); }
+    makeAgents() { return new agentNs.Agents(this); }
     admit(method, path) {
         if (this.scope === "owner" || !ns.ownerOnly(method, path))
             return;
@@ -413,6 +419,7 @@ export class Client extends AgentClient {
     makeThreats() { return new ns.OwnerThreats(this); }
 }
 export async function connect(options = {}) {
+    await loadPlatformCode(); // the listener proof's OS code, loaded before any proof a caller makes (listener.ts)
     const env = options.env ?? process.env;
     const link = new Link(discovery.homeFrom(options.home, env), discovery.portFrom(options.port, env), options.asAgent ?? false, settle(options), env);
     try {

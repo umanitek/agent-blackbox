@@ -307,31 +307,36 @@ def test_the_prompt_names_the_signer_not_the_file_name():
 
 @pytest.mark.skipif(not (sys.platform == "darwin" or sys.platform.startswith("linux")), reason="the connection-owner lookup is macOS's and Linux's")
 def test_a_real_connection_names_the_process_that_holds_it(tmp_path, monkeypatch):
-    """No fake: the kernel says THIS process holds a real loopback connection, and it may not pair. On
-    Linux the lookup reads only this process's real /proc entry (CI, PR #75: on GitHub's runner a
-    related process of the same user can not be read, so the whole host rightly answers could-not-tell;
-    the rule for those is proven in test_blackbox_linux_sender_fast_path)."""
+    """No fake: the kernel says a real child process holds a real loopback connection, and it may not pair. On
+    Linux the lookup reads only that process's real /proc entry (CI, PR #75: on GitHub's runner a related
+    process of the same user can not be read, so the whole host rightly answers could-not-tell; the rule for
+    those is proven in test_blackbox_linux_sender_fast_path). WHY a child holds the client end, not this process:
+    the Linux lookup never names the process it runs in, which is the dashboard's (A1)."""
     import functools
     import os
     import socket
+    import subprocess
     from plugins.blackbox.agent_hooks import who_asks
     from plugins.blackbox.agent_hooks.observe import asker as asker_module
-    if sys.platform.startswith("linux"):
-        from plugins.blackbox.agent_hooks.observe.platform.linux import connections
-        from tests.plugins.test_blackbox_linux_sender_fast_path import own_view
-        view, cgroups = own_view(tmp_path / "proc", os.getpid())
-        monkeypatch.setattr(asker_module.platform, "connection_owner",
-                            functools.partial(connections.connection_owner, proc_root=view, cgroup_root=cgroups))
     server = socket.create_server(("127.0.0.1", 0))
     client = socket.create_connection(server.getsockname())
     accepted, _address = server.accept()
+    ports = (client.getsockname()[1], server.getsockname()[1])
+    holder = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, pass_fds=[client.fileno()])
+    client.close()   # only the child holds the client end now
     try:
-        asker = who_asks(client.getsockname()[1], server.getsockname()[1])
-        assert asker.pid == os.getpid() and not asker.browser and not asker.may_pair
-        assert f"(pid {os.getpid()})" in asker.label
+        if sys.platform.startswith("linux"):
+            from plugins.blackbox.agent_hooks.observe.platform.linux import connections
+            from tests.plugins.test_blackbox_linux_sender_fast_path import own_view
+            view = own_view(tmp_path / "proc", holder.pid)
+            monkeypatch.setattr(asker_module.platform, "connection_owner",
+                                functools.partial(connections.connection_owner, proc_root=view))
+        asker = who_asks(*ports)
+        assert asker.pid == holder.pid and not asker.browser and not asker.may_pair
+        assert f"(pid {holder.pid})" in asker.label
     finally:
+        holder.communicate(b"", timeout=30)
         accepted.close()
-        client.close()
         server.close()
 
 

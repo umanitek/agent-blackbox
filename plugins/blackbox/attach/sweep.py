@@ -259,8 +259,9 @@ def discovered_target(kind: str, target: str | Path) -> Optional[Path]:
 
 def is_attached(kind: str, target: str | Path) -> bool:
     """Whether Blackbox is switched on in this target's own config right now: ``blackbox`` in a
-    Hermes home's ``plugins.enabled``, or in an OpenClaw config's ``plugins.allow``. An
-    unreadable config reads as not attached (a sweep then leaves it alone)."""
+    Hermes home's ``plugins.enabled``, or an OpenClaw config OpenClaw would load it from
+    (``openclaw_discovery.loads_blackbox``). An unreadable config reads as not attached (a sweep
+    then leaves it alone)."""
     path = Path(str(target)).expanduser()
     try:
         if kind == "hermes":
@@ -268,8 +269,7 @@ def is_attached(kind: str, target: str | Path) -> bool:
         config_path = openclaw_discovery._openclaw_config_path(path)
         if not config_path.exists():
             return False
-        allow = (openclaw_discovery._load_openclaw_config(config_path).get("plugins") or {}).get("allow")
-        return isinstance(allow, list) and "blackbox" in allow
+        return openclaw_discovery.loads_blackbox(openclaw_discovery._load_openclaw_config(config_path))
     except Exception as exc:   # a broken config is the operator's to fix; never a reason to write it
         logger.debug("blackbox.attach: could not read %s %s: %s", kind, path, exc, exc_info=True)
         return False

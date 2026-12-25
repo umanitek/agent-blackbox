@@ -3,7 +3,7 @@ two steps — split out of ``namespaces`` by the size alarm.
 
 Usage::
 
-    for held in bb.approvals.waiting():         # each change waiting for the person
+    for held in bb.approvals.list():         # each change waiting for the person
         print(held.id, held.summary)
     step = bb.approvals.challenge(held.id)      # blackbox approve: root writes step.nonce into step.folder
     bb.approvals.confirm(held.id)               # approved only once root wrote it
@@ -19,13 +19,14 @@ from __future__ import annotations
 from .. import models
 from ..namespaces import Page, _Namespace, _op
 from ..pages import Change
+from .arguments import switch
 
 
 class Approvals(_Namespace):
     """Changes waiting for the person: what each holds, and the two ways they are confirmed (the paired companion
     app's signed answer, or ``blackbox approve``'s terminal steps)."""
 
-    def waiting(self) -> Page[models.Approval]:
+    def list(self) -> Page[models.Approval]:
         return self._list(_op("approvals.waiting"), models.Approval)
 
     def get(self, approval_id: str) -> models.Approval:
@@ -46,7 +47,7 @@ class Approvals(_Namespace):
         ``<approve|deny>:<id>:<route>:<body_sha256>`` (the held change's own fields). Answered only from the companion
         app the person paired: any other program, or a proof that does not fit, is refused
         (:class:`errors.NotAuthorized`)."""
-        body = {"approve": bool(approve), "proof": str(proof)}
+        body = {"approve": switch("approve", approve), "proof": str(proof)}
         return models.Approval.from_json(
             self._send(_op("approvals.answer", approval_id), body=body).body)
 

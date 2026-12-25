@@ -8,7 +8,7 @@ with FakeEngine() as engine:
 
     engine.hold_changes = True
     engine.answer_held = "approved"
-    change = bb.settings.update(mode="audit")
+    change = bb.settings.set(mode="audit")
     print("held for the person:", change.approval.state)
     print("after the yes:", change.wait(timeout=5).value.mode)
 

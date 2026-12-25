@@ -10,9 +10,18 @@
 
 /// The name the install gives this same program as the agent sandbox launcher (Linux).
 const SANDBOX_NAME: &str = "blackbox-sandbox";
+/// The name the install gives this same program as the no-op the dashboard's password dialog confirms with (Linux).
+const CONFIRM_NAME: &str = "blackbox-confirm";
 
 fn main() {
     let called = std::env::args_os().next().unwrap_or_default();
+    // Started as `blackbox-confirm`, the program the dashboard's password dialog runs through pkexec so the dialog says
+    // Blackbox's own message (the polkit action org.blackbox.confirm names it): it reads nothing and runs nothing, and
+    // answers 0. WHY first, before the pkexec dispatch below: through pkexec every other call is refused, and this one
+    // must succeed while doing nothing at all, whatever its arguments or environment.
+    if std::path::Path::new(&called).file_name().is_some_and(|name| name == CONFIRM_NAME) {
+        std::process::exit(0);
+    }
     // Through the password dialog (pkexec), Set up only: asked before ANY other dispatch, so no other call — under
     // any of this program's names — runs with Blackbox's dialog (review A2).
     let all: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();

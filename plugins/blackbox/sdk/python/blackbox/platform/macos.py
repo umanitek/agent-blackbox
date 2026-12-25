@@ -20,6 +20,8 @@ folder others can write lets them swap what is inside), for a venv's ``pyvenv.cf
 reading it), and for the interpreter's binary itself: it must hash as the install recorded it
 (``interpreter_hashes``, the hook runner's own record). A root-owned sticky folder (``/tmp``) is the one shared
 folder allowed above them: nobody else can replace what is in it.
+A group write counts as nobody else's only when the group is this user's own private group (``owner_group``);
+on a Mac a person's primary group is the shared ``staff``, so there it never does.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+from . import owner_group
 
 #: How long one lookup may take (it lists this user's processes' sockets: a few milliseconds, plus Python's start).
 LOOKUP_TIMEOUT_SECONDS = 2.0
@@ -102,8 +106,16 @@ def _safe_folder(path: str) -> bool:
     except OSError:
         return False
     mine = os.getuid()   # windows-footgun: ok — this module is macOS's alone (listener.py calls it on darwin only)
-    open_to_others = found.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
-    return found.st_uid in (mine, 0) and (not open_to_others or (found.st_uid == 0 and bool(found.st_mode & stat.S_ISVTX)))
+    return found.st_uid in (mine, 0) and (_writable_only_by_owner(found) or (found.st_uid == 0 and bool(found.st_mode & stat.S_ISVTX)))
+
+
+def _writable_only_by_owner(found: os.stat_result) -> bool:
+    """Whether only its owner may write what *found* describes: no group or other write, or a group write by this user's
+    own private group on a file of theirs (``owner_group``: a umask of 002)."""
+    if not found.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return True
+    mine = os.getuid()   # windows-footgun: ok — macOS's alone
+    return not found.st_mode & stat.S_IWOTH and found.st_uid == mine and owner_group.personal_group(found.st_gid)
 
 
 def _chain_safe(path: str) -> bool:
@@ -135,7 +147,7 @@ def _only_ours(path: Path) -> bool:
     except OSError:
         return False
     mine = os.getuid()   # windows-footgun: ok — this module is macOS's alone (listener.py calls it on darwin only)
-    return found.st_uid in (mine, 0) and not found.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    return found.st_uid in (mine, 0) and _writable_only_by_owner(found)
 
 
 def lookup_installed(home: Path) -> bool:

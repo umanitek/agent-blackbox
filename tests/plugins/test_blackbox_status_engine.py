@@ -29,7 +29,7 @@ class _Owner(sdk.Client):
     def get(self):
         return sdk.models.ProtectionState(stopped=self.stopped)
 
-    def waiting(self):
+    def list(self):   # approvals.list: the changes waiting
         return sdk.Page(tuple(sdk.models.Approval(id=f"a{n}") for n in range(self.count)), None)
 
 

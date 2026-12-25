@@ -89,7 +89,10 @@ class ThreatStatus:
 
 @dataclass(frozen=True)
 class ThreatMatch:
-    """What the threat graph says about one value (a domain, an address, a package)."""
+    """What the threat graph says about one value (a domain, an address, a package). ``checked`` names every check
+    made ("npm package", "pypi package", "domain", …: a bare name is checked as a package in every ecosystem the graph
+    holds, and as a domain too only when it could be one), ``matches`` every identifier that matched, and ``hint``
+    asks for ``ecosystem:name@version`` when the check was not that exact one ("" when it was)."""
 
     value: str
     found: bool = False
@@ -97,6 +100,9 @@ class ThreatMatch:
     category: Optional[str] = None
     severity: Optional[str] = None
     title: Optional[str] = None
+    checked: tuple[str, ...] = ()
+    matches: tuple[str, ...] = ()
+    hint: str = ""
 
 
 @dataclass(frozen=True)

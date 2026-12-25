@@ -53,7 +53,7 @@ def test_the_python_owner_client_stays_the_owner_after_its_connection_drops():
         assert bb.running and bb.scope == "owner"
         engine.stop()
         with pytest.raises(errors.EngineNotRunning):
-            bb.findings.recent()
+            bb.findings.list()
         assert bb.running is False and bb.scope == "owner"
 
 
@@ -66,7 +66,7 @@ def test_the_typescript_owner_client_stays_the_owner_after_its_connection_drops(
       const before = bb.scope;
       await engine.stop();
       let lost = false;
-      try {{ await bb.findings.recent(); }} catch (error) {{ lost = error instanceof EngineNotRunning; }}
+      try {{ await bb.findings.list(); }} catch (error) {{ lost = error instanceof EngineNotRunning; }}
       console.log(JSON.stringify({{ before, lost, running: bb.running, after: bb.scope }}));
       await engine.close();
     """)
@@ -152,7 +152,7 @@ def test_the_python_client_records_why_it_is_not_connected():
         engine.stop()
         assert blackbox.connect(home=engine.home).why_not_running == "not running"
         with pytest.raises(errors.EngineNotRunning):
-            live.findings.recent()
+            live.findings.list()
         assert live.why_not_running == "connection lost"
 
 
@@ -166,7 +166,7 @@ def test_the_typescript_client_records_why_it_is_not_connected():
       const starting = (await engine.connect()).whyNotRunning;
       await engine.stop();
       const down = (await engine.connect()).whyNotRunning;
-      try {{ await live.findings.recent(); }} catch {{}}
+      try {{ await live.findings.list(); }} catch {{}}
       console.log(JSON.stringify({{ up, starting, down, lost: live.whyNotRunning }}));
       await engine.close();
     """)
@@ -182,7 +182,7 @@ def test_the_python_clients_reason_follows_a_later_call_that_can_not_connect():
         assert bb.why_not_running == "starting"
         engine.stop()
         with pytest.raises(errors.EngineNotRunning):
-            bb.findings.recent()
+            bb.findings.list()
         assert bb.why_not_running == "not running"
 
 
@@ -194,7 +194,7 @@ def test_the_typescript_clients_reason_follows_a_later_call_that_can_not_connect
       const bb = await engine.connect({{ readRetries: 0 }});
       const first = bb.whyNotRunning;
       await engine.stop();
-      try {{ await bb.findings.recent(); }} catch {{}}
+      try {{ await bb.findings.list(); }} catch {{}}
       console.log(JSON.stringify({{ first, then: bb.whyNotRunning }}));
       await engine.close();
     """)

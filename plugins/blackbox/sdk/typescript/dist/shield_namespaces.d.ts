@@ -1,0 +1,173 @@
+/**
+ * The shields' namespaces of a client: `bb.shields` (what every shield has: the list, one shield, its events, its
+ * settings and its add-ons' additions), and each shield of its own under it, named after it: `bb.shields.network`
+ * (Network Shield, with its parts `ssh`, `freeze`, `remote` and `posture`) and `bb.shields.files` (File Shield, with
+ * its part `sandbox`). A future shield is `bb.shields.<its name>`. Every call is the owner's. What turns protection
+ * down waits for the person (`Change.wait`); the rest apply at once. The Python client's `_namespaces/network/` and
+ * `_namespaces/files.py`.
+ *
+ *   const apps = (await bb.shields.network.traffic()).apps;              // which programs talk to the internet now
+ *   const keys = (await bb.shields.network.ssh.get()).keys;              // the keys that can log in
+ *   let change = await bb.shields.network.remote.unblock("203.0.113.9");
+ *   if (!change.applied) change = await change.wait({ timeoutMs: 120_000 });   // unblocking waits for the person
+ */
+import type * as m from "./generated/models.ts";
+import { Namespace, type Change, type Page, type Requester } from "./namespaces.ts";
+/** SSH access, a part of Network Shield: its level and the keys that may log in. Approving a key and lowering the
+ * level wait for the person. */
+export declare class NetworkSsh extends Namespace {
+    get(): Promise<m.SshAccessStatus>;
+    /** Set SSH access's level (lowering it waits for the person) and/or remove stored approvals not in force. */
+    set(options: {
+        level?: string;
+        removeUnreadable?: string[];
+    }): Promise<Change<m.SshAccessStatus>>;
+    /** Let the key with this SHA256 fingerprint log in as `users`, under `label` ("" names it by the key's comment);
+     * that waits for the person. */
+    approve(fingerprint: string, options?: {
+        users?: string[];
+        label?: string;
+    }): Promise<Change<m.SshAccessStatus>>;
+    unapprove(fingerprint: string): Promise<Change<m.SshAccessStatus>>;
+    /** Remove a key from `user`'s authorized-keys file (the system protection helper does it). */
+    remove(user: string, fingerprint: string): Promise<Change<m.SshKeyRemovalRequested>>;
+}
+/** The freeze, a part of Network Shield. `start` freezes at the trusted level only, which the person can lift
+ * themselves (a full freeze, which only the organisation can lift, is never a client's). Lifting waits for the person. */
+export declare class NetworkFreeze extends Namespace {
+    get(): Promise<m.FreezeStatus>;
+    /** Freeze this machine now (at once): only approved SSH keys and the organisation's addresses stay reachable.
+     * `reason` is shown with the freeze; `autoReleaseSeconds` lifts it by itself after that long (0 never). */
+    start(options?: {
+        reason?: string;
+        autoReleaseSeconds?: number;
+    }): Promise<Change<m.FreezeStatus>>;
+    /** Lift the freeze: with the organisation's release code, or the person's own yes (that waits for them). */
+    lift(options?: {
+        releaseCode?: string;
+    }): Promise<Change<m.FreezeStatus>>;
+    /** Lift the freeze with the organisation's signed release: its ed25519 signature and the command, expiry and machine
+     * it is bound to (that waits for the person). */
+    liftSigned(signatureHex: string, options?: {
+        commandId?: string;
+        expiresAt?: number;
+        machineId?: string;
+    }): Promise<Change<m.FreezeStatus>>;
+}
+/** Remote access, a part of Network Shield: who is logged in, the lock and the automatic block. Unlocking, switching
+ * the automatic block off, a looser rule and unblocking wait for the person. */
+export declare class NetworkRemote extends Namespace {
+    get(): Promise<m.RemoteAccess>;
+    /** Lock or unlock remote access, switch the automatic block on or off, and/or set its rules (`failures` failed logins
+     * within `windowMinutes` block an address for `blockMinutes`); unlocking, off and a looser rule wait for the person. */
+    set(options: {
+        lock?: boolean;
+        autoBlock?: boolean;
+        failures?: number;
+        windowMinutes?: number;
+        blockMinutes?: number;
+    }): Promise<Change<m.RemoteLock>>;
+    /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. */
+    endSession(sessionId: string): Promise<Change<m.SessionEndRequested>>;
+    /** Refuse `ip` inbound for `minutes` (5 to 10080): at once, it only protects more. */
+    block(ip: string, options?: {
+        minutes?: number;
+    }): Promise<Change<m.RemoteLock>>;
+    /** Unblock an address the automatic block blocked (that waits for the person). */
+    unblock(ip: string): Promise<Change<m.RemoteLock>>;
+}
+/** Posture, a part of Network Shield: how well this machine is set up, what it exposes, and the tamper guard. */
+export declare class NetworkPosture extends Namespace {
+    /** How well this machine is set up: the score, each check and the fixes wanted and applied. */
+    get(): Promise<m.PostureView>;
+    /** Ask for a one-click fix (at once) or its undo (`apply: false`; undoing a wanted fix waits for the person). */
+    fix(fix: string, options?: {
+        apply?: boolean;
+    }): Promise<Change<m.PostureFixes>>;
+    /** Ask the system protection helper for a fresh posture look (at once). */
+    refresh(): Promise<Change<m.PostureRefreshRequested>>;
+    /** What is exposed on this machine: what listens for connections, what starts by itself, the tamper look. */
+    exposure(): Promise<m.ExposureView>;
+    /** Switch the tamper guard on (at once) or off (while it is on, that waits for the person). */
+    setTamperGuard(options: {
+        on: boolean;
+    }): Promise<Change<m.TamperGuardState>>;
+}
+/** Network Shield: the machine, its internet traffic and the public lists; SSH access, the freeze, remote access and
+ * posture are its parts. */
+export declare class NetworkShield extends Namespace {
+    readonly ssh: NetworkSsh;
+    readonly freeze: NetworkFreeze;
+    readonly remote: NetworkRemote;
+    readonly posture: NetworkPosture;
+    constructor(c: Requester);
+    /** The page's top: the protections in force, the helper's report, the threat graph, the busiest refused names and
+     * the shield's alerts. */
+    overview(): Promise<m.NetworkOverview>;
+    system(): Promise<m.SystemStatus>;
+    traffic(): Promise<m.NetworkTraffic>;
+    /** What this machine knows of `ip`: the name DNS Shield saw it looked up as, and when; country and network are
+     * "unknown" (Blackbox never asks an outside service). */
+    address(ip: string): Promise<m.AddressInfo>;
+    /** The latest names the helper refused, newest first (at most `limit`, 300 at most). */
+    blocked(options?: {
+        limit?: number;
+    }): Promise<Page<m.BlockedName>>;
+    lists(): Promise<Page<m.PublicList>>;
+    /** Accept a public list's new size (that waits for the person); the change's value is every list. */
+    acceptListSize(listId: string): Promise<Change<Page<m.PublicList>>>;
+}
+/** The OS sandbox agents run in, a part of File Shield: its state, and relaunching an editor app inside it. */
+export declare class FileSandbox extends Namespace {
+    get(): Promise<m.SandboxStatus>;
+    /** Relaunch GUI editor `app` (`cursor` | `windsurf`) inside the sandbox. */
+    open(app: string): Promise<Change<m.SandboxOpened>>;
+}
+/** File Shield: the files and folders protected from agents, its refusals and its real-time changes; the sandbox is
+ * its part. Protecting is at once; stopping protection waits for the person (`Change.wait`). */
+export declare class FileShield extends Namespace {
+    readonly sandbox: FileSandbox;
+    constructor(c: Requester);
+    list(): Promise<Page<m.ProtectedItem>>;
+    /** Protect one more file or folder (from `~/` or `/`); the change's value is the protected list. */
+    add(path: string): Promise<Change<Page<m.ProtectedItem>>>;
+    /** Stop protecting a file or folder: it turns protection down, so it waits for the person. */
+    remove(path: string): Promise<Change<Page<m.ProtectedItem>>>;
+    refusals(options?: {
+        limit?: number;
+    }): Promise<Page<m.FileRefusal>>;
+    /** The real-time changes after `cursor`; read on from the page's `next_cursor` (also when it is empty). */
+    changes(options?: {
+        cursor?: string;
+    }): Promise<Page<m.FileChange>>;
+}
+/** Every shield: what each has in common (the list, one shield, its events, its settings and its add-ons'
+ * additions, each by the shield's id); each shield of its own is a part named after it (`network`, `files`). */
+export declare class Shields extends Namespace {
+    readonly network: NetworkShield;
+    readonly files: FileShield;
+    constructor(c: Requester);
+    list(): Promise<Page<m.ShieldStatus>>;
+    get(id: string): Promise<m.ShieldStatus>;
+    /** The shield's local events report, newest first (never the person's request in a list). */
+    events(id: string): Promise<Page<m.ShieldEvent>>;
+    /** One event whole (the person's request and its story, which never quotes it) by its `event_id`, while the person's
+     * conversation-text switch allows this program (else `ScopeRefused`). */
+    event(id: string, eventId: string): Promise<m.ShieldEvent>;
+    /** The shield's settings form (its fields, the engage switch first) and its saved values. */
+    settings(id: string): Promise<m.ShieldSettingsForm>;
+    /** Switch the shield on or off and/or replace some fields' values (by key), or remove stored entries not in force
+     * (by key, their text). What is not named is kept; turning protection down waits for the person. */
+    setSettings(id: string, options: {
+        enabled?: boolean;
+        values?: Record<string, string[]>;
+        removeUnreadable?: Record<string, string[]>;
+    }): Promise<Change<m.ShieldSettingsForm>>;
+    /** What installed add-ons serve on this shield: each addition's method, query names and data's JSON Schema. */
+    additions(id: string): Promise<Page<m.ShieldAdditionInfo>>;
+    /** Read addition `name` (it only reads); `params` are its own query names (the listing's). Its `data` is the add-on's
+     * record as JSON: decode it with your own type or the listing's schema. */
+    addition(id: string, name: string, params?: Record<string, string>): Promise<m.ShieldAddition>;
+    /** Send `body` (the add-on's own) to addition `name`; one that may turn protection down waits for the person. */
+    changeAddition(id: string, name: string, body: Record<string, unknown>): Promise<Change<m.ShieldAddition>>;
+}

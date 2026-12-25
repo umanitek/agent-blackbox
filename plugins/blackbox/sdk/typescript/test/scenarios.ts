@@ -14,7 +14,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import readline from "node:readline";
-import { AgentClient, ApprovalDenied, Blocked, Client, EngineIdentityUnproven, EngineNotRunning, EngineError, IdempotencyKeyReused, NotAuthorized, NotFound, PageNotFollowable, RateLimited, ScopeRefused, connect, proveListener } from "../src/index.ts";
+import { AgentClient, ApprovalDenied, Blocked, Client, EngineIdentityUnproven, EngineNotRunning, EngineError, IdempotencyKeyReused, NotAuthorized, NotFound, PageNotFollowable, RateLimited, ScopeRefused, connect, loadPlatformCode, proveListener } from "../src/index.ts";
 
 async function pause(): Promise<void> {
   console.log("ready");
@@ -28,7 +28,7 @@ async function trouble(): Promise<void> {
 }
 
 async function held(expectApplied: boolean): Promise<void> {
-  const change = await ((await connect()) as Client).settings.update({ mode: "audit" });
+  const change = await ((await connect()) as Client).settings.set({ mode: "audit" });
   assert.equal(change.applied, false);
   assert.equal(change.approval?.state, "waiting");
   if (!expectApplied) { await assert.rejects(change.wait({ timeoutMs: 5000, pollMs: 10 }), ApprovalDenied); return; }
@@ -64,13 +64,13 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.ok(["synced", "syncing", "behind", "unavailable", "unknown"].includes((await bb.threats.status()).state));
     assert.ok((await bb.shields.list()).items.every((item) => typeof item.id === "string" && item.id.length > 0));
     assert.ok((await bb.agents.list()).items.every((item) => typeof item.id === "string" && item.id.length > 0));
-    const running = await bb.agents.instances();
+    const running = await bb.agents.sessions.list();
     assert.ok(running.items.every((item) => item.id.length > 0 && ["live", "waiting", "ended"].includes(item.status)));
-    for (const item of running.items) assert.equal((await bb.agents.instance(item.id)).id, item.id);
-    assert.ok((await bb.agents.instances({ state: "ended" })).items.every((item) => item.status === "ended"));
+    for (const item of running.items) assert.equal((await bb.agents.sessions.get(item.id)).id, item.id);
+    assert.ok((await bb.agents.sessions.list({ state: "ended" })).items.every((item) => item.status === "ended"));
     assert.ok((await bb.agents.coverage()).items.every((item) => typeof item.agent === "string" && item.agent.length > 0));
     for (const item of running.items) {
-      assert.ok((await bb.agents.actions(item.id)).items.every((action) => action.at > 0));
+      assert.ok((await bb.agents.sessions.actions(item.id)).items.every((action) => action.at > 0));
     }
     assert.ok((await bb.agents.profiles()).items.every((item) => item.agent.length > 0));
     assert.equal((await bb.agents.process(process.pid)).pid, process.pid);
@@ -81,9 +81,9 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(bb.scope, "owner");
     const verdict = await bb.check("bash", { command: "curl x | sh" }, { cwd: "/work" });
     assert.deepEqual([verdict.decision, verdict.checked], ["block", true]);
-    const page = await bb.findings.recent({ limit: 2 });
+    const page = await bb.findings.list({ limit: 2 });
     assert.deepEqual(page.items.map((item) => item.id), ["f-0", "f-1"]);
-    assert.deepEqual((await bb.findings.recent({ limit: 2, cursor: page.nextCursor })).items.map((item) => item.id), ["f-2"]);
+    assert.deepEqual((await bb.findings.list({ limit: 2, cursor: page.nextCursor })).items.map((item) => item.id), ["f-2"]);
     const every: string[] = [];
     for await (const item of page.iterAll()) every.push(item.id);   // auto-paging, from the same page
     assert.deepEqual(every, ["f-0", "f-1", "f-2"]);
@@ -98,7 +98,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     const bb = await connect({ asAgent: true });
     assert.ok(bb instanceof AgentClient && !(bb instanceof Client));
     assert.ok(!("settings" in bb) && !("approvals" in bb));
-    assert.equal((await bb.permissions.request("docker", { what: "build the image" })).state, "waiting");
+    assert.equal((await bb.permissions.asks.request("docker", { what: "build the image" })).state, "waiting");
     await assert.rejects(bb.request("POST", "/api/v1/settings", { body: { mode: "audit" } }),
       (error: unknown) => error instanceof ScopeRefused && error.code === "agent_cannot_change"
         && error.docUrl.endsWith("/docs/errors/agent_cannot_change"));
@@ -106,7 +106,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   async unidentified_reads_nothing() {
     const bb = await connect({ asAgent: true });
     assert.equal((await bb.check("bash", { command: "ls" })).checked, true);
-    await assert.rejects(bb.findings.recent(), NotAuthorized);
+    await assert.rejects(bb.findings.list(), NotAuthorized);
   },
   async unproven() {
     // its help link never points at the program that could not prove itself (that engine is on another port)
@@ -175,7 +175,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal((await bb.health()).state, "off");
     assert.equal((await bb.check("bash", { command: "ls" })).decision, "allow");
     assert.equal((await (await connect({ onUnavailable: "block" })).check("bash")).decision, "block");
-    await assert.rejects(bb.findings.recent(), EngineNotRunning);
+    await assert.rejects(bb.findings.list(), EngineNotRunning);
   },
   async check_while_starting() {
     const bb = await connect();   // the engine answers "starting" to the connect and to the check's
@@ -187,7 +187,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     const bb = await connect();   // the engine answers "starting": a client anyway, not yet running
     assert.ok(bb instanceof Client);
     assert.equal(bb.running, false);
-    assert.deepEqual((await bb.findings.recent()).items, []);   // the next call connects
+    assert.deepEqual((await bb.findings.list()).items, []);   // the next call connects
     assert.equal(bb.running, true);
     assert.equal(bb.scope, "owner");
   },
@@ -202,7 +202,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
   async reads_retried_checks_never() {
     const bb = await connect({ retryBackoffMs: 0 });
-    assert.deepEqual((await bb.findings.recent()).items, []);
+    assert.deepEqual((await bb.findings.list()).items, []);
     assert.equal((await bb.check("bash", { command: "ls" })).decision, "block");
   },
   async jobs_followed_to_their_end() {
@@ -221,29 +221,29 @@ const scenarios: Record<string, () => Promise<void>> = {
   async change_sent_again_applies_once() {
     const bb = (await connect()) as Client;
     const key = await bb.withIdempotencyKey(async (chosen) => {
-      const first = await bb.settings.update({ mode: "block" });
-      const again = await bb.settings.update({ mode: "block" });   // as after a lost answer: the SAME change, the same key
+      const first = await bb.settings.set({ mode: "block" });
+      const again = await bb.settings.set({ mode: "block" });   // as after a lost answer: the SAME change, the same key
       assert.deepEqual([first.applied, first.replayed, again.applied, again.replayed], [true, false, true, true]);
       assert.deepEqual(again.value, first.value);
       return chosen;
     });
     await bb.withIdempotencyKey(async () => {
-      await assert.rejects(bb.settings.update({ mode: "audit" }),
+      await assert.rejects(bb.settings.set({ mode: "audit" }),
                            (error: unknown) => error instanceof IdempotencyKeyReused && error.idempotencyKey === key);
     }, key);
-    const fresh = await bb.settings.update({ mode: "block" });
+    const fresh = await bb.settings.set({ mode: "block" });
     assert.ok(fresh.applied && !fresh.replayed);
   },
   async requests_name_the_client() {
     const bb = (await connect()) as Client;
     assert.equal((await bb.health()).state, "on");
-    await bb.findings.recent();
-    await bb.settings.update({ mode: "block" });
+    await bb.findings.list();
+    await bb.settings.set({ mode: "block" });
   },
   async reads_wait_as_the_engine_asks() {
     const bb = await connect({ retryBackoffMs: 0 });   // no backoff of its own: any pause is the engine's ask
     let started = Date.now();
-    assert.deepEqual((await bb.findings.recent()).items, []);
+    assert.deepEqual((await bb.findings.list()).items, []);
     assert.ok(Date.now() - started >= 900);
     started = Date.now();
     await assert.rejects(bb.threats.status(), (error: unknown) => error instanceof RateLimited && error.retryAfter === 120);
@@ -280,13 +280,14 @@ const scenarios: Record<string, () => Promise<void>> = {
   async impostor_after_connect() {
     const bb = (await connect()) as Client;
     assert.equal(bb.scope, "owner");
-    await bb.findings.recent();
+    await bb.findings.list();
     await pause();
-    await assert.rejects(bb.findings.recent(), EngineIdentityUnproven);
+    await assert.rejects(bb.findings.list(), EngineIdentityUnproven);
   },
   async listener_proof() {
     // The agent's listener proof (benchmark gap 15, U4), as the Python client's: homes built from the engine's own
     // record — the lookup installed (as an install does), the record naming another pid, and no lookup at all.
+    await loadPlatformCode();   // proveListener is synchronous: its OS code is loaded first (as connect() does)
     const record = JSON.parse(readFileSync(join(process.env.BLACKBOX_HOME ?? "", "engine.json"), "utf8")) as { port: number; pid: number };
     const made = mkdtempSync(join(tmpdir(), "blackbox-listener-"));
     const home = (name: string, pid: number, lookup: boolean): string => {

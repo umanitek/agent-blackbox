@@ -218,6 +218,13 @@ class Judged:
     notes: tuple[str, ...] = ()               # what could not be checked ("dependencies not checked: …")
 
 
+def judge_here(body: Any) -> tuple[dict[str, Any], Optional[Judged]]:
+    """:func:`judge` made in the agent's hook runner itself (``judge_here``: the engine's verdict could not be had),
+    where no question reaches the person (``kernel.action_context.judging_here``)."""
+    with action_context.judging_here():
+        return judge(body)
+
+
 def judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], Optional[Judged]]:
     """:func:`_judge`'s answer — and, when it did not finish on a tool call while a plain call of the same agent is
     judged, a refusal: that call was not checked (``guard.refused_unjudged``). Raises when Blackbox itself is broken."""

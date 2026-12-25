@@ -2,15 +2,18 @@
 
 Usage::
 
-    page = bb.findings.recent(limit=20)          # Page[Finding]: .items, .next_cursor
-    change = bb.settings.update(mode="audit")    # Change: applied at once, or held for the person
+    page = bb.findings.list(limit=20)            # Page[Finding]: .items, .next_cursor
+    change = bb.settings.set(mode="audit")       # Change: applied at once, or held for the person
     if not change.applied:
         change = change.wait(timeout=120)        # resends the same change once the person said yes
 
 Each method is one v1 operation (``routes.ROUTES``) and returns the generated records. A change the
 engine holds for the person comes back as a :class:`Change` with its :class:`~models.Approval`, never as
 an error. The owner :class:`~client.Client` has every namespace; an :class:`~client.AgentClient` only the
-self-scoped ones (the engine's connection rule): its own findings, its own asks, threat lookups.
+self-scoped ones (the engine's connection rule): its own findings, sessions and asks, threat lookups.
+
+The layout (one subject per place, up to about 15 calls a place; every shield under ``bb.shields``) is held by
+``plugins/blackbox/sdk/placement.json``: each call's path and the operation it reaches.
 
 Not here on purpose: the assistant and per-shield actions.
 """
@@ -102,11 +105,18 @@ class _Namespace:
                       replayed=answer.replayed)
 
 
-class Findings(_Namespace):
+class AgentFindings(_Namespace):
     """What Blackbox found, newest first (an agent sees only its own)."""
 
-    def recent(self, *, limit: int = 20, cursor: Optional[str] = None) -> Page[models.Finding]:
+    def list(self, *, limit: int = 20, cursor: Optional[str] = None) -> Page[models.Finding]:
         return self._list(_op("findings.recent"), models.Finding, limit=limit, cursor=cursor)
+
+    def get(self, finding_id: str) -> models.Finding:
+        return self._get(_op("findings.get", finding_id), models.Finding)
+
+
+class Findings(AgentFindings):
+    """Every finding (the person's programs), and the calls about one occurrence of a finding."""
 
     def occurrence(self, occurrence: str, *, conversation: bool = False) -> models.FindingConversation:
         """One finding occurrence (``Finding.occurrence``); *conversation*: the conversation around it too, while the
@@ -114,69 +124,51 @@ class Findings(_Namespace):
         return self._get(_op("findings.occurrence", occurrence), models.FindingConversation,
                          include="conversation" if conversation else None)
 
-    def local_graph(self, *, sessions: int = 60) -> models.LocalGraph:
-        """This machine's agent sessions for the Local graph tab, newest first, each with its events and threats; no
-        conversation text (read it by a threat's ``occurrence`` with :meth:`occurrence`). Owner only."""
-        return self._get(_op("findings.local_graph"), models.LocalGraph, sessions=sessions)
-
     def watch_suggestion(self, occurrence: str) -> models.WatchSuggestion:
         """A watch rule pre-filled from one stored finding (the host or package it names; ``suggested`` False when
         none). Owner only."""
         return self._get(_op("findings.watch", occurrence), models.WatchSuggestion)
 
-    def get(self, finding_id: str) -> models.Finding:
-        return self._get(_op("findings.get", finding_id), models.Finding)
 
 
 class AgentPermissions(_Namespace):
-    """An agent's own permissions and asks."""
+    """An agent's own permissions; its asks are the part ``.asks``."""
+
+    def __init__(self, connection):
+        super().__init__(connection)
+        self.asks = self._asks(connection)
+
+    def _asks(self, connection) -> AgentAsks:
+        return AgentAsks(connection)
 
     def list(self, *, agent: Optional[str] = None) -> Page[models.Permission]:
         return self._list(_op("permissions.list"), models.Permission, agent=agent)
 
-    def requests(self) -> Page[models.Ask]:
-        return self._list(_op("permissions.requests"), models.Ask)
-
-    def request(self, capability: str, *, what: str = "", reason: str = "") -> models.Ask:
-        """Ask the person for a permission this agent does not have."""
-        answer = self._send(_op("permissions.request"), body={"capability": capability, "what": what, "reason": reason})
-        return models.Ask.from_json(answer.body)
 
 
 class OwnAgents(_Namespace):
-    """The agent sessions a caller may read: code an agent runs gets only its own session and the sub-agents it
-    started (the engine scopes every answer); the person's programs get every one, through :class:`Agents`."""
+    """An agent's ``bb.agents``: only its sessions (the part ``.sessions``: its own session and the sub-agents it
+    started; the engine scopes every answer). The person's programs get every agent and every session, through
+    :class:`Agents`."""
 
-    def instances(self, *, state: str = "live", limit: int = 20, cursor: Optional[str] = None, wait: float = 0,
-                  agent: str = "", project: str = "", since: float = 0, until: float = 0,
-                  outcome: str = "", kind: str = "") -> Page[models.AgentInstance]:
-        """The agent sessions running now (``state="live"``; pass the page's ``next_cursor`` back with ``wait`` seconds,
-        at most 25, to wait for the next change) or ended (``"ended"``, newest first, a page at a time, narrowed by
-        ``agent``, ``project``, ``since`` / ``until``, ``outcome`` (refused, too-late or stopped) and ``kind``: session,
-        the default, sub-agent, or all: each session followed by its sub-agents). An agent's own client sees only its
-        own instance."""
-        return self._list(_op("agents.instances"), models.AgentInstance, state=state, limit=limit, cursor=cursor,
-                          wait=wait or None, agent=agent or None, project=project or None, since=since or None,
-                          until=until or None, outcome=outcome or None, kind=kind or None)
+    def __init__(self, connection):
+        super().__init__(connection)
+        self.sessions = self._sessions(connection)
 
-    def instance(self, instance_id: str) -> models.AgentInstance:
-        return self._get(_op("agents.instance", instance_id), models.AgentInstance)
+    def _sessions(self, connection) -> AgentSessions:
+        return AgentSessions(connection)
 
-    def actions(self, instance_id: str, *, limit: int = 50, cursor: Optional[str] = None) -> Page[models.AgentAction]:
-        """An instance's timeline, oldest first, a page at a time; never a prompt's text."""
-        return self._list(_op("agents.instance_actions", instance_id), models.AgentAction, limit=limit,
-                          cursor=cursor)
 
 
 class Agents(OwnAgents):
-    """The agents on this machine (the person's programs): every session, and the calls only they may make."""
+    """The agents on this machine (the person's programs): their protection, hooks, config profiles and processes;
+    every session is the part ``.sessions``."""
+
+    def _sessions(self, connection) -> Sessions:
+        return Sessions(connection)
 
     def list(self) -> Page[models.Agent]:
         return self._list(_op("agents.list"), models.Agent)
-
-    def history_facets(self, *, kind: str = "session") -> models.AgentHistoryFacets:
-        """The agents and project folders a history view of *kind* (session or sub-agent) offers to narrow by."""
-        return self._get(_op("agents.history_facets"), models.AgentHistoryFacets, kind=kind)
 
     def profiles(self) -> Page[models.AgentProfile]:
         """Every config home of every agent: whether Blackbox's hooks are in it and what keeps them from running."""
@@ -216,7 +208,7 @@ class Agents(OwnAgents):
         """The Connected agents strip: one card per protected agent, whether it is active and its findings."""
         return self._list(_op("agents.connected"), models.ConnectedAgent)
 
-    def attach_coverage(self) -> models.AgentAttachCoverage:
+    def auto_protection(self) -> models.AgentAttachCoverage:
         """Whether new agents are protected automatically, the agents not protected, and the recent automatic ones."""
         return self._get(_op("agents.attach_coverage"), models.AgentAttachCoverage)
 
@@ -228,61 +220,19 @@ class Agents(OwnAgents):
     def rescan(self) -> models.Job:
         return models.Job.from_json(self._send(_op("agents.rescan"), body={}).body)
 
-    def kept_prompt(self, instance_id: str, entry: str) -> models.KeptPrompt:
-        """A prompt the person chose to keep, as one timeline entry (``AgentAction.entry_id``), while the person's
-        conversation-text switch allows this program (else ``ScopeRefused``) and recording is on (else ``NotFound``)."""
-        return self._get(_op("agents.kept_prompt", instance_id), models.KeptPrompt, entry=entry)
-
-    def kept_prompts(self, instance_id: str, entries: Sequence[str]) -> Page[models.KeptPrompt]:
-        """Several kept prompts of one instance in one read (up to 500 ``AgentAction.entry_id`` values): each that
-        holds kept text, in the order asked, under ``kept_prompt``'s rules (the switch, recording on)."""
-        return self._list(_op("agents.kept_prompts", instance_id), models.KeptPrompt, entries=",".join(entries))
-
-    def prompt_text(self) -> models.PromptTextState:
-        """Whether the text of the person's prompts is kept, for how long, since when and how many entries still hold
-        some; never a prompt's text (the switch itself is ``settings.update(record_prompt_text=...)``)."""
-        return self._get(_op("agents.prompt_text"), models.PromptTextState)
-
     def forget(self, agent_id: str) -> Change[models.Agent]:
         """Re-trust a developer's own agent (``custom:<name>``): the next use from your own program binds its name
         again. It waits for the person (``Change.wait``)."""
         return self._change(_op("agents.forget", agent_id), {}, models.Agent)
 
 
-class FileShield(_Namespace):
-    """File Shield: the files and folders protected from agents, its refusals and real-time changes, and the OS sandbox.
-    Every call is the owner's. Protecting is at once; stopping protection waits for the person (``Change.wait``)."""
-
-    def protected(self) -> Page[models.ProtectedItem]:
-        return self._list(_op("shields.files.protected"), models.ProtectedItem)
-
-    def protect(self, path: str) -> Change[Page[models.ProtectedItem]]:
-        """Protect one more file or folder (from ``~/`` or ``/``); the change's value is the protected list."""
-        return self._change(_op("shields.files.protect"), {"path": path}, models.ProtectedItem, many=True)
-
-    def unprotect(self, path: str) -> Change[Page[models.ProtectedItem]]:
-        """Stop protecting *path*: it turns protection down, so it waits for the person."""
-        return self._change(_op("shields.files.unprotect"), {"path": path}, models.ProtectedItem,
-                            many=True)
-
-    def refusals(self, *, limit: int = 50) -> Page[models.FileRefusal]:
-        return self._list(_op("shields.files.refusals"), models.FileRefusal, limit=limit)
-
-    def changes(self, *, cursor: str = "") -> Page[models.FileChange]:
-        """The real-time changes after *cursor*; read on from the page's ``next_cursor`` (also when it is empty)."""
-        return self._list(_op("shields.files.changes"), models.FileChange, cursor=cursor or None)
-
-    def sandbox(self) -> models.SandboxStatus:
-        return self._get(_op("shields.files.sandbox"), models.SandboxStatus)
-
-    def open_in_sandbox(self, app: str) -> Change[models.SandboxOpened]:
-        """Relaunch GUI editor *app* (``cursor`` | ``windsurf``) inside the sandbox."""
-        return self._change(_op("shields.files.open"), {"app": app}, models.SandboxOpened)
-
-
 # WHY here, not at the top: each builds on _Namespace, Change and Page above.
+from ._namespaces import arguments
+from ._namespaces.asks import AgentAsks, Asks
+from ._namespaces.files import FileSandbox, FileShield
+from ._namespaces.sessions import AgentSessions, Sessions
 from ._namespaces.approvals import Approvals
-from ._namespaces.network import NetworkShield
+from ._namespaces.network import NetworkFreeze, NetworkPosture, NetworkRemote, NetworkShield, NetworkSsh
 from ._namespaces.notifications import Notifications
 from ._namespaces.permissions import Permissions
 
@@ -321,22 +271,22 @@ class Shields(_Namespace):
 
     def change_addition(self, shield_id: str, name: str, body: Mapping[str, Any]) -> Change[models.ShieldAddition]:
         """Send *body* (the add-on's own) to addition *name*; one that may turn protection down waits for the person."""
-        return self._change(_op("shields.change_addition", shield_id), {"name": name, "body": dict(body)},
+        return self._change(_op("shields.change_addition", shield_id), {"name": name, "body": arguments.mapping("body", body)},
                             models.ShieldAddition)
 
     def settings(self, shield_id: str) -> models.ShieldSettingsForm:
         """The shield's settings form (its fields, the engage switch first) and its saved values."""
         return self._get(_op("shields.settings", shield_id), models.ShieldSettingsForm)
 
-    def update_settings(self, shield_id: str, *, enabled: Optional[bool] = None,
+    def set_settings(self, shield_id: str, *, enabled: Optional[bool] = None,
                         values: Optional[Mapping[str, Sequence[str]]] = None,
                         remove_unreadable: Optional[Mapping[str, Sequence[str]]] = None,
                         ) -> Change[models.ShieldSettingsForm]:
         """Switch the shield on or off and/or replace some fields' *values* (by key), or remove stored entries not in
         force (by key, their text). What is not named is kept; turning protection down waits for the person."""
-        def pairs(found: Optional[Mapping[str, Sequence[str]]]) -> list:
-            return [{"key": key, "values": list(each)} for key, each in (found or {}).items()]
-        body: dict = {"values": pairs(values), "remove_unreadable": pairs(remove_unreadable)}
+        def pairs(name: str, found: Optional[Mapping[str, Sequence[str]]]) -> list:
+            return [{"key": key, "values": each} for key, each in arguments.lists_by_key(name, found or {})]
+        body: dict = {"values": pairs("values", values), "remove_unreadable": pairs("remove_unreadable", remove_unreadable)}
         if enabled is not None:
             body["enabled"] = enabled
         return self._change(_op("shields.update_settings", shield_id), body, models.ShieldSettingsForm)
@@ -349,7 +299,7 @@ class Protection(_Namespace):
         return self._get(_op("protection.get"), models.ProtectionState)
 
     def set(self, *, stopped: bool) -> Change[models.ProtectionState]:
-        return self._change(_op("protection.set"), {"stopped": bool(stopped)}, models.ProtectionState)
+        return self._change(_op("protection.set"), {"stopped": arguments.switch("stopped", stopped)}, models.ProtectionState)
 
 
 # WHY here, not at the top: they build on _Namespace and _op above (split out by the size alarm).
@@ -364,19 +314,31 @@ __all__ = [
     "MAX_JOB_POLL",
     "POLL_SECONDS",
     "Activity",
+    "AgentAsks",
+    "AgentFindings",
     "AgentPermissions",
+    "AgentSessions",
     "Agents",
     "Approvals",
+    "Asks",
     "Change",
+    "FileSandbox",
+    "FileShield",
     "Findings",
     "Jobs",
+    "NetworkFreeze",
+    "NetworkPosture",
+    "NetworkRemote",
     "NetworkShield",
+    "NetworkSsh",
     "Notifications",
     "Overview",
+    "OwnAgents",
     "OwnerThreats",
     "Page",
     "Permissions",
     "Protection",
+    "Sessions",
     "Settings",
     "Shields",
     "Threats",

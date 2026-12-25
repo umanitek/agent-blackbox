@@ -78,3 +78,8 @@ def responsible_pid(pid: int) -> int:
 def agent_scope(pid: int) -> str:
     """Not supported here (LES-160)."""
     return f"not-supported: no agent sandbox scope on {sys.platform}"
+
+
+def package_preload(_pid: int, _name: str, _value: str) -> bool:
+    """Not answered on this system: False, so the preload still refuses pairing (LES-160)."""
+    return False

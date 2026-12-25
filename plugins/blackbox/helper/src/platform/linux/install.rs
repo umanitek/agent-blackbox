@@ -57,6 +57,10 @@ const PREVIOUS: &str = "blackbox-netd.previous";
 /// as the launcher when started under this name (`src/bin/blackbox-netd.rs`) — no second
 /// download to verify, and root-owned, so no agent can replace it.
 pub const SANDBOX_NAME: &str = "blackbox-sandbox";
+/// The no-op the dashboard's password dialog confirms with, beside the helper: a copy of the SAME checked program, which
+/// does nothing and answers 0 when started under this name (`src/bin/blackbox-netd.rs`). It exists so the dialog says
+/// Blackbox's own message (`polkit_action`: `org.blackbox.confirm` names this path) instead of polkit's "run /bin/true".
+pub const CONFIRM_NAME: &str = "blackbox-confirm";
 
 /// Where the helper lives on this machine; [`Layout::system`] is the real one, tests use a temporary one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +200,7 @@ fn put_in_place(args: &InstallArgs, copy: &Path, layout: &Layout, systemd: &dyn 
     fs::set_permissions(&incoming, fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
     fs::rename(&incoming, &layout.binary).map_err(|error| format!("{}: {error}", layout.binary.display()))?;
     place_sandbox(layout);
+    place_confirm(layout);
     let key = ensure_key(&layout.home)?;
     if let (Some(folder), Some(owner)) = (&args.key_for, args.owner) {
         hand_key_to(folder, owner, &key)?;
@@ -282,11 +287,25 @@ fn place_sandbox(layout: &Layout) {
     }
 }
 
+/// The dialog's no-op beside the helper ([`CONFIRM_NAME`]). Fail-open: without it the dashboard confirms with
+/// `/bin/true` and polkit's own message, said, and the helper's install never fails for it.
+fn place_confirm(layout: &Layout) {
+    let confirm = layout.binary.with_file_name(CONFIRM_NAME);
+    let incoming = layout.binary.with_file_name(format!(".{CONFIRM_NAME}.incoming"));
+    let placed = fs::copy(&layout.binary, &incoming)
+        .and_then(|_| fs::set_permissions(&incoming, fs::Permissions::from_mode(0o755)))
+        .and_then(|()| fs::rename(&incoming, &confirm));
+    if let Err(error) = placed {
+        let _ = fs::remove_file(&incoming);
+        eprintln!("blackbox-netd: the password dialog's program could not be placed ({error}); the dialog keeps polkit's own message");
+    }
+}
+
 /// Writes Blackbox's own polkit action for the installed helper (DEC-355). WHY never an install failure: the action
 /// only gives the dashboard's Set up dialog Blackbox's own message; without it pkexec still asks with polkit's own.
 /// True when it was written (so SELinux labels it too).
 fn write_polkit_action(layout: &Layout) -> bool {
-    match super::polkit_action::write(&layout.polkit_action, &layout.binary) {
+    match super::polkit_action::write(&layout.polkit_action, &layout.binary, &layout.binary.with_file_name(CONFIRM_NAME)) {
         Ok(true) => true,
         Ok(false) => {
             eprintln!("blackbox-netd: this machine has no polkit actions folder: the Set up dialog keeps polkit's own message");
@@ -325,6 +344,7 @@ pub fn uninstall_from(layout: &Layout, systemd: &dyn Systemd, put_back: &dyn Fn(
         }
     }
     let _ = fs::remove_file(layout.binary.with_file_name(SANDBOX_NAME));
+    let _ = fs::remove_file(layout.binary.with_file_name(CONFIRM_NAME));
     if let Some(folder) = layout.binary.parent() {
         let _ = fs::remove_dir(folder);   // only when empty: another Blackbox program may live there
     }
@@ -402,6 +422,18 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(&layout.receipt).unwrap(), format!("sha256 {}\nversion {}\n", hex::encode(Sha256::digest(b"new helper")), crate::install_steps::VERSION));
         assert!(systemd.state.borrow().active && systemd.state.borrow().relabelled.len() == 2, "labelled for SELinux, started");
         assert!(fs::read_dir(&layout.lib).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".netd-staging")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_dialogs_no_op_is_the_same_checked_program_beside_it_and_leaves_with_it() {
+        let (dir, layout) = layout("confirm");
+        install_into(&args_for(&dir, b"new helper"), &layout, &FakeSystemd::default(), &no_put_back).unwrap();
+        let confirm = layout.binary.with_file_name(CONFIRM_NAME);
+        assert_eq!(fs::read(&confirm).unwrap(), b"new helper", "a copy of the checked bytes, no second download");
+        assert_eq!(fs::metadata(&confirm).unwrap().permissions().mode() & 0o777, 0o755);
+        uninstall_from(&layout, &FakeSystemd::default(), &Vec::new).unwrap();
+        assert!(!confirm.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

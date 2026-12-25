@@ -13,7 +13,7 @@ bb = blackbox.connect()
 
 for agent in bb.agents.list().items:
     print(f"{agent.name}: {'protected' if agent.protected else 'not protected'}")
-for session in bb.agents.instances().items:
+for session in bb.agents.sessions.list().items:
     print(f"running now: {session.agent} in {session.project}")
 for row in bb.agents.coverage().items:
     print(f"{row.name} hooks: {row.state}")
@@ -28,7 +28,7 @@ const bb = await blackbox.connect();
 for (const agent of (await bb.agents.list()).items) {
   console.log(`${agent.name}: ${agent.protected ? "protected" : "not protected"}`);
 }
-for (const session of (await bb.agents.instances()).items) {
+for (const session of (await bb.agents.sessions.list()).items) {
   console.log(`running now: ${session.agent} in ${session.project}`);
 }
 for (const row of (await bb.agents.coverage()).items) console.log(`${row.name} hooks: ${row.state}`);
@@ -51,20 +51,20 @@ Claude Code hooks: hooked
 | Python | TypeScript | What it does |
 |---|---|---|
 | `bb.agents.list()` | `bb.agents.list()` | the agents here, and whether each is protected |
-| `bb.agents.instances()` | `bb.agents.instances()` | sessions running now; `state="ended"` (`{ state: "ended" }`) for past ones |
-| `bb.agents.instance(id)` | `bb.agents.instance(id)` | one session |
-| `bb.agents.actions(id)` | `bb.agents.actions(id)` | a session's timeline, a page at a time |
+| `bb.agents.sessions.list()` | `bb.agents.sessions.list()` | sessions running now; `state="ended"` (`{ state: "ended" }`) for past ones |
+| `bb.agents.sessions.get(id)` | `bb.agents.sessions.get(id)` | one session |
+| `bb.agents.sessions.actions(id)` | `bb.agents.sessions.actions(id)` | a session's timeline, a page at a time |
 | `bb.agents.coverage()` | `bb.agents.coverage()` | whether Blackbox's hooks are in each agent |
-| `bb.agents.set_hooks(agent, on=True)` | `bb.agents.setHooks(agent, on)` | install a coding agent's hooks, or remove them (removing waits for the person) |
+| `bb.agents.set_hooks(agent, on=True)` | `bb.agents.setHooks(agent, { on })` | install a coding agent's hooks, or remove them (removing waits for the person) |
 | `bb.agents.map()` | `bb.agents.map()` | what Blackbox protects in each coding agent: each OS, launch mode and layer, and whether it was tested |
 | `bb.agents.profiles()` | `bb.agents.profiles()` | each agent's settings folders, and what keeps the hooks from running there |
 | `bb.agents.process(pid)` | `bb.agents.process(pid)` | which session a process belongs to: `exists` (it is running now) and `owned` (an agent's session owns the pid) apart |
-| `bb.agents.protect(id, on=True)` | `bb.agents.protect(id, on)` | protect an agent, or stop (stopping waits for the person) |
+| `bb.agents.protect(id, on=True)` | `bb.agents.protect(id, { on })` | protect an agent, or stop (stopping waits for the person) |
 | `bb.agents.rescan()` | `bb.agents.rescan()` | look for agents again |
 | `bb.agents.forget(id)` | `bb.agents.forget(id)` | re-trust one of your own agents (`custom:<name>`), held for the person |
-| `bb.agents.kept_prompts(id, entries)` | `bb.agents.keptPrompts(id, entries)` | several kept prompts of one session in one read (up to 500), under the same setting |
-| `bb.agents.prompt_text()` | `bb.agents.promptText()` | whether prompt text is kept, since when, and how many entries still hold some |
-| `bb.agents.kept_prompt(id, entry)` | `bb.agents.keptPrompt(id, entry)` | a prompt the person chose to keep, under the [conversation-text setting](settings.md#conversation-text) |
+| `bb.agents.sessions.kept_prompts(id, entries)` | `bb.agents.sessions.keptPrompts(id, entries)` | several kept prompts of one session in one read (up to 500), under the same setting |
+| `bb.agents.sessions.prompt_text()` | `bb.agents.sessions.promptText()` | whether prompt text is kept, since when, and how many entries still hold some |
+| `bb.agents.sessions.kept_prompt(id, entry)` | `bb.agents.sessions.keptPrompt(id, entry)` | a prompt the person chose to keep, under the [conversation-text setting](settings.md#conversation-text) |
 
 A timeline never holds a prompt's text. Only `kept_prompt` reads one, only from the person's own
 program, only when the person allows it, and every read is audited first.

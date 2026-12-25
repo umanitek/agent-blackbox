@@ -15,7 +15,7 @@ because asking is a different concern from compiling.
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Callable, Iterable, Optional, Sequence
 
 from ...kernel import threat_ids
 from ...kernel.store import StoreClient, current_store_url
@@ -72,18 +72,7 @@ class LiveAnswering:
         therefore beats community by construction. A lookup that could not tell
         keeps that outcome even when the dict filled a hit. A verified graph that is
         configured and no lookup can run against: :meth:`_without_lookup`."""
-        lookup = self.live_lookup()
-        if lookup is not None:
-            answer = lookup.dependencies(candidates)
-            if answer.known and first_load.still_loading(self.context_graph_id):
-                # No row in a copy still arriving is not "clean" (BB-012); the hits found stand.
-                answer = LookupAnswer(answer.rules, COULD_NOT_TELL, first_load.STILL_LOADING)
-        elif self.context_graph_id and self.verified_scope is None and not getattr(self, "read_whole_for_action", False):
-            # A verified graph is configured and no refresh has built a scope yet. An action-scoped
-            # read that came back whole has answered for its packages, and stays "clean".
-            answer = LookupAnswer({}, COULD_NOT_TELL, NOT_LOADED)
-        else:
-            answer = self._without_lookup()
+        answer = self._live_answer(lambda lookup: lookup.dependencies(candidates))
         keys = [threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates]
         ranges = threat_ids.version_ranges(candidates)   # a range admits every compiled version it could install
         keys += [key for key in (self.dependency if ranges else ()) if threat_ids.in_version_range(key, ranges)]
@@ -92,9 +81,35 @@ class LiveAnswering:
     def ioc_rules(self, identifiers: Sequence[str]) -> LookupAnswer:
         """Rules among these ``ioc:type:value`` identifiers (see :meth:`dependency_rules`
         for the live-then-compiled precedence and the outcome)."""
-        lookup = self.live_lookup()
-        answer = lookup.iocs(identifiers) if lookup else self._without_lookup()
+        answer = self._live_answer(lambda lookup: lookup.iocs(identifiers))
         return _fill_from_dict(answer, identifiers, self.ioc)
+
+    def package_rules(self, packages: Sequence[tuple[str, str]]) -> LookupAnswer:
+        """Rules of these ``(ecosystem, name)`` packages, any version (``VerifiedLookup.packages``), under the one
+        outcome rule (:meth:`_live_answer`), the compiled ``dependency`` dict filling the keys the live lookup did not.
+        WHY a scan of the dict: it is keyed by exact version and this asks for every version of a few names, for a
+        person's one lookup (``ruleset.lookup_value``), never on the hook's path."""
+        answer = self._live_answer(lambda lookup: lookup.packages(packages))
+        prefixes = {threat_ids.dependency_key(ecosystem, name, "") for ecosystem, name in packages}
+        keys = [key for key in self.dependency if key.rpartition("@")[0] + "@" in prefixes]
+        return _fill_from_dict(answer, keys, self.dependency)
+
+    def _live_answer(self, ask: Callable[[VerifiedLookup], LookupAnswer]) -> LookupAnswer:
+        """THE outcome rule for a package or an indicator: the live lookup's answer (*ask*), where no row in a copy
+        still on its first download is could-not-tell with the hits it found (BB-012, LES-159; an indicator followed
+        no such rule and read "not listed" at 76 of 2,815 assets, BB-PENDING-702925); before any refresh built a
+        scope for a configured graph, could-not-tell (NOT_LOADED); with no live lookup, :meth:`_without_lookup`."""
+        lookup = self.live_lookup()
+        if lookup is not None:
+            answer = ask(lookup)
+            if answer.known and first_load.still_loading(self.context_graph_id):
+                answer = LookupAnswer(answer.rules, COULD_NOT_TELL, first_load.STILL_LOADING)
+            return answer
+        if self.context_graph_id and self.verified_scope is None and not getattr(self, "read_whole_for_action", False):
+            # A verified graph is configured and no refresh has built a scope yet. An action-scoped
+            # read that came back whole has answered for its values, and stays "clean".
+            return LookupAnswer({}, COULD_NOT_TELL, NOT_LOADED)
+        return self._without_lookup()
 
     def verified_subset(self, identifiers: Iterable[str]) -> set:
         """Which of *identifiers* the verified (public) tier lists: compiled public

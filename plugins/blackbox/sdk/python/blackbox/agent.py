@@ -139,7 +139,7 @@ class Agent:
         """Wait up to ``ask_timeout`` for the person's answer to *ask_id*; only "allowed" is yes."""
         deadline, pause = time.monotonic() + self.ask_timeout, threading.Event()
         while True:
-            state = next((ask.state for ask in self._client.permissions.requests().items if ask.id == ask_id), "")
+            state = next((ask.state for ask in self._client.permissions.asks.list().items if ask.id == ask_id), "")
             if state in ("allowed", "denied", "expired") or time.monotonic() >= deadline:
                 return state == "allowed"
             pause.wait(POLL_SECONDS)

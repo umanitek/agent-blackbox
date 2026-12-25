@@ -21,10 +21,13 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import * as discovery from "./discovery.ts";
+import { loadPlatformCode } from "./listener.ts";
 import { Events } from "./events.ts";
 import { decodeHealth, decodeVerdict } from "./generated/decode.ts";
 import type * as m from "./generated/models.ts";
+import * as agentNs from "./agent_namespaces.ts";
 import * as ns from "./namespaces.ts";
+import * as shieldNs from "./shield_namespaces.ts";
 import { Transport, type Answer, type OwnerProof } from "./transport.ts";
 
 export const API = "v1";
@@ -216,25 +219,27 @@ class Link {
 
 /** A client with no secret: what code an agent runs may use. Only the self-scoped namespaces. */
 export class AgentClient implements ns.Requester {
-  readonly findings: ns.Findings;
+  readonly findings: ns.AgentFindings;
   readonly events: Events;
   readonly permissions: ns.AgentPermissions;
   readonly threats: ns.Threats;
-  /** Its own session (an agent's client); the person's client narrows it to every session (`ns.Agents`). */
-  readonly agents: ns.OwnAgents;
+  /** Its own sessions (an agent's client: `agents.sessions`); the person's client narrows it to every agent and every
+   * session (`Agents`). */
+  readonly agents: agentNs.OwnAgents;
   readonly #link: Link;
 
   /** @internal Build it with `connect()`. */
   constructor(link: unknown) {
     this.#link = link as Link;
-    this.findings = new ns.Findings(this);
+    this.findings = this.makeFindings();
     this.events = new Events(this);
     this.agents = this.makeAgents();
     this.permissions = this.makePermissions();
     this.threats = this.makeThreats();
   }
 
-  protected makeAgents(): ns.OwnAgents { return new ns.OwnAgents(this); }
+  protected makeFindings(): ns.AgentFindings { return new ns.AgentFindings(this); }
+  protected makeAgents(): agentNs.OwnAgents { return new agentNs.OwnAgents(this); }
   protected makePermissions(): ns.AgentPermissions { return new ns.AgentPermissions(this); }
   protected makeThreats(): ns.Threats { return new ns.Threats(this); }
 
@@ -327,8 +332,8 @@ export class AgentClient implements ns.Requester {
    * once and answers its first outcome (`Change.replayed`). Use it to retry a change whose answer was lost:
    *
    *   await bb.withIdempotencyKey(async () => {
-   *     try { await bb.settings.update({ mode: "block" }); }
-   *     catch (error) { if (error instanceof EngineConnectionLost) await bb.settings.update({ mode: "block" }); else throw error; }
+   *     try { await bb.settings.set({ mode: "block" }); }
+   *     catch (error) { if (error instanceof EngineConnectionLost) await bb.settings.set({ mode: "block" }); else throw error; }
    *   });
    *
    * Changes are still never retried for you. A key names one change: another change under it is refused
@@ -385,8 +390,9 @@ export class AgentClient implements ns.Requester {
 export class Client extends AgentClient {
   readonly settings: ns.Settings;
   readonly approvals: ns.Approvals;
-  declare readonly agents: ns.Agents;
-  readonly shields: ns.Shields;
+  declare readonly findings: ns.Findings;
+  declare readonly agents: agentNs.Agents;
+  readonly shields: shieldNs.Shields;
   readonly jobs: ns.Jobs;
   readonly protection: ns.Protection;
   readonly notifications: ns.Notifications;
@@ -400,7 +406,7 @@ export class Client extends AgentClient {
     super(link);
     this.settings = new ns.Settings(this);
     this.approvals = new ns.Approvals(this);
-    this.shields = new ns.Shields(this);
+    this.shields = new shieldNs.Shields(this);
     this.jobs = new ns.Jobs(this);
     this.protection = new ns.Protection(this);
     this.notifications = new ns.Notifications(this);
@@ -408,7 +414,8 @@ export class Client extends AgentClient {
     this.overview = new ns.Overview(this);
   }
 
-  protected override makeAgents(): ns.Agents { return new ns.Agents(this); }
+  protected override makeFindings(): ns.Findings { return new ns.Findings(this); }
+  protected override makeAgents(): agentNs.Agents { return new agentNs.Agents(this); }
   protected override admit(method: string, path: string): void {
     if (this.scope === "owner" || !ns.ownerOnly(method, path)) return;
     const why = this.ownerUnavailable || `no owner key this program may use in ${this.home}`;
@@ -433,6 +440,7 @@ export async function connect(options: ConnectOptions & { asAgent: true }): Prom
 export async function connect(options?: ConnectOptions & { asAgent?: false }): Promise<Client>;
 export async function connect(options?: ConnectOptions): Promise<Client | AgentClient>;
 export async function connect(options: ConnectOptions = {}): Promise<AgentClient> {
+  await loadPlatformCode();   // the listener proof's OS code, loaded before any proof a caller makes (listener.ts)
   const env = options.env ?? process.env;
   const link = new Link(discovery.homeFrom(options.home, env), discovery.portFrom(options.port, env),
                         options.asAgent ?? false, settle(options), env);

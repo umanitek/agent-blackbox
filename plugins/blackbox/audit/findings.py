@@ -233,8 +233,11 @@ def readable_findings_count() -> Optional[int]:
 #: Who records File Shield's OS-sandbox refusals: not an agent (any sandboxed agent's program), so
 #: never listed as one (KI-538: the Agents page offered "agent-sandbox" with "Stop protecting").
 SANDBOX_RECORDER = "agent-sandbox"
+#: Who records a finding about a process Blackbox could not tell apart from an agent's (the owner key used from a
+#: process it could not place): no agent, never the Hermes agent a row with no framework reads as (BB-LINUX-PENDING-ab777a).
+UNIDENTIFIED_RECORDER = "unidentified"
 #: Recorders whose logs are not an agent's.
-NOT_AGENTS = frozenset({SANDBOX_RECORDER})
+NOT_AGENTS = frozenset({SANDBOX_RECORDER, UNIDENTIFIED_RECORDER})
 
 
 def local_frameworks() -> list[str]:

@@ -101,7 +101,7 @@ A `check()` is never sent twice, even after a timeout.
 - Do not keep verdicts for later. Rules change, and so does the person's choice.
 - Treat `block` and `ask` as "do not run it now".
 - An `ask` is a question put to the person. Blackbox does not answer `ask` from `check()` yet; handle it anyway. When
-  it does, `verdict.ask_id` (`askId`) names the question, and its answer shows in `bb.permissions.requests()`: that
+  it does, `verdict.ask_id` (`askId`) names the question, and its answer shows in `bb.permissions.asks.list()`: that
   ask's `state` becomes `allowed`, `denied` or `expired`. Run the action only after `allowed`, and check it again
   then. [`bb.agent()`'s guard](protect-your-agent.md) does this wait for you.
 - Show the `message` to the person. It is written for them.

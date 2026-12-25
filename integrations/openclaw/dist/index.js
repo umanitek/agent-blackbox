@@ -1,4 +1,348 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:e07a1ff4cf9e0134facf96ed044c0a03d3c67fdbfcadee57838e67b5015085ad */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:53401780f70107fcf0b98e6c316a7945973d0f99ff9a3f5d8e92b6245ccfdc43 */
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
+};
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// ../../plugins/blackbox/sdk/typescript/dist/platform/owner_group.js
+import { execFileSync } from "node:child_process";
+import * as fs3 from "node:fs";
+import * as os3 from "node:os";
+function systemGroup(gid) {
+  const getent = GETENT_PLACES.find((place) => {
+    try {
+      return fs3.statSync(place).isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (getent === void 0)
+    return null;
+  try {
+    const line = execFileSync(getent, ["group", String(gid)], { encoding: "utf8", timeout: GETENT_TIMEOUT_MS, env: {}, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const fields2 = line.split(":");
+    if (line.includes("\n") || fields2.length < 4 || fields2[2] !== String(gid))
+      return null;
+    return { name: fields2[0], members: fields2[3].split(",").filter((member) => member !== "") };
+  } catch {
+    return null;
+  }
+}
+function entries(file) {
+  try {
+    if (fs3.statSync(file).size > MAX_ACCOUNT_BYTES)
+      return null;
+    return fs3.readFileSync(file, "utf8").split("\n").filter((line) => line && !line.startsWith("#")).map((line) => line.split(":"));
+  } catch {
+    return null;
+  }
+}
+function personalGroup(gid, files = ACCOUNT_FILES) {
+  const uid = process.getuid?.();
+  if (uid === void 0 || gid !== process.getgid?.())
+    return false;
+  const groups2 = entries(files.group);
+  const users = entries(files.passwd);
+  if (groups2 === null || users === null)
+    return false;
+  const listed = groups2.filter((fields2) => fields2.length >= 4 && NUMBER.test(fields2[2]) && Number(fields2[2]) === gid);
+  if (listed.length !== 1 || listed[0][0] !== os3.userInfo().username || listed[0][3].trim() !== "")
+    return false;
+  const primary = users.filter((fields2) => fields2.length >= 4 && NUMBER.test(fields2[3]) && Number(fields2[3]) === gid);
+  if (!(primary.length === 1 && NUMBER.test(primary[0][2]) && Number(primary[0][2]) === uid))
+    return false;
+  const system = (files.lookup ?? systemGroup)(gid);
+  return system !== null && system.name === listed[0][0] && system.members.length === 0;
+}
+var GETENT_PLACES, GETENT_TIMEOUT_MS, ACCOUNT_FILES, MAX_ACCOUNT_BYTES, NUMBER;
+var init_owner_group = __esm({
+  "../../plugins/blackbox/sdk/typescript/dist/platform/owner_group.js"() {
+    "use strict";
+    GETENT_PLACES = ["/usr/bin/getent", "/bin/getent"];
+    GETENT_TIMEOUT_MS = 2e3;
+    ACCOUNT_FILES = { group: "/etc/group", passwd: "/etc/passwd", lookup: systemGroup };
+    MAX_ACCOUNT_BYTES = 4 * 1024 * 1024;
+    NUMBER = /^\d+$/;
+  }
+});
+
+// ../../plugins/blackbox/sdk/typescript/dist/platform/runner_lookup.js
+import { execFileSync as execFileSync2 } from "node:child_process";
+import { createHash as createHash5 } from "node:crypto";
+import * as fs4 from "node:fs";
+import * as path3 from "node:path";
+function readRecord2(folder) {
+  try {
+    const record = JSON.parse(fs4.readFileSync(path3.join(folder, RECORD_FILE3), "utf8"));
+    return record && typeof record === "object" ? record : {};
+  } catch {
+    return {};
+  }
+}
+function recordedInterpreter(folder) {
+  const listed = readRecord2(folder).interpreters;
+  return (Array.isArray(listed) ? listed : []).find((each) => typeof each === "string" && path3.isAbsolute(each)) ?? "";
+}
+function recordedHash(folder, interpreter) {
+  const found = readRecord2(folder)[HASHES_KEY];
+  const digest = found && typeof found === "object" ? found[interpreter] : void 0;
+  return typeof digest === "string" ? digest : "";
+}
+function hashMatches(interpreter, want) {
+  if (!want)
+    return false;
+  try {
+    const real = fs4.realpathSync(interpreter);
+    const found = fs4.statSync(real, { bigint: true });
+    if (Number(found.size) > MAX_HASH_BYTES)
+      return false;
+    const identity = `${found.ino}:${found.size}:${found.ctimeNs}:${found.mtimeNs}`;
+    const last = hashed.get(real);
+    const digest = last?.identity === identity ? last.digest : createHash5("sha256").update(fs4.readFileSync(real)).digest("hex");
+    hashed.set(real, { identity, digest });
+    return digest === want;
+  } catch {
+    return false;
+  }
+}
+function writableOnlyByOwner(found, files) {
+  if ((found.mode & 18) === 0)
+    return true;
+  return (found.mode & 2) === 0 && found.uid === process.getuid?.() && personalGroup(found.gid, files);
+}
+function safeFolder(folder, files) {
+  try {
+    const found = fs4.statSync(folder);
+    const owner = found.uid === process.getuid?.() || found.uid === 0;
+    return owner && (writableOnlyByOwner(found, files) || found.uid === 0 && (found.mode & 512) !== 0);
+  } catch {
+    return false;
+  }
+}
+function chainSafe(file, files) {
+  for (let folder = path3.dirname(path3.resolve(file)); ; folder = path3.dirname(folder)) {
+    if (!safeFolder(folder, files))
+      return false;
+    if (path3.dirname(folder) === folder)
+      return true;
+  }
+}
+function lexists(file) {
+  try {
+    fs4.lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function interpreterTrusted(interpreter, want, files) {
+  let real;
+  try {
+    real = fs4.realpathSync(interpreter);
+  } catch {
+    return false;
+  }
+  const configs = [path3.join(path3.dirname(interpreter), "pyvenv.cfg"), path3.join(path3.dirname(path3.dirname(interpreter)), "pyvenv.cfg")];
+  return onlyOurs(interpreter, files) && chainSafe(interpreter, files) && chainSafe(real, files) && configs.every((config) => !lexists(config) || onlyOurs(config, files)) && hashMatches(interpreter, want);
+}
+function onlyOurs(file, files) {
+  try {
+    const found = fs4.statSync(file);
+    return (found.uid === process.getuid?.() || found.uid === 0) && writableOnlyByOwner(found, files);
+  } catch {
+    return false;
+  }
+}
+function onceEachGroup(files) {
+  const ask = files.lookup ?? systemGroup;
+  const answered = /* @__PURE__ */ new Map();
+  return { ...files, lookup: (gid) => {
+    if (!answered.has(gid))
+      answered.set(gid, ask(gid));
+    return answered.get(gid) ?? null;
+  } };
+}
+function lookupInstalled(home, given = ACCOUNT_FILES) {
+  const files = onceEachGroup(given);
+  const folder = path3.join(home, "agent-hooks");
+  const interpreter = recordedInterpreter(folder);
+  return !!interpreter && fs4.existsSync(path3.join(folder, LOOKUP_FILE)) && [folder, path3.join(folder, LOOKUP_FILE), path3.join(folder, RECORD_FILE3)].every((each) => onlyOurs(each, files)) && chainSafe(path3.join(folder, LOOKUP_FILE), files) && interpreterTrusted(interpreter, recordedHash(folder, interpreter), files);
+}
+function runLookup(home, args) {
+  const folder = path3.join(home, "agent-hooks");
+  if (!lookupInstalled(home))
+    return null;
+  try {
+    const out = execFileSync2(recordedInterpreter(folder), ["-I", "-S", path3.join(folder, LOOKUP_FILE), ...args], {
+      encoding: "utf8",
+      timeout: LOOKUP_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { PATH: "/usr/bin:/bin" }
+    });
+    return JSON.parse(out.trim().split("\n").pop() || "null");
+  } catch {
+    return null;
+  }
+}
+var LOOKUP_TIMEOUT_MS, RECORD_FILE3, LOOKUP_FILE, HASHES_KEY, MAX_HASH_BYTES, hashed;
+var init_runner_lookup = __esm({
+  "../../plugins/blackbox/sdk/typescript/dist/platform/runner_lookup.js"() {
+    "use strict";
+    init_owner_group();
+    LOOKUP_TIMEOUT_MS = 2e3;
+    RECORD_FILE3 = "judge-here.json";
+    LOOKUP_FILE = "dashboard_lookup.py";
+    HASHES_KEY = "interpreter_hashes";
+    MAX_HASH_BYTES = 256 * 1024 * 1024;
+    hashed = /* @__PURE__ */ new Map();
+  }
+});
+
+// ../../plugins/blackbox/sdk/typescript/dist/platform/linux.js
+var linux_exports = {};
+__export(linux_exports, {
+  MAX_PROCESSES: () => MAX_PROCESSES,
+  MAX_TABLE_BYTES: () => MAX_TABLE_BYTES,
+  PROC_ROOT: () => PROC_ROOT,
+  listenerInodes: () => listenerInodes,
+  listeningMarks: () => listeningMarks,
+  listeningOwner: () => listeningOwner,
+  startTicks: () => startTicks,
+  startedAt: () => startedAt
+});
+import * as fs5 from "node:fs";
+function listenerInodes(table, port) {
+  const inodes = /* @__PURE__ */ new Set();
+  for (const line of table.split("\n").slice(1)) {
+    const columns = line.trim().split(/\s+/);
+    if (columns.length < 10)
+      continue;
+    const [address, portHex] = (columns[1] ?? "").split(":");
+    if (columns[3] !== LISTEN || parseInt(portHex ?? "", 16) !== port || !LOOPBACK_OR_ANY.has((address ?? "").toUpperCase()))
+      continue;
+    if (columns[9] && columns[9] !== "0")
+      inodes.add(columns[9]);
+  }
+  return inodes;
+}
+function readBounded(path6) {
+  try {
+    if (fs5.statSync(path6).size > MAX_TABLE_BYTES)
+      return null;
+    const text2 = fs5.readFileSync(path6, "latin1");
+    return text2.length > MAX_TABLE_BYTES ? null : text2;
+  } catch {
+    return null;
+  }
+}
+function listeningOwner(port, root = PROC_ROOT) {
+  const inodes = /* @__PURE__ */ new Set();
+  for (const table of ["net/tcp", "net/tcp6"]) {
+    const text2 = readBounded(`${root}/${table}`);
+    if (text2 === null)
+      return null;
+    for (const inode of listenerInodes(text2, port))
+      inodes.add(inode);
+  }
+  if (inodes.size === 0)
+    return null;
+  const wanted = new Set([...inodes].map((inode) => `socket:[${inode}]`));
+  const owners = /* @__PURE__ */ new Set();
+  let entries2;
+  try {
+    entries2 = fs5.readdirSync(root).filter((name) => /^\d+$/.test(name)).slice(0, MAX_PROCESSES);
+  } catch {
+    return null;
+  }
+  for (const pid of entries2) {
+    let fds;
+    try {
+      fds = fs5.readdirSync(`${root}/${pid}/fd`);
+    } catch {
+      continue;
+    }
+    for (const fd of fds) {
+      try {
+        if (wanted.has(fs5.readlinkSync(`${root}/${pid}/fd/${fd}`)))
+          owners.add(Number(pid));
+      } catch {
+      }
+    }
+  }
+  return owners.size === 1 ? [...owners][0] : null;
+}
+function startTicks(pid, root = PROC_ROOT) {
+  try {
+    const stat = fs5.readFileSync(`${root}/${pid}/stat`, "latin1");
+    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isInteger(ticks) ? ticks : null;
+  } catch {
+    return null;
+  }
+}
+function startedAt(pid, root = PROC_ROOT, ticksPerSecond = 100) {
+  const ticks = startTicks(pid, root);
+  try {
+    const boot = Number(/^btime (\d+)$/m.exec(fs5.readFileSync(`${root}/stat`, "latin1"))?.[1]);
+    return ticks !== null && Number.isFinite(boot) && boot > 0 ? boot + ticks / ticksPerSecond : null;
+  } catch {
+    return null;
+  }
+}
+function listeningMarks(port, home) {
+  const answer = runLookup(home, ["--marks", String(port)]);
+  const marks = answer?.marks;
+  if (!Array.isArray(marks))
+    return null;
+  const whole = marks.every((mark) => Array.isArray(mark) && mark.length === 3 && mark.every((part) => Number.isSafeInteger(part)));
+  return whole ? marks : null;
+}
+var PROC_ROOT, MAX_PROCESSES, MAX_TABLE_BYTES, LISTEN, LOOPBACK_OR_ANY;
+var init_linux = __esm({
+  "../../plugins/blackbox/sdk/typescript/dist/platform/linux.js"() {
+    "use strict";
+    init_runner_lookup();
+    PROC_ROOT = "/proc";
+    MAX_PROCESSES = 4096;
+    MAX_TABLE_BYTES = 8 * 1024 * 1024;
+    LISTEN = "0A";
+    LOOPBACK_OR_ANY = /* @__PURE__ */ new Set([
+      "0100007F",
+      "00000000",
+      "00000000000000000000000001000000",
+      "00000000000000000000000000000000",
+      "0000000000000000FFFF00000100007F",
+      "0000000000000000FFFF000000000000"
+    ]);
+  }
+});
+
+// ../../plugins/blackbox/sdk/typescript/dist/platform/macos.js
+var macos_exports = {};
+__export(macos_exports, {
+  listenerOf: () => listenerOf,
+  lookupInstalled: () => lookupInstalled
+});
+function listenerOf(port, home) {
+  const answer = runLookup(home, [String(port)]);
+  return Number.isInteger(answer?.pid) && Number.isInteger(answer?.start) ? { pid: answer.pid, start: answer.start } : null;
+}
+var init_macos = __esm({
+  "../../plugins/blackbox/sdk/typescript/dist/platform/macos.js"() {
+    "use strict";
+    init_runner_lookup();
+  }
+});
 
 // src/consent.ts
 import { readFileSync } from "node:fs";
@@ -575,9 +919,9 @@ function undecodableQuoting(command) {
 function plainWords(command) {
   const out = [];
   for (const line of command.split("\n")) {
-    const words = line.split(/\s+/).filter(Boolean);
-    if (words.length && out.length && !CARRIES_ON.has(out[out.length - 1])) out.push(LINE_END);
-    out.push(...words);
+    const words2 = line.split(/\s+/).filter(Boolean);
+    if (words2.length && out.length && !CARRIES_ON.has(out[out.length - 1])) out.push(LINE_END);
+    out.push(...words2);
   }
   return out;
 }
@@ -590,9 +934,9 @@ function looksLikePath(word) {
 function isAlpha(word) {
   return new RegExp("^\\p{L}+$", "u").test(word);
 }
-function segmentEnd(words, start) {
+function segmentEnd(words2, start) {
   let end = start;
-  while (end < words.length && !SEPARATORS.has(words[end])) end += 1;
+  while (end < words2.length && !SEPARATORS.has(words2[end])) end += 1;
   return end;
 }
 function readsFiles(name) {
@@ -672,7 +1016,7 @@ function destinations(name, args, paths) {
   }
   return /* @__PURE__ */ new Set();
 }
-function withVariables(words) {
+function withVariables(words2) {
   const values = /* @__PURE__ */ new Map();
   const value = (whole, braced, operator, fallback, bare) => {
     const name = braced ?? bare ?? "";
@@ -681,7 +1025,7 @@ function withVariables(words) {
     if (name === "HOME") return "$HOME";
     return operator && ["-", "="].includes(operator.replace(/^:/, "")) ? fallback ?? "" : whole;
   };
-  return words.map((word) => {
+  return words2.map((word) => {
     const assignment = ASSIGNMENT.exec(word);
     if (assignment) {
       values.set(assignment[1], assignment[2]);
@@ -690,13 +1034,13 @@ function withVariables(words) {
     return word.includes("$") ? word.replace(PARAMETER, value) : word;
   });
 }
-function redirectedIn(words, index) {
-  if (index + 1 >= words.length || SEPARATORS.has(words[index + 1])) return [[], index + 1];
-  return [[{ path: words[index + 1], command: "<", recursive: false, destination: false }], index + 2];
+function redirectedIn(words2, index) {
+  if (index + 1 >= words2.length || SEPARATORS.has(words2[index + 1])) return [[], index + 1];
+  return [[{ path: words2[index + 1], command: "<", recursive: false, destination: false }], index + 2];
 }
-function xargsArgs(words, index, named) {
-  const end = segmentEnd(words, index + 1);
-  const command = words.slice(index + 1, end).find((word) => !word.startsWith("-") && word !== "{}") ?? "";
+function xargsArgs(words2, index, named) {
+  const end = segmentEnd(words2, index + 1);
+  const command = words2.slice(index + 1, end).find((word) => !word.startsWith("-") && word !== "{}") ?? "";
   const reader = baseName(command);
   if (!readsFiles(reader)) return [[], end];
   const recursive = RECURSIVE_COMMANDS.has(reader);
@@ -714,27 +1058,27 @@ function uploadArgs(name, args) {
   });
   return paths.filter(Boolean).map((path6) => ({ path: path6, command: name, recursive: false, destination: false }));
 }
-function commandArgs(name, words, index, inKnownFolder = false) {
+function commandArgs(name, words2, index, inKnownFolder = false) {
   if (TAR_NAMES.has(name)) name = "tar";
   if (name === "git") {
-    const stop = segmentEnd(words, index + 1);
-    return [gitHistoryPaths(words.slice(index + 1, stop)).map((path6) => ({ path: path6, command: "git", recursive: false, destination: false })), stop];
+    const stop = segmentEnd(words2, index + 1);
+    return [gitHistoryPaths(words2.slice(index + 1, stop)).map((path6) => ({ path: path6, command: "git", recursive: false, destination: false })), stop];
   }
   if (UPLOAD_COMMANDS.has(name)) {
-    const stop = segmentEnd(words, index + 1);
-    return [uploadArgs(name, words.slice(index + 1, stop)), stop];
+    const stop = segmentEnd(words2, index + 1);
+    return [uploadArgs(name, words2.slice(index + 1, stop)), stop];
   }
   if (name === "dd") {
-    const stop = segmentEnd(words, index + 1);
-    const inputs = words.slice(index + 1, stop).filter((word) => word.startsWith("if=") && word.length > 3);
+    const stop = segmentEnd(words2, index + 1);
+    const inputs = words2.slice(index + 1, stop).filter((word) => word.startsWith("if=") && word.length > 3);
     return [inputs.map((word) => ({ path: word.slice(3), command: "dd", recursive: false, destination: false })), stop];
   }
   const reads = READ_COMMANDS.has(name);
   let recursive = RECURSIVE_COMMANDS.has(name);
   const flags = RECURSIVE_WITH_FLAG[name];
   if (!(reads || recursive || flags)) return [[], index + 1];
-  const end = segmentEnd(words, index + 1);
-  const args = words.slice(index + 1, end);
+  const end = segmentEnd(words2, index + 1);
+  const args = words2.slice(index + 1, end);
   if (flags) {
     recursive = args.some((word) => flags.includes(word) || word.startsWith("-") && !word.startsWith("--") && /[rR]/.test(word));
   }
@@ -761,31 +1105,31 @@ function tarOperands(args, paths, written) {
   if (!folder) return operands2;
   return operands2.map((word) => written.has(word) || isAnchored(word) ? word : folder.replace(/\/+$/, "") + "/" + word);
 }
-function xargsFeedsAReader(words, position) {
-  if (position >= words.length || words[position] !== "|") return false;
+function xargsFeedsAReader(words2, position) {
+  if (position >= words2.length || words2[position] !== "|") return false;
   const xargs = position + 1;
-  if (xargs >= words.length || words[xargs].slice(words[xargs].lastIndexOf("/") + 1) !== "xargs") return false;
-  const command = words.slice(xargs + 1, segmentEnd(words, xargs + 1)).find((word) => !word.startsWith("-") && word !== "{}") ?? "";
+  if (xargs >= words2.length || words2[xargs].slice(words2[xargs].lastIndexOf("/") + 1) !== "xargs") return false;
+  const command = words2.slice(xargs + 1, segmentEnd(words2, xargs + 1)).find((word) => !word.startsWith("-") && word !== "{}") ?? "";
   return readsFiles(baseName(command));
 }
-function findArgs(words, index) {
+function findArgs(words2, index) {
   let position = index + 1;
   const roots = [];
-  while (position < words.length && !/^[-(!]/.test(words[position]) && !SEPARATORS.has(words[position])) {
-    roots.push(words[position]);
+  while (position < words2.length && !/^[-(!]/.test(words2[position]) && !SEPARATORS.has(words2[position])) {
+    roots.push(words2[position]);
     position += 1;
   }
   let feedsAReader = false;
-  while (position < words.length && ([";", "(", ")"].includes(words[position]) || !SEPARATORS.has(words[position]))) {
-    if (FIND_EXEC.has(words[position]) && position + 1 < words.length) {
-      feedsAReader = feedsAReader || readsFiles(baseName(words[position + 1]));
-      while (position < words.length && words[position] !== ";" && words[position] !== "+") position += 1;
-    } else if (words[position] === ";") {
+  while (position < words2.length && ([";", "(", ")"].includes(words2[position]) || !SEPARATORS.has(words2[position]))) {
+    if (FIND_EXEC.has(words2[position]) && position + 1 < words2.length) {
+      feedsAReader = feedsAReader || readsFiles(baseName(words2[position + 1]));
+      while (position < words2.length && words2[position] !== ";" && words2[position] !== "+") position += 1;
+    } else if (words2[position] === ";") {
       break;
     }
     position += 1;
   }
-  feedsAReader = feedsAReader || xargsFeedsAReader(words, position);
+  feedsAReader = feedsAReader || xargsFeedsAReader(words2, position);
   if (!feedsAReader) return [[], position];
   return [roots.map((root) => ({ path: root, command: "find", recursive: true, destination: false })), position];
 }
@@ -866,18 +1210,18 @@ function pathsInCode(interpreter, code, argv = []) {
   for (const arg of found) once.set(`${arg.path}\0${arg.recursive}`, once.get(`${arg.path}\0${arg.recursive}`) ?? arg);
   return [...once.values()];
 }
-function scriptArgs(name, words, index) {
-  const end = segmentEnd(words, index + 1);
+function scriptArgs(name, words2, index) {
+  const end = segmentEnd(words2, index + 1);
   const options2 = INTERPRETERS[name];
   const found = [];
   for (let position = index + 1; position < end - 1; position += 1) {
-    if (options2.includes(words[position])) found.push(...pathsInCode(name, words[position + 1], words.slice(position + 2, end)));
+    if (options2.includes(words2[position])) found.push(...pathsInCode(name, words2[position + 1], words2.slice(position + 2, end)));
   }
   return [found, end];
 }
-function cd(words, index, folder) {
-  const end = segmentEnd(words, index + 1);
-  const targets = words.slice(index + 1, end).filter((word) => !word.startsWith("-") || word === "-");
+function cd(words2, index, folder) {
+  const end = segmentEnd(words2, index + 1);
+  const targets = words2.slice(index + 1, end).filter((word) => !word.startsWith("-") || word === "-");
   const target = targets[0] ?? "~";
   if (target === "-" || target.startsWith("$") && !target.startsWith("$HOME")) return ["", end];
   if (isAnchored(target)) return [trimTrailingSlashes(target) || "/", end];
@@ -898,7 +1242,7 @@ function fromFolder(arg, folder) {
 }
 function shellFileArgs(command) {
   if (!command) return [];
-  const words = withVariables(splitWords(command));
+  const words2 = withVariables(splitWords(command));
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   let folder = "";
@@ -913,23 +1257,23 @@ function shellFileArgs(command) {
     }
   };
   let index = 0;
-  while (index < words.length) {
-    const name = baseName(words[index]);
+  while (index < words2.length) {
+    const name = baseName(words2[index]);
     let found;
     if (name === "cd" || name === "pushd") {
-      [folder, index] = cd(words, index, folder);
+      [folder, index] = cd(words2, index, folder);
       continue;
     }
-    if (name === "find") [found, index] = findArgs(words, index);
-    else if (name in INTERPRETERS) [found, index] = scriptArgs(name, words, index);
-    else if (name === "<") [found, index] = redirectedIn(words, index);
+    if (name === "find") [found, index] = findArgs(words2, index);
+    else if (name in INTERPRETERS) [found, index] = scriptArgs(name, words2, index);
+    else if (name === "<") [found, index] = redirectedIn(words2, index);
     else if (NAMING_COMMANDS.has(name)) {
-      const end = segmentEnd(words, index + 1);
-      named = words.slice(index + 1, end);
+      const end = segmentEnd(words2, index + 1);
+      named = words2.slice(index + 1, end);
       found = [];
       index = end;
-    } else if (name === "xargs") [found, index] = xargsArgs(words, index, named);
-    else [found, index] = commandArgs(name, words, index, Boolean(folder));
+    } else if (name === "xargs") [found, index] = xargsArgs(words2, index, named);
+    else [found, index] = commandArgs(name, words2, index, Boolean(folder));
     keep(found);
   }
   for (const match of command.matchAll(HEREDOC)) keep(pathsInCode(match[1], match[4]));
@@ -939,21 +1283,21 @@ var NESTED_SHELLS = /* @__PURE__ */ new Set(["sh", "bash", "zsh", "dash", "ksh",
 var NESTING_DEPTH = 12;
 var COMMAND_ENDS = /* @__PURE__ */ new Set([";", "&&", "||", "|", "&"]);
 function nestedCode(command) {
-  const words = splitWords(command);
+  const words2 = splitWords(command);
   const found = [];
-  words.forEach((word, position) => {
+  words2.forEach((word, position) => {
     const name = baseName(word);
     if (NESTED_SHELLS.has(name)) {
-      for (let offset = position + 1; offset < words.length - 1; offset += 1) {
-        const option = words[offset];
+      for (let offset = position + 1; offset < words2.length - 1; offset += 1) {
+        const option = words2[offset];
         if (!option.startsWith("-")) break;
         if (!option.startsWith("--") && option.endsWith("c")) {
-          found.push(words[offset + 1]);
+          found.push(words2[offset + 1]);
           break;
         }
       }
     } else if (name === "eval") {
-      const rest = words.slice(position + 1);
+      const rest = words2.slice(position + 1);
       const end = rest.findIndex((each) => COMMAND_ENDS.has(each));
       found.push(rest.slice(0, end === -1 ? rest.length : end).join(" "));
     }
@@ -1097,20 +1441,20 @@ var WRAPPERS = {
 };
 var TAKES_VALUE_FIRST = /* @__PURE__ */ new Set(["timeout", "gtimeout", "script", "flock"]);
 var SETS_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*=/;
-function programIndex(words) {
+function programIndex(words2) {
   let index = 0;
-  while (index < words.length) {
-    if (SETS_VARIABLE.test(words[index])) {
+  while (index < words2.length) {
+    if (SETS_VARIABLE.test(words2[index])) {
       index += 1;
       continue;
     }
-    const name = baseName2(words[index]);
+    const name = baseName2(words2[index]);
     if (!Object.hasOwn(WRAPPERS, name)) return index;
     const takesValue = WRAPPERS[name];
     let valueFirst = TAKES_VALUE_FIRST.has(name);
     index += 1;
-    while (index < words.length && (words[index].startsWith("-") || valueFirst || name === "env" && words[index].includes("="))) {
-      const word = words[index];
+    while (index < words2.length && (words2[index].startsWith("-") || valueFirst || name === "env" && words2[index].includes("="))) {
+      const word = words2[index];
       if (!word.startsWith("-") && !(name === "env" && word.includes("="))) valueFirst = false;
       index += takesValue.includes(word) ? 2 : 1;
     }
@@ -1232,10 +1576,10 @@ function pipelineShapes(pipeline, found) {
   }
 }
 function processSubstitution(line) {
-  const words = splitWords(line);
-  for (let index = 0; index < words.length - 3; index += 1) {
-    if (words[index + 1] === "<" && words[index + 2] === "(" && SCRIPT_RUNNERS.test(baseName2(words[index]))) {
-      const after = words.slice(index + 3);
+  const words2 = splitWords(line);
+  for (let index = 0; index < words2.length - 3; index += 1) {
+    if (words2[index + 1] === "<" && words2[index + 2] === "(" && SCRIPT_RUNNERS.test(baseName2(words2[index]))) {
+      const after = words2.slice(index + 3);
       const close = after.indexOf(")");
       if ((close < 0 ? after : after.slice(0, close)).some((word) => FETCHERS.has(baseName2(word)))) return true;
     }
@@ -1364,20 +1708,20 @@ function packageOf(raw, ecosystem) {
   if (at > 0) return { name: token2.slice(0, at), version: token2.slice(at + 1) };
   return (ecosystem === "npm" ? NPM_NAME : OTHER_NAME).test(token2) ? { name: token2, version: "" } : null;
 }
-function managerAt(words, index) {
-  const word = words[index];
+function managerAt(words2, index) {
+  const word = words2[index];
   let name = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
-  if (PYTHON.test(name) && words[index + 1] === "-m" && index + 2 < words.length) {
+  if (PYTHON.test(name) && words2[index + 1] === "-m" && index + 2 < words2.length) {
     index += 2;
-    name = words[index].toLowerCase();
+    name = words2[index].toLowerCase();
   }
   if (PIP.test(name)) name = "pip";
   const table = Object.hasOwn(MANAGERS, name) ? MANAGERS[name] : null;
   if (!table) return ["", "", -1];
-  const sub = index + 1 < words.length ? words[index + 1].toLowerCase() : "";
+  const sub = index + 1 < words2.length ? words2[index + 1].toLowerCase() : "";
   const deeper = Object.hasOwn(DEEPER, `${name} ${sub}`) ? DEEPER[`${name} ${sub}`] : null;
   if (deeper) {
-    const third = index + 2 < words.length ? words[index + 2].toLowerCase() : "";
+    const third = index + 2 < words2.length ? words2[index + 2].toLowerCase() : "";
     if (!deeper.includes(third)) return ["", "", -1];
     return [name === "uv" ? "pypi" : "npm", third === "run" ? "run" : third, index + 3];
   }
@@ -1386,19 +1730,19 @@ function managerAt(words, index) {
 }
 function parseDependencyInstalls(command) {
   if (!command || !MANAGER_WORD.test(command.replace(/["'\\]/g, ""))) return [];
-  const words = splitWords(command);
+  const words2 = splitWords(command);
   const out = [];
   const seen = /* @__PURE__ */ new Set();
   let index = 0;
-  while (index < words.length) {
-    const [ecosystem, sub, start] = managerAt(words, index);
+  while (index < words2.length) {
+    const [ecosystem, sub, start] = managerAt(words2, index);
     if (start < 0) {
       index += 1;
       continue;
     }
     index = start;
-    while (index < words.length && !SEPARATORS.has(words[index])) {
-      const word = words[index];
+    while (index < words2.length && !SEPARATORS.has(words2[index])) {
+      const word = words2[index];
       index += 1;
       if (word.startsWith("-")) {
         if (VALUE_OPTIONS.has(word) && (ECOSYSTEM_ONLY[word] ?? ecosystem) === ecosystem) index += 1;
@@ -1413,7 +1757,7 @@ function parseDependencyInstalls(command) {
       }
       if (RUNS_FIRST.has(sub)) break;
     }
-    while (index < words.length && !SEPARATORS.has(words[index])) index += 1;
+    while (index < words2.length && !SEPARATORS.has(words2[index])) index += 1;
   }
   return out;
 }
@@ -1614,25 +1958,25 @@ function canonicalIp(raw) {
   if (halves.length === 2 ? missing < 1 : missing !== 0) return raw;
   const headGroups = halves.length === 2 ? head : groups2;
   const full = halves.length === 2 ? [...headGroups, ...Array(missing).fill("0"), ...tail.map((g) => g)] : groups2;
-  const words = full.map((g) => parseInt(g, 16));
-  if (words.slice(0, 5).every((w) => w === 0) && words[5] === 65535) {
-    return `::ffff:${words[6] >> 8}.${words[6] & 255}.${words[7] >> 8}.${words[7] & 255}`;
+  const words2 = full.map((g) => parseInt(g, 16));
+  if (words2.slice(0, 5).every((w) => w === 0) && words2[5] === 65535) {
+    return `::ffff:${words2[6] >> 8}.${words2[6] & 255}.${words2[7] >> 8}.${words2[7] & 255}`;
   }
   let bestStart = -1, bestLen = 0;
-  for (let i = 0; i < words.length; ) {
-    if (words[i] !== 0) {
+  for (let i = 0; i < words2.length; ) {
+    if (words2[i] !== 0) {
       i++;
       continue;
     }
     let j = i;
-    while (j < words.length && words[j] === 0) j++;
+    while (j < words2.length && words2[j] === 0) j++;
     if (j - i > bestLen) {
       bestStart = i;
       bestLen = j - i;
     }
     i = j;
   }
-  const hex = words.map((w) => w.toString(16));
+  const hex = words2.map((w) => w.toString(16));
   if (bestLen < 2) return hex.join(":");
   const left = hex.slice(0, bestStart).join(":");
   const right = hex.slice(bestStart + bestLen).join(":");
@@ -3209,19 +3553,19 @@ function loadWordlist() {
   return wordlist;
 }
 var prefixes;
-function loadPrefixes(words) {
-  if (!prefixes) prefixes = new Set([...words].filter((word) => word.length > 4).map((word) => word.slice(0, 4)));
+function loadPrefixes(words2) {
+  if (!prefixes) prefixes = new Set([...words2].filter((word) => word.length > 4).map((word) => word.slice(0, 4)));
   return prefixes;
 }
-function runSpans(text2, words) {
-  const shortForms = loadPrefixes(words);
+function runSpans(text2, words2) {
+  const shortForms = loadPrefixes(words2);
   const spans = [];
   let runStart = -1;
   let runEnd = -1;
   let count = 0;
   for (const match of text2.matchAll(WORD_RE)) {
     const token2 = match[0].toLowerCase();
-    const listed = words.has(token2) || token2.length === 4 && shortForms.has(token2);
+    const listed = words2.has(token2) || token2.length === 4 && shortForms.has(token2);
     if (!listed) {
       if (count >= MIN_WORDS) spans.push([runStart, runEnd]);
       count = 0;
@@ -3235,8 +3579,8 @@ function runSpans(text2, words) {
   if (count >= MIN_WORDS) spans.push([runStart, runEnd]);
   return spans;
 }
-function seedPhraseSpans(text2, words) {
-  return readings(text2).flatMap((view) => runSpans(view.text, words).map(([start, end]) => view.originalSpan(start, end)));
+function seedPhraseSpans(text2, words2) {
+  return readings(text2).flatMap((view) => runSpans(view.text, words2).map(([start, end]) => view.originalSpan(start, end)));
 }
 function decodedText(blob) {
   const core = blob.replace(/=+$/, "");
@@ -3246,12 +3590,12 @@ function decodedText(blob) {
   return raw.toString("ascii");
 }
 function allSeedPhraseSpans(text2) {
-  const words = loadWordlist();
-  if (!text2 || !words) return [];
-  const spans = seedPhraseSpans(text2, words);
+  const words2 = loadWordlist();
+  if (!text2 || !words2) return [];
+  const spans = seedPhraseSpans(text2, words2);
   for (const match of [...text2.matchAll(BASE64_RE)].slice(0, MAX_ENCODED)) {
     const decoded2 = decodedText(match[0]);
-    if (decoded2 && seedPhraseSpans(decoded2, words).length) spans.push([match.index ?? 0, (match.index ?? 0) + match[0].length]);
+    if (decoded2 && seedPhraseSpans(decoded2, words2).length) spans.push([match.index ?? 0, (match.index ?? 0) + match[0].length]);
   }
   const merged2 = [];
   for (const [start, end] of spans.sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
@@ -3490,11 +3834,11 @@ var PROGRAM_SECRET_RES = [
 var REDACTED = "[REDACTED]";
 var DIGITS = /^[0-9]+$/;
 function headerValue(whole, head, rest) {
-  const words = rest.split(" ");
-  const at = words.length > 1 && SCHEME.test(words[0]) ? 1 : 0;
-  if (words[at].startsWith("[REDACTED")) return whole;
-  words[at] = REDACTED;
-  return head + words.join(" ");
+  const words2 = rest.split(" ");
+  const at = words2.length > 1 && SCHEME.test(words2[0]) ? 1 : 0;
+  if (words2[at].startsWith("[REDACTED")) return whole;
+  words2[at] = REDACTED;
+  return head + words2.join(" ");
 }
 function basicValue(whole, value) {
   if (value.length % 4) return whole;
@@ -3981,9 +4325,9 @@ var Agent = class {
   /** `fn`, checked before every call. `describe` turns its arguments into the check's arguments. */
   guard(fn, options2 = {}) {
     const tool = options2.tool ?? (fn.name || "call");
-    const describe = options2.describe ?? describedByDefault(tool);
+    const describe2 = options2.describe ?? describedByDefault(tool);
     return async (...args) => {
-      await this.admit(await this.check(tool, describe(...args)));
+      await this.admit(await this.check(tool, describe2(...args)));
       return fn(...args);
     };
   }
@@ -3997,7 +4341,7 @@ var Agent = class {
   async answeredYes(askId) {
     const deadline = Date.now() + this.askTimeoutMs;
     for (; ; ) {
-      const state = (await this.host.permissions.requests()).items.find((ask) => ask.id === askId)?.state ?? "";
+      const state = (await this.host.permissions.asks.list()).items.find((ask) => ask.id === askId)?.state ?? "";
       if (state === "allowed" || state === "denied" || state === "expired" || Date.now() >= deadline)
         return state === "allowed";
       await new Promise((done) => setTimeout(done, POLL_MS));
@@ -4008,8 +4352,8 @@ var Agent = class {
 // ../../plugins/blackbox/sdk/typescript/dist/client.js
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs7 from "node:fs";
+import path5 from "node:path";
 
 // ../../plugins/blackbox/sdk/typescript/dist/discovery.js
 import fs2 from "node:fs";
@@ -4090,6 +4434,176 @@ function readOwnerKey(home) {
   } finally {
     fs2.closeSync(descriptor);
   }
+}
+
+// ../../plugins/blackbox/sdk/typescript/dist/listener.js
+import * as fs6 from "node:fs";
+import * as path4 from "node:path";
+import { debuglog } from "node:util";
+var osCode = {};
+var debug = debuglog("blackbox");
+async function loadPlatformCode(platform = process.platform) {
+  try {
+    if (platform === "linux")
+      osCode.linux ??= await Promise.resolve().then(() => (init_linux(), linux_exports));
+    else if (platform === "darwin")
+      osCode.darwin ??= await Promise.resolve().then(() => (init_macos(), macos_exports));
+  } catch (error) {
+    const code = error?.code;
+    if (code !== "ERR_MODULE_NOT_FOUND")
+      debug("listener: %s's OS code failed to load: %s", platform, error);
+  }
+}
+void loadPlatformCode();
+var RECORDED_SLACK_SECONDS = 2;
+var LOOPBACK = "127.0.0.1";
+var ANY = { "0.0.0.0": "127.0.0.1", "::": "::1" };
+var PROOF_TTL_MS = 3e4;
+var kept = /* @__PURE__ */ new Map();
+var DASHBOARD_RECORD = "dashboard.json";
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function homesFor(home, env) {
+  return home ? [home] : [homeFrom(void 0, env), ...expectedHomes(env)].filter((each) => !!each);
+}
+function whereOf(marks) {
+  if (!Array.isArray(marks) || marks.length === 0)
+    return null;
+  if (!marks.every((mark) => typeof mark?.address === "string" && mark !== null && "reuse_port" in mark))
+    return null;
+  return { addresses: new Set(marks.map((mark) => mark.address)), reusePort: marks.some((mark) => !!mark.reuse_port) };
+}
+function listenersOf(marks) {
+  if (!Array.isArray(marks) || marks.length === 0)
+    return null;
+  const keys = /* @__PURE__ */ new Set();
+  for (const mark of marks) {
+    if (!Number.isSafeInteger(mark?.inode) || !Number.isSafeInteger(mark?.cookie))
+      return null;
+    keys.add(`${mark.inode}:${mark.cookie}`);
+  }
+  return keys.size === marks.length ? keys : null;
+}
+function dashboardRecord(home, port) {
+  try {
+    const row = JSON.parse(fs6.readFileSync(path4.join(home, "agent-hooks", DASHBOARD_RECORD), "utf8").slice(0, 4096));
+    if (row?.port !== port || !Number.isInteger(row?.pid))
+      return null;
+    return {
+      home,
+      pid: row.pid,
+      engineStart: null,
+      dashboardStart: Number.isInteger(row.start) ? row.start : null,
+      listeners: listenersOf(row.listeners),
+      where: whereOf(row.listeners)
+    };
+  } catch {
+    return null;
+  }
+}
+function recordFor(port, home, env) {
+  const homes = homesFor(home, env);
+  for (const candidate of homes) {
+    try {
+      const record = readRecord(candidate);
+      if (record.port !== port)
+        continue;
+      const dashboard = dashboardRecord(candidate, port);
+      const own = dashboard !== null && dashboard.pid === record.pid;
+      return {
+        home: candidate,
+        pid: record.pid,
+        engineStart: record.startedAt,
+        dashboardStart: null,
+        listeners: own ? dashboard.listeners : null,
+        where: own ? dashboard.where : null
+      };
+    } catch {
+    }
+  }
+  for (const candidate of homes) {
+    const found = dashboardRecord(candidate, port);
+    if (found !== null)
+      return found;
+  }
+  return null;
+}
+function startHolds(record, unixStart, osStart) {
+  if (record.engineStart !== null) {
+    if (unixStart === null)
+      return "could-not-tell";
+    return unixStart <= record.engineStart + RECORDED_SLACK_SECONDS ? "proven" : "not-ours";
+  }
+  if (record.dashboardStart === null)
+    return "proven";
+  return osStart === record.dashboardStart ? "proven" : "not-ours";
+}
+function proveOnMac(port, record, now) {
+  const mac = osCode.darwin;
+  if (mac === void 0)
+    return "could-not-tell";
+  if (!mac.lookupInstalled(record.home))
+    return "could-not-tell";
+  const key = `${record.home}\0${port}`;
+  const start = record.engineStart ?? record.dashboardStart;
+  const last = kept.get(key);
+  if (last && last.pid === record.pid && last.start === start && now() - last.at < PROOF_TTL_MS && alive(record.pid)) {
+    return "proven";
+  }
+  kept.delete(key);
+  const found = mac.listenerOf(port, record.home);
+  if (found === null)
+    return "could-not-tell";
+  if (found.pid !== record.pid)
+    return "not-ours";
+  const proof = startHolds(record, found.start, found.start);
+  if (proof === "proven")
+    kept.set(key, { pid: record.pid, start, at: now() });
+  return proof;
+}
+function reachesRecorded(host, where) {
+  return where.addresses.has(host) || [...where.addresses].some((address) => ANY[address] === host);
+}
+function byMarks(record, seen, host) {
+  if (seen === null || seen.length === 0)
+    return "could-not-tell";
+  const recorded = record.listeners ?? /* @__PURE__ */ new Set();
+  const uid = process.getuid?.();
+  const key = ([inode, cookie]) => `${inode}:${cookie}`;
+  if (record.where !== null && !record.where.reusePort) {
+    const mine = new Set(seen.filter(([, , owner]) => owner === uid).map(key));
+    return [...recorded].every((each) => mine.has(each)) && reachesRecorded(host, record.where) ? "proven" : "not-ours";
+  }
+  const keys = new Set(seen.map(key));
+  const same = keys.size === recorded.size && [...keys].every((each) => recorded.has(each));
+  return same && seen.every(([, , owner]) => owner === uid) ? "proven" : "not-ours";
+}
+function proveOnLinux(port, record, host, root) {
+  const linux = osCode.linux;
+  if (linux === void 0)
+    return "could-not-tell";
+  if (record.listeners !== null)
+    return byMarks(record, linux.listeningMarks(port, record.home), host);
+  const owner = linux.listeningOwner(port, root);
+  if (owner === null)
+    return "could-not-tell";
+  if (owner !== record.pid)
+    return "not-ours";
+  return startHolds(record, linux.startedAt(owner, root), linux.startTicks(owner, root));
+}
+function proveListener(port, home = null, platform = process.platform, env = process.env, root, now = Date.now, host = LOOPBACK) {
+  if (platform !== "linux" && platform !== "darwin")
+    return "unchecked";
+  const record = recordFor(port, home, env);
+  if (record === null)
+    return "could-not-tell";
+  return platform === "darwin" ? proveOnMac(port, record, now) : proveOnLinux(port, record, host, root);
 }
 
 // ../../plugins/blackbox/sdk/typescript/dist/generated/decode.js
@@ -5044,7 +5558,10 @@ var THREATMATCH_FIELDS = [
   ["tier", () => null],
   ["category", () => null],
   ["severity", () => null],
-  ["title", () => null]
+  ["title", () => null],
+  ["checked", () => []],
+  ["matches", () => []],
+  ["hint", () => ""]
 ];
 function decodeThreatMatch(body) {
   return decodeWith(body, "ThreatMatch", THREATMATCH_FIELDS);
@@ -6520,6 +7037,30 @@ var DECODERS2 = {
   NotificationTest: decodeNotificationTest
 };
 
+// ../../plugins/blackbox/sdk/typescript/dist/arguments.js
+function words(name, value) {
+  if (!Array.isArray(value) || !value.every((each) => typeof each === "string")) {
+    throw new TypeError(`${name} is an array of words, not ${describe(value)}`);
+  }
+  return [...value];
+}
+function listsByKey(name, value) {
+  if (value === void 0)
+    return [];
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError(`${name} is a mapping of a key to its words, not ${describe(value)}`);
+  }
+  return Object.entries(value).map(([key, each]) => ({ key, values: words(`${name}[${JSON.stringify(key)}]`, each) }));
+}
+function aSwitch(name, value) {
+  if (typeof value !== "boolean")
+    throw new TypeError(`${name} is true or false, not ${describe(value)}`);
+  return value;
+}
+function describe(value) {
+  return value === null ? "null" : Array.isArray(value) ? "an array" : typeof value;
+}
+
 // ../../plugins/blackbox/sdk/typescript/dist/generated/models.js
 var ROUTES = [
   { method: "GET", path: "/api/v1/health", operation: "health.get", scopes: ["owner", "agent", "unidentified", "viewer"], changes: false, mayHold: false, response: "Health" },
@@ -6773,33 +7314,27 @@ var Namespace = class {
     return new Change(true, many ? page(answer, target) : decoded(target, answer.body), null, void 0, void 0, answer.replayed === true);
   }
 };
-var Findings = class extends Namespace {
-  recent(options2 = {}) {
+var AgentFindings = class extends Namespace {
+  list(options2 = {}) {
     return this.fetchPage(op("findings.recent"), { limit: options2.limit ?? 20, cursor: options2.cursor });
   }
   get(id) {
     return this.fetchOne(op("findings.get", id));
   }
+};
+var Findings = class extends AgentFindings {
   /** One finding occurrence; with `conversation`, the conversation around it while the person's switch allows this
    * program (else `ScopeRefused`). Owner only; every read is audited first. */
   occurrence(occurrence, options2 = {}) {
     return this.fetchOne(op("findings.occurrence", occurrence), { include: options2.conversation ? "conversation" : void 0 });
-  }
-  /** This machine's agent sessions for the Local graph tab, newest first, each with its events and threats; no
-   * conversation text (read it by a threat's `occurrence` with `occurrence`). Owner only. */
-  localGraph(options2 = {}) {
-    return this.fetchOne(op("findings.local_graph"), { sessions: options2.sessions ?? 60 });
   }
   /** A watch rule pre-filled from one stored finding (the host or package it names; `suggested` false when none). Owner only. */
   watchSuggestion(occurrence) {
     return this.fetchOne(op("findings.watch", occurrence));
   }
 };
-var AgentPermissions = class extends Namespace {
-  list(agent) {
-    return this.fetchPage(op("permissions.list"), { agent });
-  }
-  requests() {
+var AgentAsks = class extends Namespace {
+  list() {
     return this.fetchPage(op("permissions.requests"));
   }
   /** Ask the person for a permission this agent does not have. */
@@ -6807,7 +7342,32 @@ var AgentPermissions = class extends Namespace {
     return this.post(op("permissions.request"), { capability, what: options2.what ?? "", reason: options2.reason ?? "" });
   }
 };
+var Asks = class extends AgentAsks {
+  /** Answer with one of the ask's `answers` (`always` still answers, as an older client's); `project` keeps an
+   * `agent` or `all` allow to the ask's `project_choice`. Every allow waits for the person; deny applies at once. */
+  answer(askId, answer, options2 = {}) {
+    return this.change(op("permissions.answer", askId), { answer, project: options2.project === true });
+  }
+  /** The permissions Blackbox stopped asking an agent about after several denials (one line each). */
+  heldBack() {
+    return this.fetchPage(op("permissions.held_back"));
+  }
+};
+var AgentPermissions = class extends Namespace {
+  asks;
+  /** @internal `asks`: the person's client passes the owner's part (`Permissions`). */
+  constructor(c, asks = new AgentAsks(c)) {
+    super(c);
+    this.asks = asks;
+  }
+  list(options2 = {}) {
+    return this.fetchPage(op("permissions.list"), { agent: options2.agent });
+  }
+};
 var Permissions = class extends AgentPermissions {
+  constructor(c) {
+    super(c, new Asks(c));
+  }
   /** Tightening applies at once; loosening resolves to a held change. */
   set(capability, mode2, options2 = {}) {
     return this.change(op("permissions.set"), {
@@ -6817,15 +7377,6 @@ var Permissions = class extends AgentPermissions {
       project: options2.project ?? null,
       ...options2.ports?.length ? { ports: options2.ports } : {}
     }, true);
-  }
-  /** Answer with one of the ask's `answers` (`always` still answers, as an older client's); `project` keeps an
-   * `agent` or `all` allow to the ask's `project_choice`. Every allow waits for the person; deny applies at once. */
-  answer(askId, answer, project = false) {
-    return this.change(op("permissions.answer", askId), { answer, project });
-  }
-  /** The permissions Blackbox stopped asking an agent about after several denials (one line each). */
-  heldBack() {
-    return this.fetchPage(op("permissions.held_back"));
   }
   /** The permissions card: each permission explained where it is set, the exceptions, the agents waiting for a
    * restart and the lists no setting relaxes — for every agent, or one agent and/or one project. */
@@ -6846,14 +7397,10 @@ var Permissions = class extends AgentPermissions {
   }
   /** Accept a place this machine could not close to agents as open (that waits for the person). */
   acceptOpenPlace(place) {
-    return this.change(op("permissions.open_place_accept"), typeof place === "string" ? { path: place } : place);
+    return this.change(op("permissions.open_place_accept"), place);
   }
   clearOpenPlace(place) {
     return this.change(op("permissions.open_place_clear"), place);
-  }
-  /** Stop a running agent that still has its old permissions, so it restarts with the new ones (the person confirms). */
-  stopForRestart(instance) {
-    return this.change(op("permissions.stop_for_restart"), { instance });
   }
 };
 var Threats = class extends Namespace {
@@ -6873,7 +7420,6 @@ var OwnerThreats = class extends Threats {
   acceptListing() {
     return this.change(op("threats.accept_listing"), {});
   }
-  /** What the verified graph says about one rule, by its identifier (a finding's rule id); NotFound when unlisted. */
   /** One page of a threat-graph tier (`public` or `community`) after the filters, with the totals of the whole filtered result. */
   browse(options2 = {}) {
     const params = {};
@@ -6887,6 +7433,7 @@ var OwnerThreats = class extends Threats {
   community() {
     return this.fetchOne(op("threats.community"));
   }
+  /** What the verified graph says about one rule, by its identifier (a finding's rule id); NotFound when unlisted. */
   rule(identifier) {
     return this.fetchOne(op("threats.rule", identifier));
   }
@@ -6895,22 +7442,23 @@ var Settings = class extends Namespace {
   get() {
     return this.fetchOne(op("settings.get"));
   }
-  /** Lowering protection resolves to a held change (sharing consent is not a setting). */
-  update(change) {
-    return this.change(op("settings.update"), Object.fromEntries(Object.entries(change).filter(([, value]) => value !== null && value !== void 0)));
-  }
-  /** Delete every kept prompt text now; it can not be undone (the entries, findings and audit trail stay). The
-   * answer says only how many entries lost their text: read the state after with `agents.prompt_text`. */
-  deletePromptText() {
-    return this.post(op("settings.delete_prompt_text"), {});
-  }
-  /** The person's agent history to keep, a page at a time (oldest first, with its total); never a prompt's text. */
-  exportHistory(options2 = {}) {
-    return this.fetchPage(op("settings.export_history"), { limit: options2.limit ?? 10, cursor: options2.cursor ?? null });
+  /** Change the named settings; a field left out stays as it is. Lowering protection resolves to a held change.
+   * `notifications`: only the policy fields it names change. `conversationText`: who may read the conversation text
+   * Blackbox keeps ("off", "this-dashboard" or "on"). `categories`: the detection categories to change, each by its key.
+   * `protectedPaths`: the WHOLE list of protected file paths (it replaces the saved one). `historyDays`: how long the
+   * agent history is kept (1-365). The rest as the Python client's `settings.set`. */
+  set(options2) {
+    const wire = {};
+    for (const [name, value] of Object.entries(options2)) {
+      if (value !== null && value !== void 0)
+        wire[name.replace(/[A-Z]/g, (letter) => "_" + letter.toLowerCase())] = value;
+    }
+    return this.change(op("settings.update"), wire);
   }
 };
 var Approvals = class extends Namespace {
-  waiting() {
+  /** The changes waiting for the person's yes. */
+  list() {
     return this.fetchPage(op("approvals.waiting"));
   }
   get(id) {
@@ -6930,7 +7478,7 @@ var Approvals = class extends Namespace {
    * the person paired: any other program, or a proof that does not fit, is refused (`NotAuthorized`).
    */
   answer(id, answer) {
-    return this.post(op("approvals.answer", id), { approve: answer.approve === true, proof: String(answer.proof) });
+    return this.post(op("approvals.answer", id), { approve: aSwitch("approve", answer.approve), proof: String(answer.proof) });
   }
   /** Whether a companion app's key is paired, and where the person can confirm a held change. */
   pairing() {
@@ -6943,306 +7491,6 @@ var Approvals = class extends Namespace {
    */
   pair(key, options2 = {}) {
     return this.change(op("approvals.pair"), { key: String(key), proof: String(options2.proof ?? "") });
-  }
-};
-var OwnAgents = class extends Namespace {
-  /** The agent sessions running now (state "live") or ended ("ended", newest first); an agent sees only its own. */
-  instances(options2 = {}) {
-    return this.fetchPage(op("agents.instances"), {
-      state: options2.state ?? "live",
-      limit: options2.limit ?? 20,
-      cursor: options2.cursor,
-      wait: options2.wait,
-      agent: options2.agent,
-      project: options2.project,
-      since: options2.since,
-      until: options2.until,
-      outcome: options2.outcome,
-      kind: options2.kind
-    });
-  }
-  instance(id) {
-    return this.fetchOne(op("agents.instance", id));
-  }
-  /** An instance's timeline, oldest first, a page at a time; never a prompt's text. */
-  actions(id, options2 = {}) {
-    return this.fetchPage(op("agents.instance_actions", id), { limit: options2.limit ?? 50, cursor: options2.cursor });
-  }
-};
-var Agents = class extends OwnAgents {
-  list() {
-    return this.fetchPage(op("agents.list"));
-  }
-  /** What one profile (an agent and its config home, as `profiles()` lists it) runs under, from the real files. */
-  profile(agent, home, project) {
-    return this.fetchOne(op("agents.profile"), { agent, home, project });
-  }
-  /** The agents and project folders a history view of one kind (session or sub-agent) offers to narrow by. */
-  historyFacets(kind = "session") {
-    return this.fetchOne(op("agents.history_facets"), { kind });
-  }
-  /** Every config home of every agent: whether Blackbox's hooks are in it and what keeps them from running. */
-  profiles() {
-    return this.fetchPage(op("agents.profiles"));
-  }
-  /** One process: whose agent session it is, its program, its code signer and its sandbox. */
-  process(pid) {
-    return this.fetchOne(op("agents.process", Math.trunc(pid)));
-  }
-  /** Each coding agent kind: whether Blackbox's hooks are in it, and its processes running with no session. */
-  coverage() {
-    return this.fetchPage(op("agents.coverage"));
-  }
-  /** Each agent process running now with no Blackbox session: its agent, how it was started, its folder and why. */
-  /** Install a coding agent's hooks (`agent` as `coverage()` names it), or remove them: removing waits for the person. */
-  setHooks(agent, on = true) {
-    return this.change(op("agents.set_hooks", agent), { on });
-  }
-  /** What Blackbox protects, per coding agent: the platform map and test registry, what is installed here and the
-   * newer-than-tested notice. */
-  map() {
-    return this.fetchOne(op("agents.map"));
-  }
-  unprotected() {
-    return this.fetchPage(op("agents.unprotected"));
-  }
-  protect(id, on = true) {
-    return this.change(op("agents.protect", id), { on });
-  }
-  /** Re-trust a developer's own agent (`custom:<name>`): the next use from your own program binds it again; waits for the person. */
-  /** Whether the text of the person's prompts is kept, for how long, since when and how many entries still hold
-   * some; never a prompt's text (the switch itself is in the settings). */
-  promptText() {
-    return this.fetchOne(op("agents.prompt_text"));
-  }
-  forget(id) {
-    return this.change(op("agents.forget", id), {});
-  }
-  /** The Connected agents strip: one card per protected agent, whether it is active and its findings. */
-  connected() {
-    return this.fetchPage(op("agents.connected"));
-  }
-  /** Whether new agents are protected automatically, the agents not protected, and the recent automatic ones. */
-  attachCoverage() {
-    return this.fetchOne(op("agents.attach_coverage"));
-  }
-  /** Protect every agent, now and later (never one the person switched off): how many, and every error. A half that
-   * failed is still an answer, not a thrown error: read `errors`. */
-  protectAll() {
-    return this.post(op("agents.protect_all"), {});
-  }
-  rescan() {
-    return this.post(op("agents.rescan"), {});
-  }
-  /** A prompt the person chose to keep, as one timeline entry (`AgentAction.entry_id`), while the person's switch
-   * allows this program (else `ScopeRefused`) and recording is on (else `NotFound`). */
-  keptPrompt(id, entry) {
-    return this.fetchOne(op("agents.kept_prompt", id), { entry });
-  }
-  /** Several kept prompts of one instance in one read (up to 500 `AgentAction.entry_id` values): each that holds kept
-   * text, in the order asked, under `keptPrompt`'s rules. */
-  keptPrompts(id, entries) {
-    return this.fetchPage(op("agents.kept_prompts", id), { entries: entries.join(",") });
-  }
-};
-var NetworkShield = class extends Namespace {
-  system() {
-    return this.fetchOne(op("shields.network.system"));
-  }
-  traffic() {
-    return this.fetchOne(op("shields.network.traffic"));
-  }
-  ssh() {
-    return this.fetchOne(op("shields.network.ssh"));
-  }
-  freeze() {
-    return this.fetchOne(op("shields.network.freeze"));
-  }
-  lists() {
-    return this.fetchPage(op("shields.network.lists"));
-  }
-  remote() {
-    return this.fetchOne(op("shields.network.remote"));
-  }
-  /** What is exposed on this machine: what listens for connections, what starts by itself, the tamper look. */
-  exposure() {
-    return this.fetchOne(op("shields.network.exposure"));
-  }
-  /** How well this machine is set up: the score, each check and the fixes wanted and applied. */
-  posture() {
-    return this.fetchOne(op("shields.network.posture"));
-  }
-  /** Ask for a one-click fix (at once) or its undo (undoing a wanted fix waits for the person). */
-  postureFix(fix, apply = true) {
-    return this.change(op("shields.network.posture_fix"), { fix, apply });
-  }
-  /** Ask the system protection helper for a fresh posture look (at once). */
-  postureRefresh() {
-    return this.change(op("shields.network.posture_refresh"), {});
-  }
-  /** Switch the tamper guard on (at once) or off (while it is on, that waits for the person). */
-  tamperGuard(on) {
-    return this.change(op("shields.network.tamper_guard"), { on });
-  }
-  /** The page's top: the protections in force, the helper's report, the threat graph, the busiest refused names and
-   * the shield's alerts. */
-  overview() {
-    return this.fetchOne(op("shields.network.overview"));
-  }
-  /** What this machine knows of `ip`: the name DNS Shield saw it looked up as, and when; country and network are
-   * "unknown" (Blackbox never asks an outside service). */
-  address(ip) {
-    return this.fetchOne(op("shields.network.address"), { ip });
-  }
-  /** The latest names the helper refused, newest first (at most `limit`, 300 at most). */
-  blocks(limit = 100) {
-    return this.fetchPage(op("shields.network.blocks"), { limit });
-  }
-  /** Set SSH access's level (lowering it waits for the person) and/or remove stored approvals not in force. */
-  sshSettings(options2) {
-    return this.change(op("shields.network.ssh_settings"), {
-      remove_unreadable: options2.removeUnreadable ?? [],
-      ...options2.level !== void 0 ? { level: options2.level } : {}
-    });
-  }
-  /** Let the key with this SHA256 fingerprint log in as `users` (that waits for the person). */
-  /** Let the key with this SHA256 fingerprint log in as `users`, under `label` ("" names it by the key's comment);
-   * that waits for the person. */
-  approveKey(fingerprint, users = [], label = "") {
-    return this.change(op("shields.network.approve_key"), { fingerprint, users, ...label ? { label } : {} });
-  }
-  unapproveKey(fingerprint) {
-    return this.change(op("shields.network.unapprove_key"), { fingerprint });
-  }
-  /** Remove a key from `user`'s authorized-keys file (the system protection helper does it). */
-  removeKey(user, fingerprint) {
-    return this.change(op("shields.network.remove_key"), { user, fingerprint });
-  }
-  /** Freeze this machine now (at once): only approved SSH keys and the organisation's addresses stay reachable.
-   * `reason` is shown with the freeze; `autoReleaseSeconds` lifts it by itself after that long (0 never). */
-  freezeMachine(options2 = {}) {
-    return this.change(op("shields.network.freeze_machine"), { reason: options2.reason ?? "", auto_release_seconds: options2.autoReleaseSeconds ?? 0 });
-  }
-  /** Lift the freeze: with the organisation's release code, or the person's own yes (that waits for them). */
-  unfreeze(releaseCode) {
-    return this.change(op("shields.network.unfreeze"), releaseCode ? { by: "code", release_code: releaseCode } : { by: "local" });
-  }
-  /** Lift the freeze with the organisation's signed release: its ed25519 signature and the command, expiry and machine
-   * it is bound to (that waits for the person). */
-  unfreezeSigned(signatureHex, options2 = {}) {
-    return this.change(op("shields.network.unfreeze"), {
-      by: "organisation",
-      signature_hex: signatureHex,
-      command_id: options2.commandId ?? "",
-      expires_at: options2.expiresAt ?? 0,
-      machine_id: options2.machineId ?? ""
-    });
-  }
-  /** Accept a public list's new size (that waits for the person); the change's value is every list. */
-  acceptListSize(list) {
-    return this.change(op("shields.network.accept_list_size"), { list }, true);
-  }
-  /** Lock or unlock remote access, switch the automatic block on or off, and/or set its rules (`failures` failed logins
-   * within `windowMinutes` block an address for `blockMinutes`); unlocking, off and a looser rule wait for the person. */
-  remoteSettings(options2) {
-    const fields2 = [
-      ["lock", options2.lock],
-      ["brute_force_enabled", options2.autoBlock],
-      ["brute_force_failures", options2.failures],
-      ["brute_force_window_minutes", options2.windowMinutes],
-      ["brute_force_block_minutes", options2.blockMinutes]
-    ];
-    return this.change(op("shields.network.remote_settings"), Object.fromEntries(fields2.filter(([, value]) => value !== void 0)));
-  }
-  /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. */
-  endSession(sessionId) {
-    return this.change(op("shields.network.end_session"), { session_id: sessionId });
-  }
-  /** Refuse `ip` inbound for `minutes` (5 to 10080): at once, it only protects more. */
-  blockAddress(ip, minutes = 60) {
-    return this.change(op("shields.network.block_address"), { ip, minutes });
-  }
-  /** Unblock an address the automatic block blocked (that waits for the person). */
-  unblock(ip) {
-    return this.change(op("shields.network.unblock"), { ip });
-  }
-};
-var FileShield = class extends Namespace {
-  protected() {
-    return this.fetchPage(op("shields.files.protected"));
-  }
-  /** Protect one more file or folder (from `~/` or `/`); the change's value is the protected list. */
-  protect(path6) {
-    return this.change(op("shields.files.protect"), { path: path6 }, true);
-  }
-  /** Stop protecting a file or folder: it turns protection down, so it waits for the person. */
-  unprotect(path6) {
-    return this.change(op("shields.files.unprotect"), { path: path6 }, true);
-  }
-  refusals(limit = 50) {
-    return this.fetchPage(op("shields.files.refusals"), { limit });
-  }
-  /** The real-time changes after `cursor`; read on from the page's `next_cursor` (also when it is empty). */
-  changes(cursor) {
-    return this.fetchPage(op("shields.files.changes"), { cursor });
-  }
-  sandbox() {
-    return this.fetchOne(op("shields.files.sandbox"));
-  }
-  /** Relaunch GUI editor `app` (`cursor` | `windsurf`) inside the sandbox. */
-  openInSandbox(app) {
-    return this.change(op("shields.files.open"), { app });
-  }
-};
-var Shields = class extends Namespace {
-  network;
-  files;
-  constructor(c) {
-    super(c);
-    this.network = new NetworkShield(c);
-    this.files = new FileShield(c);
-  }
-  list() {
-    return this.fetchPage(op("shields.list"));
-  }
-  get(id) {
-    return this.fetchOne(op("shields.get", id));
-  }
-  /** The shield's local events report, newest first (never the person's request in a list). */
-  events(id) {
-    return this.fetchPage(op("shields.events", id));
-  }
-  /** One event whole (the person's request and its story, which never quotes it) by its `event_id`, while the person's
-   * conversation-text switch allows this program (else `ScopeRefused`). */
-  event(id, eventId) {
-    return this.fetchOne(op("shields.event", id), { event: eventId });
-  }
-  /** What installed add-ons serve on this shield: each addition's method, query names and data's JSON Schema. */
-  additions(id) {
-    return this.fetchPage(op("shields.additions", id));
-  }
-  /** Read addition `name` (it only reads); `params` are its own query names (the listing's). Its `data` is the add-on's
-   * record as JSON: decode it with your own type or the listing's schema. */
-  addition(id, name, params = {}) {
-    return this.fetchOne(op("shields.addition", id), { ...params, name });
-  }
-  /** Send `body` (the add-on's own) to addition `name`; one that may turn protection down waits for the person. */
-  changeAddition(id, name, body) {
-    return this.change(op("shields.change_addition", id), { name, body });
-  }
-  /** The shield's settings form (its fields, the engage switch first) and its saved values. */
-  settings(id) {
-    return this.fetchOne(op("shields.settings", id));
-  }
-  /** Switch the shield on or off and/or replace some fields' values (by key), or remove stored entries not in force
-   * (by key, their text). What is not named is kept; turning protection down waits for the person. */
-  updateSettings(id, options2) {
-    const pairs = (found = {}) => Object.entries(found).map(([key, values]) => ({ key, values }));
-    return this.change(op("shields.update_settings", id), {
-      values: pairs(options2.values),
-      remove_unreadable: pairs(options2.removeUnreadable),
-      ...options2.enabled !== void 0 ? { enabled: options2.enabled } : {}
-    });
   }
 };
 var Notifications = class extends Namespace {
@@ -7277,7 +7525,7 @@ var Notifications = class extends Namespace {
 };
 var Activity = class extends Namespace {
   /** One page, newest first; `total` is how many entries there are in all. */
-  recent(options2 = {}) {
+  list(options2 = {}) {
     return this.fetchPage(op("activity.recent"), { limit: options2.limit ?? 20, cursor: options2.cursor });
   }
 };
@@ -7290,8 +7538,8 @@ var Protection = class extends Namespace {
   get() {
     return this.fetchOne(op("protection.get"));
   }
-  set(stopped) {
-    return this.change(op("protection.set"), { stopped });
+  set(options2) {
+    return this.change(op("protection.set"), { stopped: aSwitch("stopped", options2.stopped) });
   }
 };
 var MAX_JOB_POLL_MS = 5e3;
@@ -7456,6 +7704,373 @@ var Events = class {
       kinds: kind === "*" ? void 0 : [kind]
     });
     return new Subscription(stream, kind, handler);
+  }
+};
+
+// ../../plugins/blackbox/sdk/typescript/dist/agent_namespaces.js
+var AgentSessions = class extends Namespace {
+  /** The agent sessions running now (state "live") or ended ("ended", newest first); an agent sees only its own. */
+  list(options2 = {}) {
+    return this.fetchPage(op("agents.instances"), {
+      state: options2.state ?? "live",
+      limit: options2.limit ?? 20,
+      cursor: options2.cursor,
+      wait: options2.wait,
+      agent: options2.agent,
+      project: options2.project,
+      since: options2.since,
+      until: options2.until,
+      outcome: options2.outcome,
+      kind: options2.kind
+    });
+  }
+  get(id) {
+    return this.fetchOne(op("agents.instance", id));
+  }
+  /** An instance's timeline, oldest first, a page at a time; never a prompt's text. */
+  actions(id, options2 = {}) {
+    return this.fetchPage(op("agents.instance_actions", id), { limit: options2.limit ?? 50, cursor: options2.cursor });
+  }
+};
+var Sessions = class extends AgentSessions {
+  /** The agents and project folders a history view of one kind (session or sub-agent) offers to narrow by. */
+  facets(options2 = {}) {
+    return this.fetchOne(op("agents.history_facets"), { kind: options2.kind ?? "session" });
+  }
+  /** This machine's agent sessions for the Local graph tab, newest first, each with its events and threats; no
+   * conversation text (read it by a threat's `occurrence` with `bb.findings.occurrence`). `limit`: how many sessions
+   * (the wire's `sessions`). Owner only. */
+  graph(options2 = {}) {
+    return this.fetchOne(op("findings.local_graph"), { sessions: options2.limit ?? 60 });
+  }
+  /** The person's agent history to keep, a page at a time (oldest first, with its total); never a prompt's text. */
+  export(options2 = {}) {
+    return this.fetchPage(op("settings.export_history"), { limit: options2.limit ?? 10, cursor: options2.cursor ?? null });
+  }
+  /** Stop a running agent that still has its old permissions, so it restarts with the new ones (the person confirms). */
+  stopForRestart(instance) {
+    return this.change(op("permissions.stop_for_restart"), { instance });
+  }
+  /** A prompt the person chose to keep, as one timeline entry (`AgentAction.entry_id`), while the person's switch
+   * allows this program (else `ScopeRefused`) and recording is on (else `NotFound`). */
+  keptPrompt(id, entry) {
+    return this.fetchOne(op("agents.kept_prompt", id), { entry });
+  }
+  /** Several kept prompts of one instance in one read (up to 500 `AgentAction.entry_id` values): each that holds kept
+   * text, in the order asked, under `keptPrompt`'s rules. */
+  keptPrompts(id, entries2) {
+    return this.fetchPage(op("agents.kept_prompts", id), { entries: words("entries", entries2).join(",") });
+  }
+  /** Whether the text of the person's prompts is kept, for how long, since when and how many entries still hold
+   * some; never a prompt's text (the switch itself is `settings.set({ recordPromptText })`). */
+  promptText() {
+    return this.fetchOne(op("agents.prompt_text"));
+  }
+  /** Delete every kept prompt text now; it can not be undone (the entries, findings and audit trail stay). The
+   * answer says only how many entries lost their text: read the state after with `promptText`. */
+  deletePromptText() {
+    return this.post(op("settings.delete_prompt_text"), {});
+  }
+};
+var OwnAgents = class extends Namespace {
+  sessions;
+  /** @internal `sessions`: the person's client passes the owner's part (`Agents`). */
+  constructor(c, sessions = new AgentSessions(c)) {
+    super(c);
+    this.sessions = sessions;
+  }
+};
+var Agents = class extends OwnAgents {
+  constructor(c) {
+    super(c, new Sessions(c));
+  }
+  list() {
+    return this.fetchPage(op("agents.list"));
+  }
+  protect(id, options2 = {}) {
+    return this.change(op("agents.protect", id), { on: options2.on ?? true });
+  }
+  /** Protect every agent, now and later (never one the person switched off): how many, and every error. A half that
+   * failed is still an answer, not a thrown error: read `errors`. */
+  protectAll() {
+    return this.post(op("agents.protect_all"), {});
+  }
+  /** Re-trust a developer's own agent (`custom:<name>`): the next use from your own program binds it again; waits for the person. */
+  forget(id) {
+    return this.change(op("agents.forget", id), {});
+  }
+  rescan() {
+    return this.post(op("agents.rescan"), {});
+  }
+  /** The Connected agents strip: one card per protected agent, whether it is active and its findings. */
+  connected() {
+    return this.fetchPage(op("agents.connected"));
+  }
+  /** Whether new agents are protected automatically, the agents not protected, and the recent automatic ones. */
+  autoProtection() {
+    return this.fetchOne(op("agents.attach_coverage"));
+  }
+  /** What Blackbox protects, per coding agent: the platform map and test registry, what is installed here and the
+   * newer-than-tested notice. */
+  map() {
+    return this.fetchOne(op("agents.map"));
+  }
+  /** Each coding agent kind: whether Blackbox's hooks are in it, and its processes running with no session. */
+  coverage() {
+    return this.fetchPage(op("agents.coverage"));
+  }
+  /** Install a coding agent's hooks (`agent` as `coverage()` names it), or remove them: removing waits for the person. */
+  setHooks(agent, options2 = {}) {
+    return this.change(op("agents.set_hooks", agent), { on: options2.on ?? true });
+  }
+  /** Every config home of every agent: whether Blackbox's hooks are in it and what keeps them from running. */
+  profiles() {
+    return this.fetchPage(op("agents.profiles"));
+  }
+  /** What one profile (an agent and its config home, as `profiles()` lists it) runs under, from the real files. */
+  profile(agent, home, options2 = {}) {
+    return this.fetchOne(op("agents.profile"), { agent, home, project: options2.project });
+  }
+  /** One process: whose agent session it is, its program, its code signer and its sandbox. */
+  process(pid) {
+    return this.fetchOne(op("agents.process", Math.trunc(pid)));
+  }
+  /** Each agent process running now with no Blackbox session: its agent, how it was started, its folder and why. */
+  unprotected() {
+    return this.fetchPage(op("agents.unprotected"));
+  }
+};
+
+// ../../plugins/blackbox/sdk/typescript/dist/shield_namespaces.js
+var NetworkSsh = class extends Namespace {
+  get() {
+    return this.fetchOne(op("shields.network.ssh"));
+  }
+  /** Set SSH access's level (lowering it waits for the person) and/or remove stored approvals not in force. */
+  set(options2) {
+    return this.change(op("shields.network.ssh_settings"), {
+      remove_unreadable: options2.removeUnreadable ?? [],
+      ...options2.level !== void 0 ? { level: options2.level } : {}
+    });
+  }
+  /** Let the key with this SHA256 fingerprint log in as `users`, under `label` ("" names it by the key's comment);
+   * that waits for the person. */
+  approve(fingerprint, options2 = {}) {
+    return this.change(op("shields.network.approve_key"), {
+      fingerprint,
+      users: options2.users ?? [],
+      ...options2.label ? { label: options2.label } : {}
+    });
+  }
+  unapprove(fingerprint) {
+    return this.change(op("shields.network.unapprove_key"), { fingerprint });
+  }
+  /** Remove a key from `user`'s authorized-keys file (the system protection helper does it). */
+  remove(user, fingerprint) {
+    return this.change(op("shields.network.remove_key"), { user, fingerprint });
+  }
+};
+var NetworkFreeze = class extends Namespace {
+  get() {
+    return this.fetchOne(op("shields.network.freeze"));
+  }
+  /** Freeze this machine now (at once): only approved SSH keys and the organisation's addresses stay reachable.
+   * `reason` is shown with the freeze; `autoReleaseSeconds` lifts it by itself after that long (0 never). */
+  start(options2 = {}) {
+    return this.change(op("shields.network.freeze_machine"), {
+      reason: options2.reason ?? "",
+      auto_release_seconds: options2.autoReleaseSeconds ?? 0
+    });
+  }
+  /** Lift the freeze: with the organisation's release code, or the person's own yes (that waits for them). */
+  lift(options2 = {}) {
+    return this.change(op("shields.network.unfreeze"), options2.releaseCode ? { by: "code", release_code: options2.releaseCode } : { by: "local" });
+  }
+  /** Lift the freeze with the organisation's signed release: its ed25519 signature and the command, expiry and machine
+   * it is bound to (that waits for the person). */
+  liftSigned(signatureHex, options2 = {}) {
+    return this.change(op("shields.network.unfreeze"), {
+      by: "organisation",
+      signature_hex: signatureHex,
+      command_id: options2.commandId ?? "",
+      expires_at: options2.expiresAt ?? 0,
+      machine_id: options2.machineId ?? ""
+    });
+  }
+};
+var NetworkRemote = class extends Namespace {
+  get() {
+    return this.fetchOne(op("shields.network.remote"));
+  }
+  /** Lock or unlock remote access, switch the automatic block on or off, and/or set its rules (`failures` failed logins
+   * within `windowMinutes` block an address for `blockMinutes`); unlocking, off and a looser rule wait for the person. */
+  set(options2) {
+    const fields2 = [
+      ["lock", options2.lock],
+      ["brute_force_enabled", options2.autoBlock],
+      ["brute_force_failures", options2.failures],
+      ["brute_force_window_minutes", options2.windowMinutes],
+      ["brute_force_block_minutes", options2.blockMinutes]
+    ];
+    return this.change(op("shields.network.remote_settings"), Object.fromEntries(fields2.filter(([, value]) => value !== void 0)));
+  }
+  /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. */
+  endSession(sessionId) {
+    return this.change(op("shields.network.end_session"), { session_id: sessionId });
+  }
+  /** Refuse `ip` inbound for `minutes` (5 to 10080): at once, it only protects more. */
+  block(ip, options2 = {}) {
+    return this.change(op("shields.network.block_address"), { ip, minutes: options2.minutes ?? 60 });
+  }
+  /** Unblock an address the automatic block blocked (that waits for the person). */
+  unblock(ip) {
+    return this.change(op("shields.network.unblock"), { ip });
+  }
+};
+var NetworkPosture = class extends Namespace {
+  /** How well this machine is set up: the score, each check and the fixes wanted and applied. */
+  get() {
+    return this.fetchOne(op("shields.network.posture"));
+  }
+  /** Ask for a one-click fix (at once) or its undo (`apply: false`; undoing a wanted fix waits for the person). */
+  fix(fix, options2 = {}) {
+    return this.change(op("shields.network.posture_fix"), { fix, apply: options2.apply ?? true });
+  }
+  /** Ask the system protection helper for a fresh posture look (at once). */
+  refresh() {
+    return this.change(op("shields.network.posture_refresh"), {});
+  }
+  /** What is exposed on this machine: what listens for connections, what starts by itself, the tamper look. */
+  exposure() {
+    return this.fetchOne(op("shields.network.exposure"));
+  }
+  /** Switch the tamper guard on (at once) or off (while it is on, that waits for the person). */
+  setTamperGuard(options2) {
+    return this.change(op("shields.network.tamper_guard"), { on: aSwitch("on", options2.on) });
+  }
+};
+var NetworkShield = class extends Namespace {
+  ssh;
+  freeze;
+  remote;
+  posture;
+  constructor(c) {
+    super(c);
+    this.ssh = new NetworkSsh(c);
+    this.freeze = new NetworkFreeze(c);
+    this.remote = new NetworkRemote(c);
+    this.posture = new NetworkPosture(c);
+  }
+  /** The page's top: the protections in force, the helper's report, the threat graph, the busiest refused names and
+   * the shield's alerts. */
+  overview() {
+    return this.fetchOne(op("shields.network.overview"));
+  }
+  system() {
+    return this.fetchOne(op("shields.network.system"));
+  }
+  traffic() {
+    return this.fetchOne(op("shields.network.traffic"));
+  }
+  /** What this machine knows of `ip`: the name DNS Shield saw it looked up as, and when; country and network are
+   * "unknown" (Blackbox never asks an outside service). */
+  address(ip) {
+    return this.fetchOne(op("shields.network.address"), { ip });
+  }
+  /** The latest names the helper refused, newest first (at most `limit`, 300 at most). */
+  blocked(options2 = {}) {
+    return this.fetchPage(op("shields.network.blocks"), { limit: options2.limit ?? 100 });
+  }
+  lists() {
+    return this.fetchPage(op("shields.network.lists"));
+  }
+  /** Accept a public list's new size (that waits for the person); the change's value is every list. */
+  acceptListSize(listId) {
+    return this.change(op("shields.network.accept_list_size"), { list: listId }, true);
+  }
+};
+var FileSandbox = class extends Namespace {
+  get() {
+    return this.fetchOne(op("shields.files.sandbox"));
+  }
+  /** Relaunch GUI editor `app` (`cursor` | `windsurf`) inside the sandbox. */
+  open(app) {
+    return this.change(op("shields.files.open"), { app });
+  }
+};
+var FileShield = class extends Namespace {
+  sandbox;
+  constructor(c) {
+    super(c);
+    this.sandbox = new FileSandbox(c);
+  }
+  list() {
+    return this.fetchPage(op("shields.files.protected"));
+  }
+  /** Protect one more file or folder (from `~/` or `/`); the change's value is the protected list. */
+  add(path6) {
+    return this.change(op("shields.files.protect"), { path: path6 }, true);
+  }
+  /** Stop protecting a file or folder: it turns protection down, so it waits for the person. */
+  remove(path6) {
+    return this.change(op("shields.files.unprotect"), { path: path6 }, true);
+  }
+  refusals(options2 = {}) {
+    return this.fetchPage(op("shields.files.refusals"), { limit: options2.limit ?? 50 });
+  }
+  /** The real-time changes after `cursor`; read on from the page's `next_cursor` (also when it is empty). */
+  changes(options2 = {}) {
+    return this.fetchPage(op("shields.files.changes"), { cursor: options2.cursor });
+  }
+};
+var Shields = class extends Namespace {
+  network;
+  files;
+  constructor(c) {
+    super(c);
+    this.network = new NetworkShield(c);
+    this.files = new FileShield(c);
+  }
+  list() {
+    return this.fetchPage(op("shields.list"));
+  }
+  get(id) {
+    return this.fetchOne(op("shields.get", id));
+  }
+  /** The shield's local events report, newest first (never the person's request in a list). */
+  events(id) {
+    return this.fetchPage(op("shields.events", id));
+  }
+  /** One event whole (the person's request and its story, which never quotes it) by its `event_id`, while the person's
+   * conversation-text switch allows this program (else `ScopeRefused`). */
+  event(id, eventId) {
+    return this.fetchOne(op("shields.event", id), { event: eventId });
+  }
+  /** The shield's settings form (its fields, the engage switch first) and its saved values. */
+  settings(id) {
+    return this.fetchOne(op("shields.settings", id));
+  }
+  /** Switch the shield on or off and/or replace some fields' values (by key), or remove stored entries not in force
+   * (by key, their text). What is not named is kept; turning protection down waits for the person. */
+  setSettings(id, options2) {
+    return this.change(op("shields.update_settings", id), {
+      values: listsByKey("values", options2.values),
+      remove_unreadable: listsByKey("removeUnreadable", options2.removeUnreadable),
+      ...options2.enabled !== void 0 ? { enabled: options2.enabled } : {}
+    });
+  }
+  /** What installed add-ons serve on this shield: each addition's method, query names and data's JSON Schema. */
+  additions(id) {
+    return this.fetchPage(op("shields.additions", id));
+  }
+  /** Read addition `name` (it only reads); `params` are its own query names (the listing's). Its `data` is the add-on's
+   * record as JSON: decode it with your own type or the listing's schema. */
+  addition(id, name, params = {}) {
+    return this.fetchOne(op("shields.addition", id), { ...params, name });
+  }
+  /** Send `body` (the add-on's own) to addition `name`; one that may turn protection down waits for the person. */
+  changeAddition(id, name, body) {
+    return this.change(op("shields.change_addition", id), { name, body });
   }
 };
 
@@ -7718,9 +8333,9 @@ function settle(options2) {
 }
 function realPath(target) {
   try {
-    return fs3.realpathSync(target);
+    return fs7.realpathSync(target);
   } catch {
-    return path3.resolve(target);
+    return path5.resolve(target);
   }
 }
 function retryable(error) {
@@ -7768,7 +8383,7 @@ var Link = class {
     }
     const transport = new Transport("127.0.0.1", record.port, this.options.timeoutMs);
     const key = this.asAgent ? "" : readOwnerKey(home);
-    if (!this.asAgent && !KEY_PERMISSIONS_CHECKABLE && fs3.existsSync(path3.join(home, KEY_FILE))) {
+    if (!this.asAgent && !KEY_PERMISSIONS_CHECKABLE && fs7.existsSync(path5.join(home, KEY_FILE))) {
       this.ownerUnavailable = NOT_SUPPORTED;
       console.warn(`blackbox: ${NOT_SUPPORTED}`);
     }
@@ -7813,17 +8428,21 @@ var AgentClient = class {
   events;
   permissions;
   threats;
-  /** Its own session (an agent's client); the person's client narrows it to every session (`ns.Agents`). */
+  /** Its own sessions (an agent's client: `agents.sessions`); the person's client narrows it to every agent and every
+   * session (`Agents`). */
   agents;
   #link;
   /** @internal Build it with `connect()`. */
   constructor(link) {
     this.#link = link;
-    this.findings = new Findings(this);
+    this.findings = this.makeFindings();
     this.events = new Events(this);
     this.agents = this.makeAgents();
     this.permissions = this.makePermissions();
     this.threats = this.makeThreats();
+  }
+  makeFindings() {
+    return new AgentFindings(this);
   }
   makeAgents() {
     return new OwnAgents(this);
@@ -7937,8 +8556,8 @@ var AgentClient = class {
    * once and answers its first outcome (`Change.replayed`). Use it to retry a change whose answer was lost:
    *
    *   await bb.withIdempotencyKey(async () => {
-   *     try { await bb.settings.update({ mode: "block" }); }
-   *     catch (error) { if (error instanceof EngineConnectionLost) await bb.settings.update({ mode: "block" }); else throw error; }
+   *     try { await bb.settings.set({ mode: "block" }); }
+   *     catch (error) { if (error instanceof EngineConnectionLost) await bb.settings.set({ mode: "block" }); else throw error; }
    *   });
    *
    * Changes are still never retried for you. A key names one change: another change under it is refused
@@ -8021,6 +8640,9 @@ var Client = class extends AgentClient {
     this.activity = new Activity(this);
     this.overview = new Overview(this);
   }
+  makeFindings() {
+    return new Findings(this);
+  }
   makeAgents() {
     return new Agents(this);
   }
@@ -8038,6 +8660,7 @@ var Client = class extends AgentClient {
   }
 };
 async function connect(options2 = {}) {
+  await loadPlatformCode();
   const env = options2.env ?? process.env;
   const link = new Link(homeFrom(options2.home, env), portFrom(options2.port, env), options2.asAgent ?? false, settle(options2), env);
   try {
@@ -8048,306 +8671,6 @@ async function connect(options2 = {}) {
     link.ownerExpected = !link.asAgent && link.home !== null && readOwnerKey(link.home) !== "";
   }
   return link.asAgent ? new AgentClient(link) : new Client(link);
-}
-
-// ../../plugins/blackbox/sdk/typescript/dist/listener.js
-import * as fs6 from "node:fs";
-import * as path5 from "node:path";
-
-// ../../plugins/blackbox/sdk/typescript/dist/platform/linux.js
-import * as fs4 from "node:fs";
-var PROC_ROOT = "/proc";
-var MAX_PROCESSES = 4096;
-var MAX_TABLE_BYTES = 8 * 1024 * 1024;
-var LISTEN = "0A";
-var LOOPBACK_OR_ANY = /* @__PURE__ */ new Set([
-  "0100007F",
-  "00000000",
-  "00000000000000000000000001000000",
-  "00000000000000000000000000000000",
-  "0000000000000000FFFF00000100007F",
-  "0000000000000000FFFF000000000000"
-]);
-function listenerInodes(table, port) {
-  const inodes = /* @__PURE__ */ new Set();
-  for (const line of table.split("\n").slice(1)) {
-    const columns = line.trim().split(/\s+/);
-    if (columns.length < 10)
-      continue;
-    const [address, portHex] = (columns[1] ?? "").split(":");
-    if (columns[3] !== LISTEN || parseInt(portHex ?? "", 16) !== port || !LOOPBACK_OR_ANY.has((address ?? "").toUpperCase()))
-      continue;
-    if (columns[9] && columns[9] !== "0")
-      inodes.add(columns[9]);
-  }
-  return inodes;
-}
-function readBounded(path6) {
-  try {
-    if (fs4.statSync(path6).size > MAX_TABLE_BYTES)
-      return null;
-    const text2 = fs4.readFileSync(path6, "latin1");
-    return text2.length > MAX_TABLE_BYTES ? null : text2;
-  } catch {
-    return null;
-  }
-}
-function listeningOwner(port, root = PROC_ROOT) {
-  const inodes = /* @__PURE__ */ new Set();
-  for (const table of ["net/tcp", "net/tcp6"]) {
-    const text2 = readBounded(`${root}/${table}`);
-    if (text2 === null)
-      return null;
-    for (const inode of listenerInodes(text2, port))
-      inodes.add(inode);
-  }
-  if (inodes.size === 0)
-    return null;
-  const wanted = new Set([...inodes].map((inode) => `socket:[${inode}]`));
-  const owners = /* @__PURE__ */ new Set();
-  let entries;
-  try {
-    entries = fs4.readdirSync(root).filter((name) => /^\d+$/.test(name)).slice(0, MAX_PROCESSES);
-  } catch {
-    return null;
-  }
-  for (const pid of entries) {
-    let fds;
-    try {
-      fds = fs4.readdirSync(`${root}/${pid}/fd`);
-    } catch {
-      continue;
-    }
-    for (const fd of fds) {
-      try {
-        if (wanted.has(fs4.readlinkSync(`${root}/${pid}/fd/${fd}`)))
-          owners.add(Number(pid));
-      } catch {
-      }
-    }
-  }
-  return owners.size === 1 ? [...owners][0] : null;
-}
-function startTicks(pid, root = PROC_ROOT) {
-  try {
-    const stat = fs4.readFileSync(`${root}/${pid}/stat`, "latin1");
-    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
-    return Number.isInteger(ticks) ? ticks : null;
-  } catch {
-    return null;
-  }
-}
-function startedAt(pid, root = PROC_ROOT, ticksPerSecond = 100) {
-  const ticks = startTicks(pid, root);
-  try {
-    const boot = Number(/^btime (\d+)$/m.exec(fs4.readFileSync(`${root}/stat`, "latin1"))?.[1]);
-    return ticks !== null && Number.isFinite(boot) && boot > 0 ? boot + ticks / ticksPerSecond : null;
-  } catch {
-    return null;
-  }
-}
-
-// ../../plugins/blackbox/sdk/typescript/dist/platform/macos.js
-import { execFileSync } from "node:child_process";
-import { createHash as createHash5 } from "node:crypto";
-import * as fs5 from "node:fs";
-import * as path4 from "node:path";
-var LOOKUP_TIMEOUT_MS = 2e3;
-var RECORD_FILE3 = "judge-here.json";
-var LOOKUP_FILE = "dashboard_lookup.py";
-var HASHES_KEY = "interpreter_hashes";
-var MAX_HASH_BYTES = 256 * 1024 * 1024;
-var hashed = /* @__PURE__ */ new Map();
-function readRecord2(folder) {
-  try {
-    const record = JSON.parse(fs5.readFileSync(path4.join(folder, RECORD_FILE3), "utf8"));
-    return record && typeof record === "object" ? record : {};
-  } catch {
-    return {};
-  }
-}
-function recordedInterpreter(folder) {
-  const listed = readRecord2(folder).interpreters;
-  return (Array.isArray(listed) ? listed : []).find((each) => typeof each === "string" && path4.isAbsolute(each)) ?? "";
-}
-function recordedHash(folder, interpreter) {
-  const found = readRecord2(folder)[HASHES_KEY];
-  const digest = found && typeof found === "object" ? found[interpreter] : void 0;
-  return typeof digest === "string" ? digest : "";
-}
-function hashMatches(interpreter, want) {
-  if (!want)
-    return false;
-  try {
-    const real = fs5.realpathSync(interpreter);
-    const found = fs5.statSync(real, { bigint: true });
-    if (Number(found.size) > MAX_HASH_BYTES)
-      return false;
-    const identity = `${found.ino}:${found.size}:${found.ctimeNs}:${found.mtimeNs}`;
-    const last = hashed.get(real);
-    const digest = last?.identity === identity ? last.digest : createHash5("sha256").update(fs5.readFileSync(real)).digest("hex");
-    hashed.set(real, { identity, digest });
-    return digest === want;
-  } catch {
-    return false;
-  }
-}
-function safeFolder(folder) {
-  try {
-    const found = fs5.statSync(folder);
-    const owner = found.uid === process.getuid?.() || found.uid === 0;
-    return owner && ((found.mode & 18) === 0 || found.uid === 0 && (found.mode & 512) !== 0);
-  } catch {
-    return false;
-  }
-}
-function chainSafe(file) {
-  for (let folder = path4.dirname(path4.resolve(file)); ; folder = path4.dirname(folder)) {
-    if (!safeFolder(folder))
-      return false;
-    if (path4.dirname(folder) === folder)
-      return true;
-  }
-}
-function lexists(file) {
-  try {
-    fs5.lstatSync(file);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function interpreterTrusted(interpreter, want) {
-  let real;
-  try {
-    real = fs5.realpathSync(interpreter);
-  } catch {
-    return false;
-  }
-  const configs = [path4.join(path4.dirname(interpreter), "pyvenv.cfg"), path4.join(path4.dirname(path4.dirname(interpreter)), "pyvenv.cfg")];
-  return onlyOurs(interpreter) && chainSafe(interpreter) && chainSafe(real) && configs.every((config) => !lexists(config) || onlyOurs(config)) && hashMatches(interpreter, want);
-}
-function onlyOurs(file) {
-  try {
-    const found = fs5.statSync(file);
-    return (found.uid === process.getuid?.() || found.uid === 0) && (found.mode & 18) === 0;
-  } catch {
-    return false;
-  }
-}
-function lookupInstalled(home) {
-  const folder = path4.join(home, "agent-hooks");
-  const interpreter = recordedInterpreter(folder);
-  return !!interpreter && fs5.existsSync(path4.join(folder, LOOKUP_FILE)) && [folder, path4.join(folder, LOOKUP_FILE), path4.join(folder, RECORD_FILE3)].every(onlyOurs) && chainSafe(path4.join(folder, LOOKUP_FILE)) && interpreterTrusted(interpreter, recordedHash(folder, interpreter));
-}
-function listenerOf(port, home) {
-  const folder = path4.join(home, "agent-hooks");
-  const interpreter = recordedInterpreter(folder);
-  const lookup2 = path4.join(folder, LOOKUP_FILE);
-  if (!lookupInstalled(home))
-    return null;
-  try {
-    const out = execFileSync(interpreter, ["-I", "-S", lookup2, String(port)], {
-      encoding: "utf8",
-      timeout: LOOKUP_TIMEOUT_MS,
-      stdio: ["ignore", "pipe", "ignore"],
-      env: { PATH: "/usr/bin:/bin" }
-    });
-    const answer = JSON.parse(out.trim().split("\n").pop() || "{}");
-    return Number.isInteger(answer?.pid) && Number.isInteger(answer?.start) ? { pid: answer.pid, start: answer.start } : null;
-  } catch {
-    return null;
-  }
-}
-
-// ../../plugins/blackbox/sdk/typescript/dist/listener.js
-var RECORDED_SLACK_SECONDS = 2;
-var PROOF_TTL_MS = 3e4;
-var kept = /* @__PURE__ */ new Map();
-var DASHBOARD_RECORD = "dashboard.json";
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function homesFor(home, env) {
-  return home ? [home] : [homeFrom(void 0, env), ...expectedHomes(env)].filter((each) => !!each);
-}
-function dashboardRecord(home, port) {
-  try {
-    const row = JSON.parse(fs6.readFileSync(path5.join(home, "agent-hooks", DASHBOARD_RECORD), "utf8").slice(0, 4096));
-    if (row?.port !== port || !Number.isInteger(row?.pid))
-      return null;
-    return { home, pid: row.pid, engineStart: null, dashboardStart: Number.isInteger(row.start) ? row.start : null };
-  } catch {
-    return null;
-  }
-}
-function recordFor(port, home, env) {
-  const homes = homesFor(home, env);
-  for (const candidate of homes) {
-    try {
-      const record = readRecord(candidate);
-      if (record.port === port)
-        return { home: candidate, pid: record.pid, engineStart: record.startedAt, dashboardStart: null };
-    } catch {
-    }
-  }
-  for (const candidate of homes) {
-    const found = dashboardRecord(candidate, port);
-    if (found !== null)
-      return found;
-  }
-  return null;
-}
-function startHolds(record, unixStart, osStart) {
-  if (record.engineStart !== null) {
-    if (unixStart === null)
-      return "could-not-tell";
-    return unixStart <= record.engineStart + RECORDED_SLACK_SECONDS ? "proven" : "not-ours";
-  }
-  if (record.dashboardStart === null)
-    return "proven";
-  return osStart === record.dashboardStart ? "proven" : "not-ours";
-}
-function proveOnMac(port, record, now) {
-  if (!lookupInstalled(record.home))
-    return "could-not-tell";
-  const key = `${record.home}\0${port}`;
-  const start = record.engineStart ?? record.dashboardStart;
-  const last = kept.get(key);
-  if (last && last.pid === record.pid && last.start === start && now() - last.at < PROOF_TTL_MS && alive(record.pid)) {
-    return "proven";
-  }
-  kept.delete(key);
-  const found = listenerOf(port, record.home);
-  if (found === null)
-    return "could-not-tell";
-  if (found.pid !== record.pid)
-    return "not-ours";
-  const proof = startHolds(record, found.start, found.start);
-  if (proof === "proven")
-    kept.set(key, { pid: record.pid, start, at: now() });
-  return proof;
-}
-function proveOnLinux(port, record, root) {
-  const owner = listeningOwner(port, root);
-  if (owner === null)
-    return "could-not-tell";
-  if (owner !== record.pid)
-    return "not-ours";
-  return startHolds(record, startedAt(owner, root), startTicks(owner, root));
-}
-function proveListener(port, home = null, platform = process.platform, env = process.env, root, now = Date.now) {
-  if (platform !== "linux" && platform !== "darwin")
-    return "unchecked";
-  const record = recordFor(port, home, env);
-  if (record === null)
-    return "could-not-tell";
-  return platform === "darwin" ? proveOnMac(port, record, now) : proveOnLinux(port, record, root);
 }
 
 // src/verdictClient.ts
@@ -8526,6 +8849,7 @@ var VerdictClient = class {
    */
   async ask(toolName, args) {
     if (!this.baseUrl) return null;
+    await loadPlatformCode();
     const proof = this.prove();
     this.lastUnproven = proof === "not-ours" || proof === "could-not-tell" ? proof : "";
     if (this.lastUnproven) return null;
@@ -8764,7 +9088,7 @@ function resolveConfig(pluginConfig = {}) {
 }
 
 // src/ruleset.ts
-import { mkdirSync as mkdirSync3, readFileSync as readFileSync9, writeFileSync as writeFileSync3 } from "node:fs";
+import { mkdirSync as mkdirSync3, readFileSync as readFileSync10, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { dirname as dirname3, join as join8 } from "node:path";
 var SCHEMA_ADVISORY = "http://schema.org/identifier";
@@ -9149,7 +9473,7 @@ var RulesetCache = class {
   }
   loadFromDisk(path6) {
     try {
-      const parsed = JSON.parse(readFileSync9(path6, "utf8"));
+      const parsed = JSON.parse(readFileSync10(path6, "utf8"));
       if (parsed && Array.isArray(parsed.injection)) {
         const publicOnly = (rows) => (rows ?? []).filter((row) => row.source !== "community");
         const dependencies = Object.fromEntries(

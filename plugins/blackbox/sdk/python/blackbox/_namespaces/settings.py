@@ -4,12 +4,9 @@
 Usage::
 
     now = bb.settings.get()                          # Settings
-    change = bb.settings.update(mode="audit")        # Change: lowering protection is held for the person
+    change = bb.settings.set(mode="audit")           # Change: lowering protection is held for the person
     if not change.applied:
         change = change.wait(timeout=120)
-    bb.settings.delete_prompt_text().deleted         # how many entries lost their kept prompt text
-    for instance in bb.settings.export_history().iter_all():   # ExportedInstance: .instance, .actions
-        ...
 """
 
 from __future__ import annotations
@@ -18,8 +15,9 @@ from typing import Optional, Sequence
 
 from .. import models
 from ..namespaces import _Namespace, _op
-from ..pages import Change, Page
+from ..pages import Change
 from .notifications import policy_body
+from .arguments import records, words
 
 
 class Settings(_Namespace):
@@ -28,7 +26,7 @@ class Settings(_Namespace):
     def get(self) -> models.Settings:
         return self._get(_op("settings.get"), models.Settings)
 
-    def update(self, *, mode: Optional[str] = None, block_severity: Optional[str] = None,
+    def set(self, *, mode: Optional[str] = None, block_severity: Optional[str] = None,
                notifications: Optional[models.NotificationPolicyChange] = None,
                conversation_text: Optional[str] = None,
                categories: Sequence[models.CategoryChange] = (),
@@ -49,26 +47,16 @@ class Settings(_Namespace):
                                    "discover": discover, "osv_lookup": osv_lookup, "community_sandbox": community_sandbox,
                                    "report_min_severity": report_min_severity, "auto_attach": auto_attach,
                                    "record_prompt_text": record_prompt_text, "history_days": history_days}
-        if categories:
+        if records("categories", categories, models.CategoryChange):
             body["categories"] = [{name: value for name, value in (("key", each.key), ("enabled", each.enabled),
                                                                    ("min_severity", each.min_severity))
                                    if value is not None} for each in categories]
         if protected_paths is not None:
-            body["protected_paths"] = list(protected_paths)
+            body["protected_paths"] = words("protected_paths", protected_paths)
         if notifications is not None:
             body["notifications"] = policy_body(notifications)
         return self._change(_op("settings.update"), {k: v for k, v in body.items() if v is not None}, models.Settings)
 
-    def delete_prompt_text(self) -> models.PromptTextDeleted:
-        """Delete every kept prompt text now. It can not be undone; the timeline entries, the findings and the audit
-        trail stay, and the delete writes one audit row (how many entries, by whom, when; never any text). The answer says only how many entries lost their text: read the state after with
-        ``agents.prompt_text``."""
-        return models.PromptTextDeleted.from_json(self._send(_op("settings.delete_prompt_text"), body={}).body)
-
-    def export_history(self, *, limit: int = 10, cursor: Optional[str] = None) -> Page[models.ExportedInstance]:
-        """The person's agent history to keep, a page at a time (oldest first; ``total`` is how many instances; walk
-        it with ``iter_all()``): each instance and its timeline, never a prompt's text."""
-        return self._list(_op("settings.export_history"), models.ExportedInstance, limit=limit, cursor=cursor)
 
 
 __all__ = ["Settings"]

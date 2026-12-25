@@ -36,7 +36,7 @@
  *   verdict.findings, verdict.blocked, verdict.decision, verdict.message
  */
 
-import { BlackboxError, EngineNotRunning, EngineTimeout, EngineTooOld, NotFound, connect, proveListener, type ListenerProof } from "../../../plugins/blackbox/sdk/typescript/dist/index.js";
+import { BlackboxError, EngineNotRunning, EngineTimeout, EngineTooOld, NotFound, connect, loadPlatformCode, proveListener, type ListenerProof } from "../../../plugins/blackbox/sdk/typescript/dist/index.js";
 import { localFetch } from "./localHttp.js";
 
 /** One finding as Blackbox's Python writes it (`Finding.to_dict()`); only these fields are read. */
@@ -284,7 +284,9 @@ export class VerdictClient {
     // DEC-176, as the hook runner: a verdict only from a listener proven to be Blackbox's engine. Any local program that
     // binds the port first (before the engine starts, after it stopped) would otherwise answer "allow" to every call.
     // Unproven: the answer is not taken and the plugin's own checks decide ("unchecked": only an OS with no lookup at
-    // all, Windows; a Mac whose home has no lookup can not tell, U4).
+    // all, Windows; a Mac whose home has no lookup can not tell, U4). The proof's OS code is loaded first: it is never
+    // awaited where the bundle loads (a host may load it with a synchronous require), so here, before the first proof.
+    await loadPlatformCode();
     const proof = this.prove();
     this.lastUnproven = proof === "not-ours" || proof === "could-not-tell" ? proof : "";
     if (this.lastUnproven) return null;

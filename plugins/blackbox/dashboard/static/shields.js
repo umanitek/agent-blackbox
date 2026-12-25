@@ -10,7 +10,7 @@
  *                                          outcome, logo, story, what_to_do, facts, session, timeline (each step's at)}
  *   engine().shields.settings(id)      GET  /api/v1/shields/{id}/settings -> ShieldSettingsForm {id, enabled, fields,
  *                                                                           values [{key, values}], unreadable}
- *   engine().shields.updateSettings(id, {enabled, values, removeUnreadable})
+ *   engine().shields.setSettings(id, {enabled, values, removeUnreadable})
  *                                      POST /api/v1/shields/{id}/settings -> Change of ShieldSettingsForm: applied, or
  *                                          held (428) — approvals.js wraps fetch and asks the person; kept on, the
  *                                          Change comes back not applied. Engage sends only {enabled: true}; Save only
@@ -172,7 +172,7 @@
       button.disabled = true; button.textContent = "Engaging…";
       // Only the switch: an earlier choice is kept. Switching ON tightens, so it applies at once; the form it answers
       // says whether the shield is on now (a held change, which switching on never is, reads as not engaged).
-      deps.v1().then(function (api) { return api.shields.updateSettings(id, { enabled: true }); }).then(function (change) {
+      deps.v1().then(function (api) { return api.shields.setSettings(id, { enabled: true }); }).then(function (change) {
         var ok = !!(change && change.applied && obj(change.value).enabled === true);
         button.disabled = false;
         button.textContent = ok ? "Engaged ✓" : "Engage " + name;
@@ -499,7 +499,7 @@
       var gone = {};
       gone[str(row.option)] = [str(row.text)];
       button.disabled = true;
-      deps.v1().then(function (api) { return api.shields.updateSettings(id, { removeUnreadable: gone }); }).then(function (change) {
+      deps.v1().then(function (api) { return api.shields.setSettings(id, { removeUnreadable: gone }); }).then(function (change) {
         if (change && change.applied) {
           state.unread[id] = list(obj(change.value).unreadable).map(obj);
           renderSettings();
@@ -595,7 +595,7 @@
       }
       deps.onSettingsChange();
     }
-    // What the person changed in *id*'s group, as engine().shields.updateSettings takes it ({enabled, values}), or null:
+    // What the person changed in *id*'s group, as engine().shields.setSettings takes it ({enabled, values}), or null:
     // only a field whose value differs from the one drawn at load is named (the switch as `enabled`, never a value).
     function changeOf(id) {
       var started = obj(state.started[id]), change = {}, values = {}, changed = false;
@@ -624,7 +624,7 @@
         var change = state.drafts[id] ? changeOf(id) : null, name = settingsCard(id).name;
         if (!change) return done;
         return done.then(function () {
-          return deps.v1().then(function (api) { return api.shields.updateSettings(id, change); }).then(function (answer) {
+          return deps.v1().then(function (api) { return api.shields.setSettings(id, change); }).then(function (answer) {
             if (answer && answer.applied) { takeForm(id, answer.value); report.saved.push(name); }
             else { state.notes[id] = HELD_NOTE; report.held.push(name); }
           }, function (error) {

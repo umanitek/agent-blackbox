@@ -40,9 +40,11 @@ MAY_REPLACE = {
     "shields/files/sandbox/platform/macos/launch/grants.py",
     # The pre-push label guard runs as its own copy from the clone's .git/hooks folder, where the plugin is not on the
     # path (and a branch cut before it may not hold the plugin at all), so it can not import kernel.bounded_files: its
-    # kept label list is written to a staged file and renamed into place there. Its other two renames move another
-    # program's pre-push hook aside and back, which must keep that file's bytes and mode, not rewrite it (DEC-307).
+    # kept label list is written to a staged file and renamed into place there (DEC-307).
     "devtools/message_labels.py",
+    # Its installer's two renames move another program's pre-push hook aside and back, which must keep that file's
+    # bytes and mode, not rewrite it (DEC-307).
+    "devtools/push_hook.py",
 }
 
 

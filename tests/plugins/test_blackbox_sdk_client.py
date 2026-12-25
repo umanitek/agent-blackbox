@@ -206,7 +206,7 @@ def test_the_async_client_reports_an_engine_that_is_not_there_as_the_sync_client
         assert isinstance(bb.owner_unavailable, str)
         assert (await bb.check("bash", {"command": "ls"})).reason == "engine_not_running"
         with pytest.raises(errors.EngineNotRunning):
-            await bb.findings.recent(limit=1)
+            await bb.findings.list(limit=1)
 
     asyncio.run(scenario())
 
@@ -629,7 +629,7 @@ def test_a_late_answer_is_a_timeout_on_python_3_9_too(monkeypatch):
 
 
 def test_connect_is_typed_as_the_owner_client_and_as_agent_as_the_agent_client():
-    """The documented ``bb = blackbox.connect(); bb.settings.update(...)`` must type-check (the code-quality review,
+    """The documented ``bb = blackbox.connect(); bb.settings.set(...)`` must type-check (the code-quality review,
     M3): the plain call is typed as :class:`Client`, ``as_agent=True`` as :class:`AgentClient`, and a plain ``bool``
     (``as_agent=flag``) as either."""
     import typing

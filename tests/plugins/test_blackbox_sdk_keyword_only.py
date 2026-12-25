@@ -1,7 +1,7 @@
 """The Python client's namespace methods take every parameter after the required identifiers by keyword only.
 
 Contract (the whole-branch code-quality review of the engine SDK, its public-API finding on positional parameters):
-no public method of a namespace (``bb.findings``, ``bb.agents``, ``bb.network`` … every ``_Namespace``) takes an
+no public method of a namespace (``bb.findings``, ``bb.agents``, ``bb.shields.network.ssh`` … every ``_Namespace``) takes an
 optional or a boolean parameter by position, so adding or reordering one after release never changes what an
 existing call means (``bb.agents.protect("x", False)``). The same holds for a held change's ``wait`` (its
 ``timeout`` and ``poll_every``), sync and async.
@@ -26,8 +26,8 @@ _POSITIONAL = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_O
 
 def _namespace_classes() -> list[type]:
     """Every namespace class of the Python client: each ``_Namespace`` subclass its modules define."""
-    modules = [namespaces, events] + [importlib.import_module(f"blackbox._namespaces.{info.name}")
-                                      for info in pkgutil.iter_modules(_namespaces.__path__)]
+    modules = [namespaces, events] + [importlib.import_module(info.name)   # sub-packages too (_namespaces.network)
+                                      for info in pkgutil.walk_packages(_namespaces.__path__, "blackbox._namespaces.")]
     found = {cls for module in modules for _, cls in inspect.getmembers(module, inspect.isclass)
              if issubclass(cls, namespaces._Namespace) and cls is not namespaces._Namespace}
     return sorted(found, key=lambda cls: cls.__qualname__)
@@ -35,7 +35,7 @@ def _namespace_classes() -> list[type]:
 
 def test_no_namespace_method_takes_an_optional_or_boolean_parameter_by_position():
     classes = _namespace_classes()
-    assert len(classes) >= 15, [cls.__name__ for cls in classes]
+    assert len(classes) >= 25, [cls.__name__ for cls in classes]
     wrong = []
     for cls in classes:
         for name, method in inspect.getmembers(cls, inspect.isfunction):

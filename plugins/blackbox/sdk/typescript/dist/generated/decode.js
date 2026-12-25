@@ -956,6 +956,9 @@ const THREATMATCH_FIELDS = [
     ["category", () => null],
     ["severity", () => null],
     ["title", () => null],
+    ["checked", () => []],
+    ["matches", () => []],
+    ["hint", () => ""],
 ];
 export function decodeThreatMatch(body) {
     return decodeWith(body, "ThreatMatch", THREATMATCH_FIELDS);

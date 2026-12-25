@@ -17,6 +17,7 @@ import re
 import stat
 import sys
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 #: The environment variable that moves each agent's config home — its PROFILE (the catalogue's
@@ -238,16 +239,63 @@ def _lookup():
     return getattr(_lookup_module(), "listening_owner", None)
 
 
+class Where(NamedTuple):
+    """Where the dashboard's recorded sockets listen: their bound addresses, and whether any lets another socket
+    listen on the same address and port (SO_REUSEPORT)."""
+
+    addresses: frozenset
+    reuse_port: bool
+
+
 def _recorded(port: int) -> tuple | None:
-    """``(pid, start)`` the dashboard recorded for *port* (start None where the OS keeps none); None:
-    no record, unreadable, or another port."""
+    """``(pid, start, listeners, where)`` the dashboard recorded for *port* (start None where the OS keeps none;
+    listeners the ``{(inode, cookie)}`` of its listening sockets where the OS marks them, else None; where their
+    :class:`Where`, None in a record from before f57164); None: no record, unreadable, or another port."""
     try:
         with open(Path(__file__).with_name(DASHBOARD_RECORD), encoding="utf-8-sig") as handle:
             record = json.loads(handle.read(4096))
-        start = record.get("start")
-        return (int(record["pid"]), None if start is None else int(start)) if int(record["port"]) == port else None
+        start, marks = record.get("start"), record.get("listeners")
+        listeners = frozenset((int(mark["inode"]), int(mark["cookie"])) for mark in marks) if marks else None
+        where = (Where(frozenset(str(mark["address"]) for mark in marks), any(bool(mark["reuse_port"]) for mark in marks))
+                 if marks and all("address" in mark and "reuse_port" in mark for mark in marks) else None)
+        return (int(record["pid"]), None if start is None else int(start), listeners, where) if int(record["port"]) == port else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+#: The addresses a hook may reach a listener bound to every address through (the runner's URL is loopback).
+_ANY = {"0.0.0.0": "127.0.0.1", "::": "::1"}
+
+
+def _reaches_recorded(host: str, where: Where) -> bool:
+    """Whether a connection to *host* lands on one of the recorded sockets: *host* is one of their addresses (or the
+    loopback of a recorded every-address socket), never a name to look up (``localhost`` may resolve to ``::1`` first)."""
+    return host in where.addresses or any(_ANY.get(address) == host for address in where.addresses)
+
+
+def _by_marks(port: int, listeners: frozenset, marks, where: Where | None = None, host: str = "") -> str | None:
+    """Why the listener on *port* is not the dashboard that recorded *listeners* (``(inode, cookie)`` of its own
+    listening sockets), or None when it is, from the kernel's socket table (*marks*: the lookup's
+    ``listening_marks``). WHY (BB-LINUX-PENDING-027e91): the dashboard makes itself undumpable, so no reader of
+    descriptors can tie its port to its pid on Linux. A socket's cookie is the kernel's, unique for the whole boot,
+    and its uid is who made it: every listener on the port being exactly the recorded sockets, made by this user,
+    proves the dashboard holds it. A squatter's socket has another cookie, and a second listener beside the
+    dashboard's (``::1`` beside ``127.0.0.1``) makes the sets differ: not ours.
+
+    With *where* (a record from f57164 on) and the URL's *host*: every recorded socket must be there, with its cookie
+    and this user's uid, and the hook must connect to a recorded address; another listener elsewhere (a stranger's
+    ``::1`` beside the dashboard's ``127.0.0.1``) no longer unproves the dashboard (it only pushed every hook to judge
+    here), since the hook never talks to it: without SO_REUSEPORT on the recorded socket the kernel refuses any second
+    listener on its address and port. A recorded socket that allows SO_REUSEPORT keeps the exact-set rule."""
+    seen = marks(port)
+    if not seen:
+        return COULD_NOT_TELL
+    uid = os.getuid()  # windows-footgun: ok (Linux only)
+    if where is not None and not where.reuse_port:
+        mine = {(inode, cookie) for inode, cookie, owner in seen if owner == uid}
+        return None if listeners <= mine and _reaches_recorded(host, where) else NOT_OURS
+    ours = {(inode, cookie) for inode, cookie, _uid in seen} == listeners and all(owner == uid for *_, owner in seen)
+    return None if ours else NOT_OURS
 
 
 def _started(pid: int) -> int | None:
@@ -264,7 +312,7 @@ def _started(pid: int) -> int | None:
         return None
 
 
-def prove_dashboard(url: str, lookup=None, body: dict | None = None) -> None:
+def prove_dashboard(url: str, lookup=None, body: dict | None = None, marks=None) -> None:
     """Return when the ONE process listening on *url*'s port is the one the dashboard recorded, or when
     this OS has no lookup at all (not in :data:`LOOKUP_SOURCES`); raise :class:`UnprovenDashboard` otherwise.
 
@@ -273,14 +321,23 @@ def prove_dashboard(url: str, lookup=None, body: dict | None = None) -> None:
     lookup that can not tell is unproven too (DEC-176): judging here is the safe side, and it is
     said as could-not-tell, never as a finding. So is a lookup OS whose lookup is missing or will not
     load (engine SDK U4): a removed or broken file must not turn the proof off. *body* (the event) is
-    marked with why (:data:`UNPROVEN_KEY`), so the plugin that records it counts it (``protect.unverified``)."""
+    marked with why (:data:`UNPROVEN_KEY`), so the plugin that records it counts it (``protect.unverified``).
+    Where the dashboard recorded its listening sockets' marks and this OS's lookup reads them (Linux), those prove
+    it (:func:`_by_marks`; *marks* stands in for the lookup's ``listening_marks`` in a test)."""
     lookup = lookup or _lookup()
     if lookup is None and _this_os() not in LOOKUP_SOURCES:
         return
     port = urlsplit(url).port
     if port is None:
         port = -1   # no port: the lookup can not tell
-    owner, recorded = (None if lookup is None else lookup(port)), _recorded(port)
+    recorded, marks = _recorded(port), marks or getattr(_lookup_module(), "listening_marks", None)
+    if recorded is not None and recorded[2] and marks is not None:
+        if (reason := _by_marks(port, recorded[2], marks, recorded[3], urlsplit(url).hostname or "")) is None:
+            return
+        if body is not None:
+            body[UNPROVEN_KEY] = reason
+        raise UnprovenDashboard(reason)
+    owner = None if lookup is None else lookup(port)
     if owner is None or recorded is None:
         reason = COULD_NOT_TELL
     elif owner != recorded[0] or (recorded[1] is not None and _started(owner) != recorded[1]):   # or the pid reused

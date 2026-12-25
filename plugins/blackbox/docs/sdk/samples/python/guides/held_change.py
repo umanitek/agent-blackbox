@@ -2,7 +2,7 @@ import blackbox
 
 bb = blackbox.connect()
 
-change = bb.settings.update(mode="audit")
+change = bb.settings.set(mode="audit")
 if change.applied:
     print("applied at once")
 else:

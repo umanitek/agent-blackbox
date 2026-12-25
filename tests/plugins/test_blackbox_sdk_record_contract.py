@@ -57,7 +57,7 @@ def test_a_missing_optional_field_still_takes_its_default():
 def test_a_page_item_that_is_not_an_object_is_an_engine_error(fake):
     fake.answer("shields.files.protected", ["not an object"])
     with pytest.raises(errors.EngineError, match="not the contract"):
-        fake.connect().shields.files.protected()
+        fake.connect().shields.files.list()
 
 
 class _Answers:
@@ -72,9 +72,9 @@ class _Answers:
 
 def test_a_held_change_with_no_approval_is_an_engine_error():
     with pytest.raises(errors.EngineError, match="not the contract"):
-        namespaces.FileShield(_Answers(428, {})).protect("/Users/me/secrets")
+        namespaces.FileShield(_Answers(428, {})).add("/Users/me/secrets")
 
 
 def test_a_change_answered_with_a_list_of_non_objects_is_an_engine_error():
     with pytest.raises(errors.EngineError, match="not the contract"):
-        namespaces.FileShield(_Answers(200, {"items": [1, "two"], "next_cursor": None})).protect("/Users/me/secrets")
+        namespaces.FileShield(_Answers(200, {"items": [1, "two"], "next_cursor": None})).add("/Users/me/secrets")

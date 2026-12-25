@@ -47,6 +47,7 @@ from typing import Any, Callable, Optional
 
 from ... import ruleset
 from ...kernel import store
+from .. import state as sync_state
 from ..progress import read_recovery_backlog
 from . import activity, graph_health, sync_labels, sync_timing
 from .download_counts import CountReading, DownloadCountReader
@@ -274,6 +275,7 @@ def read_sync_meter(cfg: Any, *, node_reachable: bool, verified_rules: int,
                                      node=store.node_identity(cfg.dkg_home), read_at=count.read_at,
                                      pass_id=backlog.logged_at if backlog else "",
                                      from_head=backlog is not None and backlog.head is not None)
+    sync_state.note_completion(sync_state.read_for_graph(graph_id))   # a sync that finished before completions were noted
     meter = build_sync_meter(
         downloaded=downloaded,
         pending=pending,
@@ -300,7 +302,6 @@ def _with_lookups(meter: SyncMeter, cfg: Any, node_reachable: bool) -> SyncMeter
                               "text": "The local DKG node is not answering, so it is unknown whether verified checks "
                                       "can be answered; the line updates when the node is back."})
     return replace(meter, percent_compiled=None) if live_over_older_read(meter) else meter
-
 
 
 #: Seconds one meter reading is reused — the page polls every few seconds. A reading is

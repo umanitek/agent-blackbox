@@ -42,7 +42,7 @@ conversation text: off
 
 ## Change the settings
 
-`bb.settings.update(...)` changes only the settings you name. A change that lowers protection
+`bb.settings.set(...)` changes only the settings you name. A change that lowers protection
 (switching to `audit`, raising `block_severity`) is held for the person: see
 [held changes](permissions.md#held-changes).
 
@@ -75,8 +75,8 @@ setting on just to make that error go away: build your feature so it works witho
 | Python | TypeScript | What it does |
 |---|---|---|
 | `bb.protection.get()` | `bb.protection.get()` | whether the person stopped Blackbox, and since when |
-| `bb.protection.set(stopped=True)` | `bb.protection.set(true)` | stop Blackbox (this waits for the person) |
-| `bb.protection.set(stopped=False)` | `bb.protection.set(false)` | turn protection back on (this applies at once) |
+| `bb.protection.set(stopped=True)` | `bb.protection.set({ stopped: true })` | stop Blackbox (this waits for the person) |
+| `bb.protection.set(stopped=False)` | `bb.protection.set({ stopped: false })` | turn protection back on (this applies at once) |
 
 ## The threat graph
 

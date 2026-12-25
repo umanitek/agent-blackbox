@@ -134,7 +134,7 @@
   function when(at) { try { return new Date(Number(at) * 1000).toLocaleString(); } catch (_) { return ""; } }
   function say(text) { document.getElementById("add-note").textContent = text; }
   function readItems() {
-    shields().then(function (all) { return Promise.all([all.files.protected(), all.get(SHIELD)]); }).then(function (read) {
+    shields().then(function (all) { return Promise.all([all.files.list(), all.get(SHIELD)]); }).then(function (read) {
       var rows = read[0].items || [], enabled = !!(read[1] && read[1].enabled);
       var host = document.getElementById("items"); host.textContent = ""; host.className = "";
       var own = rows.filter(function (row) { return !row.built_in; });
@@ -154,7 +154,7 @@
           say("Asking you first — stopping protection turns it down…");
           // Held for the person (428): approvals.js shows the dialog and sends it again once confirmed; kept on, the
           // client answers a change that was not applied.
-          files().then(function (shield) { return shield.unprotect(row.item); })
+          files().then(function (shield) { return shield.remove(row.item); })
             .then(function (change) { say(change.applied ? "No longer protected: " + row.item : "Still protected."); readItems(); })
             .catch(function () { say("Still protected."); readItems(); });
         });
@@ -166,7 +166,7 @@
     event.preventDefault();
     var input = document.getElementById("add-path"), path = input.value.trim();
     if (!path) return;
-    files().then(function (shield) { return shield.protect(path); }).then(function (change) {
+    files().then(function (shield) { return shield.add(path); }).then(function (change) {
       if (change.applied) { input.value = ""; say("Protected. No AI agent may touch it now."); readItems(); }
       else { say("That could not be protected."); }
     }).catch(function (error) { say(refusal(error, "That could not be protected.")); });
@@ -177,7 +177,7 @@
   var UNKNOWN_AGENT = "An AI agent";
   var content = getJSON("content.json").catch(function () { return {}; });
   function readHits() {
-    Promise.all([files().then(function (shield) { return shield.refusals(50); }), content]).then(function (both) {
+    Promise.all([files().then(function (shield) { return shield.refusals({ limit: 50 }); }), content]).then(function (both) {
       var page = both[0], unknown = String(both[1].unknown_agent || UNKNOWN_AGENT);
       var host = document.getElementById("hits");
       if (!page.items || !page.items.length) return;
@@ -191,7 +191,7 @@
     }).catch(function () {});
   }
   function readSandbox() {
-    files().then(function (shield) { return shield.sandbox(); }).then(function (view) {
+    files().then(function (shield) { return shield.sandbox.get(); }).then(function (view) {
       var host = document.getElementById("sandbox"); host.textContent = ""; host.className = "";
       if (view.unavailable) { host.className = "muted"; host.textContent = view.unavailable; return; }
       (view.agents || []).forEach(function (agent) {
@@ -215,7 +215,7 @@
         var button = el("button", null, "Open " + app.name + " protected");
         button.addEventListener("click", function () {
           var note = document.getElementById("sandbox-note");
-          files().then(function (shield) { return shield.openInSandbox(app.id); }).then(function (change) {
+          files().then(function (shield) { return shield.sandbox.open(app.id); }).then(function (change) {
             note.textContent = String((change.value && change.value.message) || "");
           }).catch(function (error) { note.textContent = refusal(error, ""); });
         });

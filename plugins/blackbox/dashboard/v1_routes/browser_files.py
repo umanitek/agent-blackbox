@@ -23,8 +23,8 @@ PAGE_MODULE = Path(__file__).resolve().parents[1] / "static" / "v1_client.js"
 PAGE_LOADER = PAGE_MODULE.with_name("v1_loader.js")
 #: ``dist/core.js`` and every file it imports (``@umanitek/blackbox/core``).
 #: A file the contract generator writes sits in ``generated/``, named with that folder: the list is matched whole.
-CORE_FILES = ("core.js", "errors.js", "events.js", "generated/decode.js", "generated/models.js", "namespaces.js",
-              "wire.js")
+CORE_FILES = ("agent_namespaces.js", "arguments.js", "core.js", "errors.js", "events.js", "generated/decode.js",
+              "generated/models.js", "namespaces.js", "shield_namespaces.js", "wire.js")
 NO_CACHE = {"Cache-Control": "no-cache"}
 
 

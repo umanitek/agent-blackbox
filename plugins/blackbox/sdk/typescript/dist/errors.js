@@ -2,7 +2,7 @@
  * Every error the client throws: one hierarchy, one stable `code` each, with `docUrl` and `requestId`
  * (engine SDK design §5.3; the same codes as the Python client's `errors`).
  *
- *   try { await bb.findings.recent() }
+ *   try { await bb.findings.list() }
  *   catch (error) { if (error instanceof EngineUnavailable) ...; else if (error instanceof BlackboxError) error.code }
  *
  * A held change (428) is not an error: the client returns it as a `Change`. `EngineTimeout` is apart

@@ -4,7 +4,7 @@ Usage::
 
     bb = await blackbox.connect_async()
     verdict = await bb.check("bash", {"command": "ls"})
-    page = await bb.findings.recent(limit=20)
+    page = await bb.findings.list(limit=20)
     async for job in bb.jobs.watch(job_id):   # an iterator of the sync client is an async iterator here
         print(job.state, job.progress)
     bb.scope                                  # plain attributes stay plain

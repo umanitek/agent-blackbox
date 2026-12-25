@@ -8,3 +8,8 @@ def start_through_service(port: int) -> str:
 
 
 __all__ = ["start_through_service"]
+
+
+def listener_marks(sockets: list) -> list[dict]:
+    """No socket marks on this system: [] (the record names the pid alone, which this OS's runner proves)."""
+    return []

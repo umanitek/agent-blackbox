@@ -39,7 +39,7 @@ from blackbox._namespaces.notifications import Notifications
 from blackbox._namespaces.permissions import Permissions
 from blackbox._namespaces.settings import Settings
 
-TS_NAMESPACES = (SDK / "typescript" / "dist" / "namespaces.js").as_uri()
+TS_NAMESPACES = (SDK / "typescript" / "dist" / "core.js").as_uri()   # every namespace class
 #: Operations with a body that no namespace sends, each with what covers its body instead.
 NOT_A_NAMESPACE = {"check.run": "sent by the client's own check(), not a namespace: its tool, args, cwd and agent are "
                                 "held by test_blackbox_sdk_conformance (both clients, both engines)"}
@@ -149,42 +149,42 @@ PY_CALLS: dict[str, Callable[[Any, dict], Any]] = {
                                                                           project=f["project"], row=f["row"]),
     "permissions.open_place_accept": lambda c, f: Permissions(c).accept_open_place(path=f["path"], row=f["row"]),
     "permissions.open_place_clear": lambda c, f: Permissions(c).clear_open_place(path=f["path"], row=f["row"]),
-    "permissions.stop_for_restart": lambda c, f: Permissions(c).stop_for_restart(f["instance"]),
-    "permissions.request": lambda c, f: namespaces.AgentPermissions(c).request(f["capability"], what=f["what"],
+    "permissions.stop_for_restart": lambda c, f: namespaces.Sessions(c).stop_for_restart(f["instance"]),
+    "permissions.request": lambda c, f: namespaces.AgentAsks(c).request(f["capability"], what=f["what"],
                                                                               reason=f["reason"]),
-    "permissions.answer": lambda c, f: Permissions(c).answer("ask-1", f["answer"], project=f["project"]),
+    "permissions.answer": lambda c, f: namespaces.Asks(c).answer("ask-1", f["answer"], project=f["project"]),
     "agents.set_hooks": lambda c, f: namespaces.Agents(c).set_hooks("claude-code", on=f["on"]),
     "agents.protect": lambda c, f: namespaces.Agents(c).protect("claude-code", on=f["on"]),
     "shields.change_addition": lambda c, f: namespaces.Shields(c).change_addition("file-shield", f["name"], f["body"]),
-    "shields.network.ssh_settings": lambda c, f: NetworkShield(c).ssh_settings(
+    "shields.network.ssh_settings": lambda c, f: NetworkShield(c).ssh.set(
         level=f["level"], remove_unreadable=f["remove_unreadable"]),
-    "shields.network.approve_key": lambda c, f: NetworkShield(c).approve_key(f["fingerprint"], users=f["users"],
+    "shields.network.approve_key": lambda c, f: NetworkShield(c).ssh.approve(f["fingerprint"], users=f["users"],
                                                                              label=f["label"]),
-    "shields.network.unapprove_key": lambda c, f: NetworkShield(c).unapprove_key(f["fingerprint"]),
-    "shields.network.remove_key": lambda c, f: NetworkShield(c).remove_key(f["user"], f["fingerprint"]),
-    "shields.network.freeze_machine": lambda c, f: NetworkShield(c).freeze_machine(
+    "shields.network.unapprove_key": lambda c, f: NetworkShield(c).ssh.unapprove(f["fingerprint"]),
+    "shields.network.remove_key": lambda c, f: NetworkShield(c).ssh.remove(f["user"], f["fingerprint"]),
+    "shields.network.freeze_machine": lambda c, f: NetworkShield(c).freeze.start(
         reason=f["reason"], auto_release_seconds=f["auto_release_seconds"]),
     # two methods send it: the organisation's code, and its signed release (together every field)
-    "shields.network.unfreeze": lambda c, f: (NetworkShield(c).unfreeze(release_code=f["release_code"]),
-                                              NetworkShield(c).unfreeze_signed(
+    "shields.network.unfreeze": lambda c, f: (NetworkShield(c).freeze.lift(release_code=f["release_code"]),
+                                              NetworkShield(c).freeze.lift_signed(
                                                   f["signature_hex"], command_id=f["command_id"],
                                                   expires_at=f["expires_at"], machine_id=f["machine_id"])),
     "shields.network.accept_list_size": lambda c, f: NetworkShield(c).accept_list_size(f["list"]),
-    "shields.network.remote_settings": lambda c, f: NetworkShield(c).remote_settings(
+    "shields.network.remote_settings": lambda c, f: NetworkShield(c).remote.set(
         lock=f["lock"], auto_block=f["brute_force_enabled"], failures=f["brute_force_failures"],
         window_minutes=f["brute_force_window_minutes"], block_minutes=f["brute_force_block_minutes"]),
-    "shields.network.posture_fix": lambda c, f: NetworkShield(c).posture_fix(f["fix"], apply=f["apply"]),
-    "shields.network.tamper_guard": lambda c, f: NetworkShield(c).tamper_guard(on=f["on"]),
-    "shields.network.end_session": lambda c, f: NetworkShield(c).end_session(f["session_id"]),
-    "shields.network.block_address": lambda c, f: NetworkShield(c).block_address(f["ip"], minutes=f["minutes"]),
-    "shields.network.unblock": lambda c, f: NetworkShield(c).unblock(f["ip"]),
-    "shields.files.protect": lambda c, f: namespaces.FileShield(c).protect(f["path"]),
-    "shields.files.unprotect": lambda c, f: namespaces.FileShield(c).unprotect(f["path"]),
-    "shields.files.open": lambda c, f: namespaces.FileShield(c).open_in_sandbox(f["app"]),
+    "shields.network.posture_fix": lambda c, f: NetworkShield(c).posture.fix(f["fix"], apply=f["apply"]),
+    "shields.network.tamper_guard": lambda c, f: NetworkShield(c).posture.set_tamper_guard(on=f["on"]),
+    "shields.network.end_session": lambda c, f: NetworkShield(c).remote.end_session(f["session_id"]),
+    "shields.network.block_address": lambda c, f: NetworkShield(c).remote.block(f["ip"], minutes=f["minutes"]),
+    "shields.network.unblock": lambda c, f: NetworkShield(c).remote.unblock(f["ip"]),
+    "shields.files.protect": lambda c, f: namespaces.FileShield(c).add(f["path"]),
+    "shields.files.unprotect": lambda c, f: namespaces.FileShield(c).remove(f["path"]),
+    "shields.files.open": lambda c, f: namespaces.FileShield(c).sandbox.open(f["app"]),
     "protection.set": lambda c, f: namespaces.Protection(c).set(stopped=f["stopped"]),
-    "shields.update_settings": lambda c, f: namespaces.Shields(c).update_settings(
+    "shields.update_settings": lambda c, f: namespaces.Shields(c).set_settings(
         "file-shield", enabled=f["enabled"], values=_pairs(f["values"]), remove_unreadable=_pairs(f["remove_unreadable"])),
-    "settings.update": lambda c, f: Settings(c).update(
+    "settings.update": lambda c, f: Settings(c).set(
         **{name: value for name, value in f.items() if name not in ("notifications", "categories")},
         notifications=client_models.NotificationPolicyChange.from_json(f["notifications"]),
         categories=[client_models.CategoryChange.from_json(each) for each in f["categories"]]),
@@ -243,31 +243,31 @@ TS_CALLS = {
     "permissions.folders_clear": "new Permissions(c).clearFolder({ path: f.path, agent: f.agent, project: f.project, row: f.row })",
     "permissions.open_place_accept": "new Permissions(c).acceptOpenPlace({ path: f.path, row: f.row })",
     "permissions.open_place_clear": "new Permissions(c).clearOpenPlace({ path: f.path, row: f.row })",
-    "permissions.stop_for_restart": "new Permissions(c).stopForRestart(f.instance)",
-    "permissions.request": "new AgentPermissions(c).request(f.capability, { what: f.what, reason: f.reason })",
-    "permissions.answer": "new Permissions(c).answer('ask-1', f.answer, f.project)",
-    "agents.set_hooks": "new Agents(c).setHooks('claude-code', f.on)",
-    "agents.protect": "new Agents(c).protect('claude-code', f.on)",
+    "permissions.stop_for_restart": "new Sessions(c).stopForRestart(f.instance)",
+    "permissions.request": "new AgentAsks(c).request(f.capability, { what: f.what, reason: f.reason })",
+    "permissions.answer": "new Asks(c).answer('ask-1', f.answer, { project: f.project })",
+    "agents.set_hooks": "new Agents(c).setHooks('claude-code', { on: f.on })",
+    "agents.protect": "new Agents(c).protect('claude-code', { on: f.on })",
     "shields.change_addition": "new Shields(c).changeAddition('file-shield', f.name, f.body)",
-    "shields.network.ssh_settings": "new NetworkShield(c).sshSettings({ level: f.level, removeUnreadable: f.remove_unreadable })",
-    "shields.network.approve_key": "new NetworkShield(c).approveKey(f.fingerprint, f.users, f.label)",
-    "shields.network.unapprove_key": "new NetworkShield(c).unapproveKey(f.fingerprint)",
-    "shields.network.remove_key": "new NetworkShield(c).removeKey(f.user, f.fingerprint)",
-    "shields.network.freeze_machine": "new NetworkShield(c).freezeMachine({ reason: f.reason, autoReleaseSeconds: f.auto_release_seconds })",
-    "shields.network.unfreeze": "(async () => { await new NetworkShield(c).unfreeze(f.release_code).catch(() => {}); return new NetworkShield(c).unfreezeSigned(f.signature_hex, { commandId: f.command_id, expiresAt: f.expires_at, machineId: f.machine_id }); })()",
+    "shields.network.ssh_settings": "new NetworkShield(c).ssh.set({ level: f.level, removeUnreadable: f.remove_unreadable })",
+    "shields.network.approve_key": "new NetworkShield(c).ssh.approve(f.fingerprint, { users: f.users, label: f.label })",
+    "shields.network.unapprove_key": "new NetworkShield(c).ssh.unapprove(f.fingerprint)",
+    "shields.network.remove_key": "new NetworkShield(c).ssh.remove(f.user, f.fingerprint)",
+    "shields.network.freeze_machine": "new NetworkShield(c).freeze.start({ reason: f.reason, autoReleaseSeconds: f.auto_release_seconds })",
+    "shields.network.unfreeze": "(async () => { await new NetworkShield(c).freeze.lift({ releaseCode: f.release_code }).catch(() => {}); return new NetworkShield(c).freeze.liftSigned(f.signature_hex, { commandId: f.command_id, expiresAt: f.expires_at, machineId: f.machine_id }); })()",
     "shields.network.accept_list_size": "new NetworkShield(c).acceptListSize(f.list)",
-    "shields.network.remote_settings": "new NetworkShield(c).remoteSettings({ lock: f.lock, autoBlock: f.brute_force_enabled, failures: f.brute_force_failures, windowMinutes: f.brute_force_window_minutes, blockMinutes: f.brute_force_block_minutes })",
-    "shields.network.posture_fix": "new NetworkShield(c).postureFix(f.fix, f.apply)",
-    "shields.network.tamper_guard": "new NetworkShield(c).tamperGuard(f.on)",
-    "shields.network.end_session": "new NetworkShield(c).endSession(f.session_id)",
-    "shields.network.block_address": "new NetworkShield(c).blockAddress(f.ip, f.minutes)",
-    "shields.network.unblock": "new NetworkShield(c).unblock(f.ip)",
-    "shields.files.protect": "new FileShield(c).protect(f.path)",
-    "shields.files.unprotect": "new FileShield(c).unprotect(f.path)",
-    "shields.files.open": "new FileShield(c).openInSandbox(f.app)",
-    "protection.set": "new Protection(c).set(f.stopped)",
-    "shields.update_settings": "new Shields(c).updateSettings('file-shield', { enabled: f.enabled, values: Object.fromEntries(f.values.map((r) => [r.key, r.values])), removeUnreadable: Object.fromEntries(f.remove_unreadable.map((r) => [r.key, r.values])) })",
-    "settings.update": "new Settings(c).update(f)",
+    "shields.network.remote_settings": "new NetworkShield(c).remote.set({ lock: f.lock, autoBlock: f.brute_force_enabled, failures: f.brute_force_failures, windowMinutes: f.brute_force_window_minutes, blockMinutes: f.brute_force_block_minutes })",
+    "shields.network.posture_fix": "new NetworkShield(c).posture.fix(f.fix, { apply: f.apply })",
+    "shields.network.tamper_guard": "new NetworkShield(c).posture.setTamperGuard({ on: f.on })",
+    "shields.network.end_session": "new NetworkShield(c).remote.endSession(f.session_id)",
+    "shields.network.block_address": "new NetworkShield(c).remote.block(f.ip, { minutes: f.minutes })",
+    "shields.network.unblock": "new NetworkShield(c).remote.unblock(f.ip)",
+    "shields.files.protect": "new FileShield(c).add(f.path)",
+    "shields.files.unprotect": "new FileShield(c).remove(f.path)",
+    "shields.files.open": "new FileShield(c).sandbox.open(f.app)",
+    "protection.set": "new Protection(c).set({ stopped: f.stopped })",
+    "shields.update_settings": "new Shields(c).setSettings('file-shield', { enabled: f.enabled, values: Object.fromEntries(f.values.map((r) => [r.key, r.values])), removeUnreadable: Object.fromEntries(f.remove_unreadable.map((r) => [r.key, r.values])) })",
+    "settings.update": "new Settings(c).set(Object.fromEntries(Object.entries(f).map(([k, v]) => [k.replace(/_([a-z])/g, (_, l) => l.toUpperCase()), v])))",
     "notifications.lease": "new Notifications(c).lease(f.holder, f.seconds)",
     "notifications.delivered": "new Notifications(c).markDelivered(f.seq)",
 }
@@ -286,8 +286,8 @@ def test_the_typescript_client_sends_every_field_of_the_request_record(sample):
     samples = {operation: _sample(record, models, sample == "falsy") for operation, record in records.items()}
     calls = ",\n".join(f"  {json.dumps(operation)}: async (c, f) => {code}" for operation, code in TS_CALLS.items())
     script = f"""
-      const {{ AgentPermissions, Agents, Approvals, FileShield, NetworkShield, Notifications, Permissions, Protection,
-              Settings, Shields }} = await import({json.dumps(TS_NAMESPACES)});
+      const {{ AgentAsks, Agents, Approvals, Asks, FileShield, NetworkShield, Notifications, Permissions, Protection,
+              Sessions, Settings, Shields }} = await import({json.dumps(TS_NAMESPACES)});
       const samples = {json.dumps(samples)};
       const calls = {{\n{calls}\n}};
       const sent = {{}};

@@ -27,7 +27,7 @@ Usage::
 """
 import logging
 from .. import audit, detection, ruleset, shields
-from ..kernel import agent_hosts, constants
+from ..kernel import action_context, agent_hosts, constants
 from ..kernel.config import reads_graph_directly
 
 logger = logging.getLogger(__name__)
@@ -39,12 +39,12 @@ JUDGED_WITHOUT_GRAPH = "judged without the threat graph: the rule map can not be
 
 
 def detection_rules(cfg, tool_name, args):
+    from .. import killlist
     if getattr(cfg, 'detection_backend', 'legacy-cache') == "legacy-cache":
         if not ruleset.map_readable():   # never read as "no rules", and no refresh started from inside a sandbox
-            return ruleset.Ruleset(), {"backend": "legacy-cache", "unread": JUDGED_WITHOUT_GRAPH}
+            return _unread_map(killlist), {"backend": "legacy-cache", "unread": JUDGED_WITHOUT_GRAPH}
         return ruleset.get(cfg), {"backend": "legacy-cache"}
     from ..ruleset import read_for_action
-    from .. import killlist
     if not reads_graph_directly(cfg):
         from ..ruleset import DetectionRead
         read = DetectionRead(ruleset.Ruleset(), code="INVALID_DETECTION_BACKEND")
@@ -66,12 +66,26 @@ def detection_rules(cfg, tool_name, args):
     ruleset.pulse(cfg)
     return read.rules, read.evidence()
 
+def _unread_map(killlist) -> "ruleset.UnreadMap":
+    """The rules where the map can not be read: every lookup could-not-tell (DEC-392), and the curators' last good
+    kill list, which is no rule map and still refuses what it lists."""
+    unread = ruleset.UnreadMap()
+    try:
+        previous = killlist.LastGoodStore().current()
+        unread.kill_list = previous.as_cache() if previous is not None else {}
+    except Exception:   # health: allow BLE001 -- a kill list that can not be read is logged; the lookups still refuse
+        logger.exception("blackbox: could not load the last known kill list")
+    return unread
+
+
 #: ``Finding.fields`` key: the person's permission that let a finding through (its audit row shows it).
 ALLOWED_BY_PERMISSION = "allowed_by_permission"
 #: What the agent is told while the person has been asked (added to the finding's advice).
 WAITING_ADVICE = ("Blackbox asked the person to allow this install once; tell them, and run it again after they allow it — "
                   "or once the check is back.")
 REFUSED_ADVICE = "Run it again once the check is back, or ask the person to install it themselves."
+#: What the agent is told when the hook's own runner judged the install (nobody there can be asked; decided 2026-12-24).
+HERE_ADVICE = "Blackbox could not check this install right now; run it again once Blackbox answers."
 
 
 def held(findings: list[detection.Finding], permissions: shields.HookPermissions, agent: str, folder: str) -> list[detection.Finding]:
@@ -81,6 +95,10 @@ def held(findings: list[detection.Finding], permissions: shields.HookPermissions
     out = []
     for finding in findings:
         if finding.matched != constants.UNCHECKED_PACKAGE:
+            continue
+        if action_context.judged_here():   # the hook's own runner: no question reaches the person from here
+            finding.advice = HERE_ADVICE
+            out.append(finding)
             continue
         permission = permissions.asking(finding.matched)
         if permission and agent != agent_hosts.HERMES_ID:
@@ -103,6 +121,10 @@ SHELL_WAITING_ADVICE = ("Blackbox asked the person to allow this edit of a shell
                         "after they allow it.")
 
 
+#: What the agent is told when the hook's own runner judged the edit (nobody there can be asked; decided 2026-12-24).
+SHELL_HERE_ADVICE = "Blackbox could not check this edit right now; run it again once Blackbox answers."
+
+
 def asked_shell_startup(findings: list[detection.Finding], permissions: shields.HookPermissions, agent: str,
                         folder: str) -> list[detection.Finding]:
     """*findings* less the shell startup edits the person allowed once (each marked with the permission); every other
@@ -111,7 +133,9 @@ def asked_shell_startup(findings: list[detection.Finding], permissions: shields.
     out = []
     for finding in findings:
         permission = permissions.asking(finding.matched) if finding.matched == detection.SHELL_STARTUP else ""
-        if permission and agent != agent_hosts.HERMES_ID:
+        if permission and action_context.judged_here():   # the hook's own runner: no question reaches the person
+            finding.advice = SHELL_HERE_ADVICE
+        elif permission and agent != agent_hosts.HERMES_ID:
             what = f"edit a shell startup file: {finding.fields.get(detection.SHELL_CHANGE, '')}"
             decision = shields.ask_once(permission, agent, agent, folder, what, show_whole=True)
             if decision == shields.ASK_ALLOWED:

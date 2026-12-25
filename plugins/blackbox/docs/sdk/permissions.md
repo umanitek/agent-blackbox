@@ -18,10 +18,10 @@ import blackbox
 
 bb = blackbox.connect(as_agent=True)
 
-ask = bb.permissions.request("network-outbound", what="fetch the docs", reason="to read the install guide")
+ask = bb.permissions.asks.request("network-outbound", what="fetch the docs", reason="to read the install guide")
 print("asked for:", ask.capability)
 print("state:", ask.state)
-print("my open asks:", len(bb.permissions.requests().items))
+print("my open asks:", len(bb.permissions.asks.list().items))
 ```
 
 <!-- sample: typescript/guides/ask_permission.ts -->
@@ -30,10 +30,10 @@ import * as blackbox from "@umanitek/blackbox";
 
 const bb = await blackbox.connect({ asAgent: true });
 
-const ask = await bb.permissions.request("network-outbound", { what: "fetch the docs", reason: "to read the install guide" });
+const ask = await bb.permissions.asks.request("network-outbound", { what: "fetch the docs", reason: "to read the install guide" });
 console.log("asked for:", ask.capability);
 console.log("state:", ask.state);
-console.log("my open asks:", (await bb.permissions.requests()).items.length);
+console.log("my open asks:", (await bb.permissions.asks.list()).items.length);
 ```
 
 <!-- output: ask_permission -->
@@ -52,18 +52,18 @@ These are the person's own programs' calls.
 
 | Python | TypeScript | What it does |
 |---|---|---|
-| `bb.permissions.list(agent=…)` | `bb.permissions.list(agent)` | each permission's setting for an agent (an agent may read its own) |
+| `bb.permissions.list(agent=…)` | `bb.permissions.list({ agent })` | each permission's setting for an agent (an agent may read its own) |
 | `bb.permissions.set(capability, mode, agents=...)` | `bb.permissions.set(capability, mode, ...)` | set allow, ask or block; making it stricter applies at once, loosening waits for the person |
-| `bb.permissions.requests()` | `bb.permissions.requests()` | the asks agents made (an agent sees only its own) |
-| `bb.permissions.answer(ask_id, answer, project=False)` | `bb.permissions.answer(askId, answer, project)` | answer an ask with one of its `answers`: `once`, `agent` (this kind of agent), `all` (every agent) or `deny`. `project` keeps an `agent` or `all` allow to the ask's project. Every allow waits for the person; a deny applies at once |
-| `bb.permissions.held_back()` | `bb.permissions.heldBack()` | permissions Blackbox stopped asking about after the person said no several times |
+| `bb.permissions.asks.list()` | `bb.permissions.asks.list()` | the asks agents made (an agent sees only its own) |
+| `bb.permissions.asks.answer(ask_id, answer, project=False)` | `bb.permissions.asks.answer(askId, answer, { project })` | answer an ask with one of its `answers`: `once`, `agent` (this kind of agent), `all` (every agent) or `deny`. `project` keeps an `agent` or `all` allow to the ask's project. Every allow waits for the person; a deny applies at once |
+| `bb.permissions.asks.held_back()` | `bb.permissions.asks.heldBack()` | permissions Blackbox stopped asking about after the person said no several times |
 | `bb.permissions.catalogue()` | `bb.permissions.catalogue()` | the permissions card: every permission, explained, with where each is set |
 | `bb.permissions.clear(...)` | `bb.permissions.clear(...)` | remove one rule (removing a block or an ask waits for the person) |
 | `bb.permissions.set_folder(path, access, agent=..., project=...)` | `bb.permissions.setFolder(path, access, { agent, project })` | keep a folder from agents: `none` (no read, no write) or `read` (read only); a new rule or a narrowing applies at once, a widening waits for the person |
 | `bb.permissions.clear_folder(...)` | `bb.permissions.clearFolder(...)` | remove one folder rule (waits for the person) |
-| `bb.permissions.accept_open_place(path=…)` | `bb.permissions.acceptOpenPlace(path)` | accept a place this machine could not close to agents (waits for the person) |
+| `bb.permissions.accept_open_place(path=…)` | `bb.permissions.acceptOpenPlace({ path, row })` | accept a place this machine could not close to agents (waits for the person) |
 | `bb.permissions.clear_open_place(...)` | `bb.permissions.clearOpenPlace(...)` | stop accepting such a place |
-| `bb.permissions.stop_for_restart(instance)` | `bb.permissions.stopForRestart(instance)` | stop an agent still running with its old permissions, so it restarts with the new ones |
+| `bb.agents.sessions.stop_for_restart(instance)` | `bb.agents.sessions.stopForRestart(instance)` | stop an agent still running with its old permissions, so it restarts with the new ones |
 
 The permission names and every argument are in the [reference](reference/permissions.md).
 
@@ -82,7 +82,7 @@ import blackbox
 
 bb = blackbox.connect()
 
-change = bb.settings.update(mode="audit")
+change = bb.settings.set(mode="audit")
 if change.applied:
     print("applied at once")
 else:
@@ -97,7 +97,7 @@ import * as blackbox from "@umanitek/blackbox";
 
 const bb = await blackbox.connect();
 
-let change = await bb.settings.update({ mode: "audit" });
+let change = await bb.settings.set({ mode: "audit" });
 if (change.applied) {
   console.log("applied at once");
 } else {
@@ -139,7 +139,7 @@ In Python, put both sends inside `with bb.idempotency_key():`. In TypeScript, pu
 
 | Python | TypeScript | What it does |
 |---|---|---|
-| `bb.approvals.waiting()` | `bb.approvals.waiting()` | the changes waiting for the person |
+| `bb.approvals.list()` | `bb.approvals.list()` | the changes waiting for the person |
 | `bb.approvals.get(id)` | `bb.approvals.get(id)` | one of them |
 | `bb.approvals.challenge(id)` | `bb.approvals.challenge(id)` | the first step of approving in a terminal (`blackbox approve`) |
 | `bb.approvals.confirm(id)` | `bb.approvals.confirm(id)` | its second step: approved only when the administrator step proved the person said yes |

@@ -260,7 +260,7 @@ def test_a_lookup_names_the_match_and_never_answers_clean_when_it_could_not_tell
     _as_agent(v1)
     hit = v1.client.get("/api/v1/threats/lookup", params={"value": "evil.example"}).json()
     assert hit == {"value": "evil.example", "found": True, "tier": "verified", "category": "domain",
-                   "severity": "high", "title": "Bad"}
+                   "severity": "high", "title": "Bad", "checked": [], "matches": [], "hint": ""}
     answer["found"] = ruleset.ValueLookup("evil.example", outcome="could-not-tell", reason="graph down")
     unsure = v1.client.get("/api/v1/threats/lookup", params={"value": "evil.example"})
     assert unsure.status_code == 503 and unsure.json()["error"]["code"] == "graph_unavailable"

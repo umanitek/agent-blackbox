@@ -267,3 +267,8 @@ def responsible_pid(pid: int) -> int:
 def agent_scope(pid: int) -> str:
     """Not supported here (LES-160): the agent sandbox scope is Linux's cgroup; the pairing check reads the ancestry."""
     return "not-supported: no agent sandbox scope on macOS"
+
+
+def package_preload(_pid: int, _name: str, _value: str) -> bool:
+    """Not answered on this system: False, so the preload still refuses pairing (LES-160)."""
+    return False

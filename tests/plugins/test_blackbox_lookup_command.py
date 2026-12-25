@@ -79,3 +79,19 @@ def test_the_help_lists_every_exit_code():
     shown = lookup.format_help()
     for code, words in ((0, "not listed"), (1, "LISTED"), (3, "could not tell"), (4, "too many")):
         assert f"{code}" in shown and words in shown, (code, shown)
+
+
+def test_a_bare_name_says_what_it_was_checked_as_which_ecosystem_matched_and_the_hint(monkeypatch, capsys):
+    """BB-PENDING-702925: the answer names the ecosystem(s) that matched, or every check made when none did, and an
+    answer that was no exact ecosystem:name@version check gives the hint for one."""
+    hint = "give ecosystem:name@version for an exact check"
+    match = SimpleNamespace(value="noblox.js-proxy", found=True, tier="verified", category="dependency", severity="critical",
+                            title="malicious", matches=("dep:npm:noblox.js-proxy@*",), checked=("npm package", "pypi package"),
+                            hint=hint)
+    code, out = _run(monkeypatch, capsys, lookup=lambda value: match)
+    assert code == 1 and "LISTED" in out and "npm" in out and hint in out
+    miss = SimpleNamespace(value="left-pad-proxy", found=False, tier=None, category=None, severity=None, title=None,
+                           matches=(), checked=("npm package", "pypi package", "domain"), hint=hint)
+    code, out = _run(monkeypatch, capsys, lookup=lambda value: miss)
+    assert code == 0 and "not listed" in out and "npm package" in out and "pypi package" in out and "domain" in out
+    assert hint in out

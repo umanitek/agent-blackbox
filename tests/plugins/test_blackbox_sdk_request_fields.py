@@ -36,7 +36,7 @@ from blackbox._namespaces.notifications import Notifications
 from blackbox._namespaces.permissions import Permissions
 from blackbox._namespaces.settings import Settings
 
-TS_NAMESPACES = (SDK / "typescript" / "dist" / "namespaces.js").as_uri()
+TS_NAMESPACES = (SDK / "typescript" / "dist" / "core.js").as_uri()
 CLIENT_TIMEOUT = 5.0
 
 
@@ -61,14 +61,14 @@ def test_the_python_client_sends_every_field_of_the_changes_the_screens_make():
     Permissions(catalogue).accept_open_place(row="r-7")
     assert catalogue.sent[-1][3] == {"path": "", "row": "r-7"}
     settings = _Recording({"mode": "block"})   # a Settings answer carries its required mode
-    Settings(settings).update(auto_attach=False, record_prompt_text=True, history_days=30)
+    Settings(settings).set(auto_attach=False, record_prompt_text=True, history_days=30)
     assert settings.sent[-1][3] == {"auto_attach": False, "record_prompt_text": True, "history_days": 30}
 
 
 def test_the_python_clients_long_poll_reads_wait_on_top_of_its_own_timeout():
     instances = _Recording({"items": [], "next_cursor": None})
-    namespaces.Agents(instances).instances(cursor="7", wait=20)
-    namespaces.Agents(instances).instances()
+    namespaces.Agents(instances).sessions.list(cursor="7", wait=20)
+    namespaces.Agents(instances).sessions.list()
     feed = _Recording({})
     Notifications(feed).feed(wait=20)
     assert [call[4] for call in instances.sent] == [20 + CLIENT_TIMEOUT, None]
@@ -85,8 +85,8 @@ def test_the_typescript_client_sends_ports_and_row_and_waits_on_top_of_its_own_t
           return {{ status: 200, body: path.includes("instances") || path.endsWith("/permissions") ? {{ items: [], next_cursor: null }} : {{}}, requestId: "r" }}; }} }};
       await new Permissions(connection).set("local-ports", "allow", {{ agents: ["codex"], ports: [3000, 5173] }});
       await new Permissions(connection).acceptOpenPlace({{ row: "r-7" }});
-      await new Agents(connection).instances({{ cursor: "7", wait: 20 }});
-      await new Agents(connection).instances();
+      await new Agents(connection).sessions.list({{ cursor: "7", wait: 20 }});
+      await new Agents(connection).sessions.list();
       await new Notifications(connection).feed({{ wait: 20 }});
       console.log(JSON.stringify(sent));
     """
@@ -106,8 +106,8 @@ def test_the_python_client_leaves_an_omitted_ports_out_and_keeps_its_timeout_wit
     Permissions(page).set("network", "block", agents=("codex",))
     assert "ports" not in page.sent[-1][3]   # an older engine reads the body it always had
     instances = _Recording({"items": [], "next_cursor": None})
-    namespaces.Agents(instances).instances(cursor="7", wait=0)
-    namespaces.Agents(instances).instances(cursor="7")
+    namespaces.Agents(instances).sessions.list(cursor="7", wait=0)
+    namespaces.Agents(instances).sessions.list(cursor="7")
     feed = _Recording({})
     Notifications(feed).feed(wait=0)
     Notifications(feed).feed()
@@ -123,9 +123,9 @@ def test_the_typescript_client_leaves_an_omitted_ports_out_keeps_its_timeout_and
           sent.push([path, options.body ?? null, options.timeoutMs ?? null]);
           return {{ status: 200, body: path.includes("instances") || path.endsWith("/permissions") ? {{ items: [], next_cursor: null }} : {{}}, requestId: "r" }}; }} }};
       await new Permissions(connection).set("network", "block", {{ agents: ["codex"] }});
-      await new Permissions(connection).acceptOpenPlace("~/Shared");
-      await new Agents(connection).instances({{ cursor: "7", wait: 0 }});
-      await new Agents(connection).instances({{ cursor: "7" }});
+      await new Permissions(connection).acceptOpenPlace({{ path: "~/Shared" }});
+      await new Agents(connection).sessions.list({{ cursor: "7", wait: 0 }});
+      await new Agents(connection).sessions.list({{ cursor: "7" }});
       await new Notifications(connection).feed({{ wait: 0 }});
       await new Notifications(connection).feed();
       console.log(JSON.stringify(sent));
@@ -143,7 +143,7 @@ def test_the_typescript_client_leaves_an_omitted_ports_out_keeps_its_timeout_and
 #: How the TypeScript client asks each long-poll operation to wait 20 seconds, with `wait` as Python spells it.
 TS_LONG_POLLS = {
     "events.read": ('Events', "events.js", "read({ cursor: '7', wait: 20 })"),
-    "agents.instances": ('Agents', "namespaces.js", "instances({ cursor: '7', wait: 20 })"),
+    "agents.instances": ('AgentSessions', "agent_namespaces.js", "list({ cursor: '7', wait: 20 })"),
     "notifications.feed": ('Notifications', "namespaces.js", "feed({ wait: 20 })"),
 }
 

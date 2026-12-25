@@ -127,7 +127,14 @@ Example answer:
 ```json
 {
   "category": "",
+  "checked": [
+    ""
+  ],
   "found": false,
+  "hint": "",
+  "matches": [
+    ""
+  ],
   "severity": "",
   "tier": "",
   "title": "",

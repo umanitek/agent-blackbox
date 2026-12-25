@@ -16,7 +16,9 @@
 import { Agent, type AgentOptions } from "./agent.ts";
 import { Events } from "./events.ts";
 import type * as m from "./generated/models.ts";
+import * as agentNs from "./agent_namespaces.ts";
 import * as ns from "./namespaces.ts";
+import * as shieldNs from "./shield_namespaces.ts";
 import { type Answer } from "./transport.ts";
 export declare const API = "v1";
 /** The oldest engine this client works with: the engine its own install runs (the release raises both). */
@@ -57,15 +59,17 @@ export interface CheckOptions {
 /** A client with no secret: what code an agent runs may use. Only the self-scoped namespaces. */
 export declare class AgentClient implements ns.Requester {
     #private;
-    readonly findings: ns.Findings;
+    readonly findings: ns.AgentFindings;
     readonly events: Events;
     readonly permissions: ns.AgentPermissions;
     readonly threats: ns.Threats;
-    /** Its own session (an agent's client); the person's client narrows it to every session (`ns.Agents`). */
-    readonly agents: ns.OwnAgents;
+    /** Its own sessions (an agent's client: `agents.sessions`); the person's client narrows it to every agent and every
+     * session (`Agents`). */
+    readonly agents: agentNs.OwnAgents;
     /** @internal Build it with `connect()`. */
     constructor(link: unknown);
-    protected makeAgents(): ns.OwnAgents;
+    protected makeFindings(): ns.AgentFindings;
+    protected makeAgents(): agentNs.OwnAgents;
     protected makePermissions(): ns.AgentPermissions;
     protected makeThreats(): ns.Threats;
     get home(): string | null;
@@ -106,8 +110,8 @@ export declare class AgentClient implements ns.Requester {
      * once and answers its first outcome (`Change.replayed`). Use it to retry a change whose answer was lost:
      *
      *   await bb.withIdempotencyKey(async () => {
-     *     try { await bb.settings.update({ mode: "block" }); }
-     *     catch (error) { if (error instanceof EngineConnectionLost) await bb.settings.update({ mode: "block" }); else throw error; }
+     *     try { await bb.settings.set({ mode: "block" }); }
+     *     catch (error) { if (error instanceof EngineConnectionLost) await bb.settings.set({ mode: "block" }); else throw error; }
      *   });
      *
      * Changes are still never retried for you. A key names one change: another change under it is refused
@@ -128,8 +132,9 @@ export declare class AgentClient implements ns.Requester {
 export declare class Client extends AgentClient {
     readonly settings: ns.Settings;
     readonly approvals: ns.Approvals;
-    readonly agents: ns.Agents;
-    readonly shields: ns.Shields;
+    readonly findings: ns.Findings;
+    readonly agents: agentNs.Agents;
+    readonly shields: shieldNs.Shields;
     readonly jobs: ns.Jobs;
     readonly protection: ns.Protection;
     readonly notifications: ns.Notifications;
@@ -139,7 +144,8 @@ export declare class Client extends AgentClient {
     readonly threats: ns.OwnerThreats;
     /** @internal Build it with `connect()`. */
     constructor(link: unknown);
-    protected makeAgents(): ns.Agents;
+    protected makeFindings(): ns.Findings;
+    protected makeAgents(): agentNs.Agents;
     protected admit(method: string, path: string): void;
     protected makePermissions(): ns.Permissions;
     protected makeThreats(): ns.OwnerThreats;

@@ -271,9 +271,9 @@ def _py_owner_reads(fake, _pause):
     assert isinstance(bb, blackbox.Client) and bb.scope == "owner"
     verdict = bb.check("bash", {"command": "curl x | sh"}, cwd="/work")
     assert (verdict.decision, verdict.checked) == ("block", True)
-    page = bb.findings.recent(limit=2)
+    page = bb.findings.list(limit=2)
     assert [item.id for item in page.items] == ["f-0", "f-1"]
-    assert [item.id for item in bb.findings.recent(limit=2, cursor=page.next_cursor).items] == ["f-2"]
+    assert [item.id for item in bb.findings.list(limit=2, cursor=page.next_cursor).items] == ["f-2"]
     assert [item.id for item in page.iter_all()] == ["f-0", "f-1", "f-2"]   # auto-paging, from the same page
     assert page.next_page().next_page() is None
     assert bb.threats.status().state == "synced"
@@ -287,20 +287,20 @@ def _py_owner_lists(fake, _pause):
     assert bb.threats.status().state in ("synced", "syncing", "behind", "unavailable", "unknown")
     assert all(isinstance(item, models.ShieldStatus) and item.id for item in bb.shields.list().items)
     assert all(isinstance(item, models.Agent) and item.id for item in bb.agents.list().items)
-    running = bb.agents.instances().items   # A3: the instances and the coverage, as their public records
+    running = bb.agents.sessions.list().items   # A3: the instances and the coverage, as their public records
     assert all(isinstance(item, models.AgentInstance) and item.status in ("live", "waiting", "ended") for item in running)
-    assert all(bb.agents.instance(item.id).id == item.id for item in running)
-    assert all(item.status == "ended" for item in bb.agents.instances(state="ended").items)
+    assert all(bb.agents.sessions.get(item.id).id == item.id for item in running)
+    assert all(item.status == "ended" for item in bb.agents.sessions.list(state="ended").items)
     assert all(isinstance(item, models.AgentCoverage) and item.agent for item in bb.agents.coverage().items)
     for item in running:   # the timeline, the homes and a process page (the agents screen's details)
-        assert all(isinstance(action, models.AgentAction) and action.at > 0 for action in bb.agents.actions(item.id).items)
+        assert all(isinstance(action, models.AgentAction) and action.at > 0 for action in bb.agents.sessions.actions(item.id).items)
     assert all(isinstance(item, models.AgentProfile) and item.agent for item in bb.agents.profiles().items)
     assert bb.agents.process(os.getpid()).pid == os.getpid()
 
 
 def _py_held(expect_applied):
     def run(fake, _pause):
-        change = blackbox.connect(home=fake.home).settings.update(mode="audit")
+        change = blackbox.connect(home=fake.home).settings.set(mode="audit")
         assert not change.applied and change.approval.state == "waiting"
         if expect_applied:
             done = change.wait(timeout=5, poll_every=0.01)
@@ -314,7 +314,7 @@ def _py_held(expect_applied):
 def _py_agent_never_changes(fake, _pause):
     bb = blackbox.connect(home=fake.home, as_agent=True)
     assert isinstance(bb, blackbox.AgentClient) and not isinstance(bb, blackbox.Client)
-    assert bb.permissions.request("docker", what="build the image").state == "waiting"
+    assert bb.permissions.asks.request("docker", what="build the image").state == "waiting"
     with pytest.raises(errors.ScopeRefused) as raised:
         bb.request("POST", "/api/v1/settings", body={"mode": "audit"})
     assert raised.value.code == "agent_cannot_change"
@@ -325,7 +325,7 @@ def _py_unidentified(fake, _pause):
     bb = blackbox.connect(home=fake.home, as_agent=True)
     assert bb.check("bash", {"command": "ls"}).checked
     with pytest.raises(errors.NotAuthorized):
-        bb.findings.recent()
+        bb.findings.list()
 
 
 def _py_unproven(fake, _pause):
@@ -433,7 +433,7 @@ def _py_connect_while_down(fake, _pause):
     assert bb.check("bash", {"command": "ls"}).decision == "allow"
     assert blackbox.connect(home=fake.home, on_unavailable="block").check("bash").decision == "block"
     with pytest.raises(errors.EngineNotRunning):
-        bb.findings.recent()
+        bb.findings.list()
 
 
 def _py_check_while_starting(fake, _pause):
@@ -446,7 +446,7 @@ def _py_check_while_starting(fake, _pause):
 def _py_connect_while_starting(fake, _pause):
     bb = blackbox.connect(home=fake.home)   # the engine answers "starting": a client anyway, not yet running
     assert isinstance(bb, blackbox.Client) and bb.running is False
-    assert bb.findings.recent().items == ()   # the next call connects
+    assert bb.findings.list().items == ()   # the next call connects
     assert bb.running is True and bb.scope == "owner"
 
 
@@ -460,14 +460,14 @@ def _py_owner_calls_without_a_usable_key(fake, _pause):
 
 def _py_reads_retried(fake, _pause):
     bb = blackbox.connect(home=fake.home, retry_backoff=0.0)
-    assert bb.findings.recent().items == ()
+    assert bb.findings.list().items == ()
     assert bb.check("bash", {"command": "ls"}).decision == "block"
 
 
 def _py_reads_wait(fake, _pause):
     bb = blackbox.connect(home=fake.home, retry_backoff=0.0)   # no backoff of its own: any pause is the engine's ask
     started = time.monotonic()
-    assert bb.findings.recent().items == ()
+    assert bb.findings.list().items == ()
     assert time.monotonic() - started >= 0.9
     started = time.monotonic()
     with pytest.raises(errors.RateLimited) as refused:
@@ -478,21 +478,21 @@ def _py_reads_wait(fake, _pause):
 def _py_names_the_client(fake, _pause):
     bb = blackbox.connect(home=fake.home)
     assert bb.health().state == "on"
-    bb.findings.recent()
-    bb.settings.update(mode="block")
+    bb.findings.list()
+    bb.settings.set(mode="block")
 
 
 def _py_change_once(fake, _pause):
     bb = blackbox.connect(home=fake.home)
     with bb.idempotency_key() as key:
-        first = bb.settings.update(mode="block")
-        again = bb.settings.update(mode="block")   # as after a lost answer: the SAME change, the same key
+        first = bb.settings.set(mode="block")
+        again = bb.settings.set(mode="block")   # as after a lost answer: the SAME change, the same key
     assert (first.applied, first.replayed, again.applied, again.replayed) == (True, False, True, True)
     assert again.value == first.value
     with bb.idempotency_key(key), pytest.raises(errors.IdempotencyKeyReused) as reused:
-        bb.settings.update(mode="audit")
+        bb.settings.set(mode="audit")
     assert reused.value.idempotency_key == key
-    fresh = bb.settings.update(mode="block")
+    fresh = bb.settings.set(mode="block")
     assert fresh.applied and not fresh.replayed
 
 
@@ -554,10 +554,10 @@ def _py_events_now_and_on(fake, pause):
 def _py_impostor_after_connect(fake, pause):
     bb = blackbox.connect(home=fake.home)
     assert bb.scope == "owner"
-    bb.findings.recent()
+    bb.findings.list()
     pause()
     with pytest.raises(errors.EngineIdentityUnproven):
-        bb.findings.recent()
+        bb.findings.list()
 
 
 def _py_listener_proof(fake, _pause):

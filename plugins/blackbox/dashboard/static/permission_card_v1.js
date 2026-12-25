@@ -62,7 +62,7 @@ function scopeOf(url) {
 async function getJSON(url) {
   const permissions = engine().permissions;
   if (/permission-requests$/.test(url)) {
-    const [asks, held] = await Promise.all([permissions.requests(), permissions.heldBack()]);
+    const [asks, held] = await Promise.all([permissions.asks.list(), permissions.asks.heldBack()]);
     return cardAsks(asks.items, held.items);
   }
   return cardView(await permissions.catalogue(scopeOf(url)));
@@ -79,13 +79,13 @@ function change(name, body) {
     case "folder-clear":
       return permissions.clearFolder({ path: body.path, agent: body.agent, project: body.project, row: body.row });
     case "open-place-accept":
-      return permissions.acceptOpenPlace(body.path);
+      return permissions.acceptOpenPlace({ path: body.path });
     case "open-place-clear":
       return permissions.clearOpenPlace({ path: body.path, row: body.row });
     case "stop-agent":
-      return permissions.stopForRestart(body.instance);
+      return engine().agents.sessions.stopForRestart(body.instance);
     case "permission-answer":
-      return permissions.answer(body.id, toV1[body.choice] || body.choice, body.project === true);
+      return permissions.asks.answer(body.id, toV1[body.choice] || body.choice, { project: body.project === true });
     default:
       return Promise.reject(new Error("not a change the permissions card makes: " + name));
   }

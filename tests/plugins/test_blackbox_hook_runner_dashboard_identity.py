@@ -66,7 +66,7 @@ def squatter():
 def test_a_program_holding_the_dashboard_port_does_not_decide(squatter, monkeypatch):
     """Where this OS has a lookup (here stood in by the squatter's own pid, not the dashboard's record)."""
     monkeypatch.setattr(identity, "_lookup", lambda: lambda port: os.getpid())
-    monkeypatch.setattr(identity, "_recorded", lambda port: (os.getpid() + 1, None))
+    monkeypatch.setattr(identity, "_recorded", lambda port: (os.getpid() + 1, None, None, None))
     monkeypatch.setattr(judge_here, "_judge_in_time", lambda event, body, deadline: judge_here.Verdict(JUDGED_HERE, unrecorded=True))
     body = {"agent": "claude-code", "event": "pre_tool", "tool_name": "Bash", "args": {"command": "rm -rf ~/.hermes/blackbox"}}
     verdict = judge_here.answer_in_time(squatter, "pre_tool", body)
@@ -81,7 +81,7 @@ def lookup(monkeypatch):
     """This OS's lookup, stood in: *owner* is who it says holds the port, *recorded* the dashboard's record."""
     seen = {"owner": None, "recorded": None}
     monkeypatch.setattr(identity, "_lookup", lambda: lambda port: seen["owner"])
-    monkeypatch.setattr(identity, "_recorded", lambda port: None if seen["recorded"] is None else (seen["recorded"], None))
+    monkeypatch.setattr(identity, "_recorded", lambda port: None if seen["recorded"] is None else (seen["recorded"], None, None, None))
     monkeypatch.setattr(judge_here, "_judge_in_time", lambda event, body, deadline: judge_here.Verdict(JUDGED_HERE, unrecorded=True))
     return seen
 
@@ -197,7 +197,7 @@ def test_an_agent_can_not_write_its_own_pid_into_the_record(home, monkeypatch):
 @pytest.mark.parametrize("now, decides", [(1234, True), (5678, False), (None, False)])
 def test_a_reused_pid_is_not_the_dashboard(squatter, lookup, monkeypatch, now, decides):
     """The recorded pid now runs another program (it started later), or its start can not be read."""
-    monkeypatch.setattr(identity, "_recorded", lambda port: (4242, 1234))
+    monkeypatch.setattr(identity, "_recorded", lambda port: (4242, 1234, None, None))
     monkeypatch.setattr(identity, "_started", lambda pid: now)
     lookup.update(owner=4242)
     answer = judge_here.answer_in_time(squatter, "pre_tool", BODY).answer

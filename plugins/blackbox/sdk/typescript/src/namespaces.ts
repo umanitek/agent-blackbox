@@ -4,14 +4,18 @@
  * records. A change the engine holds for the person resolves to a held `Change`, never an error;
  * `change.wait()` resends the same change once the person said yes.
  *
- *   const page = await bb.findings.recent({ limit: 20 });   // Page<Finding>
- *   let change = await bb.settings.update({ mode: "audit" });
+ *   const page = await bb.findings.list({ limit: 20 });     // Page<Finding>
+ *   let change = await bb.settings.set({ mode: "audit" });
  *   if (!change.applied) change = await change.wait({ timeoutMs: 120_000 });
  *
- * Not here on purpose: the assistant and per-shield actions.
+ * The agents and their sessions are in `agent_namespaces.ts`, every shield in `shield_namespaces.ts`; the layout (one
+ * subject per place, every shield under `bb.shields`) is held by `plugins/blackbox/sdk/placement.json`.
+ *
+ * Not here on purpose: the assistant.
  */
 
 import { ApprovalDenied, ApprovalExpired, BY_CODE, EngineError } from "./errors.ts";
+import { aSwitch } from "./arguments.ts";
 import type * as m from "./generated/models.ts";
 import { ROUTES } from "./generated/models.ts";
 import { DECODERS, decodeApproval } from "./generated/decode.ts";
@@ -143,7 +147,8 @@ function page<T>(answer: Answer, target: Target, fetch?: (cursor: string) => Pro
                   typeof body.total === "number" && Number.isInteger(body.total) ? body.total : null, fetch);
 }
 
-class Namespace {
+/** @internal The base of every namespace: one request to an operation, decoded. Not for programs. */
+export class Namespace {
   constructor(protected readonly c: Requester) {}
 
   /** One read. WHY the longer timeout: a read that waits (a long-poll: `wait` seconds in its query) is answered only once
@@ -181,20 +186,20 @@ class Namespace {
   }
 }
 
-export class Findings extends Namespace {
-  recent(options: { limit?: number; cursor?: string | null } = {}): Promise<Page<m.Finding>> {
+/** What Blackbox found, newest first (an agent sees only its own). */
+export class AgentFindings extends Namespace {
+  list(options: { limit?: number; cursor?: string | null } = {}): Promise<Page<m.Finding>> {
     return this.fetchPage(op("findings.recent"), { limit: options.limit ?? 20, cursor: options.cursor });
   }
   get(id: string): Promise<m.Finding> { return this.fetchOne(op("findings.get", id)); }
+}
+
+/** Every finding (the person's programs), and the calls about one occurrence of a finding. */
+export class Findings extends AgentFindings {
   /** One finding occurrence; with `conversation`, the conversation around it while the person's switch allows this
    * program (else `ScopeRefused`). Owner only; every read is audited first. */
   occurrence(occurrence: string, options: { conversation?: boolean } = {}): Promise<m.FindingConversation> {
     return this.fetchOne(op("findings.occurrence", occurrence), { include: options.conversation ? "conversation" : undefined });
-  }
-  /** This machine's agent sessions for the Local graph tab, newest first, each with its events and threats; no
-   * conversation text (read it by a threat's `occurrence` with `occurrence`). Owner only. */
-  localGraph(options: { sessions?: number } = {}): Promise<m.LocalGraph> {
-    return this.fetchOne(op("findings.local_graph"), { sessions: options.sessions ?? 60 });
   }
   /** A watch rule pre-filled from one stored finding (the host or package it names; `suggested` false when none). Owner only. */
   watchSuggestion(occurrence: string): Promise<m.WatchSuggestion> {
@@ -202,29 +207,48 @@ export class Findings extends Namespace {
   }
 }
 
-export class AgentPermissions extends Namespace {
-  list(agent?: string): Promise<Page<m.Permission>> { return this.fetchPage(op("permissions.list"), { agent }); }
-  requests(): Promise<Page<m.Ask>> { return this.fetchPage(op("permissions.requests")); }
+/** An agent's own asks: listing them, and asking the person for a permission it does not have. */
+export class AgentAsks extends Namespace {
+  list(): Promise<Page<m.Ask>> { return this.fetchPage(op("permissions.requests")); }
   /** Ask the person for a permission this agent does not have. */
   request(capability: string, options: { what?: string; reason?: string } = {}): Promise<m.Ask> {
     return this.post(op("permissions.request"), { capability, what: options.what ?? "", reason: options.reason ?? "" });
   }
 }
 
+/** Every agent's asks (the person's programs): answering them, and the ones held back. */
+export class Asks extends AgentAsks {
+  /** Answer with one of the ask's `answers` (`always` still answers, as an older client's); `project` keeps an
+   * `agent` or `all` allow to the ask's `project_choice`. Every allow waits for the person; deny applies at once. */
+  answer(askId: string, answer: "once" | "agent" | "all" | "always" | "deny",
+         options: { project?: boolean } = {}): Promise<Change<m.Ask>> {
+    return this.change(op("permissions.answer", askId), { answer, project: options.project === true });
+  }
+  /** The permissions Blackbox stopped asking an agent about after several denials (one line each). */
+  heldBack(): Promise<Page<m.AskHeldBack>> { return this.fetchPage(op("permissions.held_back")); }
+}
+
+/** An agent's own permissions; its asks are the part `asks`. */
+export class AgentPermissions extends Namespace {
+  readonly asks: AgentAsks;
+  /** @internal `asks`: the person's client passes the owner's part (`Permissions`). */
+  constructor(c: Requester, asks: AgentAsks = new AgentAsks(c)) { super(c); this.asks = asks; }
+  list(options: { agent?: string } = {}): Promise<Page<m.Permission>> {
+    return this.fetchPage(op("permissions.list"), { agent: options.agent });
+  }
+}
+
+/** Every agent's permissions: tightening applies at once, loosening resolves to a held change. Its asks are the part
+ * `asks` (answering them, the ones held back). */
 export class Permissions extends AgentPermissions {
+  declare readonly asks: Asks;
+  constructor(c: Requester) { super(c, new Asks(c)); }
   /** Tightening applies at once; loosening resolves to a held change. */
   set(capability: string, mode: "allow" | "ask" | "block",
       options: { agents?: string[]; project?: string | null; ports?: number[] } = {}): Promise<Change<Page<m.Permission>>> {
     return this.change(op("permissions.set"), { capability, mode, agents: options.agents ?? [], project: options.project ?? null,
                                                 ...(options.ports?.length ? { ports: options.ports } : {}) }, true);
   }
-  /** Answer with one of the ask's `answers` (`always` still answers, as an older client's); `project` keeps an
-   * `agent` or `all` allow to the ask's `project_choice`. Every allow waits for the person; deny applies at once. */
-  answer(askId: string, answer: "once" | "agent" | "all" | "always" | "deny", project = false): Promise<Change<m.Ask>> {
-    return this.change(op("permissions.answer", askId), { answer, project });
-  }
-  /** The permissions Blackbox stopped asking an agent about after several denials (one line each). */
-  heldBack(): Promise<Page<m.AskHeldBack>> { return this.fetchPage(op("permissions.held_back")); }
   /** The permissions card: each permission explained where it is set, the exceptions, the agents waiting for a
    * restart and the lists no setting relaxes — for every agent, or one agent and/or one project. */
   catalogue(options: { agent?: string; project?: string } = {}): Promise<m.PermissionCatalogue> {
@@ -244,17 +268,12 @@ export class Permissions extends AgentPermissions {
     return this.change(op("permissions.folders_clear"), rule);
   }
   /** Accept a place this machine could not close to agents as open (that waits for the person). */
-  acceptOpenPlace(place: string | { path?: string; row?: string }): Promise<Change<m.PermissionCatalogue>> {
-    return this.change(op("permissions.open_place_accept"), typeof place === "string" ? { path: place } : place);
+  acceptOpenPlace(place: { path?: string; row?: string }): Promise<Change<m.PermissionCatalogue>> {
+    return this.change(op("permissions.open_place_accept"), place);
   }
   clearOpenPlace(place: { path?: string; row?: string }): Promise<Change<m.PermissionCatalogue>> {
     return this.change(op("permissions.open_place_clear"), place);
   }
-  /** Stop a running agent that still has its old permissions, so it restarts with the new ones (the person confirms). */
-  stopForRestart(instance: string): Promise<Change<m.PermissionCatalogue>> {
-    return this.change(op("permissions.stop_for_restart"), { instance });
-  }
-
 }
 
 export class Threats extends Namespace {
@@ -267,7 +286,6 @@ export class OwnerThreats extends Threats {
   sync(): Promise<m.Job> { return this.post(op("threats.sync"), {}); }
   /** Accept that verified records the node listed before are gone; it waits for the person. */
   acceptListing(): Promise<Change<m.ListingAccepted>> { return this.change(op("threats.accept_listing"), {}); }
-  /** What the verified graph says about one rule, by its identifier (a finding's rule id); NotFound when unlisted. */
   /** One page of a threat-graph tier (`public` or `community`) after the filters, with the totals of the whole filtered result. */
   browse(options: { tier?: "public" | "community"; limit?: number; offset?: number; category?: string; ecosystem?: string; search?: string } = {}): Promise<m.GraphPage> {
     const params: Record<string, string> = {};
@@ -277,26 +295,47 @@ export class OwnerThreats extends Threats {
   /** The community tier as this node holds it: its threats, corroboration, new today, contributing machines, this node's
    *  standing with the graph and whether it shares. */
   community(): Promise<m.CommunityStats> { return this.fetchOne(op("threats.community")); }
+  /** What the verified graph says about one rule, by its identifier (a finding's rule id); NotFound when unlisted. */
   rule(identifier: string): Promise<m.ThreatRule> { return this.fetchOne(op("threats.rule", identifier)); }
 }
 
+/** The protection settings, the owner's (sharing consent is not one of them). */
 export class Settings extends Namespace {
   get(): Promise<m.Settings> { return this.fetchOne(op("settings.get")); }
-  /** Lowering protection resolves to a held change (sharing consent is not a setting). */
-  update(change: m.SettingsChange): Promise<Change<m.Settings>> {
-    return this.change(op("settings.update"), Object.fromEntries(Object.entries(change).filter(([, value]) => value !== null && value !== undefined)));
-  }
-  /** Delete every kept prompt text now; it can not be undone (the entries, findings and audit trail stay). The
-   * answer says only how many entries lost their text: read the state after with `agents.prompt_text`. */
-  deletePromptText(): Promise<m.PromptTextDeleted> { return this.post(op("settings.delete_prompt_text"), {}); }
-  /** The person's agent history to keep, a page at a time (oldest first, with its total); never a prompt's text. */
-  exportHistory(options: { limit?: number; cursor?: string | null } = {}): Promise<Page<m.ExportedInstance>> {
-    return this.fetchPage(op("settings.export_history"), { limit: options.limit ?? 10, cursor: options.cursor ?? null });
+  /** Change the named settings; a field left out stays as it is. Lowering protection resolves to a held change.
+   * `notifications`: only the policy fields it names change. `conversationText`: who may read the conversation text
+   * Blackbox keeps ("off", "this-dashboard" or "on"). `categories`: the detection categories to change, each by its key.
+   * `protectedPaths`: the WHOLE list of protected file paths (it replaces the saved one). `historyDays`: how long the
+   * agent history is kept (1-365). The rest as the Python client's `settings.set`. */
+  set(options: SettingsOptions): Promise<Change<m.Settings>> {
+    const wire: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(options)) {
+      if (value !== null && value !== undefined) wire[name.replace(/[A-Z]/g, (letter) => "_" + letter.toLowerCase())] = value;
+    }
+    return this.change(op("settings.update"), wire);
   }
 }
 
+/** `settings.set`'s options: the settings change's fields, camel-cased (`m.SettingsChange` on the wire). */
+export interface SettingsOptions {
+  mode?: string;
+  blockSeverity?: string;
+  notifications?: m.NotificationPolicyChange;
+  conversationText?: string;
+  autoAttach?: boolean;
+  recordPromptText?: boolean;
+  historyDays?: number;
+  categories?: readonly m.CategoryChange[];
+  protectedPaths?: readonly string[];
+  discover?: boolean;
+  osvLookup?: boolean;
+  communitySandbox?: boolean;
+  reportMinSeverity?: string;
+}
+
 export class Approvals extends Namespace {
-  waiting(): Promise<Page<m.Approval>> { return this.fetchPage(op("approvals.waiting")); }
+  /** The changes waiting for the person's yes. */
+  list(): Promise<Page<m.Approval>> { return this.fetchPage(op("approvals.waiting")); }
   get(id: string): Promise<m.Approval> { return this.fetchOne(op("approvals.get", id)); }
   /** `blackbox approve`'s first step: a one-time challenge root proves from the person's own terminal. */
   challenge(id: string): Promise<m.ApprovalChallenge> { return this.post(op("approvals.challenge", id), {}); }
@@ -308,7 +347,7 @@ export class Approvals extends Namespace {
    * the person paired: any other program, or a proof that does not fit, is refused (`NotAuthorized`).
    */
   answer(id: string, answer: { approve: boolean; proof: string }): Promise<m.Approval> {
-    return this.post(op("approvals.answer", id), { approve: answer.approve === true, proof: String(answer.proof) });
+    return this.post(op("approvals.answer", id), { approve: aSwitch("approve", answer.approve), proof: String(answer.proof) });
   }
   /** Whether a companion app's key is paired, and where the person can confirm a held change. */
   pairing(): Promise<m.Pairing> { return this.fetchOne(op("approvals.pairing")); }
@@ -319,208 +358,6 @@ export class Approvals extends Namespace {
    */
   pair(key: string, options: { proof?: string } = {}): Promise<Change<m.Pairing>> {
     return this.change(op("approvals.pair"), { key: String(key), proof: String(options.proof ?? "") });
-  }
-}
-
-/** The agent sessions a caller may read: code an agent runs gets only its own session and the sub-agents it started
- * (the engine scopes every answer); the person's programs get every one, through `Agents`. */
-export class OwnAgents extends Namespace {
-  /** The agent sessions running now (state "live") or ended ("ended", newest first); an agent sees only its own. */
-  instances(options: { state?: "live" | "ended"; limit?: number; cursor?: string | null; wait?: number; agent?: string;
-    project?: string; since?: number; until?: number; outcome?: "refused" | "too-late" | "stopped";
-    kind?: "session" | "sub-agent" | "all" } = {}): Promise<Page<m.AgentInstance>> {
-    return this.fetchPage(op("agents.instances"), { state: options.state ?? "live", limit: options.limit ?? 20,
-      cursor: options.cursor, wait: options.wait, agent: options.agent, project: options.project, since: options.since,
-      until: options.until, outcome: options.outcome, kind: options.kind });
-  }
-  instance(id: string): Promise<m.AgentInstance> { return this.fetchOne(op("agents.instance", id)); }
-  /** An instance's timeline, oldest first, a page at a time; never a prompt's text. */
-  actions(id: string, options: { limit?: number; cursor?: string | null } = {}): Promise<Page<m.AgentAction>> {
-    return this.fetchPage(op("agents.instance_actions", id), { limit: options.limit ?? 50, cursor: options.cursor });
-  }
-}
-
-export class Agents extends OwnAgents {
-  list(): Promise<Page<m.Agent>> { return this.fetchPage(op("agents.list")); }
-  /** What one profile (an agent and its config home, as `profiles()` lists it) runs under, from the real files. */
-  profile(agent: string, home: string, project?: string): Promise<m.AgentProfileDetail> {
-    return this.fetchOne(op("agents.profile"), { agent, home, project });
-  }
-  /** The agents and project folders a history view of one kind (session or sub-agent) offers to narrow by. */
-  historyFacets(kind: "session" | "sub-agent" = "session"): Promise<m.AgentHistoryFacets> {
-    return this.fetchOne(op("agents.history_facets"), { kind });
-  }
-  /** Every config home of every agent: whether Blackbox's hooks are in it and what keeps them from running. */
-  profiles(): Promise<Page<m.AgentProfile>> { return this.fetchPage(op("agents.profiles")); }
-  /** One process: whose agent session it is, its program, its code signer and its sandbox. */
-  process(pid: number): Promise<m.AgentProcess> { return this.fetchOne(op("agents.process", Math.trunc(pid))); }
-  /** Each coding agent kind: whether Blackbox's hooks are in it, and its processes running with no session. */
-  coverage(): Promise<Page<m.AgentCoverage>> { return this.fetchPage(op("agents.coverage")); }
-  /** Each agent process running now with no Blackbox session: its agent, how it was started, its folder and why. */
-  /** Install a coding agent's hooks (`agent` as `coverage()` names it), or remove them: removing waits for the person. */
-  setHooks(agent: string, on = true): Promise<Change<m.AgentHooksChanged>> {
-    return this.change(op("agents.set_hooks", agent), { on });
-  }
-  /** What Blackbox protects, per coding agent: the platform map and test registry, what is installed here and the
-   * newer-than-tested notice. */
-  map(): Promise<m.AgentMap> { return this.fetchOne(op("agents.map")); }
-  unprotected(): Promise<Page<m.AgentUnprotectedRun>> { return this.fetchPage(op("agents.unprotected")); }
-  protect(id: string, on = true): Promise<Change<m.Agent>> { return this.change(op("agents.protect", id), { on }); }
-  /** Re-trust a developer's own agent (`custom:<name>`): the next use from your own program binds it again; waits for the person. */
-  /** Whether the text of the person's prompts is kept, for how long, since when and how many entries still hold
-   * some; never a prompt's text (the switch itself is in the settings). */
-  promptText(): Promise<m.PromptTextState> { return this.fetchOne(op("agents.prompt_text")); }
-  forget(id: string): Promise<Change<m.Agent>> { return this.change(op("agents.forget", id), {}); }
-  /** The Connected agents strip: one card per protected agent, whether it is active and its findings. */
-  connected(): Promise<Page<m.ConnectedAgent>> { return this.fetchPage(op("agents.connected")); }
-  /** Whether new agents are protected automatically, the agents not protected, and the recent automatic ones. */
-  attachCoverage(): Promise<m.AgentAttachCoverage> { return this.fetchOne(op("agents.attach_coverage")); }
-  /** Protect every agent, now and later (never one the person switched off): how many, and every error. A half that
-   * failed is still an answer, not a thrown error: read `errors`. */
-  protectAll(): Promise<m.AgentProtectAll> { return this.post(op("agents.protect_all"), {}); }
-  rescan(): Promise<m.Job> { return this.post(op("agents.rescan"), {}); }
-  /** A prompt the person chose to keep, as one timeline entry (`AgentAction.entry_id`), while the person's switch
-   * allows this program (else `ScopeRefused`) and recording is on (else `NotFound`). */
-  keptPrompt(id: string, entry: string): Promise<m.KeptPrompt> { return this.fetchOne(op("agents.kept_prompt", id), { entry }); }
-  /** Several kept prompts of one instance in one read (up to 500 `AgentAction.entry_id` values): each that holds kept
-   * text, in the order asked, under `keptPrompt`'s rules. */
-  keptPrompts(id: string, entries: string[]): Promise<Page<m.KeptPrompt>> {
-    return this.fetchPage(op("agents.kept_prompts", id), { entries: entries.join(",") });
-  }
-}
-
-
-/** Network Shield: the machine, its internet traffic, SSH access and the freeze, the public lists, remote access.
- * Every call is the owner's. What turns protection down (approving a key, lowering SSH access, lifting a freeze,
- * accepting a list's new size, unlocking remote access, switching the automatic block off, unblocking an address)
- * waits for the person (`Change.wait`). `freezeMachine` freezes at the trusted level only, which the person can lift
- * themselves (a full freeze, which only the organisation can lift, is never a client's). */
-export class NetworkShield extends Namespace {
-  system(): Promise<m.SystemStatus> { return this.fetchOne(op("shields.network.system")); }
-  traffic(): Promise<m.NetworkTraffic> { return this.fetchOne(op("shields.network.traffic")); }
-  ssh(): Promise<m.SshAccessStatus> { return this.fetchOne(op("shields.network.ssh")); }
-  freeze(): Promise<m.FreezeStatus> { return this.fetchOne(op("shields.network.freeze")); }
-  lists(): Promise<Page<m.PublicList>> { return this.fetchPage(op("shields.network.lists")); }
-  remote(): Promise<m.RemoteAccess> { return this.fetchOne(op("shields.network.remote")); }
-  /** What is exposed on this machine: what listens for connections, what starts by itself, the tamper look. */
-  exposure(): Promise<m.ExposureView> { return this.fetchOne(op("shields.network.exposure")); }
-  /** How well this machine is set up: the score, each check and the fixes wanted and applied. */
-  posture(): Promise<m.PostureView> { return this.fetchOne(op("shields.network.posture")); }
-  /** Ask for a one-click fix (at once) or its undo (undoing a wanted fix waits for the person). */
-  postureFix(fix: string, apply = true): Promise<Change<m.PostureFixes>> {
-    return this.change(op("shields.network.posture_fix"), { fix, apply });
-  }
-  /** Ask the system protection helper for a fresh posture look (at once). */
-  postureRefresh(): Promise<Change<m.PostureRefreshRequested>> { return this.change(op("shields.network.posture_refresh"), {}); }
-  /** Switch the tamper guard on (at once) or off (while it is on, that waits for the person). */
-  tamperGuard(on: boolean): Promise<Change<m.TamperGuardState>> { return this.change(op("shields.network.tamper_guard"), { on }); }
-  /** The page's top: the protections in force, the helper's report, the threat graph, the busiest refused names and
-   * the shield's alerts. */
-  overview(): Promise<m.NetworkOverview> { return this.fetchOne(op("shields.network.overview")); }
-  /** What this machine knows of `ip`: the name DNS Shield saw it looked up as, and when; country and network are
-   * "unknown" (Blackbox never asks an outside service). */
-  address(ip: string): Promise<m.AddressInfo> { return this.fetchOne(op("shields.network.address"), { ip }); }
-  /** The latest names the helper refused, newest first (at most `limit`, 300 at most). */
-  blocks(limit = 100): Promise<Page<m.BlockedName>> { return this.fetchPage(op("shields.network.blocks"), { limit }); }
-  /** Set SSH access's level (lowering it waits for the person) and/or remove stored approvals not in force. */
-  sshSettings(options: { level?: string; removeUnreadable?: string[] }): Promise<Change<m.SshAccessStatus>> {
-    return this.change(op("shields.network.ssh_settings"), { remove_unreadable: options.removeUnreadable ?? [],
-                                                   ...(options.level !== undefined ? { level: options.level } : {}) });
-  }
-  /** Let the key with this SHA256 fingerprint log in as `users` (that waits for the person). */
-  /** Let the key with this SHA256 fingerprint log in as `users`, under `label` ("" names it by the key's comment);
-   * that waits for the person. */
-  approveKey(fingerprint: string, users: string[] = [], label = ""): Promise<Change<m.SshAccessStatus>> {
-    return this.change(op("shields.network.approve_key"), { fingerprint, users, ...(label ? { label } : {}) });
-  }
-  unapproveKey(fingerprint: string): Promise<Change<m.SshAccessStatus>> { return this.change(op("shields.network.unapprove_key"), { fingerprint }); }
-  /** Remove a key from `user`'s authorized-keys file (the system protection helper does it). */
-  removeKey(user: string, fingerprint: string): Promise<Change<m.SshKeyRemovalRequested>> { return this.change(op("shields.network.remove_key"), { user, fingerprint }); }
-  /** Freeze this machine now (at once): only approved SSH keys and the organisation's addresses stay reachable.
-   * `reason` is shown with the freeze; `autoReleaseSeconds` lifts it by itself after that long (0 never). */
-  freezeMachine(options: { reason?: string; autoReleaseSeconds?: number } = {}): Promise<Change<m.FreezeStatus>> {
-    return this.change(op("shields.network.freeze_machine"), { reason: options.reason ?? "", auto_release_seconds: options.autoReleaseSeconds ?? 0 });
-  }
-  /** Lift the freeze: with the organisation's release code, or the person's own yes (that waits for them). */
-  unfreeze(releaseCode?: string): Promise<Change<m.FreezeStatus>> {
-    return this.change(op("shields.network.unfreeze"), releaseCode ? { by: "code", release_code: releaseCode } : { by: "local" });
-  }
-  /** Lift the freeze with the organisation's signed release: its ed25519 signature and the command, expiry and machine
-   * it is bound to (that waits for the person). */
-  unfreezeSigned(signatureHex: string, options: { commandId?: string; expiresAt?: number; machineId?: string } = {}): Promise<Change<m.FreezeStatus>> {
-    return this.change(op("shields.network.unfreeze"), { by: "organisation", signature_hex: signatureHex, command_id: options.commandId ?? "",
-                                                  expires_at: options.expiresAt ?? 0, machine_id: options.machineId ?? "" });
-  }
-  /** Accept a public list's new size (that waits for the person); the change's value is every list. */
-  acceptListSize(list: string): Promise<Change<Page<m.PublicList>>> { return this.change(op("shields.network.accept_list_size"), { list }, true); }
-  /** Lock or unlock remote access, switch the automatic block on or off, and/or set its rules (`failures` failed logins
-   * within `windowMinutes` block an address for `blockMinutes`); unlocking, off and a looser rule wait for the person. */
-  remoteSettings(options: { lock?: boolean; autoBlock?: boolean; failures?: number; windowMinutes?: number;
-                            blockMinutes?: number }): Promise<Change<m.RemoteLock>> {
-    const fields: [string, unknown][] = [["lock", options.lock], ["brute_force_enabled", options.autoBlock],
-      ["brute_force_failures", options.failures], ["brute_force_window_minutes", options.windowMinutes],
-      ["brute_force_block_minutes", options.blockMinutes]];
-    return this.change(op("shields.network.remote_settings"),
-                       Object.fromEntries(fields.filter(([, value]) => value !== undefined)));
-  }
-  /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. */
-  endSession(sessionId: string): Promise<Change<m.SessionEndRequested>> {
-    return this.change(op("shields.network.end_session"), { session_id: sessionId });
-  }
-  /** Refuse `ip` inbound for `minutes` (5 to 10080): at once, it only protects more. */
-  blockAddress(ip: string, minutes = 60): Promise<Change<m.RemoteLock>> {
-    return this.change(op("shields.network.block_address"), { ip, minutes });
-  }
-  /** Unblock an address the automatic block blocked (that waits for the person). */
-  unblock(ip: string): Promise<Change<m.RemoteLock>> { return this.change(op("shields.network.unblock"), { ip }); }
-}
-
-/** File Shield: the files and folders protected from agents, its refusals and real-time changes, and the OS sandbox.
- * Every call is the owner's. Protecting is at once; stopping protection waits for the person (`Change.wait`). */
-export class FileShield extends Namespace {
-  protected(): Promise<Page<m.ProtectedItem>> { return this.fetchPage(op("shields.files.protected")); }
-  /** Protect one more file or folder (from `~/` or `/`); the change's value is the protected list. */
-  protect(path: string): Promise<Change<Page<m.ProtectedItem>>> { return this.change(op("shields.files.protect"), { path }, true); }
-  /** Stop protecting a file or folder: it turns protection down, so it waits for the person. */
-  unprotect(path: string): Promise<Change<Page<m.ProtectedItem>>> { return this.change(op("shields.files.unprotect"), { path }, true); }
-  refusals(limit = 50): Promise<Page<m.FileRefusal>> { return this.fetchPage(op("shields.files.refusals"), { limit }); }
-  /** The real-time changes after `cursor`; read on from the page's `next_cursor` (also when it is empty). */
-  changes(cursor?: string): Promise<Page<m.FileChange>> { return this.fetchPage(op("shields.files.changes"), { cursor }); }
-  sandbox(): Promise<m.SandboxStatus> { return this.fetchOne(op("shields.files.sandbox")); }
-  /** Relaunch GUI editor `app` (`cursor` | `windsurf`) inside the sandbox. */
-  openInSandbox(app: string): Promise<Change<m.SandboxOpened>> { return this.change(op("shields.files.open"), { app }); }
-}
-
-export class Shields extends Namespace {
-  readonly network: NetworkShield;
-  readonly files: FileShield;
-  constructor(c: Requester) { super(c); this.network = new NetworkShield(c); this.files = new FileShield(c); }
-  list(): Promise<Page<m.ShieldStatus>> { return this.fetchPage(op("shields.list")); }
-  get(id: string): Promise<m.ShieldStatus> { return this.fetchOne(op("shields.get", id)); }
-  /** The shield's local events report, newest first (never the person's request in a list). */
-  events(id: string): Promise<Page<m.ShieldEvent>> { return this.fetchPage(op("shields.events", id)); }
-  /** One event whole (the person's request and its story, which never quotes it) by its `event_id`, while the person's
-   * conversation-text switch allows this program (else `ScopeRefused`). */
-  event(id: string, eventId: string): Promise<m.ShieldEvent> { return this.fetchOne(op("shields.event", id), { event: eventId }); }
-  /** What installed add-ons serve on this shield: each addition's method, query names and data's JSON Schema. */
-  additions(id: string): Promise<Page<m.ShieldAdditionInfo>> { return this.fetchPage(op("shields.additions", id)); }
-  /** Read addition `name` (it only reads); `params` are its own query names (the listing's). Its `data` is the add-on's
-   * record as JSON: decode it with your own type or the listing's schema. */
-  addition(id: string, name: string, params: Record<string, string> = {}): Promise<m.ShieldAddition> {
-    return this.fetchOne(op("shields.addition", id), { ...params, name });
-  }
-  /** Send `body` (the add-on's own) to addition `name`; one that may turn protection down waits for the person. */
-  changeAddition(id: string, name: string, body: Record<string, unknown>): Promise<Change<m.ShieldAddition>> {
-    return this.change(op("shields.change_addition", id), { name, body });
-  }
-  /** The shield's settings form (its fields, the engage switch first) and its saved values. */
-  settings(id: string): Promise<m.ShieldSettingsForm> { return this.fetchOne(op("shields.settings", id)); }
-  /** Switch the shield on or off and/or replace some fields' values (by key), or remove stored entries not in force
-   * (by key, their text). What is not named is kept; turning protection down waits for the person. */
-  updateSettings(id: string, options: { enabled?: boolean; values?: Record<string, string[]>; removeUnreadable?: Record<string, string[]> }): Promise<Change<m.ShieldSettingsForm>> {
-    const pairs = (found: Record<string, string[]> = {}) => Object.entries(found).map(([key, values]) => ({ key, values }));
-    return this.change(op("shields.update_settings", id), { values: pairs(options.values), remove_unreadable: pairs(options.removeUnreadable),
-                                                                ...(options.enabled !== undefined ? { enabled: options.enabled } : {}) });
   }
 }
 
@@ -553,7 +390,7 @@ export class Notifications extends Namespace {
  * findings' titles — never a prompt, a tool's input or output, or a command. */
 export class Activity extends Namespace {
   /** One page, newest first; `total` is how many entries there are in all. */
-  recent(options: { limit?: number; cursor?: string | null } = {}): Promise<Page<m.ActivityEntry>> {
+  list(options: { limit?: number; cursor?: string | null } = {}): Promise<Page<m.ActivityEntry>> {
     return this.fetchPage(op("activity.recent"), { limit: options.limit ?? 20, cursor: options.cursor });
   }
 }
@@ -567,7 +404,9 @@ export class Overview extends Namespace {
 /** The person's Stop: whether Blackbox is stopped, and stopping it (that waits for the person) or starting it. */
 export class Protection extends Namespace {
   get(): Promise<m.ProtectionState> { return this.fetchOne(op("protection.get")); }
-  set(stopped: boolean): Promise<Change<m.ProtectionState>> { return this.change(op("protection.set"), { stopped }); }
+  set(options: { stopped: boolean }): Promise<Change<m.ProtectionState>> {
+    return this.change(op("protection.set"), { stopped: aSwitch("stopped", options.stopped) });
+  }
 }
 
 /** How often `jobs.wait` asks at most, after its first quick asks (milliseconds). */

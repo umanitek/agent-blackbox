@@ -9,7 +9,7 @@ tool arguments, results and conversation snapshot included). Contracts of ``GET 
   and each finding's title — never a prompt, a tool's input or output, a command or a file's contents;
 - a tool name and a finding title pass through the audit redactor on the way out, also for a row written without it;
 - an agent, and any program without the owner key, is refused;
-- both clients read a page of it (``bb.activity.recent``), its total and each entry's findings included.
+- both clients read a page of it (``bb.activity.list``), its total and each entry's findings included.
 Red on the branch before the route existed.
 """
 
@@ -142,7 +142,7 @@ class _Stub:
 def test_the_python_client_reads_a_page_of_activity():
     from blackbox import models, namespaces
     stub = _Stub()
-    page = namespaces.Activity(stub).recent(limit=2)
+    page = namespaces.Activity(stub).list(limit=2)
     assert stub.asked == [("GET", "/api/v1/activity", {"limit": "2"})]
     assert page.total == 7 and page.next_cursor == "2"
     first, second = page.items
@@ -158,7 +158,7 @@ def test_the_typescript_client_reads_a_page_of_activity():
       const asked = [];
       const stub = {{ request: async (method, path, options) => {{ asked.push([method, path, options.query]);
         return {{ status: 200, body: {json.dumps(_PAGE)}, requestId: "r" }}; }} }};
-      const page = await new ns.Activity(stub).recent({{ limit: 2 }});
+      const page = await new ns.Activity(stub).list({{ limit: 2 }});
       console.log(JSON.stringify({{ asked, total: page.total, next: page.nextCursor, items: page.items }}));"""
     shown = json.loads(subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], capture_output=True,
                                       text=True, timeout=60, check=True).stdout)

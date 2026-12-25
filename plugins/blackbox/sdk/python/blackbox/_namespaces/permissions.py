@@ -1,5 +1,4 @@
-"""The owner's permissions namespace of a client (``bb.permissions``): every agent's permissions, the asks' answers and
-the permissions card (what it draws and the changes it makes), split out of ``namespaces`` by the size alarm. An
+"""The owner's permissions namespace of a client (``bb.permissions``): every agent's permissions, the permissions card (what it draws and the changes it makes), split out of ``namespaces`` by the size alarm. An
 agent's own permissions and asks (``AgentPermissions``, which this extends) stay there.
 
 Usage::
@@ -7,7 +6,7 @@ Usage::
     change = bb.permissions.set("network", "block", agents=("claude-code",))   # tightening: applied at once
     card = bb.permissions.catalogue(agent="claude-code")                       # what the card draws
     bb.permissions.set_folder("~/Secrets", "none", agent="codex")              # a new rule: applied at once
-    change = bb.permissions.answer(ask.id, "agent")                            # an allow: waits for the person
+    change = bb.permissions.asks.answer(ask.id, "agent")                       # an allow: waits for the person
     if not change.applied:
         change = change.wait(timeout=120)
 
@@ -20,29 +19,25 @@ from typing import Optional
 
 from .. import models
 from ..namespaces import AgentPermissions, _op
+from .asks import Asks
+from .arguments import numbers, words
 from ..pages import Change, Page
 
 
 class Permissions(AgentPermissions):
-    """Every agent's permissions: tightening applies at once, loosening waits for the person."""
+    """Every agent's permissions: tightening applies at once, loosening waits for the person. The asks are the part
+    ``.asks`` (answering them, the ones held back)."""
+
+    def _asks(self, connection) -> Asks:
+        return Asks(connection)
 
     def set(self, capability: str, mode: str, *, agents: tuple[str, ...] = (),
             project: Optional[str] = None, ports: tuple[int, ...] = ()) -> Change[Page[models.Permission]]:
         """*ports*: the ports a ``local-ports`` permission opens (none: every one it covers)."""
-        body: dict = {"capability": capability, "mode": mode, "agents": list(agents), "project": project}
-        if ports:
+        body: dict = {"capability": capability, "mode": mode, "agents": words("agents", agents), "project": project}
+        if numbers("ports", ports):
             body["ports"] = list(ports)
         return self._change(_op("permissions.set"), body, models.Permission, many=True)
-
-    def answer(self, ask_id: str, answer: str, *, project: bool = False) -> Change[models.Ask]:
-        """Answer an agent's ask with one of its ``answers``: ``once``, ``agent`` (this agent type), ``all`` (every
-        agent) or ``deny`` (``always`` still answers, as an older client's). *project*: keep an ``agent`` or ``all``
-        allow to the ask's ``project_choice``. Every allow waits for the person; deny applies at once."""
-        return self._change(_op("permissions.answer", ask_id), {"answer": answer, "project": project}, models.Ask)
-
-    def held_back(self) -> Page[models.AskHeldBack]:
-        """The permissions Blackbox stopped asking an agent about after several denials (one line each)."""
-        return self._list(_op("permissions.held_back"), models.AskHeldBack)
 
     # -- the permissions card: everything it draws, and the changes it makes (each answers the card, or is held)
 
@@ -79,8 +74,3 @@ class Permissions(AgentPermissions):
     def clear_open_place(self, *, path: str = "", row: str = "") -> Change[models.PermissionCatalogue]:
         return self._change(_op("permissions.open_place_clear"), {"path": path, "row": row},
                             models.PermissionCatalogue)
-
-    def stop_for_restart(self, instance: str) -> Change[models.PermissionCatalogue]:
-        """Stop a running agent that still has its old permissions, so it restarts with the new ones (the person
-        confirms it)."""
-        return self._change(_op("permissions.stop_for_restart"), {"instance": instance}, models.PermissionCatalogue)

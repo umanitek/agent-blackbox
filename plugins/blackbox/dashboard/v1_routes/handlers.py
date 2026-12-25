@@ -199,8 +199,9 @@ def _threat_lookup(call: Call) -> Any:
                              param="value")
     try:
         return answers.ok(call.front.threat_lookup(value))
-    except LookupError:   # could not tell is said so, never answered as clean (LES-PENDING-6de9d4)
-        return answers.error(call.request, 503, "graph_unavailable", "the threat graph could not be asked about this value")
+    except LookupError as unknown:   # could not tell is said so, never answered as clean (LES-PENDING-6de9d4), with why
+        why = str(unknown) or "the threat graph could not be asked about this value"   # e.g. still downloading (BB-012)
+        return answers.error(call.request, 503, "graph_unavailable", f"could not tell: {why}"[:300])
 
 
 def _threat_rule(call: Call) -> Any:

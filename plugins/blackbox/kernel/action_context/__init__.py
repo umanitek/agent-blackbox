@@ -36,6 +36,9 @@ _AGENT: contextvars.ContextVar[str] = contextvars.ContextVar("blackbox_acting_ag
 #: runs inside Blackbox's sandbox (the canary test); "" otherwise (FIX-0626).
 _SANDBOX: contextvars.ContextVar[str] = contextvars.ContextVar("blackbox_sandbox_profile", default="")
 MAX_PROFILE_CHARS = 600
+#: Whether the action is judged in the agent's hook runner itself (the engine's verdict could not be had), where no
+#: question reaches the person: a refusal there never says the person was asked.
+_HERE: contextvars.ContextVar[bool] = contextvars.ContextVar("blackbox_judged_here", default=False)
 
 
 @contextlib.contextmanager
@@ -63,6 +66,22 @@ def sandboxed_in(profile_ref: str) -> Iterator[None]:
         _SANDBOX.reset(token)
 
 
+@contextlib.contextmanager
+def judging_here() -> Iterator[None]:
+    """The checks inside this block run in the agent's hook runner, not in the engine (``agent_hooks.protect``'s
+    ``judge_here``): nobody can be asked from here."""
+    token = _HERE.set(True)
+    try:
+        yield
+    finally:
+        _HERE.reset(token)
+
+
+def judged_here() -> bool:
+    """Whether the action is judged in the agent's hook runner (:func:`judging_here`)."""
+    return _HERE.get()
+
+
 def sandbox_profile() -> str:
     """The proven sandbox profile of the action being judged; "" when not proven."""
     return _SANDBOX.get()
@@ -78,4 +97,4 @@ def acting_agent() -> str:
     return _AGENT.get()
 
 
-__all__ = ["acting_agent", "sandbox_profile", "sandboxed_in", "working_folder", "working_in"]
+__all__ = ["acting_agent", "judged_here", "judging_here", "sandbox_profile", "sandboxed_in", "working_folder", "working_in"]

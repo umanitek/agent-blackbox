@@ -181,7 +181,7 @@ the client's own backoff applies.
 Use `bb = await blackbox.connect_async()`. Every call then returns something to `await`, with
 the same names. The TypeScript client is always async.
 
-The async client is typed: your editor and type checker see each call's real answer (`await bb.findings.recent()` is a
+The async client is typed: your editor and type checker see each call's real answer (`await bb.findings.list()` is a
 `Page` of `Finding`), and `connect_async(as_agent=True)` gives an `AsyncAgentClient`, which has no owner namespaces.
 A change that waits for the person is awaited too: `done = await change.wait()` keeps the rest of your program running
 while they decide.

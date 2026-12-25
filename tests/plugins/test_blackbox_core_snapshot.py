@@ -217,17 +217,49 @@ def test_a_job_is_started_for_assets_that_changed(tmp_path, local_server, monkey
 
 
 def test_after_a_failed_job_the_next_automatic_one_waits_its_back_off(tmp_path, local_server, monkeypatch, capsys):
+    """A job that commits nothing new (the same 847 again: a busy store) backs off (BB-120)."""
     url, calls, server_state = local_server
     server_state.update(terminal="failed", error="Snapshot recovery incomplete: 847/2815 committed")
     _reasons(monkeypatch, _Scope(changed=["urn:a"]), home=tmp_path)
     configured = replace(cfg(tmp_path), dkg_url=url)
-    _run(configured)
-    server_state.pop("request", None)                 # the node is idle again
+    for _ in range(2):   # the first got 847 (progress, so the next goes on); the second got none more
+        _run(configured)
+        server_state.pop("request", None)             # the node is idle again
     capsys.readouterr()
     assert _run(configured) == 0
-    assert _posts(calls) == 1, "a second job started right after the first failed"
+    assert _posts(calls) == 2, "a job started right after one that committed nothing new"
     said = capsys.readouterr().out
     assert "last DKG snapshot job failed" in said and "847/2815" in said and "next try" in said
+
+
+def test_a_job_the_nodes_hour_ended_with_more_committed_is_followed_at_once_and_one_with_none_new_backs_off(
+        tmp_path, local_server, monkeypatch):
+    """A first sync is longer than the node's own one-hour job limit (DKG 10.1.2 ends a snapshot job at an hour,
+    "N/M committed (job time limit reached)", and the next job skips what is held). Counted as a failure, each hour
+    added a back-off of 20 min, 40, 80 ... 4 h: a fresh Linux VM held 312 of 2,926 assets after the first hour and
+    verified lookups waited many hours more. A job that committed more than the last goes on at once; one that
+    committed nothing new still backs off (BB-120)."""
+    url, calls, server_state = local_server
+    _reasons(monkeypatch, _Scope(changed=["urn:a"]), loading=True, home=tmp_path)
+    configured = replace(cfg(tmp_path), dkg_url=url)
+    for committed, posts in ((312, 1), (640, 2), (640, 3), (640, 3)):
+        server_state.update(terminal="failed", error=f"Snapshot recovery incomplete: {committed}/2926 committed "
+                                                      "(job time limit reached)")
+        _run(configured)
+        server_state.pop("request", None)             # the node is idle again
+        assert _posts(calls) == posts, (committed, _posts(calls))
+
+
+def test_a_failed_job_says_how_many_assets_it_committed_of_how_many(tmp_path, local_server, monkeypatch):
+    """The node's job reply has no counts while it runs; its failure says "N/M committed": the sync record keeps
+    both, so status and the dashboard show how far the first sync has come."""
+    url, _calls, server_state = local_server
+    server_state.update(terminal="failed", error="Snapshot recovery incomplete: 312/2926 committed (job time limit reached)")
+    _reasons(monkeypatch, _Scope(changed=["urn:a"]), loading=True, home=tmp_path)
+    configured = replace(cfg(tmp_path), dkg_url=url)
+    _run(configured)
+    recorded = core.state.read_for_graph(configured.context_graph_id)
+    assert (recorded.get("committed"), recorded.get("assets")) == (312, 2926)
 
 
 def test_no_job_is_started_while_the_store_answers_slowly(tmp_path, local_server, monkeypatch, capsys):

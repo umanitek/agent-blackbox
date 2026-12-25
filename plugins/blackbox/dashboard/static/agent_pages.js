@@ -7,16 +7,16 @@
  * BlackboxAgentViews.agents(), so this stays a classic script):
  *
  *   #agents/instance?key=<instance id>
- *       engine().agents.instance(id)                 GET /api/v1/agents/instances/{id}
+ *       engine().agents.sessions.get(id)                 GET /api/v1/agents/instances/{id}
  *           the instance (AgentInstance: its folder is `project`, its sub-agents and parent are ids), then
  *           each sub-agent the same way, all read before the page is drawn
- *       engine().agents.actions(id, {limit, cursor}) GET /api/v1/agents/instances/{id}/actions
+ *       engine().agents.sessions.actions(id, {limit, cursor}) GET /api/v1/agents/instances/{id}/actions
  *           its timeline, oldest first (AgentAction: `at` is its time), paged by the page's next cursor
  *   #agents/history?agent=&project=&kind=&from=YYYY-MM-DD&to=YYYY-MM-DD&outcome=
- *       engine().agents.instances({state: "ended", agent, project, kind, outcome, since, until, limit, cursor})
+ *       engine().agents.sessions.list({state: "ended", agent, project, kind, outcome, since, until, limit, cursor})
  *                                                    GET /api/v1/agents/instances?state=ended
  *           the ended instances, newest first, paged by the page's next cursor
- *       engine().agents.historyFacets(kind)          GET /api/v1/agents/history/facets
+ *       engine().agents.sessions.facets({kind})        GET /api/v1/agents/history/facets
  *           the agents and project folders the filters offer (read with the first page)
  *   #agents/profiles, #agents/profile?agent=&home=&project=   (agent_profiles.js)
  *
@@ -72,7 +72,7 @@
     var shown = 0, cursor = null;
     function load() {
       more.disabled = true;
-      V.agents().then(function (api) { return api.actions(id, { limit: TIMELINE_PAGE, cursor: cursor }); }).then(function (page) {
+      V.agents().then(function (api) { return api.sessions.actions(id, { limit: TIMELINE_PAGE, cursor: cursor }); }).then(function (page) {
         var actions = list(obj(page).items);
         actions.forEach(function (action) { add(parts[1], actionRow(action)); });
         shown += actions.length;
@@ -105,9 +105,9 @@
    * [row, subRows, how many sub-agents could not be read]. */
   function instanceWithSubAgents(id) {
     return V.agents().then(function (api) {
-      return api.instance(id).then(function (instance) {
+      return api.sessions.get(id).then(function (instance) {
         instance = obj(instance);
-        return readEach(list(instance.sub_agents).map(str), function (sub) { return api.instance(sub); }).then(function (subs) {
+        return readEach(list(instance.sub_agents).map(str), function (sub) { return api.sessions.get(sub); }).then(function (subs) {
           var found = subs.filter(Boolean);
           return [V.asRow(instance), found.map(function (sub) { return V.asRow(obj(sub)); }), subs.length - found.length];
         });
@@ -195,9 +195,9 @@
     function load() {
       more.disabled = true;
       V.agents().then(function (api) {
-        var page = api.instances(Object.assign({}, filters, { cursor: cursor }));
+        var page = api.sessions.list(Object.assign({}, filters, { cursor: cursor }));
         // The filters' choices come with the first page, as they did (one kind's agents and projects).
-        return Promise.all([page, drawn ? null : api.historyFacets(filters.kind || "session")]);
+        return Promise.all([page, drawn ? null : api.sessions.facets({ kind: filters.kind || "session" })]);
       }).then(function (answers) {
         var page = obj(answers[0]);
         if (!drawn) { drawn = true; target.replaceChildren(historyForm(params, obj(answers[1])), rows, more); }

@@ -10,4 +10,4 @@ This program's scope may not make this call. For example, code an agent runs may
 
 ## What to do
 
-Make the call from the person's own program instead, or ask for the permission with `bb.permissions.request(...)`.
+Make the call from the person's own program instead, or ask for the permission with `bb.permissions.asks.request(...)`.

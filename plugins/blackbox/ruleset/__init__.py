@@ -39,7 +39,7 @@ from __future__ import annotations
 
 from .community_tier import EMPTY_READ_WITNESS_SECONDS as COMMUNITY_EMPTY_READ_WITNESS_SECONDS
 from .compiler import Ruleset, build_from_rows
-from .disk_cache import map_readable   # False inside an agent's sandbox: the map is closed to agents
+from .disk_cache import MAP_UNREAD, UnreadMap, map_readable   # False inside an agent's sandbox: the map is closed to agents
 from .errors import RulesetRefreshIncomplete, RulesetRefreshLockUnavailable, RulesetRefreshUnavailable
 from .fetching import fetch_local_records, fetch_tier
 import time
@@ -68,6 +68,7 @@ from .one_rule import rule_detail, rule_for
 
 __all__ = [
     "COMMUNITY_EMPTY_READ_WITNESS_SECONDS",
+    "MAP_UNREAD",
     "SAMPLE_GRAPH",
     "DetectionRead",
     "DownloadTotals",
@@ -79,6 +80,7 @@ __all__ = [
     "RulesetRefreshIncomplete",
     "RulesetRefreshLockUnavailable",
     "RulesetRefreshUnavailable",
+    "UnreadMap",
     "ValueLookup",
     "browse_page",
     "build_from_rows",

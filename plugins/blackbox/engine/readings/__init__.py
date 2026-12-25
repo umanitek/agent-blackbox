@@ -88,11 +88,13 @@ def shield_record(status: Any, name: str, shield: Any = None) -> models.ShieldSt
 def threat_record(found: Any) -> models.ThreatMatch:
     """A match names the rule's tier (verified or community), category, severity and title; a miss names none."""
     rule = found.rule or {}
+    said = {"checked": tuple(found.checked), "hint": found.hint}   # what was checked, said with a miss too
     if not found.found:
-        return models.ThreatMatch(value=found.value)
+        return models.ThreatMatch(value=found.value, **said)
     tier = "community" if rule.get("source") == "community" or rule.get("tier") == "community" else "verified"
     return models.ThreatMatch(value=found.value, found=True, tier=tier, category=rule.get("category"),
-                              severity=rule.get("severity"), title=rule.get("title") or rule.get("name"))
+                              severity=rule.get("severity"), title=rule.get("title") or rule.get("name"),
+                              matches=tuple(found.matches), **said)
 
 
 

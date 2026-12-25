@@ -49,8 +49,9 @@ def test_an_owner_gets_a_client_and_an_agent_an_agent_client(fake):
     for owner_only in ("settings", "approvals", "shields", "jobs"):
         assert not hasattr(agent, owner_only), owner_only
     # its own session only (the engine's agent-side reads): never the owner's agent calls
-    assert hasattr(agent.agents, "instances") and not hasattr(agent.agents, "list") and not hasattr(agent.agents, "protect")
-    assert not hasattr(agent.permissions, "set") and not hasattr(agent.permissions, "answer")
+    assert hasattr(agent.agents.sessions, "list") and not hasattr(agent.agents, "list") and not hasattr(agent.agents, "protect")
+    assert not hasattr(agent.agents.sessions, "export") and not hasattr(agent.findings, "occurrence")
+    assert not hasattr(agent.permissions, "set") and not hasattr(agent.permissions.asks, "answer")
 
 
 def test_check_returns_the_engines_verdict(fake):
@@ -91,26 +92,26 @@ def test_findings_come_as_a_page_of_records(fake):
     for number in range(3):
         fake.add_finding(models.Finding(id=f"f-{number}", category="dependency", severity="high"))
     bb = fake.connect()
-    page = bb.findings.recent(limit=2)
+    page = bb.findings.list(limit=2)
     assert [item.id for item in page.items] == ["f-0", "f-1"] and isinstance(page.items[0], models.Finding)
     assert page.total == 3
-    assert [item.id for item in bb.findings.recent(limit=2, cursor=page.next_cursor).items] == ["f-2"]
+    assert [item.id for item in bb.findings.list(limit=2, cursor=page.next_cursor).items] == ["f-2"]
     assert bb.findings.get("f-1").id == "f-1"
     with pytest.raises(errors.NotFound):
         bb.findings.get("nope")
 
 
 def test_a_setter_applies_at_once_when_nothing_holds_it(fake):
-    change = fake.connect().settings.update(mode="audit")
+    change = fake.connect().settings.set(mode="audit")
     assert change.applied and change.value.mode == "audit" and change.approval is None
 
 
 def test_a_held_setter_waits_and_applies_when_the_person_says_yes(fake):
     fake.hold_changes = True
     bb = fake.connect()
-    change = bb.settings.update(mode="audit")
+    change = bb.settings.set(mode="audit")
     assert not change.applied and change.approval.state == "waiting"
-    assert [item.id for item in bb.approvals.waiting().items] == [change.approval.id]
+    assert [item.id for item in bb.approvals.list().items] == [change.approval.id]
     assert bb.settings.get().mode == "block"
     fake.approve(change.approval.id)
     done = change.wait(timeout=5)
@@ -119,7 +120,7 @@ def test_a_held_setter_waits_and_applies_when_the_person_says_yes(fake):
 
 def test_a_held_setter_the_person_refused_raises(fake):
     fake.hold_changes = True
-    change = fake.connect().settings.update(mode="audit")
+    change = fake.connect().settings.set(mode="audit")
     fake.deny(change.approval.id)
     with pytest.raises(errors.ApprovalDenied):
         change.wait(timeout=5)
@@ -127,9 +128,9 @@ def test_a_held_setter_the_person_refused_raises(fake):
 
 def test_an_agent_asks_for_a_permission_and_sees_only_its_own_asks(fake):
     agent = fake.connect(as_agent=True)
-    ask = agent.permissions.request("network-outbound", what="fetch the docs", reason="build")
+    ask = agent.permissions.asks.request("network-outbound", what="fetch the docs", reason="build")
     assert isinstance(ask, models.Ask) and ask.state == "waiting"
-    assert [item.id for item in agent.permissions.requests().items] == [ask.id]
+    assert [item.id for item in agent.permissions.asks.list().items] == [ask.id]
 
 
 def test_threats_and_shields_and_agents_read_as_records(fake):
@@ -178,7 +179,7 @@ def test_connect_to_nothing_returns_a_client_that_says_so(tmp_path):
     assert bb.check("bash", {"command": "ls"}).decision == "allow"
     assert blackbox.connect(port=port, environ={}, on_unavailable="block").check("bash").decision == "block"
     with pytest.raises(errors.EngineNotRunning):
-        bb.findings.recent()
+        bb.findings.list()
 
 
 def test_a_client_made_while_the_engine_was_down_connects_when_it_comes_up(tmp_path, monkeypatch):
@@ -196,7 +197,7 @@ def test_a_client_made_while_the_engine_was_down_connects_when_it_comes_up(tmp_p
 def test_reads_are_retried_and_checks_never(fake):
     fake.fail_next("findings.recent", times=2, status=503)
     bb = blackbox.connect(home=fake.home, retry_backoff=0.0)
-    assert bb.findings.recent().items == ()
+    assert bb.findings.list().items == ()
     assert [op for op, _scope in fake.calls].count("findings.recent") == 3
     fake.fail_next("check.run", times=1, status=503)
     assert bb.check("bash").decision == "block"
@@ -207,7 +208,7 @@ def test_a_client_error_is_never_retried(fake):
     fake.fail_next("findings.recent", times=1, status=400)
     bb = blackbox.connect(home=fake.home, retry_backoff=0.0)
     with pytest.raises(errors.InvalidRequest):
-        bb.findings.recent()
+        bb.findings.list()
     assert [op for op, _scope in fake.calls].count("findings.recent") == 1
 
 
@@ -300,7 +301,7 @@ def test_the_async_clients_held_change_waits_without_blocking_the_loop(fake):
 
     async def run():
         bb = await blackbox.connect_async(home=fake.home)
-        change = await bb.settings.update(mode="audit")
+        change = await bb.settings.set(mode="audit")
         assert not change.applied and change.approval.state == "waiting"
         waited = asyncio.create_task(change.wait(timeout=3, poll_every=0.05))
         ticks = 0

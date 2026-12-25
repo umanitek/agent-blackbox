@@ -214,12 +214,12 @@ def test_the_s1_finding_names_either_key():
     scope._last_written.clear()   # no earlier test's row for this pid merges this one (one row per process a minute)
     recorded = []
     audit = load_blackbox("audit")
-    original = audit.record
+    original = audit.record_for
     try:
-        audit.record = lambda **kwargs: recorded.append(kwargs)
+        audit.record_for = lambda framework, **kwargs: recorded.append(kwargs)   # S1's rows name their agent
         scope.record_high(agent="claude-code", pid=4242)
     finally:
-        audit.record = original
+        audit.record_for = original
     title = recorded[0]["findings"][0]["title"]
     assert "owner key or its read-only key" in title
 

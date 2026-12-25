@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Refuse a push whose new commit messages, or the text it adds to Blackbox's files, name a team label.
+"""Refuse a push whose new commit messages, or the text it adds to Blackbox's files, name a team
+label or a private product.
 
 The people and agents who build Blackbox go by short internal labels (one capitalised word
 each). Those labels are how the team talks among itself. They never belong in a commit
 message on a public branch, nor in Blackbox's code, docs or generated files (a docstring can
-reach the public API spec the SDK generator writes). This is a pre-push guard. It sits beside
-the private-name guard (``tests/plugins/test_blackbox_no_private_products.py``), which keeps
-private product names out of the files.
+reach the public API spec the SDK generator writes). Nor does a private product, by the forms
+the private-name rule defines (``devtools/private_names.py``, the same definition the
+private-name guard ``tests/plugins/test_blackbox_no_private_products.py`` reads for the files).
 
-Two things are judged in each commit the remote does not have yet: its message, and every line
-it adds under :data:`TEXT_PATHS` (Blackbox's own files). Only added lines are read, so a label
+Two things are judged in each commit the remote does not have yet: its message (team labels and
+private products), and every line it adds under ``private_names.OWN_PATHS`` (Blackbox's own
+files: team labels, private products and the founder's name; a vendored third-party file,
+``private_names.THIRD_PARTY``, for private products only). Only added lines are read, so a word
 already published in a file never blocks a later change to that file: what is on a remote
-stays as it is, as for messages.
+stays as it is, as for messages. Commits already on the Hermes upstream's branches
+(:data:`UPSTREAM_REMOTES`) are not judged either: a Hermes sync brings Hermes's own history.
 
 Usage::
 
@@ -20,9 +24,10 @@ Usage::
     python3 plugins/blackbox/devtools/message_labels.py --check <rev-range> [--labels-file F]
 
 As a pre-push hook, git runs it with the remote's name and URL as arguments, and one line per
-ref on stdin (``<local ref> <local sha> <remote ref> <remote sha>``). A pre-push hook that was
-there first (scripts/check's, lefthook's) is kept, unchanged, and run after this guard with the
-same arguments and refs (see :func:`install_hook`). It checks every commit
+ref on stdin (``<local ref> <local sha> <remote ref> <remote sha>``). Installing it puts it in
+front of every worktree's pushes, and keeps a pre-push hook that was there first
+(scripts/check's, lefthook's), run after this guard with the same arguments and refs (see
+``devtools/push_hook.py``). It checks every commit
 being pushed that the remote does not already have, on the ref it updates or on any other of
 its branches (so landing a branch that is already on the remote judges nothing again). A deleted
 ref is skipped. Commits already pushed are never judged again: what is on a remote stays as it is.
@@ -47,13 +52,15 @@ with no list at all has NOT checked the push: it refuses and says why (the proje
 a check that cannot read its input). ``git push --no-verify`` skips it once, as with every git
 hook.
 
-Exit status: 0 when nothing names a label. 1 when a message names one (each commit and word
-is listed). 2 when the label list could not be read. Stdlib only, and nothing in the plugin
-imports it.
+Exit status: 0 when nothing names a label or a private product. 1 when something does (each
+commit, file and word is listed). 2 when the push could not be checked: the label list could not
+be read, or the private-name rule is not beside this script. Stdlib only, and nothing in the
+plugin imports it.
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import re
 import subprocess
@@ -61,6 +68,7 @@ import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from types import ModuleType
 from typing import Iterable, Optional, Sequence
 
 #: The all-zero object id git sends for a ref that does not exist on one side.
@@ -79,32 +87,28 @@ LABEL_SHAPE = re.compile(r"^[A-Z][a-z]{1,30}$")
 #: One person's line in the directory text: an indented label (optionally after ``YOU ARE``
 #: or before `` (you)``), then an em dash.
 DIRECTORY_LINE = re.compile(r"^\s+(?:YOU ARE )?([A-Z][a-z]{1,30})(?: \(you\))? \u2014 ", re.MULTILINE)
-#: The mark that tells this guard's own hook file from another program's.
-HOOK_MARK = "# blackbox message-labels guard"
-#: The guard's own copy beside the hook. WHY a copy: a push from a branch cut before this tool
-#: existed has no script in its tree, and a hook that called the tree's copy would then fail
-#: every such push. ``--install-hook`` again refreshes the copy.
-HOOK_COPY = "blackbox-message-labels.py"
-#: Where a pre-push hook that was there first is kept, unchanged, and run after this guard.
-#: Not a name git runs by itself. ``--uninstall-hook`` moves it back.
-CHAINED_HOOK = "pre-push.before-blackbox"
-#: WHY stdin is read once and handed to both: git writes the pushed refs to the hook's stdin a
-#: single time, and the chained hook (scripts/check's, lefthook's) reads the same lines.
-HOOK_BODY = f"""#!/bin/sh
-{HOOK_MARK} (plugins/blackbox/devtools/message_labels.py --install-hook; skip once with --no-verify)
-here="$(dirname "$0")"
-refs="$(cat)"
-feed() {{ if [ -n "$refs" ]; then printf '%s\\n' "$refs"; fi; }}
-feed | python3 "$here/{HOOK_COPY}" "$@" || exit $?
-if [ -e "$here/{CHAINED_HOOK}" ]; then
-  feed | "$here/{CHAINED_HOOK}" "$@" || exit $?
-fi
-exit 0
-"""
+#: The Hermes upstream's remote (the Hermes sync procedure names it so): a commit already on one
+#: of its branches is Hermes's own, published there, and not judged.
+UPSTREAM_REMOTES = ("hermes",)
 
 
 class LabelsUnavailable(Exception):
-    """The label list could not be read, so nothing was checked."""
+    """The label list or the private-name rule could not be read, so nothing was checked."""
+
+
+def _sibling(module: str, copy: Optional[str] = None) -> ModuleType:
+    """The devtools module *module* beside this script, or its hook copy *copy* (``push_hook.COPIES``).
+
+    Raises :class:`LabelsUnavailable` when neither is there: a guard without the rule has not checked.
+    """
+    here = Path(__file__).resolve().parent
+    for path in (here / f"{module}.py", *([here / copy] if copy else [])):
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location(f"blackbox_devtools_{module}", path)
+            loaded = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(loaded)
+            return loaded
+    raise LabelsUnavailable(f"{module}.py is not beside {here / Path(__file__).name}; install the hook again")
 
 
 def labels_from_directory_text(text: str) -> frozenset[str]:
@@ -211,7 +215,8 @@ def pushed_ranges(remote: str, stdin_lines: Iterable[str]) -> list[list[str]]:
         # WHY every remote branch, not only the one updated: landing a branch already on the remote
         # (a merge into the land branch) brings commits the remote already has under another name.
         already = [f"^{remote_sha}"] if remote_sha != ZERO_SHA else []
-        ranges.append([local_sha, *already, "--not", f"--remotes={remote}"])
+        upstream = [f"--remotes={name}" for name in UPSTREAM_REMOTES if name != remote]
+        ranges.append([local_sha, *already, "--not", f"--remotes={remote}", *upstream])
     return ranges
 
 
@@ -244,23 +249,25 @@ def findings(commits: Iterable[tuple[str, str]], labels: frozenset[str]) -> list
     return found
 
 
-#: Blackbox's own files, whose added text is judged (git pathspecs; the rest is the Hermes host).
-TEXT_PATHS = ("plugins/blackbox", "tests/plugins/test_blackbox_*", "tests/test_blackbox_*",
-              "scripts/blackbox-*", "README.md")
-#: Files kept as their authors publish them. The names in them are theirs, not the team's.
-THIRD_PARTY = (
-    # Mozilla's Public Suffix List, vendored whole: each entry names who submitted it.
-    "plugins/blackbox/kernel/public_suffix/public_suffix_list.dat",
-)
+def product_findings(commits: Iterable[tuple[str, str]], names: ModuleType) -> list[tuple[str, str, list[str]]]:
+    """(short sha, subject, forms named) for each commit whose message names a private product.
+
+    The founder's name is not judged here: a merge line names the fork by its address.
+    """
+    found = []
+    for sha, message in commits:
+        forms = sorted({form for _, form in names.mentions(message, founder=False)})
+        if forms:
+            found.append((sha[:10], message.splitlines()[0] if message else "", forms))
+    return found
 
 
-def added_text(repo: Path, ranges: Sequence[Sequence[str]]) -> list[tuple[str, str, str]]:
-    """(sha, path, added line) for every line the ranges' commits add to :data:`TEXT_PATHS`.
+def added_text(repo: Path, ranges: Sequence[Sequence[str]], pathspecs: Sequence[str]) -> list[tuple[str, str, str]]:
+    """(sha, path, added line) for every line the ranges' commits add under *pathspecs*.
 
     One ``git log -p`` per range, as for messages. A binary file shows no lines, and a merge
     commit shows none of its own (what it brings in is judged in the commits it brings).
     """
-    pathspecs = [*TEXT_PATHS, *(f":(exclude){path}" for path in THIRD_PARTY)]
     found: list[tuple[str, str, str]] = []
     seen: set[str] = set()
     for revisions in ranges:
@@ -280,14 +287,19 @@ def added_text(repo: Path, ranges: Sequence[Sequence[str]]) -> list[tuple[str, s
     return found
 
 
-def text_findings(lines: Iterable[tuple[str, str, str]], labels: frozenset[str]) -> list[tuple[str, str, list[str]]]:
-    """(short sha, path, labels named) for each file a commit adds label-naming text to."""
+def text_findings(lines: Iterable[tuple[str, str, str]], labels: frozenset[str],
+                  names: ModuleType) -> list[tuple[str, str, list[str]]]:
+    """(short sha, path, words named) for each file a commit adds a team label, a private product
+    or the founder's name to. A third-party file is read for private products only."""
     named: dict[tuple[str, str], list[str]] = {}
     for sha, path, line in lines:
-        for label in labels_in(line, labels):
+        own = path not in names.THIRD_PARTY
+        found = labels_in(line, labels) if own else []
+        found += [form for _, form in names.mentions(line, founder=own)]
+        for word in found:
             words = named.setdefault((sha[:10], path), [])
-            if label not in words:
-                words.append(label)
+            if word not in words:
+                words.append(word)
     return [(short, path, words) for (short, path), words in named.items()]
 
 
@@ -296,62 +308,17 @@ def _hooks_dir(repo: Path) -> Path:
     return hooks if hooks.is_absolute() else repo / hooks
 
 
-def _is_ours(hook: Path) -> bool:
-    return hook.is_file() and HOOK_MARK in hook.read_text(encoding="utf-8-sig", errors="replace")
-
-
-def install_hook(repo: Path) -> int:
-    """Write the pre-push hook and its own copy of this script, keeping any hook that was there.
-
-    A pre-push hook another program installed first (scripts/check's, lefthook's) is moved,
-    unchanged, to :data:`CHAINED_HOOK`. The new hook runs this guard, then that hook, with the
-    same arguments and the same refs on stdin; either refusing refuses the push. Installing
-    again only refreshes the copy. If a kept hook is already there and yet another program's
-    hook now sits in front of it, nothing is moved: both are kept and the clash is reported.
-    """
-    hooks = _hooks_dir(repo)
-    hook, chained = hooks / "pre-push", hooks / CHAINED_HOOK
-    if hook.exists() and not _is_ours(hook):
-        if chained.exists():
-            print(f"not installed: {hook} is another program's hook, and {chained} already holds one; "
-                  "keep one of them, then install again")
-            return 1
-        os.replace(hook, chained)                    # a true rename: that hook's bytes and mode stay as they were
-        print(f"kept the existing hook as {chained}; it runs after this guard")
-    hooks.mkdir(parents=True, exist_ok=True)
-    (hooks / HOOK_COPY).write_bytes(Path(__file__).read_bytes())
-    hook.write_text(HOOK_BODY, encoding="utf-8")
-    hook.chmod(0o755)
-    print(f"installed {hook}")
-    return 0
-
-
-def uninstall_hook(repo: Path) -> int:
-    """Remove this guard's hook and copy, and put back the hook it kept (if any)."""
-    hooks = _hooks_dir(repo)
-    hook, chained = hooks / "pre-push", hooks / CHAINED_HOOK
-    if not _is_ours(hook):
-        print(f"not removed: {hook} is not this guard's hook")
-        return 1
-    hook.unlink()
-    (hooks / HOOK_COPY).unlink(missing_ok=True)
-    if chained.exists():
-        os.replace(chained, hook)
-        print(f"removed this guard; {hook} is the hook that was there before")
-    else:
-        print(f"removed {hook}")
-    return 0
-
-
 def _report(found: list[tuple[str, str, list[str]]], in_text: list[tuple[str, str, list[str]]]) -> int:
     if not found and not in_text:
         return 0
     if found:
-        print("Push refused: these commit messages name the team's internal labels.", file=sys.stderr)
+        print("Push refused: these commit messages name the team's internal labels or a private product.",
+              file=sys.stderr)
         for short, subject, named in found:
             print(f"  {short} {subject}\n           names: {', '.join(named)}", file=sys.stderr)
     if in_text:
-        print("Push refused: these commits add text naming the team's internal labels.", file=sys.stderr)
+        print("Push refused: these commits add text naming the team's internal labels, a private product "
+              "or the founder.", file=sys.stderr)
         for short, path, named in in_text:
             print(f"  {short} {path}\n           names: {', '.join(named)}", file=sys.stderr)
     print("Reword them (git commit --amend, or a new branch), then push again.", file=sys.stderr)
@@ -368,19 +335,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--uninstall-hook", action="store_true", help="remove it and put back the hook it kept")
     options = parser.parse_args(argv)
     repo = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
-    if options.install_hook:
-        return install_hook(repo)
-    if options.uninstall_hook:
-        return uninstall_hook(repo)
+    if options.install_hook or options.uninstall_hook:
+        hook = _sibling("push_hook")
+        return (hook.install_hook if options.install_hook else hook.uninstall_hook)(_hooks_dir(repo))
     try:
+        names = _sibling("private_names", "blackbox-private-names.py")
         labels = load_labels(options.labels_file, repo)
     except LabelsUnavailable as why:
-        print(f"Push refused: the commit messages were not checked for team labels: {why}.\n"
+        print(f"Push refused: this push was not checked for team labels and private names: {why}.\n"
               "Start Foreman, or pass --labels-file / set BLACKBOX_TEAM_LABELS_FILE; "
               "git push --no-verify skips this check once.", file=sys.stderr)
         return 2
     ranges = [[options.check]] if options.check else pushed_ranges(options.remote or "origin", sys.stdin)
-    return _report(findings(messages(repo, ranges), labels), text_findings(added_text(repo, ranges), labels))
+    commits = messages(repo, ranges)
+    return _report(findings(commits, labels) + product_findings(commits, names),
+                   text_findings(added_text(repo, ranges, names.OWN_PATHS), labels, names))
 
 
 if __name__ == "__main__":

@@ -168,6 +168,18 @@ def test_the_mode_a_check_and_the_limit_are_each_saved_as_one_field(entry, tmp_p
 
 
 @pytest.mark.skipif(NODE is None, reason="node draws the page")
+def test_a_failed_read_of_the_asks_is_said_never_drawn_as_nothing(entry, tmp_path):
+    """BB-LINUX-PENDING-4527cf: while the engine refused the page's read of the asks (a browser it could not place),
+    the card's ``.catch(function () {})`` drew nothing, so a waiting ask looked like no ask at all. A read that
+    fails says so, and the page's poll reads again."""
+    view = api.API.reads["permissions"](None, {})
+    reads = [row for row in _answers(view) if not row[0].startswith("/api/v1/asks")]   # its read answers 404
+    drawn = _render(tmp_path, {"answers": reads})
+    shown = _flat(drawn["hosts"]["sec-asks"])
+    assert "could not read" in shown and "No agent is waiting" not in shown
+
+
+@pytest.mark.skipif(NODE is None, reason="node draws the page")
 def test_an_agents_ask_is_drawn_from_v1_with_the_shields_answers_and_deny_posts_v1s_deny(entry, tmp_path):
     """The card's asks moved onto v1 with the rest (DEC-302): an open ask, built from File Shield's own request row
     through the engine's mapping, shows the answers the shield offers; Deny posts v1's ``deny`` (the shield's

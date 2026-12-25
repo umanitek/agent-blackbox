@@ -2481,12 +2481,15 @@ The tamper look: whether it was checked; with DNS Shield on, whether the system 
 
 ## ThreatMatch
 
-What the threat graph says about one value (a domain, an address, a package).
+What the threat graph says about one value (a domain, an address, a package). ``checked`` names every check made ("npm package", "pypi package", "domain", …: a bare name is checked as a package in every ecosystem the graph holds, and as a domain too only when it could be one), ``matches`` every identifier that matched, and ``hint`` asks for ``ecosystem:name@version`` when the check was not that exact one ("" when it was).
 
 | Field | Type | Always there |
 |---|---|---|
 | `category` | text or null | no |
+| `checked` | list of text | no |
 | `found` | true or false | no |
+| `hint` | text | no |
+| `matches` | list of text | no |
 | `severity` | text or null | no |
 | `tier` | text or null | no |
 | `title` | text or null | no |

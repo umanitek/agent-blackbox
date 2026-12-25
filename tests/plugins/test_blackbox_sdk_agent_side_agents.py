@@ -25,7 +25,7 @@ if str(SDK / "python") not in sys.path:
 
 from blackbox.testing import FakeEngine
 
-AGENT_SIDE = ("instances", "instance", "actions")
+AGENT_SIDE = ("list", "get", "actions")   # on bb.agents.sessions
 OWNER_ONLY = ("list", "coverage", "protect", "profiles", "map", "set_hooks", "forget", "rescan", "process")
 TS_TESTING = (SDK / "typescript" / "dist" / "testing.js").as_uri()
 
@@ -33,14 +33,15 @@ TS_TESTING = (SDK / "typescript" / "dist" / "testing.js").as_uri()
 def test_the_python_agent_client_reads_its_own_session_through_bb_agents():
     with FakeEngine() as engine:
         bb = engine.connect(as_agent=True)
-        page = bb.agents.instances()
+        page = bb.agents.sessions.list()
         assert page.items, "the test engine's agent has a session: with none, instance() and actions() are never called"
         for item in page.items:
-            assert bb.agents.instance(item.id).id == item.id
-            assert isinstance(bb.agents.actions(item.id).items, (list, tuple))
+            assert bb.agents.sessions.get(item.id).id == item.id
+            assert isinstance(bb.agents.sessions.actions(item.id).items, (list, tuple))
         assert not [name for name in OWNER_ONLY if hasattr(bb.agents, name)]
         owner = engine.connect()
-        assert all(hasattr(owner.agents, name) for name in AGENT_SIDE + OWNER_ONLY)
+        assert all(hasattr(owner.agents.sessions, name) for name in AGENT_SIDE)
+        assert all(hasattr(owner.agents, name) for name in OWNER_ONLY)
 
 
 def test_the_typescript_agent_client_reads_its_own_session_through_bb_agents():
@@ -51,17 +52,18 @@ def test_the_typescript_agent_client_reads_its_own_session_through_bb_agents():
         const bb = await engine.connect({{ asAgent: true }});
         const out = {{ has: bb.agents !== undefined }};
         if (out.has) {{
-          const page = await bb.agents.instances();
+          const page = await bb.agents.sessions.list();
           out.items = page.items.length;   // must not be 0: else instance() and actions() are never called
           for (const item of page.items) {{
-            out.instance = (await bb.agents.instance(item.id)).id === item.id;
-            out.actions = Array.isArray((await bb.agents.actions(item.id)).items);
+            out.instance = (await bb.agents.sessions.get(item.id)).id === item.id;
+            out.actions = Array.isArray((await bb.agents.sessions.actions(item.id)).items);
           }}
           out.ownerOnly = {json.dumps(["list", "coverage", "protect", "profiles", "map", "setHooks", "forget", "rescan", "process"])}
             .filter((name) => typeof bb.agents[name] === "function");
         }}
         const owner = await engine.connect();
-        out.ownerHas = ["instances", "instance", "actions", "list", "coverage"].every((name) => typeof owner.agents[name] === "function");
+        out.ownerHas = ["list", "get", "actions"].every((name) => typeof owner.agents.sessions[name] === "function")
+          && ["list", "coverage"].every((name) => typeof owner.agents[name] === "function");
         console.log(JSON.stringify(out));
       }} finally {{ await engine.close(); }}
     """

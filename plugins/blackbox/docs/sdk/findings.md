@@ -18,7 +18,7 @@ bb = blackbox.connect()
 
 cursor = None
 while True:
-    page = bb.findings.recent(limit=2, cursor=cursor)
+    page = bb.findings.list(limit=2, cursor=cursor)
     for finding in page.items:
         print(f"{finding.severity} ({finding.tier}): {finding.title}")
     if not page.next_cursor:
@@ -34,7 +34,7 @@ const bb = await blackbox.connect();
 
 let cursor: string | null = null;
 for (;;) {
-  const page = await bb.findings.recent({ limit: 2, cursor });
+  const page = await bb.findings.list({ limit: 2, cursor });
   for (const finding of page.items) console.log(`${finding.severity} (${finding.tier}): ${finding.title}`);
   if (!page.nextCursor) break;
   cursor = page.nextCursor;
@@ -50,8 +50,8 @@ low (custom): Shell history read
 
 A short page does not mean the end: stop only when `next_cursor` (`nextCursor`) is empty.
 
-Or let the client follow the cursors for you: `for finding in bb.findings.recent().iter_all():` in Python, and
-`for await (const finding of (await bb.findings.recent()).iterAll())` in TypeScript. Every list page has it.
+Or let the client follow the cursors for you: `for finding in bb.findings.list().iter_all():` in Python, and
+`for await (const finding of (await bb.findings.list()).iterAll())` in TypeScript. Every list page has it.
 
 ## What a finding holds
 

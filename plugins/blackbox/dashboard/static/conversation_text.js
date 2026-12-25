@@ -1,7 +1,7 @@
 // The Settings window's conversation-text control (DEC-290, DEC-299): who may read the conversation Blackbox keeps
 // around a finding (your messages, the agent's replies and tool output). It reads and writes the ONE switch through
 // the page's v1 client — `settings.get` (`conversation_text`, `conversation_text_until`) and
-// `settings.update({ conversation_text })` — and keeps no copy of its own.
+// `settings.set({ conversationText })` — and keeps no copy of its own.
 //
 //   const control = await import("/conversation-text.js");
 //   await control.mount(document.getElementById("set-conversation-text"), await v1());
@@ -40,7 +40,7 @@ export function render(settings) {
 
 /** Ask the engine for *value*; answers `{ applied, words }` (`words` says a change that still waits for approval). */
 export async function change(api, value) {
-  const done = await api.settings.update({ conversation_text: value });
+  const done = await api.settings.set({ conversationText: value });
   return done && done.applied ? { applied: true, words: "" } : { applied: false, words: HELD_WORDS };
 }
 

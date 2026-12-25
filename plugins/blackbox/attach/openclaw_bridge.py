@@ -100,7 +100,7 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
 
     Backs up ``openclaw.json``, then idempotently merges:
 
-    * ``plugins.allow`` += ``"blackbox"``
+    * ``plugins.allow`` += ``"blackbox"`` when the person keeps one; none is ever created (BB-156)
     * ``plugins.load.paths`` += the absolute path to ``integrations/openclaw``
     * ``plugins.entries.blackbox`` = the Blackbox config + hook grants
 
@@ -217,6 +217,56 @@ def _desired_entry(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _allow_blackbox(plugins: dict[str, Any]) -> bool:
+    """Let OpenClaw load Blackbox without narrowing what else it may load; True when *plugins* changed.
+
+    WHY never a new list (BB-156): an absent ``plugins.allow`` lets every plugin load, while a list loads only the
+    plugins it names, so the ``["blackbox"]`` attach used to create refused the person's own model provider. A list
+    the person keeps gets ``blackbox`` added; the one an earlier attach made (``BLACKBOX_ONLY_ALLOW``) is taken away,
+    so each update repairs a config it broke."""
+    allow = plugins.get("allow")
+    if allow == openclaw_discovery.BLACKBOX_ONLY_ALLOW:
+        del plugins["allow"]
+        return True
+    if isinstance(allow, list) and "blackbox" not in allow:
+        allow.append("blackbox")
+        return True
+    return False
+
+
+def _disallow_blackbox(plugins: dict[str, Any]) -> bool:
+    """Take ``blackbox`` out of the person's ``plugins.allow``; True when *plugins* changed. A list it leaves empty
+    goes too: an empty list would refuse every plugin, where no list lets them all load, as before attach (BB-156)."""
+    allow = plugins.get("allow")
+    if not (isinstance(allow, list) and "blackbox" in allow):
+        return False
+    left = [name for name in allow if name != "blackbox"]
+    if left:
+        plugins["allow"] = left
+    else:
+        del plugins["allow"]
+    return True
+
+
+def _unload_blackbox(plugins: dict[str, Any]) -> bool:
+    """Take every Blackbox load path out of ``plugins.load.paths`` (ANY: a detached installed home would otherwise orphan
+    one); True when *plugins* changed. A list it empties goes, and an emptied ``load`` too: onboarding writes none (live
+    round 2026-12-24)."""
+    load = plugins.get("load")
+    if not (isinstance(load, dict) and isinstance(load.get("paths"), list)):
+        return False
+    kept = [path for path in load["paths"] if not _is_blackbox_openclaw_load_path(path)]
+    if len(kept) == len(load["paths"]):
+        return False   # no Blackbox path in it: the person's list, empty or not, is left as it is
+    if kept:
+        load["paths"] = kept
+    else:
+        del load["paths"]
+        if not load:
+            del plugins["load"]
+    return True
+
+
 def _merge_openclaw(data: dict[str, Any], cfg: dict[str, Any], load_path: Optional[str]) -> bool:
     """Idempotently merge the Blackbox block into an ``openclaw.json`` dict.
 
@@ -229,13 +279,7 @@ def _merge_openclaw(data: dict[str, Any], cfg: dict[str, Any], load_path: Option
         plugins = {}
         data["plugins"] = plugins
 
-    allow = plugins.get("allow")
-    if not isinstance(allow, list):
-        allow = []
-        plugins["allow"] = allow
-    if "blackbox" not in allow:
-        allow.append("blackbox")
-        changed = True
+    changed = _allow_blackbox(plugins)
 
     if load_path is not None:
         load = plugins.get("load")
@@ -295,22 +339,8 @@ def detach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
         plugins = data.get("plugins")
         changed = False
         if isinstance(plugins, dict):
-            allow = plugins.get("allow")
-            if isinstance(allow, list) and "blackbox" in allow:
-                plugins["allow"] = [p for p in allow if p != "blackbox"]
-                changed = True
-            load = plugins.get("load")
-            if isinstance(load, dict) and isinstance(load.get("paths"), list):
-                # Remove ANY blackbox openclaw load path, not just the one that
-                # resolves from this location — detaching an installed home would
-                # otherwise orphan an entry pointing at a now-removed plugin.
-                kept = [
-                    p for p in load["paths"]
-                    if not _is_blackbox_openclaw_load_path(p)
-                ]
-                if len(kept) != len(load["paths"]):
-                    load["paths"] = kept
-                    changed = True
+            changed = _disallow_blackbox(plugins)
+            changed = _unload_blackbox(plugins) or changed
             entries = plugins.get("entries")
             if isinstance(entries, dict) and "blackbox" in entries:
                 del entries["blackbox"]

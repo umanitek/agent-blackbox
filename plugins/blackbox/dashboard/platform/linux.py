@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
+import struct
 import subprocess
 
 #: The dashboard's systemd unit (the Linux installer writes it), and how long one systemctl call may take.
@@ -62,3 +64,26 @@ def start_through_service(port: int) -> str:
 
 
 __all__ = ["SYSTEMCTL_SECONDS", "UNIT", "start_through_service"]
+
+
+#: ``SO_COOKIE`` (asm-generic/socket.h): the kernel's id of a socket, unique for the whole boot (Linux 4.12+).
+SO_COOKIE = 57
+
+
+def listener_marks(sockets: list) -> list[dict]:
+    """``{"inode", "cookie", "address", "reuse_port"}`` of each of *sockets* (the dashboard's own listening sockets), for
+    its record: the hook runner proves the listener by these, from the kernel's socket table, without reading this
+    process's descriptors (BB-LINUX-PENDING-027e91: the dashboard makes itself undumpable, so they can not be read).
+    ``address`` is the one the socket is bound to: the runner connects only to a recorded address
+    (BB-LINUX-PENDING-f57164). ``reuse_port``: whether the socket lets another one listen on the same address and
+    port (SO_REUSEPORT, off by default); with it off the kernel refuses any second listener there. [] when one can
+    not be read: the record then has no marks and the runner proves by pid, as before."""
+    marks = []
+    for sock in sockets:
+        try:
+            cookie = struct.unpack("=Q", sock.getsockopt(socket.SOL_SOCKET, SO_COOKIE, 8))[0]
+            marks.append({"inode": os.fstat(sock.fileno()).st_ino, "cookie": cookie, "address": str(sock.getsockname()[0]),
+                          "reuse_port": bool(sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT))})
+        except (OSError, struct.error, ValueError, AttributeError, IndexError):
+            return []
+    return marks

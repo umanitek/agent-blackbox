@@ -21,7 +21,7 @@ classifiers = [
 ]
 
 [tool.setuptools]
-packages = ["blackbox", "blackbox._models", "blackbox._models.network", "blackbox._models.overview", "blackbox._engine_floor", "blackbox._link", "blackbox._namespaces", "blackbox.platform", "blackbox.testing"]
+packages = ["blackbox", "blackbox._models", "blackbox._models.network", "blackbox._models.overview", "blackbox._engine_floor", "blackbox._link", "blackbox._namespaces", "blackbox._namespaces.network", "blackbox.platform", "blackbox.testing"]
 
 # The package's annotations are its types (PEP 561): mypy and pyright read them only with this marker.
 [tool.setuptools.package-data]

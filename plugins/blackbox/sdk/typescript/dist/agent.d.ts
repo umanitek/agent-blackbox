@@ -36,9 +36,11 @@ export interface AgentHost {
         agent?: string;
     }): Promise<m.Verdict>;
     permissions: {
-        requests(): Promise<{
-            items: readonly m.Ask[];
-        }>;
+        asks: {
+            list(): Promise<{
+                items: readonly m.Ask[];
+            }>;
+        };
     };
     /** The proven engine's address, for the help link of a refusal on its verdict ("" before it answered). */
     readonly engineUrl?: string;

@@ -50,7 +50,7 @@ def test_a_conversation_reads_audit_row_names_the_client_that_asked(v1, monkeypa
 def test_an_owner_key_from_an_agent_records_the_client_it_named(v1, monkeypatch):
     recorded = []
     audit = load_blackbox("audit")
-    monkeypatch.setattr(audit, "record", lambda **row: recorded.append(row))
+    monkeypatch.setattr(audit, "record_for", lambda framework, **row: recorded.append(row))   # S1's rows name their agent
     as_agent(v1)
     answer = v1.client.post("/api/v1/settings", json={"mode": "audit"},
                             headers={"X-Blackbox-Token": v1.bearer, "Blackbox-Client": "ts/0.1.0"})

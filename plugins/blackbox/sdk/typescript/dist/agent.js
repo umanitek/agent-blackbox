@@ -76,7 +76,7 @@ export class Agent {
     async answeredYes(askId) {
         const deadline = Date.now() + this.askTimeoutMs;
         for (;;) {
-            const state = (await this.host.permissions.requests()).items.find((ask) => ask.id === askId)?.state ?? "";
+            const state = (await this.host.permissions.asks.list()).items.find((ask) => ask.id === askId)?.state ?? "";
             if (state === "allowed" || state === "denied" || state === "expired" || Date.now() >= deadline)
                 return state === "allowed";
             await new Promise((done) => setTimeout(done, POLL_MS));

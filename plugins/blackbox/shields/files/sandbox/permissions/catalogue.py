@@ -69,6 +69,10 @@ KIND_SIGN_IN = "tool-sign-in"
 NESTED_PODMAN_NOTE = ("rootless Podman does not run inside even when this is allowed: it needs the setuid newuidmap, "
                       "and nothing in Blackbox's sandbox may gain privileges")
 
+#: How an agent opens a file in an installed app on this system, in its own words (BB-160: Linux was told "open -a").
+OPEN_APPS_HOW = "open -a App file" if MACOS else "xdg-open file" if LINUX else "opening a file in an app"
+OPEN_APPS_UNLOCKS = f"{OPEN_APPS_HOW}, for an installed app that is not an app driver"
+
 PERMISSIONS: tuple[Permission, ...] = (
     Permission("homebrew", "Homebrew installs", "brew install, upgrade, reinstall and uninstall, done by Blackbox for the agent",
                "Homebrew's install scripts run outside the sandbox with your rights", Route.BROKER, Mode.ALLOW, BLOCK_ASK_ALLOW,
@@ -88,13 +92,14 @@ PERMISSIONS: tuple[Permission, ...] = (
                "the page loads outside the sandbox, and a link can carry data out", Route.BROKER, Mode.ALLOW, BLOCK_ASK_ALLOW,
                refusal_kinds=(KIND_OPEN_APP,),
                when_blocked="the agent can not open a page in your browser; sign-ins that need a browser (gh auth login --web) stop"),
-    Permission("open-apps", "Opening files in apps", "open -a App file, for an installed app that is not an app driver",
+    Permission("open-apps", "Opening files in apps", OPEN_APPS_UNLOCKS,
                "the app works on the file outside the sandbox, with your rights", Route.BROKER, Mode.ASK, BLOCK_ASK_ALLOW,
                refusal_kinds=(KIND_OPEN_APP,),
-               when_blocked="open -a App file is refused; the agent can still read and write the file itself"),
+               when_blocked=f"{OPEN_APPS_HOW} is refused; the agent can still read and write the file itself"),
     Permission("applescript", "AppleScript", "one osascript script at a time, shown to you in full before it runs",
                "the script drives other apps outside the sandbox — a full escape for that run",
                Route.BROKER, Mode.BLOCK, (Mode.BLOCK, Mode.ASK), refusal_kinds=(KIND_APP_DRIVER,),
+               controllable=MACOS, note="" if MACOS else "macOS only",   # AppleScript is macOS's (BB-160)
                when_blocked="osascript is refused; nothing drives your other apps"),
     Permission("stop-processes", "Stopping your programs", "stop a stray dev server or a program holding a port",
                "a wrong process id would stop a program you are using", Route.BROKER, Mode.ASK, BLOCK_ASK_ALLOW,

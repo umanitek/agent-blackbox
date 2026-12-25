@@ -101,3 +101,19 @@ def test_a_new_finished_sync_moves_last_sync_and_none_finished_is_null(v1, monke
     _write(clock, "failed", graph, 2_000.0)
     _write(clock, "done", graph, 3_000.0)
     assert sync.threat_status(cfg, load_blackbox("ruleset")).last_sync == 3_000.0
+
+
+def test_the_graph_is_never_synced_while_its_first_download_is_still_arriving(v1, monkeypatch):
+    """LES-159 (BB-PENDING-702925): a finished sync record is not "synced" while the node's first download is still
+    arriving (first_load), since a value it has no row for yet was not checked; once the first load is done, it is."""
+    built, _rs = v1
+    sync, first_load = load_blackbox("sync"), load_blackbox("ruleset.live.first_load")
+    clock = _Clock()
+    monkeypatch.setattr(sync.state.time, "time", clock)
+    graph = built.app.state.wiring.config().context_graph_id
+    _write(clock, "done", graph, 1_000.0)
+    first_load.note(graph, pending=2_739, held=76)
+    as_plain_program(built)
+    assert built.client.get("/api/v1/threats").json()["state"] == "syncing", "synced while the first download arrives"
+    first_load.note(graph, pending=0, held=2_815)
+    assert built.client.get("/api/v1/threats").json()["state"] == "synced"

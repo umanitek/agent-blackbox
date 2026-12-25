@@ -105,7 +105,18 @@ def detect_custom_fileaccess(
                 evidence=f"{touch.mode} path matching protected pattern {touch.pattern[:120]}",
                 confirmed=False,
                 source="custom",
-                fields={},
+                fields={PROTECTED_BY: DEFAULT if _built_in(touch.pattern, browsers, history) else PERSON},
             )
         ]
     return []
+
+
+#: ``Finding.fields`` key: whose rule protected the path — :data:`DEFAULT` (Blackbox protects it out of the box:
+#: ``kernel.protected_defaults``) or :data:`PERSON` (a path the person added). WHY: a notice says which (BB-160: a
+#: default ``~/.ssh`` read was told as "one of your own rules").
+PROTECTED_BY, DEFAULT, PERSON = "protected_by", "default", "person"
+
+
+def _built_in(pattern: str, browsers: Iterable[str], history: Iterable[str]) -> bool:
+    """Whether *pattern* is one of Blackbox's own protected paths, not one the person added."""
+    return pattern in protected_defaults.DEFAULT_PROTECTED_PATHS or pattern in browsers or pattern in history

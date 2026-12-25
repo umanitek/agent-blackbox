@@ -2,11 +2,11 @@
 default, and until now only a program could turn it on through v1.
 
 The control is ``static/conversation_text.js`` (``/conversation-text.js``), mounted in the Settings window's Agents
-group. It reads and writes the ONE switch through the page's v1 client (``settings.get`` / ``settings.update
+group. It reads and writes the ONE switch through the page's v1 client (``settings.get`` / ``settings.set
 {conversation_text}``; no second implementation). Contracts:
 
 * it shows the three values with the one in force selected, and while "on" lasts, until when;
-* choosing a value sends exactly ``settings.update({conversation_text: value})``; a step up is held by the engine and
+* choosing a value sends exactly ``settings.set({conversationText: value})``; a step up is held by the engine and
   confirmed in the page's approvals dialog, and one still held afterwards is said, not shown as done;
 * the read-only (guest) view never sees or changes it: the script is not served to it, and a refused read leaves the
   control hidden and unwired.
@@ -58,11 +58,11 @@ def test_it_shows_the_three_values_with_the_one_in_force_selected_and_how_long_o
 def test_choosing_a_value_sends_the_one_v1_change_and_a_change_still_held_is_said():
     told = _run("""
       const sent = [];
-      const api = (applied) => ({ settings: { update: async (change) => { sent.push(change); return { applied }; } } });
+      const api = (applied) => ({ settings: { set: async (change) => { sent.push(change); return { applied }; } } });
       const done = await m.change(api(true), "this-dashboard");
       const held = await m.change(api(false), "on");
       console.log(JSON.stringify({ sent, done, held }));""")
-    assert told["sent"] == [{"conversation_text": "this-dashboard"}, {"conversation_text": "on"}]
+    assert told["sent"] == [{"conversationText": "this-dashboard"}, {"conversationText": "on"}]
     assert told["done"]["applied"] is True and told["held"]["applied"] is False
     assert "approval" in told["held"]["words"].lower()
 

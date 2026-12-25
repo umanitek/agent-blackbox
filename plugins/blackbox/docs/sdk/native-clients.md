@@ -96,7 +96,7 @@ a UTF-8 message, written as lowercase hexadecimal.
   and Blackbox holds it until the person confirms it. Vector: `pairing`.
 - **Answering a held change** (`approvals.answer`, `POST /api/v1/approvals/<id>/answer` with
   `{"approve": true or false, "proof": <proof>}`): sign `<approve|deny>:<id>:<route>:<body_sha256>`, with `id`,
-  `route` and `body_sha256` taken from the held change's own record (`approvals.waiting` or `approvals.get`). Vectors:
+  `route` and `body_sha256` taken from the held change's own record (`approvals.list` or `approvals.get`). Vectors:
   `answers`.
 
 Blackbox also checks the process that sends a pairing or an answer. A process that an agent started, drives or

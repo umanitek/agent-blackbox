@@ -116,6 +116,22 @@ def _calendar_version(value: Any) -> Optional[tuple]:
     return tuple(int(part) for part in match.groups())
 
 
+#: What an earlier attach wrote when the person had no allow-list: Blackbox's own, never the person's (BB-156).
+BLACKBOX_ONLY_ALLOW = ["blackbox"]
+
+
+def loads_blackbox(data: dict[str, Any]) -> bool:
+    """Whether OpenClaw, reading the config *data*, loads Blackbox: its ``plugins.entries.blackbox`` is there and not
+    switched off, and ``plugins.allow`` is absent (every plugin may load) or names it."""
+    plugins = data.get("plugins")
+    if not isinstance(plugins, dict):
+        return False
+    entries, allow = plugins.get("entries"), plugins.get("allow")
+    entry = entries.get("blackbox") if isinstance(entries, dict) else None
+    allowed = allow is None or (isinstance(allow, list) and "blackbox" in allow)
+    return isinstance(entry, dict) and entry.get("enabled") is not False and allowed
+
+
 def _openclaw_version(data: dict[str, Any]) -> Optional[tuple]:
     meta = data.get("meta")
     return _calendar_version(meta.get("lastTouchedVersion")) if isinstance(meta, dict) else None

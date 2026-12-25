@@ -6352,7 +6352,7 @@
         "type": "object"
       },
       "ThreatMatch": {
-        "description": "What the threat graph says about one value (a domain, an address, a package).",
+        "description": "What the threat graph says about one value (a domain, an address, a package). ``checked`` names every check made (\"npm package\", \"pypi package\", \"domain\", …: a bare name is checked as a package in every ecosystem the graph holds, and as a domain too only when it could be one), ``matches`` every identifier that matched, and ``hint`` asks for ``ecosystem:name@version`` when the check was not that exact one (\"\" when it was).",
         "properties": {
           "category": {
             "anyOf": [
@@ -6364,8 +6364,23 @@
               }
             ]
           },
+          "checked": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "found": {
             "type": "boolean"
+          },
+          "hint": {
+            "type": "string"
+          },
+          "matches": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "severity": {
             "anyOf": [
@@ -16795,7 +16810,14 @@
               "application/json": {
                 "example": {
                   "category": "",
+                  "checked": [
+                    ""
+                  ],
                   "found": false,
+                  "hint": "",
+                  "matches": [
+                    ""
+                  ],
                   "severity": "",
                   "tier": "",
                   "title": "",

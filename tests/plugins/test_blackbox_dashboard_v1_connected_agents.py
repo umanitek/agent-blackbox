@@ -86,7 +86,7 @@ STRIP_BLOCKS = ["function $(", "function esc(", "function num(", "function asLis
 STRIP_PRELUDE = "\n".join([
     "function fwIcon() { return ''; }", "function fwColor() { return ''; }",
     *(f"function {name}() {{ return Promise.resolve(); }}" for name in (
-        "loadAudit", "loadCommunityStatements", "loadHealth", "loadSyncMeter", "loadCommunityStats", "loadFindings",
+        "loadAudit", "loadCommunityStatements", "loadHealth", "loadSyncMeter", "loadCommunityStats", "loadAskBanner", "loadFindings",
         "loadGraphTier", "searchGraphTier")),
     "function renderGraphStatus() {}", "function renderGraphTab() {}",
     "function setBanner(down) { document.getElementById('conn-banner').textContent = down ? 'down' : 'up'; }",

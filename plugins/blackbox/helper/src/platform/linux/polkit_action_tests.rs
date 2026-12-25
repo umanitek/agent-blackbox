@@ -9,7 +9,7 @@ use std::fs;
 
 #[test]
 fn the_policy_names_the_one_program_asks_the_password_every_time_and_says_blackboxs_message() {
-    let text = policy_text(Path::new("/usr/local/libexec/blackbox/blackbox-netd"));
+    let text = policy_text(Path::new("/usr/local/libexec/blackbox/blackbox-netd"), Path::new("/usr/local/libexec/blackbox/blackbox-confirm"));
     assert!(text.contains(&format!("<action id=\"{ACTION_ID}\">")), "{text}");
     assert!(text.contains(&format!("<message>{MESSAGE}</message>")), "{text}");
     assert!(text.contains("<annotate key=\"org.freedesktop.policykit.exec.path\">/usr/local/libexec/blackbox/blackbox-netd</annotate>"), "{text}");
@@ -21,7 +21,7 @@ fn the_policy_names_the_one_program_asks_the_password_every_time_and_says_blackb
 
 #[test]
 fn a_path_is_written_escaped() {
-    let text = policy_text(Path::new("/opt/a&b<c>/blackbox-netd"));
+    let text = policy_text(Path::new("/opt/a&b<c>/blackbox-netd"), Path::new("/opt/a&b<c>/blackbox-confirm"));
     assert!(text.contains("/opt/a&amp;b&lt;c&gt;/blackbox-netd"), "{text}");
 }
 
@@ -56,4 +56,18 @@ fn a_first_install_that_fails_leaves_no_action_behind() {
     assert!(install_into(&args_for(&dir, b"helper"), &layout, &systemd, &Vec::new).is_err());
     assert!(!layout.polkit_action.exists(), "nothing of a failed first install stays");
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// Live round 2026-12-24: the pairing dialog said polkit's "run /bin/true". The policy's second action names the no-op
+/// beside the helper and says Blackbox's own message, asking the password every time.
+#[test]
+fn the_confirming_action_names_the_no_op_and_says_blackboxs_message() {
+    let text = policy_text(Path::new("/usr/local/libexec/blackbox/blackbox-netd"), Path::new("/usr/local/libexec/blackbox/blackbox-confirm"));
+    let confirm = &text[text.find(&format!("<action id=\"{CONFIRM_ACTION_ID}\">")).expect("the confirming action")..];
+    assert!(confirm.contains(&format!("<message>{CONFIRM_MESSAGE}</message>")), "{confirm}");
+    assert!(confirm.contains("<annotate key=\"org.freedesktop.policykit.exec.path\">/usr/local/libexec/blackbox/blackbox-confirm</annotate>"), "{confirm}");
+    for when in ["allow_any", "allow_inactive", "allow_active"] {
+        assert!(confirm.contains(&format!("<{when}>auth_admin</{when}>")), "{when}: {confirm}");
+    }
+    assert!(!CONFIRM_MESSAGE.contains("/bin/true"));
 }

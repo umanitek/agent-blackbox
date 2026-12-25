@@ -137,7 +137,10 @@ def test_the_page_draws_the_list_and_posts_the_persons_choice(entry, tmp_path):
     unproven = [row["id"] for row in view["permissions"] if not row["controllable"]]
     assert text.count("not controllable yet") == len(unproven), unproven
     applescript = text[text.index("AppleScript"):text.index("Stopping your programs")]
-    assert "Allow" not in applescript and "Ask" in applescript   # only the modes it allows
+    if sys.platform == "darwin":
+        assert "Allow" not in applescript and "Ask" in applescript   # only the modes it allows
+    else:
+        assert "macOS only" in applescript   # AppleScript is macOS's: no control offered elsewhere (BB-160)
     assert "Docker · Allow · claude-code in ~/work/shop" in "\n".join(drawn["hosts"]["permission-rules"])
     assert f"ssh into {machine_words()}" in "\n".join(drawn["hosts"]["permission-never"])
     assert drawn["posts"][0] == ["/api/v1/permissions", {"capability": "homebrew", "mode": "block", "agents": [], "project": None}]

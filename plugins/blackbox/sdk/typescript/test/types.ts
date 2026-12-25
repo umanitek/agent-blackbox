@@ -8,8 +8,8 @@ import type { FakeEngine } from "../src/testing.ts";
 
 export async function theDocumentedOwnerUsageTypeChecks(): Promise<void> {
   const bb: Client = await connect();
-  await bb.settings.update({ mode: "audit" });
-  await bb.approvals.waiting();
+  await bb.settings.set({ mode: "audit" });
+  await bb.approvals.list();
 }
 
 export async function anAgentClientHasNoOwnerNamespaces(): Promise<AgentClient> {

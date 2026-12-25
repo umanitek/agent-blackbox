@@ -91,16 +91,19 @@ class ClientOptions:
 class AgentClient:
     """A client with no secret: what code an agent runs may use (the engine's connection rule). The engine names
     the caller from its connection and answers only about itself. Namespaces: ``check``, ``findings`` (its
-    own), ``events`` (its own asks), ``permissions`` (its own, and asking), ``threats`` (status, lookup),
-    ``agent()``."""
+    own), ``events`` (its own), ``agents`` (its own sessions: ``agents.sessions``), ``permissions`` (its own, and its
+    asks: ``permissions.asks``), ``threats`` (status, lookup), ``agent()``."""
 
     def __init__(self, link: Link):
         self._link = link
-        self.findings = namespaces.Findings(self)
+        self.findings = self._findings()
         self.events = events.Events(self)
         self.agents = namespaces.OwnAgents(self)   # its own session (the person's client: every one)
         self.permissions = self._permissions()
         self.threats = self._threats()
+
+    def _findings(self) -> namespaces.AgentFindings:
+        return namespaces.AgentFindings(self)
 
     def _permissions(self) -> namespaces.AgentPermissions:
         return namespaces.AgentPermissions(self)
@@ -213,9 +216,9 @@ class AgentClient:
 
             with bb.idempotency_key() as key:
                 try:
-                    bb.settings.update(mode="block")
+                    bb.settings.set(mode="block")
                 except blackbox.errors.EngineConnectionLost:
-                    bb.settings.update(mode="block")   # applied once, whether or not the first reached the engine
+                    bb.settings.set(mode="block")   # applied once, whether or not the first reached the engine
 
         Changes are still never retried for you. A key names one change: another change under it is refused
         (``IdempotencyKeyReused``). The engine keeps a key's answer 10 minutes, in memory."""
@@ -300,6 +303,9 @@ class Client(AgentClient):
         if not self._link.token and namespaces._owner_only(method, path):
             why = self.owner_unavailable or f"no owner key this program may use in {self.home}"
             raise errors.NotAuthorized(f"{method} {path} needs Blackbox's owner key: {why}", base_url=self._engine_url)
+
+    def _findings(self) -> namespaces.Findings:
+        return namespaces.Findings(self)
 
     def _permissions(self) -> namespaces.Permissions:
         return namespaces.Permissions(self)

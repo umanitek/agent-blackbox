@@ -3,7 +3,7 @@
 Usage::
 
     try:
-        bb.findings.recent()
+        bb.findings.list()
     except errors.EngineUnavailable:   # not running, not proven, too old, or late: decide what fail-open means
         ...
     except errors.BlackboxError as error:

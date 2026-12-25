@@ -10,4 +10,4 @@ Code an agent runs tried to change something. Agent scope can never change anyth
 
 ## What to do
 
-Ask for the permission instead (`bb.permissions.request(...)`); the person decides.
+Ask for the permission instead (`bb.permissions.asks.request(...)`); the person decides.

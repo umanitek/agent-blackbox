@@ -116,7 +116,7 @@ def _where() -> dict:
 
 
 def _judged(events, body: dict) -> tuple:
-    answer, judged = events.judge(body)
+    answer, judged = getattr(events, "judge_here", events.judge)(body)   # judged here: nobody asked (an older plugin: judge)
     return answer, (None if judged is None else lambda: events.bookkeep(judged))
 
 

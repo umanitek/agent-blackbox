@@ -1124,6 +1124,9 @@ const THREATMATCH_FIELDS: readonly Field[] = [
   ["category", () => null],
   ["severity", () => null],
   ["title", () => null],
+  ["checked", () => []],
+  ["matches", () => []],
+  ["hint", () => ""],
 ];
 
 export function decodeThreatMatch(body: unknown): m.ThreatMatch {

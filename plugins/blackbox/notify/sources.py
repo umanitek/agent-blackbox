@@ -1,4 +1,4 @@
-"""Where notices come from: three things Blackbox already records, read and compared each tick.
+"""Where notices come from: four things Blackbox already records, read and compared each tick.
 
 * every engaged shield's alerts (``shields.alerts`` — File Shield's hits and changes, Network
   Shield's system events), in the shield's own lock-screen-safe words;
@@ -7,7 +7,9 @@
   speaks for;
 * the agent instances (``agent_hooks.tracking.live``): an agent or sub-agent started, ended or
   waits for the person; a session's one-line digest; an agent running without Blackbox; a
-  setting that switches Blackbox's hooks off.
+  setting that switches Blackbox's hooks off;
+* the open asks (``shields.front.open_asks``): an agent waits for the person's answer to a
+  permission it asked for (BB-LINUX-PENDING-4527cf: without this source an ask was never told).
 
 Pattern: **Observer by polling** — a :class:`Collector` remembers what it has seen and answers
 only what is NEW. Its first reading only learns (a dashboard start is not news); a source that
@@ -65,19 +67,21 @@ def _named(notice: Notice, owner: Optional[owners.Owner]) -> Notice:
 
 
 class Collector:
-    """Reads the three sources and answers the notices not seen before.
+    """Reads the four sources and answers the notices not seen before.
 
-    *read_alerts*, *read_findings* and *read_live* are injected (the defaults are the real
-    sources), so tests drive it without a node, an agent or a shield."""
+    *read_alerts*, *read_findings*, *read_live* and *read_asks* are injected (the defaults are the
+    real sources), so tests drive it without a node, an agent or a shield."""
 
     def __init__(self, read_alerts: Optional[Callable[[], Iterable[shields.ShieldAlert]]] = None,
                  read_findings: Optional[Callable[[], Iterable[Mapping[str, Any]]]] = None,
                  read_live: Optional[Callable[[], Mapping[str, Any]]] = None,
-                 read_owners: Optional[Callable[[], Callable[[Mapping[str, Any]], Optional[owners.Owner]]]] = None) -> None:
+                 read_owners: Optional[Callable[[], Callable[[Mapping[str, Any]], Optional[owners.Owner]]]] = None,
+                 read_asks: Optional[Callable[[], Iterable[Any]]] = None) -> None:
         self._read_alerts = read_alerts or (lambda: shields.alerts(limit=100))
         self._read_findings = read_findings or (lambda: audit.read_findings(limit=FINDINGS_READ))
         self._read_live = read_live or tracking.live
         self._read_owners = read_owners or owners.finding_owners
+        self._read_asks = read_asks or shields.front.open_asks
         self._primed = False
         self._seen: dict[str, float] = {}                    # notice id → when first seen
         self._covered: set[str] = set()                      # finding identifiers a shield alert speaks for
@@ -126,6 +130,9 @@ class Collector:
         owner_of = self._read_owners() if any(row.get("framework") == audit.SANDBOX_RECORDER for row in rows) else None
         return self._new(wording.finding(_attributed(row, owner_of)) for row in rows)
 
+    def _from_asks(self, now: float) -> list[Notice]:
+        return self._new(wording.ask(waiting, now) for waiting in self._read_asks())
+
     def _from_instances(self, now: float, digest_minutes: int) -> list[Notice]:
         tree = self._read_live()
         notices: list[Notice] = []
@@ -170,7 +177,8 @@ class Collector:
         now = time.time() if now is None else now
         found: list[Notice] = []
         for name, read in (("shields", self._from_shields), ("findings", self._from_findings),
-                           ("instances", lambda: self._from_instances(now, digest_minutes))):
+                           ("instances", lambda: self._from_instances(now, digest_minutes)),
+                           ("asks", lambda: self._from_asks(now))):
             try:
                 found += read()
             except Exception:   # health: allow BLE001 -- one source's fault costs only its notices this tick

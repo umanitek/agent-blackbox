@@ -2,11 +2,11 @@
 
 Usage::
 
-    page = bb.findings.recent(limit=20)          # Page[Finding]: .items, .next_cursor, .total
+    page = bb.findings.list(limit=20)          # Page[Finding]: .items, .next_cursor, .total
     for finding in page.iter_all():              # every item, asking for the next pages as it goes
         ...
     async for finding in page.aiter_all():       # the same from the async client, off the event loop
-    change = bb.settings.update(mode="audit")    # Change: applied at once, or held for the person
+    change = bb.settings.set(mode="audit")    # Change: applied at once, or held for the person
     if not change.applied:
         change = change.wait(timeout=120)        # resends the same change once the person said yes
 

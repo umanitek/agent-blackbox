@@ -58,6 +58,8 @@ OSASCRIPT: str = getattr(HERE, "OSASCRIPT", "")
 #: "" on every other OS). WHY one definition: a dialog that runs a ``pkexec`` found on PATH can be answered by any
 #: program of that name placed earlier on it (``approvals.system_prompt``, the person's confirmation).
 system_pkexec: Callable[[], str] = getattr(HERE, "system_pkexec", lambda: "")
+#: What the confirmation dialog runs through pkexec (Linux: Blackbox's own no-op when the helper placed it); "" elsewhere.
+confirm_program: Callable[[], str] = getattr(HERE, "confirm_program", lambda: "")
 #: Where this OS installs sudo (its module's list; none on an OS without one).
 SUDO_PLACES: tuple[str, ...] = getattr(HERE, "SUDO_PLACES", ())
 
@@ -80,4 +82,4 @@ def system_sudo() -> str:
 MAX_OUTPUT_CHARS: Optional[int] = getattr(HERE, "MAX_OUTPUT_CHARS", None)
 
 __all__ = ["ADMIN_LOG_NOTE", "FIXED_DIALOG", "MAX_OUTPUT_CHARS", "OSASCRIPT", "SUDO_PLACES", "admin_dialog_cancelled", "admin_refusal",
-           "run_as_admin", "run_fixed", "system_pkexec", "system_sudo"]
+           "confirm_program", "run_as_admin", "run_fixed", "system_pkexec", "system_sudo"]

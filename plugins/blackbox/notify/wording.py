@@ -19,8 +19,8 @@ from __future__ import annotations
 import os
 from typing import Any, Mapping, Optional
 
-from ..audit import SANDBOX_RECORDER
-from ..kernel import persistence_places, threat_ids
+from ..audit import SANDBOX_RECORDER, UNIDENTIFIED_RECORDER
+from ..kernel import constants, persistence_places, threat_ids
 from ..kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
 from .model import Notice
 
@@ -46,8 +46,31 @@ WHY = {"public": "it matches the verified threat graph", "community": "the commu
 _LEVEL = {"critical": "critical", "high": "warning", "medium": "warning"}
 
 
+#: The finding of an agent not proven to run inside Blackbox's sandbox (``shields.files.sandbox.session_check.FINDING``,
+#: its ``matched``; notify reads the finding, not the shield's module).
+OUTSIDE_SANDBOX = "agent-outside-sandbox"
+#: Whose rule protected a path (``detection``'s protected-path finding, ``fields["protected_by"]``): Blackbox's default.
+PROTECTED_BY_DEFAULT = "default"
+
+
+def _reason(row: Mapping[str, Any], what: str, why: str) -> tuple[str, str]:
+    """(what it did, why) from the finding's OWN kind, where its category and source alone would name a neighbouring
+    reason (BB-160): an install Blackbox could not check, an agent not proven inside the sandbox, a default path."""
+    matched, fields = str(row.get("matched") or ""), row.get("fields") or {}
+    if matched == constants.UNCHECKED_PACKAGE:
+        return "tried to install a package Blackbox could not check against the threat graph", "Blackbox could not check it"
+    if matched == OUTSIDE_SANDBOX:
+        return ("acted without being proven to run inside Blackbox's sandbox",
+                "an agent here runs inside the sandbox, and this one could not be shown to")
+    if isinstance(fields, Mapping) and fields.get("protected_by") == PROTECTED_BY_DEFAULT:
+        return what, "it is a file Blackbox protects by default"
+    return what, why
+
+
 #: Who a sandbox refusal no agent instance could be found for is said to be (never "agent-sandbox").
 SANDBOX_PROGRAM = "a program in Blackbox's agent sandbox"
+#: How a finding of no agent's (``audit.UNIDENTIFIED_RECORDER``) names what it is about.
+UNIDENTIFIED_PROGRAM = "a program Blackbox could not identify"
 
 
 def agent_name(agent: str) -> str:
@@ -56,6 +79,8 @@ def agent_name(agent: str) -> str:
         return BY_ID[agent].name
     if agent == SANDBOX_RECORDER:
         return SANDBOX_PROGRAM
+    if agent == UNIDENTIFIED_RECORDER:
+        return UNIDENTIFIED_PROGRAM
     return "Your Hermes agent" if agent in ("", "hermes") else agent
 
 
@@ -65,6 +90,27 @@ def project_of(path: Any) -> str:
 
 def _where(project: str) -> str:
     return f" in {project}" if project else ""
+
+
+#: The longest detail an ask's notice carries (what the person may choose to show beside it).
+ASK_DETAIL_CHARS = 400
+
+
+def ask(waiting: Any, now: float = 0.0) -> Notice:
+    """An agent's waiting ask (``shields.front.OpenAsk``) as a notice: which agent wants which permission, and where to
+    answer. Lock-screen safe: the project by its folder's name only. The detail (shown only when the person chose
+    details) is Blackbox's own words too: the folder, the permission and what allowing it costs, at most
+    :data:`ASK_DETAIL_CHARS`. WHY never the shield's sentence (review of d11714b814): it ends with the agent's own
+    claim, and no notification carries an agent's words."""
+    name = waiting.agent_name or agent_name(waiting.agent)
+    permission = waiting.name or waiting.permission
+    project = project_of(waiting.project)
+    detail = f"{name}{_where(waiting.project)} wants to use {permission}." + (f" {waiting.cost}" if waiting.cost else "")
+    return Notice(id=f"ask:{waiting.id}", ts=waiting.created or now, category="security", kind="ask", level="warning",
+                  title=f"{name} asks for your answer",
+                  body=f"{name}{_where(project)} wants to use {permission}. Answer it on Blackbox's dashboard.",
+                  detail=detail[:ASK_DETAIL_CHARS], agent=waiting.agent, agent_name=name, instance=waiting.instance,
+                  project=project)
 
 
 def _about_the_agent(identifier: str, key: str, name: str, subject: str, project: str, row: Mapping[str, Any],
@@ -104,6 +150,7 @@ def finding(row: Mapping[str, Any]) -> Optional[Notice]:
         return _about_the_agent(identifier, key, name, subject, project, row, common)
     what = WHAT.get(str(row.get("category") or ""), "did something Blackbox watches for")
     why = WHY.get(str(row.get("source") or ""), "a Blackbox rule covers it")
+    what, why = _reason(row, what, why)
     if persistence_places.is_startup_item(identifier):
         what, why = "tried to leave something that starts by itself later", "nothing an agent leaves may run outside its checks"
     if threat_ids.is_self_protection(identifier):

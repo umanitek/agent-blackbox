@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import posixpath
 import re
-from pathlib import Path
 
 import pytest
 from _blackbox_loader import load_blackbox
@@ -56,7 +55,7 @@ def test_the_page_module_is_served_and_imports_only_what_core_exports(v1):
     module = browser_files.PAGE_MODULE.read_text(encoding="utf-8")
     imported = re.search(r"import\s*\{([^}]*)\}\s*from\s*\"/sdk/core/core\.js\"", module, re.DOTALL).group(1)
     names = {name.strip() for name in imported.split(",") if name.strip()}
-    exported = Path(browser_files.DIST / "core.d.ts").read_text(encoding="utf-8") + "".join(
-        (browser_files.DIST / f"{stem}.d.ts").read_text(encoding="utf-8") for stem in ("errors", "namespaces", "wire"))
+    exported = "".join((browser_files.DIST / name.replace(".js", ".d.ts")).read_text(encoding="utf-8")
+                       for name in browser_files.CORE_FILES)   # every file the pages may load
     missing = [name for name in names if not re.search(rf"\b(class|function|const)\s+{name}\b", exported)]
     assert names and not missing, missing

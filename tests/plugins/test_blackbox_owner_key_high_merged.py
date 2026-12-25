@@ -15,7 +15,7 @@ from plugins.blackbox.dashboard.v1_routes import scope
 def rows(monkeypatch):
     written: list[dict] = []
     clock = {"now": 1000.0}
-    monkeypatch.setattr(scope.audit, "record", lambda **row: written.append(row) or True)
+    monkeypatch.setattr(scope.audit, "record_for", lambda framework, **row: written.append({**row, "framework": framework}))
     monkeypatch.setattr(scope, "_clock", lambda: clock["now"], raising=False)
     monkeypatch.setattr(scope, "_last_written", {}, raising=False)
     return written, clock

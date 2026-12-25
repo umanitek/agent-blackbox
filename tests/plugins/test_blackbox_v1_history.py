@@ -215,24 +215,25 @@ class _Stub:
 def test_the_python_client_deletes_and_reads_only_what_it_did():
     from blackbox import models, namespaces
     stub = _Stub({"deleted": 2})
-    settings = namespaces.Settings(stub)
-    done = settings.delete_prompt_text()
+    sessions = namespaces.Sessions(stub)
+    done = sessions.delete_prompt_text()
     assert stub.asked == [("POST", "/api/v1/settings/prompt-text/delete", {})]
     assert isinstance(done, models.PromptTextDeleted) and done.deleted == 2
-    # the state is read once, with agents.prompt_text (its PromptTextState): settings has no second read of it
-    assert not hasattr(settings, "prompt_text") and models.PromptTextState.__module__.endswith("_models.conversation")
+    # the state is read once, beside the delete (agents.sessions.prompt_text, its PromptTextState): never in settings
+    assert hasattr(sessions, "prompt_text") and not hasattr(namespaces.Settings(stub), "prompt_text")
+    assert models.PromptTextState.__module__.endswith("_models.conversation")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_the_typescript_client_deletes_and_reads_only_what_it_did():
     script = f"""
-      const ns = await import({json.dumps((TS_DIST / 'namespaces.js').as_uri())});
+      const ns = await import({json.dumps((TS_DIST / 'core.js').as_uri())});
       const asked = [];
       const stub = (body) => ({{ request: async (method, path, options) => {{ asked.push([method, path, options?.body ?? null]);
         return {{ status: 200, body, requestId: "r" }}; }} }});
-      const settings = new ns.Settings(stub({{ deleted: 2 }}));
-      const done = await settings.deletePromptText();
-      console.log(JSON.stringify({{ asked, done, read: typeof settings.promptText }}));"""
+      const sessions = new ns.Sessions(stub({{ deleted: 2 }}));
+      const done = await sessions.deletePromptText();
+      console.log(JSON.stringify({{ asked, done, read: typeof new ns.Settings(stub({{}})).promptText }}));"""
     shown = json.loads(subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], capture_output=True,
                                       text=True, timeout=60, check=True).stdout)
     assert shown["asked"] == [["POST", "/api/v1/settings/prompt-text/delete", {}]]
@@ -247,7 +248,7 @@ _EXPORTED = {"items": [{"instance": {"id": "claude-code:1", "agent": "claude-cod
 def test_the_python_client_pages_the_export():
     from blackbox import models, namespaces
     stub = _Stub(_EXPORTED)
-    page = namespaces.Settings(stub).export_history(limit=5)
+    page = namespaces.Sessions(stub).export(limit=5)
     assert stub.asked == [("GET", "/api/v1/settings/history/export", None)] and page.total == 1
     (item,) = page.items
     assert isinstance(item, models.ExportedInstance) and isinstance(item.instance, models.AgentInstance)
@@ -257,11 +258,11 @@ def test_the_python_client_pages_the_export():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_the_typescript_client_pages_the_export():
     script = f"""
-      const ns = await import({json.dumps((TS_DIST / 'namespaces.js').as_uri())});
+      const ns = await import({json.dumps((TS_DIST / 'core.js').as_uri())});
       const asked = [];
       const stub = {{ request: async (method, path, options) => {{ asked.push([method, path, options?.query ?? null]);
         return {{ status: 200, body: {json.dumps(_EXPORTED)}, requestId: "r" }}; }} }};
-      const page = await new ns.Settings(stub).exportHistory({{ limit: 5 }});
+      const page = await new ns.Sessions(stub).export({{ limit: 5 }});
       console.log(JSON.stringify({{ asked, items: page.items, total: page.total }}));"""
     shown = json.loads(subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], capture_output=True,
                                       text=True, timeout=60, check=True).stdout)

@@ -226,7 +226,7 @@ def _print_engine() -> Any:
         print("  engine:            running (this program does not hold Blackbox's owner key: its state is not shown)")
         return None
     try:
-        health, stop, waiting = bb.health(), bb.protection.get(), bb.approvals.waiting().items
+        health, stop, waiting = bb.health(), bb.protection.get(), bb.approvals.list().items
     except sdk.errors.BlackboxError as refused:
         print(f"  engine:            running, but it did not answer ({refused.message})")
         return None
@@ -266,7 +266,7 @@ def _findings_count(engine: Any) -> Optional[int]:
     if engine is not None:
         from .kernel import bundled_sdk
         try:
-            total = engine.findings.recent(limit=1).total
+            total = engine.findings.list(limit=1).total
         except bundled_sdk.client().errors.BlackboxError:
             total = None
         if isinstance(total, int) and not isinstance(total, bool):

@@ -32,8 +32,12 @@ def v1(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def recorded(monkeypatch):
+    """Every audit row the requests write, with the agent it is filed under (``framework``: S1's findings name their
+    agent through ``audit.record_for``, BB-LINUX-PENDING-ab777a; a Hermes row has none)."""
     rows = []
-    monkeypatch.setattr(load_blackbox("audit"), "record", lambda **kwargs: rows.append(kwargs))
+    audit = load_blackbox("audit")
+    monkeypatch.setattr(audit, "record", lambda **kwargs: rows.append({**kwargs, "framework": ""}))
+    monkeypatch.setattr(audit, "record_for", lambda framework, **kwargs: rows.append({**kwargs, "framework": framework}))
     return rows
 
 
@@ -50,6 +54,8 @@ def test_the_bearer_from_inside_an_agents_sandbox_scope_is_that_agent_and_record
     change = v1.client.post(CHANGE, json={}, headers=_owner(v1))
     assert change.status_code == 403 and change.json()["error"]["code"] == "agent_cannot_change"
     assert _identifiers(recorded) == ["blackbox-owner-key-from-agent"]
+    # a program in Blackbox's agent sandbox: filed as that, never as a program no one could identify
+    assert recorded[0]["framework"] == load_blackbox("audit").SANDBOX_RECORDER
 
 
 def _process_asker(monkeypatch, chains, responsible):
@@ -81,7 +87,7 @@ def test_the_bearer_from_a_process_an_agents_app_answers_for_is_that_agent_and_r
     change = v1.client.post(CHANGE, json={}, headers=_owner(v1))
     assert change.status_code == 403 and change.json()["error"]["code"] == "agent_cannot_change"
     assert _identifiers(recorded) == ["blackbox-owner-key-from-agent"]
-    assert recorded[0]["detail"]["agent"] == "claude-code"
+    assert recorded[0]["detail"]["agent"] == "claude-code" and recorded[0]["framework"] == "claude-code"
 
 
 @pytest.mark.parametrize("pid,read", [(0, True), (0, False), (4245, False)],
@@ -92,6 +98,7 @@ def test_the_bearer_from_a_caller_that_can_not_be_placed_reads_nothing_and_is_re
     assert answer.status_code == 401 and answer.json()["error"]["code"] == "not_authorized"
     assert v1.client.post(CHANGE, json={}, headers=_owner(v1)).status_code == 401
     assert set(_identifiers(recorded)) == {"blackbox-owner-key-from-unplaced-process"}
+    assert {row["framework"] for row in recorded if row.get("findings")} == {load_blackbox("audit").UNIDENTIFIED_RECORDER}
 
 
 def test_the_persons_own_program_keeps_owner_and_records_nothing(v1, recorded):
@@ -107,3 +114,4 @@ def test_the_bearer_from_a_process_gone_before_its_parents_were_read_is_not_owne
     v1.caller["asker"] = _process_asker(monkeypatch, {}, 4251)
     assert v1.client.get(READ, headers=_owner(v1)).status_code == 401
     assert set(_identifiers(recorded)) == {"blackbox-owner-key-from-unplaced-process"}
+    assert {row["framework"] for row in recorded if row.get("findings")} == {load_blackbox("audit").UNIDENTIFIED_RECORDER}

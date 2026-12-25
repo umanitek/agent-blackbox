@@ -4,7 +4,7 @@
  *
  *   #agents/profiles                          engine().agents.profiles()         GET /api/v1/agents/profiles
  *       every config home of every agent: hooked or not, and what keeps the hooks from running
- *   #agents/profile?agent=&home=&project=     engine().agents.profile(agent, home, project)
+ *   #agents/profile?agent=&home=&project=     engine().agents.profile(agent, home, {project})
  *                                             GET /api/v1/agents/profiles/detail (+ the profiles row)
  *       what that profile operates under, read by the core from the real files: the program and
  *       its signer, the instruction files in effect with their text AS SERVED (redacted by the
@@ -125,7 +125,7 @@
     profileRows().then(function (rows) {
       // An empty home is the agent's default config home (an instance records "" for it).
       var row = rows.filter(function (item) { return item.agent === agent && (home ? item.home === home : item["default"]); })[0] || null;
-      return agents().then(function (api) { return api.profile(agent, row ? row.home : home, project || undefined); }).then(function (detail) {
+      return agents().then(function (api) { return api.profile(agent, row ? row.home : home, { project: project || undefined }); }).then(function (detail) {
         detail = obj(detail);
         setTitle("Profile", str(detail.name) || agent);
         var risks = V.section("Risk notes");

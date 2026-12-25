@@ -38,16 +38,22 @@ def started_ticks(pid: str = "self") -> int | None:
         return None
 
 
-def record_dashboard(port: int) -> None:
+def record_dashboard(port: int, sockets: list | None = None) -> None:
     """Record this process as the dashboard on *port* (:data:`DASHBOARD_RECORD_FILE`): its pid and its
-    start time — the hook runner takes a verdict only from the process this names (DEC-176)."""
+    start time — the hook runner takes a verdict only from the process this names (DEC-176) — and, where the OS
+    marks sockets (Linux), each of its listening *sockets*' inode and cookie (``listeners``): the runner proves
+    those from the kernel's socket table, since an undumpable dashboard's descriptors can not be read
+    (BB-LINUX-PENDING-027e91)."""
     record = constants.blackbox_home() / "agent-hooks" / DASHBOARD_RECORD_FILE
     record.parent.mkdir(parents=True, exist_ok=True)
     start = started_ticks()
     if start is None:   # no /proc (macOS): the start this OS's hook runner compares, read the same way
         from .. import agent_hooks
         start = agent_hooks.process_facts.started(os.getpid())
-    atomic_write(record, json.dumps({"pid": os.getpid(), "port": port, "start": start}) + "\n")
+    row: dict[str, Any] = {"pid": os.getpid(), "port": port, "start": start}
+    if marks := platform.listener_marks(list(sockets or [])):
+        row["listeners"] = marks
+    atomic_write(record, json.dumps(row) + "\n")
 
 
 def record_when_serving(server: Any) -> None:
@@ -60,7 +66,7 @@ def record_when_serving(server: Any) -> None:
         while not server.started and not server.should_exit:
             pause.wait(SERVING_LOOK_SECONDS)
         if server.started:
-            record_dashboard(int(server.config.port))
+            record_dashboard(int(server.config.port), [sock for each in getattr(server, "servers", []) for sock in each.sockets])
             from . import v1_routes
             v1_routes.publish(server.config.app, int(server.config.port))   # the key and engine.json, after bind (G2)
     threading.Thread(target=watch, name="blackbox-dashboard-record", daemon=True).start()   # health: allow HX012 -- writes one file under Blackbox's home, no profile scope

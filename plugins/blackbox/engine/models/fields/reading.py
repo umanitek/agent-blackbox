@@ -8,11 +8,14 @@ Usage::
 
 A field left out takes the record's default; a required one left out, an unknown field, a wrong type or a value the
 record does not allow is refused (the handler answers 400 ``invalid_request`` with the words). A nested record is
-read the same way. ``bool`` is never read as a number, a number never as text.
+read the same way. ``bool`` is never read as a number, a number never as text. A number is never negative, NaN or
+infinite: every number a v1 write takes is a count, a time, a port, a length or a sequence (the engine SDK's
+every-call test found writes that took -1).
 """
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping
 
 from .schema import FieldFact, fields_of
@@ -59,6 +62,8 @@ def _one(fact: FieldFact, value: Any, where: str) -> Any:
     wanted = _TYPES.get(fact.kind)
     if wanted is None or isinstance(value, bool) and fact.kind != "bool" or not isinstance(value, wanted):
         raise BadRecord(f"{fact.name} is a {fact.kind}", param=where)
+    if fact.kind in ("int", "float") and not 0 <= value < math.inf:   # NaN fails both comparisons
+        raise BadRecord(f"{fact.name} is a finite number, 0 or more", param=where)
     if fact.choices and value not in fact.choices:
         raise BadRecord(f"{fact.name} is one of: {', '.join(fact.choices)}", param=where)
     return float(value) if fact.kind == "float" else value

@@ -38,7 +38,7 @@ it close. The event's `outcome` says how:
 | `approval.done` | `expired` | nobody answered in time: the change is not applied |
 | `approval.done` | `dropped` | more changes were waiting than Blackbox keeps, and this was the oldest: it is not applied |
 
-An ask's summary names only the agent and the permission. Read the ask itself (`bb.permissions.requests()`) or the
+An ask's summary names only the agent and the permission. Read the ask itself (`bb.permissions.asks.list()`) or the
 held change (`bb.approvals.get(id)`) for the rest. Write your code so it ignores a kind or an outcome it does not
 know: a newer Blackbox may send more.
 
@@ -113,7 +113,7 @@ still has (your program was away a long time, or Blackbox's log was reset), the 
 start with one event of kind `gap`. It says events were missed; it never happens silently.
 `gap_from` and `gap_to` say which part is missing.
 
-When you see a gap, read what you need again (for example `bb.findings.recent()`), then carry on.
+When you see a gap, read what you need again (for example `bb.findings.list()`), then carry on.
 
 ## Call a function for each event
 

@@ -5,10 +5,10 @@
  * Reads the engine's v1 API through the page's v1 client (`/v1-client.js`, loaded on first use with a
  * dynamic import, so this stays a classic script):
  *
- *   engine().agents.attachCoverage()   GET  /api/v1/agents/attach-coverage, every few seconds
+ *   engine().agents.autoProtection()   GET  /api/v1/agents/attach-coverage, every few seconds
  *       {auto_attach: true | false | null while unread (never "off"), unprotected, recent}
  *   engine().agents.protectAll()       POST /api/v1/agents/protect-all   {protected, errors}
- *   engine().agents.protect(id, true)  POST /api/v1/agents/<id>/protection (turning protection on applies at once)
+ *   engine().agents.protect(id, {on: true})  POST /api/v1/agents/<id>/protection (turning protection on applies at once)
  *
  *  - #agent-coverage-root shows ONE slim line while any agent on this machine is unprotected
  *    (an agent the operator switched off is never listed — that was a choice): who, a "Protect"
@@ -89,7 +89,7 @@
     act(agents().then(function (api) {
       return api.list().then(function (page) { return findAgent(page, agent); }).then(function (row) {
         if (!row) return { ok: false, body: { error: "Blackbox no longer finds " + agent.label + " on this machine." } };
-        return api.protect(row.id, true).then(function () { return { ok: true, body: {} }; });
+        return api.protect(row.id, { on: true }).then(function () { return { ok: true, body: {} }; });
       });
     }));
   }
@@ -160,7 +160,7 @@
   }
 
   function load() {
-    return agents().then(function (api) { return api.attachCoverage(); }).then(function (data) {
+    return agents().then(function (api) { return api.autoProtection(); }).then(function (data) {
       last = data || {};
       announce(last);
       draw(last);

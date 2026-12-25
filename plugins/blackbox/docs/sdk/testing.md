@@ -78,7 +78,7 @@ with FakeEngine() as engine:
 
     engine.hold_changes = True
     engine.answer_held = "approved"
-    change = bb.settings.update(mode="audit")
+    change = bb.settings.set(mode="audit")
     print("held for the person:", change.approval.state)
     print("after the yes:", change.wait(timeout=5).value.mode)
 
@@ -98,7 +98,7 @@ try {
 
   engine.holdChanges = true;
   engine.answerHeld = "approved";
-  const change = await bb.settings.update({ mode: "audit" });
+  const change = await bb.settings.set({ mode: "audit" });
   console.log("held for the person:", change.approval?.state);
   console.log("after the yes:", (await change.wait({ timeoutMs: 5000 })).value?.mode);
 

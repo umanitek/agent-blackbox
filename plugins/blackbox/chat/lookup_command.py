@@ -61,6 +61,7 @@ def cmd_lookup(args: argparse.Namespace) -> int:
 def _lookup(value: str) -> int:
     from ..kernel import bundled_sdk
     sdk = bundled_sdk.client()
+    engine = None   # a connect that fails leaves no engine to ask for the progress
     try:
         engine = sdk.connect()
         if not engine.running:
@@ -71,14 +72,38 @@ def _lookup(value: str) -> int:
         print(f"{value}: could not tell yet — {busy.message}")
         return TOO_MANY
     except sdk.errors.BlackboxError as failed:
-        print(f"{value}: could not tell — {failed.message}")
+        print(f"{value}: could not tell — {failed.message}" + _progress(engine))
         return COULD_NOT_TELL
+    checked, hint = tuple(getattr(match, "checked", ()) or ()), str(getattr(match, "hint", "") or "")
     if not match.found:
-        print(f"{value}: not listed in the threat graph")
+        print(f"{value}: not listed in the threat graph" + (f" (checked as: {', '.join(checked)})" if checked else ""))
+        _say_hint(hint)
         return NOT_LISTED
     print(f"{value}: LISTED in the {match.tier or 'threat'} graph — {match.category or 'unknown kind'}, "
           f"{match.severity or 'unknown severity'}" + (f": {match.title}" if match.title else ""))
+    matches = tuple(getattr(match, "matches", ()) or ())
+    if matches:
+        print(f"  matched: {', '.join(matches)}")
+    _say_hint(hint)
     return LISTED
+
+
+def _progress(engine: Any) -> str:
+    """How far the verified graph's download has come, when the engine says (its owner's meter); "" otherwise."""
+    try:
+        status = engine.threats.status()
+        held, size = getattr(status, "downloaded_assets", None), getattr(status, "graph_assets", None)
+    except Exception:  # health: allow BLE001 -- the progress is a courtesy; the could-not-tell answer stands without it
+        return ""
+    if isinstance(held, int) and isinstance(size, int) and size:
+        return f" (the verified graph holds {held:,} of {size:,} assets so far)"
+    return ""
+
+
+def _say_hint(hint: str) -> None:
+    """The engine's hint when its check was not the exact one (``give ecosystem:name@version …``)."""
+    if hint:
+        print(f"  {hint}")
 
 
 __all__ = ["COULD_NOT_TELL", "EXIT_CODES_HELP", "LISTED", "NOT_LISTED", "TOO_MANY", "add_lookup_parser", "cmd_lookup", "rules_from_engine"]

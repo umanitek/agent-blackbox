@@ -59,7 +59,8 @@ def _proc(tmp: Path, *, owners: dict, rows: str, start_ticks: int = 500) -> Path
 
 HARNESS = """
 import { listeningOwner, startedAt } from "%(src)s/platform/linux.ts";
-import { proveListener } from "%(src)s/listener.ts";
+import { loadPlatformCode, proveListener } from "%(src)s/listener.ts";
+await loadPlatformCode("linux"); await loadPlatformCode("darwin");   // proved as each OS, whichever this machine is
 import { VerdictClient } from "%(client)s";
 const root = %(root)s, home = %(home)s, port = %(port)d;
 const out = {
@@ -146,7 +147,8 @@ def test_openclaw_asks_nothing_of_a_listener_that_is_not_proven(tmp_path):
 # -- macOS (U3): the hook runner's own lookup, run with the interpreter Blackbox recorded --------------------------
 
 DARWIN_HARNESS = """
-import { proveListener } from "%(src)s/listener.ts";
+import { loadPlatformCode, proveListener } from "%(src)s/listener.ts";
+await loadPlatformCode("linux"); await loadPlatformCode("darwin");   // proved as each OS, whichever this machine is
 const out = { proof: proveListener(%(port)d, %(home)s, "darwin", {}) };
 process.stdout.write(JSON.stringify(out));
 """
@@ -312,7 +314,8 @@ def test_the_python_proof_on_macos_is_kept_and_proved_again_as_the_typescript_on
 
 
 CACHE_HARNESS = """
-import { proveListener } from "%(src)s/listener.ts";
+import { loadPlatformCode, proveListener } from "%(src)s/listener.ts";
+await loadPlatformCode("linux"); await loadPlatformCode("darwin");   // proved as each OS, whichever this machine is
 import * as fs from "node:fs";
 let clock = 1_000_000;
 const now = () => clock;
@@ -373,7 +376,8 @@ def test_on_macos_a_failed_proof_is_never_kept_and_a_gone_listener_is_proved_aga
 # -- an engine that writes no engine.json (1.9.x): the dashboard's own record, the hook runner's rule ---------------
 
 DASHBOARD_HARNESS = """
-import { proveListener } from "%(src)s/listener.ts";
+import { loadPlatformCode, proveListener } from "%(src)s/listener.ts";
+await loadPlatformCode("linux"); await loadPlatformCode("darwin");   // proved as each OS, whichever this machine is
 process.stdout.write(JSON.stringify({ proof: proveListener(%(port)d, %(home)s, %(platform)s, {}, %(root)s) }));
 """
 

@@ -844,7 +844,7 @@ export interface ThreatStatus {
   community_version?: string | null;
 }
 
-/** What the threat graph says about one value (a domain, an address, a package). */
+/** What the threat graph says about one value (a domain, an address, a package). ``checked`` names every check made ("npm package", "pypi package", "domain", …: a bare name is checked as a package in every ecosystem the graph holds, and as a domain too only when it could be one), ``matches`` every identifier that matched, and ``hint`` asks for ``ecosystem:name@version`` when the check was not that exact one ("" when it was). */
 export interface ThreatMatch {
   value: string;
   found?: boolean;
@@ -852,6 +852,9 @@ export interface ThreatMatch {
   category?: string | null;
   severity?: string | null;
   title?: string | null;
+  checked?: readonly string[];
+  matches?: readonly string[];
+  hint?: string;
 }
 
 /** The community tier as this node holds it: its threats (``community_threats``), those 2 or more reporters corroborate (``corroborated_2plus``), the ones first and last seen in the last day (``new_today``, from this node's own observations, never a reporter's clock), how many machines contribute (``contributing_agents``, distinct verified signers; None with no graph set), this node's standing with the graph as a sentence (``join_text``, ``admission_text``; None with no graph set) and whether it shares its own reports (``sharing_enabled``: read only here; only the person turns sharing on). */

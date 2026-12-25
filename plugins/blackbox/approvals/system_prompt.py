@@ -8,8 +8,10 @@ password. So the page's "Confirm" asks the core to show that prompt, naming the 
 change is approved only when the person types the password.
 
 * macOS: ``osascript -e 'do shell script "/usr/bin/true" with prompt "…" with administrator privileges'``
-* Linux: ``pkexec /bin/true`` (the desktop's polkit agent asks, in the system's own words; the page and
-  ``blackbox approve`` show the reasons)
+* Linux: ``pkexec <confirm program>`` (the desktop's polkit agent asks; the page and ``blackbox approve`` show the
+  reasons). The program is ``kernel.admin_prompt.confirm_program``: the no-op the system protection helper places, which
+  Blackbox's own polkit action names so the dialog says Blackbox's message, else ``/bin/true`` (polkit's "run
+  /bin/true", as before)
 * anywhere else: unavailable. The change then waits for a paired companion app.
 
 Nothing privileged runs: the authenticated command is ``true``. One prompt at a time, and each
@@ -100,7 +102,8 @@ def _linux(_text: str) -> str:
     pkexec = admin_prompt.system_pkexec()
     if not pkexec:
         return NOT_SHOWN
-    done = subprocess.run([pkexec, "/bin/true"], capture_output=True, timeout=PROMPT_TIMEOUT_SECONDS, check=False)
+    program = admin_prompt.confirm_program() or "/bin/true"
+    done = subprocess.run([pkexec, program], capture_output=True, timeout=PROMPT_TIMEOUT_SECONDS, check=False)
     return _outcome(done, (_LINUX_NO_AGENT,))
 
 

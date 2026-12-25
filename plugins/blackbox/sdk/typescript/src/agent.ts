@@ -49,7 +49,7 @@ export interface AgentOptions {
 export interface AgentHost {
   check(tool: string, args?: Record<string, unknown>, options?: { cwd?: string; timeoutMs?: number;
     onUnavailable?: "allow" | "block"; agent?: string }): Promise<m.Verdict>;
-  permissions: { requests(): Promise<{ items: readonly m.Ask[] }> };
+  permissions: { asks: { list(): Promise<{ items: readonly m.Ask[] }> } };
   /** The proven engine's address, for the help link of a refusal on its verdict ("" before it answered). */
   readonly engineUrl?: string;
 }
@@ -94,7 +94,7 @@ export class Agent {
   private async answeredYes(askId: string): Promise<boolean> {
     const deadline = Date.now() + this.askTimeoutMs;
     for (;;) {
-      const state = (await this.host.permissions.requests()).items.find((ask) => ask.id === askId)?.state ?? "";
+      const state = (await this.host.permissions.asks.list()).items.find((ask) => ask.id === askId)?.state ?? "";
       if (state === "allowed" || state === "denied" || state === "expired" || Date.now() >= deadline) return state === "allowed";
       await new Promise((done) => setTimeout(done, POLL_MS));
     }

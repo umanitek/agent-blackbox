@@ -28,6 +28,7 @@ from .journal import JOURNAL_SECONDS, MAX_JOURNAL_MARKS, MAX_JOURNAL_PAGES, jour
 # The hook sender's connection, found by the kernel (BB-058): its own module, re-exported here.
 from .connections import (INET_DIAG_NOCOOKIE, NETLINK_SOCK_DIAG, NLM_F_REQUEST, NLMSG_ERROR, SOCK_DIAG_BY_FAMILY,
                           connection_owner, holds_connection, sock_diag_inode, sock_diag_request)
+from .snap_preload import package_preload   # a snap browser's own LD_PRELOAD (BB-LINUX-131)
 
 PROC_ROOT = "/proc"
 #: ``environ`` and ``cmdline`` can be large; more than this is never needed.

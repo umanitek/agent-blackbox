@@ -8,7 +8,7 @@ try {
 
   engine.holdChanges = true;
   engine.answerHeld = "approved";
-  const change = await bb.settings.update({ mode: "audit" });
+  const change = await bb.settings.set({ mode: "audit" });
   console.log("held for the person:", change.approval?.state);
   console.log("after the yes:", (await change.wait({ timeoutMs: 5000 })).value?.mode);
 

@@ -27,12 +27,15 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Literal, Mapping, Optional, Sequence
+from types import ModuleType
+from typing import Callable, Literal, Mapping, NamedTuple, Optional, Sequence
 
 from . import discovery, errors
-from .platform import linux, macos
+from .platform import for_platform
 
 ListenerProof = Literal["proven", "not-ours", "could-not-tell", "unchecked"]
+#: Where the client connects to the engine (``transport.Transport``'s host): the default *host* of a proof.
+LOOPBACK = "127.0.0.1"
 #: How much later than its record the listener may have started (the record is written right after the bind).
 RECORDED_SLACK_SECONDS = 2
 #: How long a macOS proof is kept (each one starts a Python process, ~50 ms): re-proved after it, or sooner when the
@@ -50,12 +53,25 @@ _kept_lock = threading.Lock()
 class _Recorded:
     """What names the listener on a port, and the start to hold it to: the engine's record (``engine_start``, unix
     seconds: the listener started no later), or from an engine that writes none (1.9.x) the dashboard's own record
-    (``dashboard_start`` in this OS's own units, equal; None when it keeps none)."""
+    (``dashboard_start`` in this OS's own units, equal; None when it keeps none). ``listeners``: the ``(inode,
+    cookie)`` of the dashboard's own listening sockets where its record carries them (Linux), else None. ``where``:
+    their bound addresses and whether any allows SO_REUSEPORT, where the record says (a dashboard from 1.10 on), else
+    None."""
 
     home: Path
     pid: int
     engine_start: Optional[int]
     dashboard_start: Optional[int]
+    listeners: Optional[frozenset[tuple[int, int]]] = None
+    where: Optional[_Where] = None
+
+
+class _Where(NamedTuple):
+    """Where the dashboard's recorded sockets listen: their bound addresses, and whether any lets another socket listen
+    on the same address and port (SO_REUSEPORT). The hook runner's ``identity.Where``."""
+
+    addresses: frozenset[str]
+    reuse_port: bool
 
 
 def _alive(pid: int) -> bool:
@@ -82,7 +98,27 @@ def _dashboard_record(home: Path, port: int) -> Optional[_Recorded]:
     if not isinstance(row, dict) or row.get("port") != port or type(row.get("pid")) is not int:
         return None
     start = row.get("start")
-    return _Recorded(home, row["pid"], None, start if type(start) is int else None)
+    marks = row.get("listeners")
+    return _Recorded(home, row["pid"], None, start if type(start) is int else None, _listeners(marks), _where_of(marks))
+
+
+def _listeners(marks: object) -> Optional[frozenset[tuple[int, int]]]:
+    """The recorded ``[{"inode", "cookie"}, ...]`` as a set; None when there are none or one is not that shape (no
+    marks to prove by: the pid path decides, as the hook runner does)."""
+    if not isinstance(marks, list) or not marks:
+        return None
+    found = {(mark.get("inode"), mark.get("cookie")) for mark in marks if isinstance(mark, dict)}
+    whole = len(found) == len(marks) and all(type(inode) is int and type(cookie) is int for inode, cookie in found)
+    return frozenset(found) if whole else None
+
+
+def _where_of(marks: object) -> Optional[_Where]:
+    """The recorded sockets' :class:`_Where`; None when any mark lacks its address or reuse_port (an older record: the
+    exact-set rule decides)."""
+    if not isinstance(marks, list) or not marks or not all(
+            isinstance(mark, dict) and isinstance(mark.get("address"), str) and "reuse_port" in mark for mark in marks):
+        return None
+    return _Where(frozenset(mark["address"] for mark in marks), any(bool(mark["reuse_port"]) for mark in marks))
 
 
 def _record_for(port: int, home: Optional[Path], environ: Mapping[str, str]) -> Optional[_Recorded]:
@@ -95,7 +131,12 @@ def _record_for(port: int, home: Optional[Path], environ: Mapping[str, str]) -> 
         except errors.EngineNotRunning:
             continue
         if record.port == port:
-            return _Recorded(candidate, record.pid, record.started_at, None)
+            # The marks of the engine's own dashboard record only: the same home, port and pid (the one process writes
+            # both, its dashboard record first, once it holds the port).
+            dashboard = _dashboard_record(candidate, port)
+            own = dashboard is not None and dashboard.pid == record.pid
+            return _Recorded(candidate, record.pid, record.started_at, None, dashboard.listeners if own else None,
+                             dashboard.where if own else None)
     return next((found for found in (_dashboard_record(each, port) for each in homes) if found is not None), None)
 
 
@@ -109,7 +150,19 @@ def _start_holds(record: _Recorded, unix_start: Optional[float], os_start: Optio
     return "proven" if os_start == record.dashboard_start else "not-ours"   # unreadable or another: reused
 
 
+def _os_code(sys_platform: str) -> Optional[ModuleType]:
+    """*sys_platform*'s OS code, None when this copy does not hold it: an install keeps only its own OS's, so a proof
+    as another OS has no code to ask and can not tell (the TypeScript client answers alike)."""
+    try:
+        return for_platform(sys_platform)
+    except ModuleNotFoundError:
+        return None
+
+
 def _prove_on_mac(port: int, record: _Recorded, now: Callable[[], float]) -> ListenerProof:
+    macos = _os_code("darwin")
+    if macos is None:
+        return "could-not-tell"
     if not macos.lookup_installed(record.home):
         return "could-not-tell"   # U4: no lookup to ask is no proof, never "unchecked"
     # WHY kept, and keyed so: while the recorded listener runs it holds the port, so nothing else can take it; a new
@@ -133,7 +186,13 @@ def _prove_on_mac(port: int, record: _Recorded, now: Callable[[], float]) -> Lis
     return proof
 
 
-def _prove_on_linux(port: int, record: _Recorded, root: str) -> ListenerProof:
+def _prove_on_linux(port: int, record: _Recorded, root: Optional[str], host: str) -> ListenerProof:
+    linux = _os_code("linux")
+    if linux is None:
+        return "could-not-tell"
+    if record.listeners is not None:
+        return _by_marks(record, linux.listening_marks(port), host)
+    root = linux.PROC_ROOT if root is None else root
     owner = linux.listening_owner(port, root)
     if owner is None:
         return "could-not-tell"
@@ -142,17 +201,53 @@ def _prove_on_linux(port: int, record: _Recorded, root: str) -> ListenerProof:
     return _start_holds(record, linux.started_at(owner, root), linux.start_ticks(owner, root))
 
 
+#: The loopback a client reaches a listener bound to every address through (the hook runner's ``identity._ANY``).
+_ANY = {"0.0.0.0": "127.0.0.1", "::": "::1"}
+
+
+def _reaches_recorded(host: str, where: _Where) -> bool:
+    """Whether a connection to *host* lands on a recorded socket: *host* is one of their addresses, or the loopback of
+    a recorded every-address socket; never a name to look up (``localhost`` may resolve to ``::1`` first)."""
+    return host in where.addresses or any(_ANY.get(address) == host for address in where.addresses)
+
+
+def _by_marks(record: _Recorded, seen: Optional[set[tuple[int, int, int]]], host: str) -> ListenerProof:
+    """The proof by the dashboard's recorded socket marks, the hook runner's rule (its ``identity._by_marks``), from
+    the kernel's LISTEN sockets on the port (*seen*: ``(inode, cookie, uid)``). WHY: the dashboard makes itself
+    undumpable, so no reader of descriptors can name its pid on Linux; a socket's cookie is the kernel's, unique for the
+    whole boot, and its uid is who made it.
+
+    With the record's addresses (:class:`_Where`) and no SO_REUSEPORT on its sockets: every recorded socket is there
+    with its cookie and this user's uid, and *host* (where this client connects) is a recorded address. Another
+    listener elsewhere (a stranger's ``::1`` beside the dashboard's ``127.0.0.1``) does not unprove it, since this
+    client never talks to it, and the kernel refuses a second listener on a recorded address and port without
+    SO_REUSEPORT. With SO_REUSEPORT, or a record without addresses: every listener on the port is exactly a recorded
+    one, all this user's. A squatter's socket after the dashboard stopped has another cookie. No listener, or the kernel
+    not asked: "could-not-tell"."""
+    if not seen:
+        return "could-not-tell"
+    uid, recorded = os.getuid(), record.listeners or frozenset()  # windows-footgun: ok (Linux only)
+    if record.where is not None and not record.where.reuse_port:
+        mine = {(inode, cookie) for inode, cookie, owner in seen if owner == uid}
+        return "proven" if recorded <= mine and _reaches_recorded(host, record.where) else "not-ours"
+    ours = {(inode, cookie) for inode, cookie, _uid in seen} == recorded and all(owner == uid for *_, owner in seen)
+    return "proven" if ours else "not-ours"
+
+
 def prove_listener(port: int, home: Optional[os.PathLike] = None, *, platform: str = sys.platform,
-                   environ: Mapping[str, str] = os.environ, root: str = linux.PROC_ROOT,
-                   now: Callable[[], float] = time.monotonic) -> ListenerProof:
+                   environ: Mapping[str, str] = os.environ, root: Optional[str] = None,
+                   now: Callable[[], float] = time.monotonic, host: str = LOOPBACK) -> ListenerProof:
     """Whether the process listening on *port* is the engine recorded in *home* (module doc). *home*: the engine's
-    home, else the homes discovery expects (``BLACKBOX_HOME``, then ``<HERMES_HOME>/blackbox``)."""
+    home, else the homes discovery expects (``BLACKBOX_HOME``, then ``<HERMES_HOME>/blackbox``). *root*: Linux's /proc
+    (``platform.linux.PROC_ROOT`` when None). *host*: the address this program connects to the engine on (the client's
+    own, 127.0.0.1): on Linux a dashboard proved by its recorded socket marks must be reached there. Only *platform*'s
+    own OS code is imported (``platform.for_platform``)."""
     if platform not in CHECKED_PLATFORMS:
         return "unchecked"
     record = _record_for(int(port), Path(home) if home is not None else None, environ)
     if record is None:
         return "could-not-tell"
-    return _prove_on_mac(int(port), record, now) if platform == "darwin" else _prove_on_linux(int(port), record, root)
+    return _prove_on_mac(int(port), record, now) if platform == "darwin" else _prove_on_linux(int(port), record, root, host)
 
 
 __all__ = ["CHECKED_PLATFORMS", "PROOF_TTL_SECONDS", "RECORDED_SLACK_SECONDS", "ListenerProof", "prove_listener"]

@@ -142,6 +142,22 @@ class VerifiedLookup:
         outcome = answer.outcome if not answer.known else HIT if rules else CLEAN
         return LookupAnswer(rules, outcome, answer.reason)
 
+    def packages(self, packages: Sequence[tuple[str, str]]) -> LookupAnswer:
+        """Public dependency rules of these ``(ecosystem, name)`` packages, ANY version: a whole-package rule and
+        every listed version (a person asking about a bare name, ``ruleset.lookup_value``). The same one query per
+        package as :meth:`dependencies`, keeping every key of the package instead of the asked-for ones."""
+        prefixes: set[str] = set()
+        tuples: list[tuple[str, str, str]] = []
+        for ecosystem, name in packages[:MAX_VALUES]:
+            ecosystem = ecosystem.strip().lower()
+            prefixes.add(threat_ids.dependency_key(ecosystem, name, ""))   # "eco:name@": every version's key
+            tuples += [(spelling, ecosystem, "*") for spelling in self.scope.spellings(ecosystem, name)]
+        answer = self._run(list(dict.fromkeys((pkg, eco) for pkg, eco, _version in tuples)), _dependency_sparql,
+                           "dependency", fallback_items=tuples)
+        rules = {key: rule for key, rule in answer.rules.items() if key.rpartition("@")[0] + "@" in prefixes}
+        outcome = answer.outcome if not answer.known else HIT if rules else CLEAN
+        return LookupAnswer(rules, outcome, answer.reason)
+
     def iocs(self, identifiers: Sequence[str]) -> LookupAnswer:
         """Public IOC rules among these ``ioc:type:value`` identifiers (already
         normalised by ``threat_ids.ioc_identifier``). The store is asked by

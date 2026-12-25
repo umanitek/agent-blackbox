@@ -200,14 +200,14 @@
   function when(ts) { return ts ? new Date(Number(ts) * 1000).toLocaleString() : ""; }
   function renderFreeze(f) {
     var host = document.getElementById("ssh-freeze"); host.textContent = "";
-    if (!f || !f.frozen) { host.appendChild(button("Freeze this machine", function () { change(function (bb) { return bb.shields.network.freezeMachine(); }); })); return; }
+    if (!f || !f.frozen) { host.appendChild(button("Freeze this machine", function () { change(function (bb) { return bb.shields.network.freeze.start(); }); })); return; }
     host.appendChild(el("div", "alert", "Frozen since " + when(f.since) + " — " + String(f.reason || "") + (f.organisation ? " · by " + String(f.organisation) : "")));
     if (!f.in_effect) host.appendChild(el("div", "alert", "The freeze is not confirmed in effect on this machine."));
-    if (f.level === "trusted") { host.appendChild(button("Unfreeze", function () { change(function (bb) { return bb.shields.network.unfreeze(); }); })); return; }
+    if (f.level === "trusted") { host.appendChild(button("Unfreeze", function () { change(function (bb) { return bb.shields.network.freeze.lift(); }); })); return; }
     host.appendChild(el("div", "muted", "Only your organisation can lift this freeze, or its release code:"));
     var code = el("input"); code.placeholder = "Release code";
     var row = el("div", "buttons"); row.appendChild(code);
-    row.appendChild(button("Unfreeze with code", function () { change(function (bb) { return bb.shields.network.unfreeze(code.value); }); }));
+    row.appendChild(button("Unfreeze with code", function () { change(function (bb) { return bb.shields.network.freeze.lift({ releaseCode: code.value }); }); }));
     host.appendChild(row);
   }
   function renderKeys(view) {
@@ -223,9 +223,9 @@
       line.appendChild(left);
       var right = el("div", "buttons");
       right.appendChild(el("span", "tag " + (k.approved ? "" : "blocked"), k.approved ? "approved" : "not approved"));
-      if (!k.approved && !k.cert_authority) right.appendChild(button("Approve", function () { change(function (bb) { return bb.shields.network.approveKey(k.fingerprint, [k.user]); }); }));
-      if (own[k.fingerprint]) right.appendChild(button("Unapprove", function () { change(function (bb) { return bb.shields.network.unapproveKey(k.fingerprint); }); }));
-      right.appendChild(button("Remove from " + String(k.user), function () { change(function (bb) { return bb.shields.network.removeKey(k.user, k.fingerprint); }); }));
+      if (!k.approved && !k.cert_authority) right.appendChild(button("Approve", function () { change(function (bb) { return bb.shields.network.ssh.approve(k.fingerprint, { users: [k.user] }); }); }));
+      if (own[k.fingerprint]) right.appendChild(button("Unapprove", function () { change(function (bb) { return bb.shields.network.ssh.unapprove(k.fingerprint); }); }));
+      right.appendChild(button("Remove from " + String(k.user), function () { change(function (bb) { return bb.shields.network.ssh.remove(k.user, k.fingerprint); }); }));
       line.appendChild(right); host.appendChild(line);
     });
   }
@@ -236,7 +236,7 @@
     (view.unreadable || []).forEach(function (row) {
       var line = el("div", "row");
       line.appendChild(el("span", null, "Not in force · " + String(row.shown) + " · " + String(row.why)));
-      line.appendChild(button("Remove", function () { change(function (bb) { return bb.shields.network.sshSettings({ removeUnreadable: [String(row.text)] }); }); }));
+      line.appendChild(button("Remove", function () { change(function (bb) { return bb.shields.network.ssh.set({ removeUnreadable: [String(row.text)] }); }); }));
       host.appendChild(line);
     });
   }
@@ -268,11 +268,11 @@
     });
   }
   function readSsh() {
-    v1(function (bb) { return bb.shields.network.ssh(); }).then(function (view) {
+    v1(function (bb) { return bb.shields.network.ssh.get(); }).then(function (view) {
       renderFreeze(view.freeze);
       var levels = document.getElementById("ssh-level"); levels.textContent = "";
       (view.levels || []).forEach(function (level) {
-        levels.appendChild(button(level.charAt(0).toUpperCase() + level.slice(1), function () { change(function (bb) { return bb.shields.network.sshSettings({ level: level }); }); }, level === view.level));
+        levels.appendChild(button(level.charAt(0).toUpperCase() + level.slice(1), function () { change(function (bb) { return bb.shields.network.ssh.set({ level: level }); }); }, level === view.level));
       });
       var c = view.control || {}, status = [];
       if (view.organisation) status.push("Your organisation (" + String(view.organisation.name) + ") sets at least " + String(view.organisation.level || "flag") + ".");
@@ -299,14 +299,14 @@
     if (!r.watching) status.push("The helper is not reporting: logins are not being watched now.");
     document.getElementById("remote-status").textContent = status.join(" ");
     var controls = document.getElementById("remote-controls"); controls.textContent = "";
-    controls.appendChild(button(r.lock ? "Unlock remote access" : "Lock remote access", function () { remoteChange(function (bb) { return bb.shields.network.remoteSettings({ lock: !r.lock }); }); }, r.lock));
-    if (auto.because !== "ssh-access") controls.appendChild(button(bf.enabled ? "Switch auto-block off" : "Switch auto-block on", function () { remoteChange(function (bb) { return bb.shields.network.remoteSettings({ autoBlock: !bf.enabled }); }); }, bf.enabled));
+    controls.appendChild(button(r.lock ? "Unlock remote access" : "Lock remote access", function () { remoteChange(function (bb) { return bb.shields.network.remote.set({ lock: !r.lock }); }); }, r.lock));
+    if (auto.because !== "ssh-access") controls.appendChild(button(bf.enabled ? "Switch auto-block off" : "Switch auto-block on", function () { remoteChange(function (bb) { return bb.shields.network.remote.set({ autoBlock: !bf.enabled }); }); }, bf.enabled));
     var blocked = document.getElementById("remote-blocked"); blocked.textContent = "";
     if (!(r.blocked || []).length) blocked.textContent = "No address is blocked.";
     (r.blocked || []).forEach(function (b) {
       var line = el("div", "row");
       line.appendChild(el("span", null, String(b.ip) + " · " + String(b.reason || "") + " · until " + when(b.until)));
-      line.appendChild(button("Unblock", function () { remoteChange(function (bb) { return bb.shields.network.unblock(b.ip); }); }));
+      line.appendChild(button("Unblock", function () { remoteChange(function (bb) { return bb.shields.network.remote.unblock(b.ip); }); }));
       blocked.appendChild(line);
     });
     var failed = document.getElementById("remote-failed"); failed.textContent = "";
@@ -316,7 +316,7 @@
     });
   }
   function readRemote() {
-    v1(function (bb) { return bb.shields.network.remote(); }).then(renderRemote).catch(function (error) {
+    v1(function (bb) { return bb.shields.network.remote.get(); }).then(renderRemote).catch(function (error) {
       ["remote-controls", "remote-blocked", "remote-failed"].forEach(function (id) { document.getElementById(id).textContent = ""; });
       document.getElementById("remote-status").textContent = String((error && error.message) || "Remote access could not be read.");
     });

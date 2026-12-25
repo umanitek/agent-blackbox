@@ -60,6 +60,11 @@ from ...root_owned import held_by_root
 SUDO_PLACES = ("/usr/bin/sudo", "/bin/sudo", "/run/wrappers/bin/sudo", "/usr/sbin/sudo")
 #: Where the system's pkexec is installed (Debian/Ubuntu, Fedora, Arch: /usr/bin; older: /bin).
 PKEXEC_PLACES = ("/usr/bin/pkexec", "/bin/pkexec")
+#: The no-op the system protection helper's install places beside it (its ``install::CONFIRM_NAME``), which Blackbox's
+#: own polkit action ``org.blackbox.confirm`` names, so the person's confirmation dialog says Blackbox's message.
+CONFIRM_PROGRAM = "/usr/local/libexec/blackbox/blackbox-confirm"
+#: What the dialog runs where the helper has not placed it (polkit then says its own "run /bin/true").
+PLAIN_CONFIRM = "/bin/true"
 #: The system's env, which starts the command in / when pkexec can not keep the folder (polkit before 121).
 SYSTEM_ENV = "/usr/bin/env"
 #: The first polkit whose pkexec keeps the working folder when asked (``--keep-cwd``); an older one moves to the target
@@ -100,6 +105,17 @@ def system_pkexec() -> str:
         if stat.S_ISREG(facts.st_mode) and facts.st_mode & stat.S_ISUID and held_by_root(place):
             return place
     return ""
+
+
+def confirm_program() -> str:
+    """What the person's confirmation dialog runs through pkexec: :data:`CONFIRM_PROGRAM` when it is a regular file held
+    by root with every folder above it (pkexec runs it as root, so a copy anyone else could change is never run), else
+    :data:`PLAIN_CONFIRM`. Both do nothing and answer 0; only the dialog's message differs."""
+    try:
+        facts = os.lstat(CONFIRM_PROGRAM)
+    except OSError:
+        return PLAIN_CONFIRM
+    return CONFIRM_PROGRAM if stat.S_ISREG(facts.st_mode) and held_by_root(CONFIRM_PROGRAM) else PLAIN_CONFIRM
 
 
 def _system_folders() -> set[str]:
@@ -346,4 +362,4 @@ def run_fixed(argv: list[str], prompt: str) -> tuple[int, str]:
     return _through_pkexec(pkexec, shell, argv[1:])
 
 
-__all__ = ["ADMIN_LOG_NOTE", "CANCELLED_WORDS", "DIALOG_SECONDS", "FIXED_SHELL", "KEEP_CWD_SINCE", "MAX_OUTPUT", "NO_DIALOG", "PKEXEC_PLACES", "REFUSED", "RUN_SECONDS", "SYSTEM_ENV", "SYSTEM_PATH", "TIMED_OUT", "admin_dialog_cancelled", "admin_refusal", "pkexec_version", "program_of", "refusal", "run_as_admin", "run_fixed", "system_pkexec"]
+__all__ = ["ADMIN_LOG_NOTE", "CANCELLED_WORDS", "CONFIRM_PROGRAM", "DIALOG_SECONDS", "FIXED_SHELL", "KEEP_CWD_SINCE", "MAX_OUTPUT", "NO_DIALOG", "PKEXEC_PLACES", "PLAIN_CONFIRM", "REFUSED", "RUN_SECONDS", "SYSTEM_ENV", "SYSTEM_PATH", "TIMED_OUT", "admin_dialog_cancelled", "admin_refusal", "confirm_program", "pkexec_version", "program_of", "refusal", "run_as_admin", "run_fixed", "system_pkexec"]

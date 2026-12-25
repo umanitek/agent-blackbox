@@ -66,7 +66,7 @@ def _owner_engine(total=None, refuses=False):
         if refuses:
             _starting()
         return SimpleNamespace(items=(), total=total, next_cursor="")
-    return SimpleNamespace(findings=SimpleNamespace(recent=recent), settings=SimpleNamespace(get=_starting))
+    return SimpleNamespace(findings=SimpleNamespace(list=recent), settings=SimpleNamespace(get=_starting))
 
 
 def _write_findings(home, count: int) -> None:

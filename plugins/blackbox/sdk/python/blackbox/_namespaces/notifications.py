@@ -26,7 +26,7 @@ from ..namespaces import _Namespace, _op
 
 
 def policy_body(policy: models.NotificationPolicyChange | models.NotificationPolicy) -> dict:
-    """``settings.update``'s ``notifications``: a change with only the fields it names; a policy as read, whole."""
+    """``settings.set``'s ``notifications``: a change with only the fields it names; a policy as read, whole."""
     named = {item.name: getattr(policy, item.name) for item in dataclasses.fields(policy) if item.name != "extra"}
     return {name: list(value) if isinstance(value, tuple) else value for name, value in named.items() if value is not None}
 

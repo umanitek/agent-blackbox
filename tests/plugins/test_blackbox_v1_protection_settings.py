@@ -237,7 +237,7 @@ def test_the_python_client_reads_and_sends_the_categories():
     (ioc,) = read.categories
     assert isinstance(ioc, models.CategorySetting) and (ioc.key, ioc.enabled, ioc.min_severity) == ("ioc", False, "high")
     assert read.category_labels == {"ioc": "Malicious indicators"}
-    change = namespaces.Settings(stub).update(categories=[models.CategoryChange(key="ioc", enabled=True)])
+    change = namespaces.Settings(stub).set(categories=[models.CategoryChange(key="ioc", enabled=True)])
     assert change.applied
     assert stub.asked[-1] == ("POST", "/api/v1/settings", {"categories": [{"key": "ioc", "enabled": True}]})
 
@@ -250,7 +250,7 @@ def test_the_typescript_client_reads_and_sends_the_categories():
       const stub = {{ request: async (method, path, options) => {{ asked.push([method, path, options?.body ?? null]);
         return {{ status: 200, body: {json.dumps(_SETTINGS)}, requestId: "r" }}; }} }};
       const read = await new ns.Settings(stub).get();
-      await new ns.Settings(stub).update({{ categories: [{{ key: "ioc", enabled: true }}] }});
+      await new ns.Settings(stub).set({{ categories: [{{ key: "ioc", enabled: true }}] }});
       console.log(JSON.stringify({{ asked, categories: read.categories, labels: read.category_labels }}));"""
     shown = json.loads(subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], capture_output=True,
                                       text=True, timeout=60, check=True).stdout)
@@ -263,7 +263,7 @@ def test_the_python_client_sends_the_whole_protected_paths_list():
     stub = _Stub({**_SETTINGS, "protected_paths": ["~/.ssh/*"], "default_protected_paths": ["~/.ssh/*", "*.pem"]})
     read = namespaces.Settings(stub).get()
     assert (read.protected_paths, read.default_protected_paths) == (("~/.ssh/*",), ("~/.ssh/*", "*.pem"))
-    namespaces.Settings(stub).update(protected_paths=[])
+    namespaces.Settings(stub).set(protected_paths=[])
     assert stub.asked[-1] == ("POST", "/api/v1/settings", {"protected_paths": []})   # an empty list is a list, sent
 
 
@@ -273,6 +273,6 @@ def test_the_python_client_sends_the_lookups_and_the_sharing_options():
                   "report_min_severity": "low"})
     read = namespaces.Settings(stub).get()
     assert (read.discover, read.osv_lookup, read.community_sandbox, read.report_min_severity) == (False, True, True, "low")
-    namespaces.Settings(stub).update(discover=False, community_sandbox=True, report_min_severity="low")
+    namespaces.Settings(stub).set(discover=False, community_sandbox=True, report_min_severity="low")
     assert stub.asked[-1] == ("POST", "/api/v1/settings",
                               {"discover": False, "community_sandbox": True, "report_min_severity": "low"})

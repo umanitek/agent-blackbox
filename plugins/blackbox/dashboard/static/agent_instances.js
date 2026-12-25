@@ -4,7 +4,7 @@
  * Reads the engine's v1 API through the page's v1 client (`/v1-client.js`, loaded on first use with a
  * dynamic import, so this stays a classic script beside agent_pages.js):
  *
- *   engine().agents.instances({state: "live", cursor, wait})   GET /api/v1/agents/instances
+ *   engine().agents.sessions.list({state: "live", cursor, wait})   GET /api/v1/agents/instances
  *       every instance running now (or ended in the last minute), each session followed by its
  *       sub-agents (AgentInstance: a session's `sub_agents` are ids, its folder is `project`, its
  *       product's name `agent_name`); the page's `next_cursor` is the view's cursor, and with it
@@ -201,7 +201,7 @@
       }); return; }
       lastPoll = Date.now();
       agents().then(function (api) {
-        return api.instances(cursor ? { state: "live", cursor: cursor, wait: WAIT_SECONDS } : { state: "live" }).then(function (page) {
+        return api.sessions.list(cursor ? { state: "live", cursor: cursor, wait: WAIT_SECONDS } : { state: "live" }).then(function (page) {
           return api.unprotected().then(function (runs) {
             cursor = str(obj(page).nextCursor); render(root, obj(page).items, obj(runs).items); next(0);
           });

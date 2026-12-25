@@ -67,12 +67,13 @@ class Caller:
     client: str = ""
 
 
-def record_high(*, agent: str, pid: int, client: str = "") -> None:
+def record_high(*, agent: str, pid: int, client: str = "", sandboxed: bool = False) -> None:
     """S1's HIGH finding: Blackbox's owner key was used from an agent's process (its bearer, or the read-only view's
-    key derived from it: either means the agent read a key file it is refused)."""
+    key derived from it: either means the agent read a key file it is refused). *sandboxed*: the agent is named by the
+    agent-sandbox scope it runs in (filed as ``audit.SANDBOX_RECORDER``'s)."""
     if _record_escalation("sdk.owner_key_from_agent", "blackbox-owner-key-from-agent",
                           "An agent's process used Blackbox's owner key or its read-only key", agent=agent, pid=pid,
-                          client=client):
+                          client=client, sandboxed=sandboxed):
         logger.warning("blackbox: the owner key was used from agent %s (pid %s); treated as that agent", agent, pid)
 
 
@@ -94,7 +95,8 @@ _last_written: dict[tuple[str, int], tuple[float, int]] = {}
 _merging = threading.Lock()
 
 
-def _record_escalation(event: str, identifier: str, title: str, *, pid: int, client: str, agent: str = "") -> bool:
+def _record_escalation(event: str, identifier: str, title: str, *, pid: int, client: str, agent: str = "",
+                       sandboxed: bool = False) -> bool:
     """One HIGH escalation finding on the audit trail, in the shape S1's findings share — merged per process per
     minute (the security review, a Low: a host where every lookup fails, or a stolen key sent in a loop, must not
     flood the trail). Answers whether a row was written (False: counted on the next one)."""
@@ -109,8 +111,15 @@ def _record_escalation(event: str, identifier: str, title: str, *, pid: int, cli
                "tool_name": "blackbox-api", "confirmed": True, "source": "custom"}
     detail = {**({"agent": agent} if agent else {}), "pid": pid, **({"client": client} if client else {}),
               **({"repeats": repeats} if repeats else {})}
-    audit.record(event=event, findings=[finding], detail=detail)
+    # WHY named: a row with no framework is the Hermes agent's to every reader (BB-LINUX-PENDING-ab777a)
+    framework = (agent if _PLAIN_AGENT.fullmatch(agent) else
+                 audit.SANDBOX_RECORDER if sandboxed else audit.UNIDENTIFIED_RECORDER)
+    audit.record_for(framework, event=event, findings=[finding], detail=detail)
     return True
+
+
+#: An agent id a finding can be filed under (``audit.record_for``: no dot, no slash); another name stays in the detail.
+_PLAIN_AGENT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 def _presents(request: Any, expected: str) -> bool:
@@ -148,7 +157,7 @@ def _resolved(request: Any, change_token: str) -> Caller:
     program = asker.program if asker.pid else ""
     read = asker.placed
     if (owner or viewer) and agent:   # either key from an agent's process: that agent, never more (S1)
-        record_high(agent=agent, pid=asker.pid, client=client_of(request))
+        record_high(agent=agent, pid=asker.pid, client=client_of(request), sandboxed=bool(asker.scope) and agent == asker.scope)
         return Caller(AGENT, agent, asker.pid, program=program, signer=asker.signer, asker=asker)
     if owner and not read:   # nobody could tell it is not an agent's: never the owner (the review's HIGH on S1)
         record_unplaced(pid=asker.pid, client=client_of(request))

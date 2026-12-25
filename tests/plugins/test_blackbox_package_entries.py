@@ -82,6 +82,11 @@ class _Rules:
         ids = load_blackbox("kernel.threat_ids")
         return self._answer([ids.dependency_key(*candidate) for candidate in candidates])
 
+    def package_rules(self, packages):
+        """A bare name is also asked as a package in every ecosystem (any version): these stand-ins list none."""
+        self.asked.append(list(packages))
+        return self._answer([])
+
 
 def _with_rules(monkeypatch, rules):
     ruleset = load_blackbox("ruleset")

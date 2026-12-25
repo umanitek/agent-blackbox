@@ -69,7 +69,7 @@ def status(tmp_path, monkeypatch, capsys):
 def _with_rules(verified=1234, community=56):
     rules = SimpleNamespace(state="synced", verified_rules=verified, community_rules=community)
     return SimpleNamespace(threats=SimpleNamespace(status=lambda: rules), settings=SimpleNamespace(get=_starting),
-                           findings=SimpleNamespace(recent=lambda limit=20, cursor=None: SimpleNamespace(total=7)), running=True)
+                           findings=SimpleNamespace(list=lambda limit=20, cursor=None: SimpleNamespace(total=7)), running=True)
 
 
 def test_an_unreadable_rule_map_is_told_from_the_engine(status):

@@ -20,6 +20,7 @@ Usage::
     platform.process_argv(1234)     # ["claude", "--settings", '{"a": 1}'] — each word whole; [] when unreadable
     platform.process_ancestry(1234, 12)  # [(pid, ppid, started, command)] up its parents; [] gone, None unreadable
     platform.process_path(1234)     # the executable it runs ("" when unreadable)
+    platform.package_preload(1234, "LD_PRELOAD", value)   # the preload its own (snap) package set: True / False
     platform.process_sandboxed(1234)   # the kernel runs it in a sandbox: True / False, None when unknown
     platform.host_pid("blackbox-agent-…scope", 2)   # a PID-namespace pid as the host's (Linux below 6.12)
     platform.journal_marks("blackbox-hook", cursor)   # Blackbox's journal marks since the last look; None: no journal
@@ -40,14 +41,14 @@ JOURNAL_WINDOW = 10_000
 from .journal_look import cut_short, look_cut_short   # the OS readers below mark a look cut short with it
 
 if sys.platform == "darwin":
-    from .macos import (agent_scope, browser_signer, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
+    from .macos import (agent_scope, browser_signer, holds_connection, host_pid, journal_marks, package_preload, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
                         process_table, process_users, process_variable, responsible_pid)
     from ...protect.platform.macos import connection_owner, started as process_started   # the one lookup (the hook runner copies it)
 elif sys.platform.startswith("linux"):
-    from .linux import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
+    from .linux import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, package_preload, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
                         process_started, process_table, process_users, process_variable, responsible_pid)
 else:
-    from .unsupported import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
+    from .unsupported import (agent_scope, browser_signer, connection_owner, holds_connection, host_pid, journal_marks, package_preload, process_ancestry, process_argv, process_cwd, process_environment, process_path, process_sandboxed,
                               process_started, process_table, process_users, process_variable, responsible_pid)
 
 __all__ = [
@@ -60,6 +61,7 @@ __all__ = [
     "host_pid",
     "journal_marks",
     "look_cut_short",
+    "package_preload",
     "process_ancestry",
     "process_argv",
     "process_cwd",

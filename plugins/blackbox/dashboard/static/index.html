@@ -600,6 +600,11 @@
     font-size: 13px;
   }
   .banner-inner.show { display: flex; }
+  /* An agent's waiting ask (loadAskBanner): one line, to the Security page's ask card. */
+  .ask-banner { margin: 0 0 12px; }
+  .ask-banner-link { display: block; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--border);
+                     border-left: 6px solid var(--signal); background: var(--panel); color: var(--text); font-size: 13px;
+                     text-decoration: none; }
   .health-strip { display: flex; flex-direction: column; gap: 6px; padding: 0 20px; }
   .health-item { font-family: var(--mono-font); font-size: 12px; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
   .health-item.red { border-color: var(--signal); }
@@ -3060,6 +3065,9 @@
     <!-- Each shield's "New" banner, drawn by static/shields.js from /api/v1/shields -->
     <div id="shield-banners"></div>
 
+    <!-- An AI agent's waiting ask (refuse, then ask), drawn by loadAskBanner() from /api/v1/asks; answered on /security -->
+    <div id="ask-banner" class="ask-banner" hidden></div>
+
     <!-- "Allow Blackbox to notify you" (or the way to System Settings while they are off), drawn by notify-allow.js -->
     <div id="notify-allow-root" hidden></div>
 
@@ -3449,7 +3457,7 @@
   var lastStatus = null;
   // Findings: keep the latest fetched list so sorting stays local. Expanded
   // pages remain expanded across background polls instead of snapping to 10.
-  // The table reads v1 (engine().findings.recent), at most FINDINGS_V1_PAGE a page (the engine's cap), so a table
+  // The table reads v1 (engine().findings.list), at most FINDINGS_V1_PAGE a page (the engine's cap), so a table
   // of up to FINDINGS_MAX rows is read page by page with the cursor.
   var FINDINGS_PAGE = 10, FINDINGS_MAX = 500, FINDINGS_V1_PAGE = 200, findingsLoaded = FINDINGS_PAGE;
   var findingsRequestGeneration = 0;
@@ -4036,6 +4044,7 @@
     fw = String(fw || "").toLowerCase();
     if (fw === "hermes") return "Hermes";
     if (fw === "openclaw") return "OpenClaw";
+    if (fw === "unidentified") return "A program Blackbox could not identify";   // a finding of no agent's (audit.UNIDENTIFIED_RECORDER)
     if (!fw || fw === "unknown") return "Agent";
     return fw.charAt(0).toUpperCase() + fw.slice(1);
   }
@@ -4371,12 +4380,27 @@
   // v1 client (`/v1-client.js`, imported on first use and kept; asked again after a failed import):
   //   engine().agents.list()           GET  /api/v1/agents                    every agent Blackbox can attach to (Agent:
   //                                    its folder, installed or why not, protected); a developer's own (custom) is not one
-  //   engine().agents.protect(id, on)  POST /api/v1/agents/{id}/protection   on applies at once; off is held for the
+  //   engine().agents.protect(id, {on})POST /api/v1/agents/{id}/protection   on applies at once; off is held for the
   //                                    person (428): approvals.js asks them and sends it again once they confirm
   //   engine().agents.rescan()         POST /api/v1/agents/rescan             a Job, asked again (engine().jobs.get) until done
   // The findings table (loadFindings) reads through the same client:
-  //   engine().findings.recent({limit, cursor})  GET /api/v1/findings     a page of Findings, newest first, with total
-  function v1() { return window.blackboxV1(); }   // the one loader (/v1-loader.js): kept, loaded again after a failure
+  //   engine().findings.list({limit, cursor})  GET /api/v1/findings     a page of Findings, newest first, with total
+  function v1() { return window.blackboxV1(); }
+  // A waiting ask's banner (BB-LINUX-PENDING-4527cf): the asks card is on the Security page, which the person may never
+  // open. Only Blackbox's words: never the agent's claim, its project or its name. Gone once answered (the next poll),
+  // and nothing when the asks can not be read (the read-only view; a refused read) — never "none waits" claimed.
+  function askBannerText(count) {
+    return count > 1 ? "AI agents ask for your answer (" + count + ")" : "An AI agent asks for your answer";
+  }
+  function loadAskBanner() {
+    var host = $("ask-banner");
+    if (!host) return Promise.resolve();
+    return v1().then(function (api) { return api.permissions.asks.list(); }).then(function (page) {
+      var count = ((page && page.items) || []).length;
+      host.hidden = !count;
+      host.innerHTML = count ? '<a class="ask-banner-link" href="/security#sec-asks">' + esc(askBannerText(count)) + " \u2192</a>" : "";
+    }).catch(function () { host.hidden = true; host.innerHTML = ""; });
+  }   // the one loader (/v1-loader.js): kept, loaded again after a failure
 
   // A v1 Agent as the row the modal draws and saves: its folder is the target, installed is available.
   function attachRow(agent) {
@@ -4436,7 +4460,7 @@
     v1().then(function (api) {
       return ordered.reduce(function (before, w) {
         return before.then(function () {
-          return api.agents.protect(w.agent.id, w.on).then(function (change) {
+          return api.agents.protect(w.agent.id, { on: w.on }).then(function (change) {
             if (!change.applied) throw { held: change.approval || {} };   // still held: the person kept protection on
           }, function (error) { throw { agent: w.agent, error: error }; });
         });
@@ -7485,7 +7509,7 @@
   function readFindings(want) {
     var rows = [], total = null;
     function read(api, cursor) {
-      return api.findings.recent({ limit: Math.min(FINDINGS_V1_PAGE, want - rows.length), cursor: cursor }).then(function (page) {
+      return api.findings.list({ limit: Math.min(FINDINGS_V1_PAGE, want - rows.length), cursor: cursor }).then(function (page) {
         rows = rows.concat(asList(page.items).map(findingRow));
         if (page.total != null) total = page.total;
         if (page.nextCursor && rows.length < want) return read(api, page.nextCursor);
@@ -7641,6 +7665,7 @@
     loadHealth();                // Refine R10
     loadSyncMeter();             // verified-sync meter
     loadCommunityStats();        // the two summary tiles
+    loadAskBanner();             // an agent's waiting ask, to the Security page's card
     return Promise.allSettled([
       loadFindings(),
       getJSON("/api/graph-status"),
@@ -8192,7 +8217,7 @@
   }
 
   // The conversation-text control (DEC-290): its own module, mounted with the page's v1 client. WHY not part of the
-  // window's Save: the switch is v1's (settings.update {conversation_text}), its step up is held by the engine and
+  // window's Save: the switch is v1's (settings.set {conversationText}), its step up is held by the engine and
   // confirmed in the approvals dialog, and the read-only view must never load or reach it (a refused read hides it).
   function mountConversationText() {
     var host = document.getElementById("set-conversation-text");

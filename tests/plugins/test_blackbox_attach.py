@@ -309,7 +309,7 @@ def test_attach_openclaw_writes_blackbox_block(fake_env):
 
     data = json.loads((ws / "openclaw.json").read_text())
     plugins = data["plugins"]
-    assert "blackbox" in plugins["allow"]
+    assert "allow" not in plugins   # no allow-list of the person's: none is made, every plugin still loads (BB-156)
     entry = plugins["entries"]["blackbox"]
     assert entry["enabled"] is True
     assert entry["hooks"]["allowConversationAccess"] is True
@@ -344,7 +344,7 @@ def test_attach_openclaw_is_idempotent(fake_env):
     assert second["changed"] is False
     assert before == after
     data = json.loads(after)
-    assert data["plugins"]["allow"].count("blackbox") == 1
+    assert list(data["plugins"]["entries"]).count("blackbox") == 1 and "allow" not in data["plugins"]
 
 
 def test_attach_openclaw_dry_run_writes_nothing(fake_env):
@@ -1010,13 +1010,15 @@ def test_status_lists_attached_agents_with_attach_own_check(monkeypatch, tmp_pat
 
     commented = tmp_path / "workspace"
     commented.mkdir()
-    (commented / "openclaw.json").write_text('{\n  // my agents\n  "plugins": {"allow": ["blackbox",],},\n}\n',
-                                             encoding="utf-8")
+    (commented / "openclaw.json").write_text(
+        '{\n  // my agents\n  "plugins": {"allow": ["other", "blackbox",], entries: {blackbox: {enabled: true}},},\n}\n',
+        encoding="utf-8")
     named_file = tmp_path / "custom-openclaw.json5"
-    named_file.write_text('{"plugins": {"allow": ["blackbox"]}}', encoding="utf-8")
+    named_file.write_text('{"plugins": {"entries": {"blackbox": {"enabled": true}}}}', encoding="utf-8")   # no list
     off = tmp_path / "off"
     off.mkdir()
-    (off / "openclaw.json").write_text('{"plugins": {"allow": ["other"]}}', encoding="utf-8")
+    (off / "openclaw.json").write_text('{"plugins": {"allow": ["other"], "entries": {"blackbox": {"enabled": true}}}}',
+                                       encoding="utf-8")   # a list that leaves Blackbox out: OpenClaw does not load it
     home = tmp_path / "hermes-home"
     home.mkdir()
     (home / "config.yaml").write_text("plugins:\n  enabled:\n    - blackbox\n", encoding="utf-8")

@@ -2,7 +2,7 @@
 // (`/sdk/core/core.js`, served by the engine itself) over the browser's own fetch.
 //
 //   import { engine } from "/v1-client.js";
-//   const page = await engine().findings.recent({ limit: 20 });
+//   const page = await engine().findings.list({ limit: 20 });
 //
 // WHY the page derives the bearer itself: on v1 the raw change token is not a credential; every owner program shows
 // the bearer HMAC-SHA256(token, "blackbox-bearer/v1") instead. The page already holds the token (`/api/session`,

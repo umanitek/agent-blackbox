@@ -152,7 +152,7 @@ def test_the_graph_status_reaches_the_view_without_the_places_it_names(v1, monke
 @pytest.mark.browser_pairing
 def test_the_viewer_key_from_an_agents_process_is_refused_on_the_old_routes_and_recorded(v1, monkeypatch):
     recorded = []
-    monkeypatch.setattr(load_blackbox("audit"), "record", lambda **kwargs: recorded.append(kwargs))
+    monkeypatch.setattr(load_blackbox("audit"), "record_for", lambda framework, **kwargs: recorded.append(kwargs))   # S1's rows name their agent
     headers = {"X-Blackbox-Token": _viewer_key(v1)}
     v1.client.cookies.clear()
     as_agent(v1)

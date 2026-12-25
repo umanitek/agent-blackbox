@@ -2253,7 +2253,7 @@ function FindingModal({ row, onClose }) {
         jsx(DetailGrid, {
           rows: [
             ['Detected', dateFull(finding.time || finding.ts || finding.timestamp)],
-            ['Agent', cap(finding.framework || 'hermes')],
+            ['Agent', finding.framework === 'unidentified' ? 'A program Blackbox could not identify' : cap(finding.framework || 'hermes')],
             ['Tool', finding.tool_name || finding.tool, true],
             ['Trigger', TRIGGERS[String(finding.event || '')] || finding.event],
             ['Seen', seen],

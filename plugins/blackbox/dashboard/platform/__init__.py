@@ -5,7 +5,9 @@ A dashboard started by hand (``blackbox dashboard``) while the system service ru
 service's own process (``command._replace_existing_dashboard``) and then run outside the service's limits and
 restarts. Where an OS has such a service, its module hands the start to it and this process exits.
 
-Contract, one function per OS module: ``start_through_service(port) -> str`` answers :data:`HANDED` when the
+Contract, two functions per OS module. ``listener_marks(sockets) -> list[dict]``: the kernel's marks of the dashboard's
+own listening sockets (Linux: inode and ``SO_COOKIE``) for its record, [] where the OS has none or one can not be read.
+``start_through_service(port) -> str`` answers :data:`HANDED` when the
 service manager now starts (or restarts) the dashboard and the caller must exit without touching the port, or
 ``"run-here: <why>"`` when the caller starts it itself. Never silently nothing (LES-160).
 
@@ -31,12 +33,12 @@ import sys
 HANDED = "handed"
 
 if sys.platform.startswith("linux"):
-    from .linux import start_through_service
+    from .linux import listener_marks, start_through_service
 elif sys.platform == "darwin":
-    from .macos import start_through_service
+    from .macos import listener_marks, start_through_service
 elif sys.platform.startswith("win"):
-    from .windows import start_through_service
+    from .windows import listener_marks, start_through_service
 else:
-    from .unsupported import start_through_service
+    from .unsupported import listener_marks, start_through_service
 
 __all__ = ["HANDED", "start_through_service"]

@@ -5,7 +5,7 @@ Usage::
 
     sdk = bundled_sdk.client()
     bb = bundled_sdk.connect()         # this install's engine; never raises when no engine answers: bb.running is False
-    if bb.running and bb.scope == "owner": bb.approvals.waiting()   # owner calls need the key: scope says so
+    if bb.running and bb.scope == "owner": bb.approvals.list()   # owner calls need the key: scope says so
 
 WHY loaded under a private name (:data:`PACKAGE`) and never by putting its folder on ``sys.path``: a person may have
 another ``blackbox`` package installed (an older SDK, or something else by that name); the plugin must use the client
