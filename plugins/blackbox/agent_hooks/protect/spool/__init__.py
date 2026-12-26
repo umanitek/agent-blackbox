@@ -14,8 +14,10 @@ Security, said plainly: the spool folder is one the sandbox leaves writable, so 
 write, change or delete files in it. Therefore:
 
 * nothing in a spooled file is trusted: each event is judged again here by the same checks
-  (``events.judge``) and only the decision the agent was TOLD is kept from the file — a refusal
-  stays a refusal ("allowed then, refused now" is recorded as too late: the action ran). A forged
+  (``events.judge``) and only the decision the agent was TOLD and the mode it was made in are kept from
+  the file — a refusal stays a refusal ("allowed then, refused now" is recorded as too late: the action
+  ran), and the mode of NOW changes neither what refused it nor what was let pass (:func:`_mode`); a mode
+  that would not have refused what was refused is not believed (:func:`_judged`). A forged
   file can at most make Blackbox record a judgement of a call the agent could have made anyway;
   nothing of it leaves the machine (agent-hook findings are never shared);
 * a refusal's journal mark whose file is gone before the replay read it is itself recorded, as a
@@ -43,12 +45,16 @@ import stat
 import threading
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from ....kernel import constants
+from ....kernel import action_context, constants
 from ....kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
 from ....kernel.bounded_files import read_json_object, write_json_object
+from ....kernel.config import Mode
 from ..judge_here import JOURNAL_TAG, MAX_SPOOLED, MAX_SPOOLED_BYTES, NOT_CHECKED_IN_TIME, UNSPOOLED
+
+if TYPE_CHECKING:
+    from .. import events
 
 logger = logging.getLogger(__name__)
 
@@ -115,9 +121,9 @@ def _open_folder() -> Optional[Folder]:
     return handle
 
 
-def _take(where: Folder, name: str) -> Optional[dict[str, Any]]:
-    """The event in spool file *name* (None when it is not one the runner wrote), deleted first —
-    so a file that breaks the replay is never replayed twice."""
+def _take_bytes(where: Folder, name: str, limit: int) -> Optional[bytes]:
+    """What the person's regular file *name* holds (b"" when it is not one, or holds more than *limit*), the file
+    deleted; None when it is missing, a link, or can not be deleted (not ours to delete: not ours to record)."""
     path, dir_fd = (name, where) if isinstance(where, int) else (os.path.join(where, name), None)
     try:
         file = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), dir_fd=dir_fd)
@@ -125,34 +131,86 @@ def _take(where: Folder, name: str) -> Optional[dict[str, Any]]:
         return None
     try:
         info = os.fstat(file)
-        raw = os.read(file, MAX_SPOOLED_BYTES + 1) if stat.S_ISREG(info.st_mode) and info.st_uid == _ME else b""
+        raw = os.read(file, limit + 1) if stat.S_ISREG(info.st_mode) and info.st_uid == _ME else b""
     finally:
         os.close(file)
     try:
         os.unlink(path, dir_fd=dir_fd)
     except OSError:
-        return None   # not ours to delete: not ours to record
+        return None
+    return raw if len(raw) <= limit else b""
+
+
+def take_note(name: str, limit: int = 64) -> Optional[str]:
+    """The short text file *name* in the spool folder, read as every spooled file is and deleted; None without one."""
+    where = _open_folder()
+    if where is None:
+        return None
     try:
-        entry = json.loads(raw.decode("utf-8")) if 0 < len(raw) <= MAX_SPOOLED_BYTES else None
+        raw = _take_bytes(where, name, limit)
+    finally:
+        if isinstance(where, int):
+            os.close(where)
+    return None if raw is None else raw.decode("utf-8", "replace").strip()
+
+
+def _take(where: Folder, name: str) -> Optional[dict[str, Any]]:
+    """The event in spool file *name* (None when it is not one the runner wrote), deleted first —
+    so a file that breaks the replay is never replayed twice."""
+    raw = _take_bytes(where, name, MAX_SPOOLED_BYTES)
+    try:
+        entry = json.loads(raw.decode("utf-8")) if raw else None
     except ValueError:
         return None
     return entry if isinstance(entry, dict) and isinstance(entry.get("body"), dict) else None
 
 
+def _mode(entry: dict[str, Any], refused: bool) -> str:
+    """The mode a spooled event is judged again in: the one it was decided in. WHY (BB-356, BB-289): judged in the mode
+    of now, a refusal made in Block named no reason once the person had switched to Audit, so it never reached the
+    protection log; and a call Audit let pass was told, in Block, as one Blackbox could not stop in time.
+    No mode in the note (an older hook's, or a call not checked in time): a refusal is read as Block's, so what was found
+    in it is named; anything else in the mode of now ("")."""
+    said = entry.get("mode")
+    if said in list(Mode):   # the note is the agent's to write: one of the two modes, or nothing
+        return str(said)
+    return Mode.BLOCK.value if refused else ""
+
+
+def _judged(entry: dict[str, Any], refused: bool) -> Optional[events.Judged]:
+    """A spooled event judged again, in the mode it was decided in; None when there is nothing to record.
+
+    WHY a *refused* one that mode lets pass is judged once more in Block: the note is the agent's to write, and one word
+    changed in it ("block" to "audit") would take its refusal off the protection log. No mode refuses less than Audit, so the
+    note's mode was not the one it was refused in. The second judgement goes without the call's id, or it is
+    taken for the call just answered and nothing is recorded; the row keeps the id.
+    Judged as the hook judged it (``judge_here``): the call ended long ago, so the person is never asked to allow it."""
+    from .. import events   # late: events imports the guard
+    body, mode = entry["body"], _mode(entry, refused)
+    with action_context.decided_in(mode):
+        _answer, judged = events.judge_here(body)
+    if judged is None or judged.blocked or not refused or mode == Mode.BLOCK.value:
+        return judged
+    with action_context.decided_in(Mode.BLOCK.value):
+        _answer, again = events.judge_here({**body, "tool_call_id": ""})
+    return judged if again is None else replace(again, event={**again.event, "tool_call_id": judged.event["tool_call_id"]})
+
+
 def _record(entry: dict[str, Any]) -> bool:
-    """Judge a spooled event again and record it with the decision the agent was told."""
+    """Judge a spooled event again, in the mode it was decided in, and record it with the decision the agent was told."""
     from .. import events   # late: events imports the guard
     if "broken" in entry:   # WHY dropped: any process that can write the spool can write one, and the HIGH it would raise
         # mutes that hour's real alert for the same cause. The hook's own news comes over its proven connection instead.
         logger.warning("blackbox: a spooled note claiming Blackbox does not work was dropped: only the hook's own connection carries that")
         return False
+    refused = entry.get("late") is True or entry.get("decided") == "block"
     try:
-        _answer, judged = events.judge(entry["body"])
+        judged = _judged(entry, refused)
     except ValueError:
         return False   # not an event: nothing to record
     if judged is None:
         return False
-    if entry.get("late") is True or entry.get("decided") == "block":   # the agent was refused
+    if refused:
         message = NOT_CHECKED_IN_TIME if entry.get("late") is True else str(judged.verdict.get("message") or AWAY_MESSAGE)
         judged = replace(judged, verdict={**judged.verdict, "decision": "block", "message": message}, blocked=True, decision="block")
     elif judged.blocked:   # allowed then (the judgement did not refuse it), refused now: the action ran
@@ -290,4 +348,4 @@ def _replay() -> int:
     return recorded
 
 
-__all__ = ["AWAY_MESSAGE", "MAX_REMOVED_FINDINGS", "NOT_READ_EVENT", "NOT_READ_ID", "REMOVED_EVENT", "REMOVED_ID", "folder", "replay"]
+__all__ = ["AWAY_MESSAGE", "MAX_REMOVED_FINDINGS", "NOT_READ_EVENT", "NOT_READ_ID", "REMOVED_EVENT", "REMOVED_ID", "folder", "replay", "take_note"]

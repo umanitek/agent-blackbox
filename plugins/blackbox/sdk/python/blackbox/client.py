@@ -25,7 +25,7 @@ How a connection is made, in order:
    why: no secret is sent at all.
 4. **Version.** An engine older than :data:`MIN_ENGINE_VERSION` is :class:`EngineTooOld`.
 
-When no engine answers (nothing listens, or not in time), or it is still starting, ``connect()`` still returns a
+When no engine answers (nothing listens, only an ordinary site, or not in time), or it is starting, ``connect()`` returns a
 client: ``running`` is False, ``why_not_running`` says why, ``check()`` follows ``on_unavailable``, and any other call
 connects again or raises :class:`errors.EngineNotRunning`. An engine that answers but can not prove itself, or is too
 old, IS an error at ``connect()``: it is wrong, not down. Pass ``home=`` (or ``BLACKBOX_HOME``) for an owner client
@@ -176,7 +176,8 @@ class AgentClient:
         program that skips it is protected only by Blackbox's hooks and sandbox. When it can not get a
         verdict, ``checked`` is False and ``reason`` says why:
 
-        * nothing listens (or no record), or the engine is still starting: *on_unavailable* (default: the client's
+        * nothing listens (or no record), an ordinary site answers instead of an engine, or the engine is still
+          starting: *on_unavailable* (default: the client's
           ``options.on_unavailable``, "allow" — fail-open: Blackbox broken never stops the work);
         * the engine was reached and gave anything but a verdict, connecting or checking (late, an error, a
           half-formed answer, a connection that ended without one, an engine that can not prove itself): ``block``.
@@ -199,7 +200,8 @@ class AgentClient:
         except (errors.EngineNotRunning, errors.EngineStarting) as failure:   # gone, or answered "not ready yet"
             return _unchecked(fallback, failure.code)
         except errors.BlackboxError as failure:
-            return _unchecked(BLOCK, failure.code)
+            return _unchecked(BLOCK, failure.code, why=_NAME_REFUSED.format(name=agent, bare=(agent or "").partition(":")[2])
+                              if failure.code == "agent_not_trusted" else "")
         try:   # WHY: a verdict that is not the contract (a finding without its id) is a block, never a raise
             verdict = Verdict.from_json(answer.body)
         except (errors.EngineError, TypeError, ValueError):
@@ -314,9 +316,16 @@ class Client(AgentClient):
         return namespaces.OwnerThreats(self)
 
 
-def _unchecked(decision: str, reason: str) -> Verdict:
+#: What a refused agent name means and what to do. WHY the client's own words and not the engine's message: an
+#: agent client holds no key, so the program that answered is not proven to be Blackbox.
+_NAME_REFUSED = (". The agent name {name} is not registered for this program. Register it first: run this program once with "
+                 "the owner's client, blackbox.connect() without as_agent=True, and make one check under the name. If "
+                 "another program already has the name, free it with `blackbox forget-agent {bare}`")
+
+
+def _unchecked(decision: str, reason: str, *, why: str = "") -> Verdict:
     return Verdict(decision=decision, checked=False, reason=reason,
-                   message="Blackbox could not judge this call" + (": refused" if decision == BLOCK else ""))
+                   message="Blackbox could not judge this call" + (": refused" if decision == BLOCK else "") + why)
 
 
 # WHY overloads: the owner's calls (``bb.settings``, ``bb.approvals``) must type-check from the plain ``connect()``

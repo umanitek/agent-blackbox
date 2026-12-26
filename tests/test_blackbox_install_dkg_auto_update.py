@@ -14,14 +14,19 @@ These run the installer's real config writer on a temporary node home.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from tests.test_blackbox_install_all_or_nothing import _run, _sandbox
+from tests.test_blackbox_install_all_or_nothing import REPO, _run, _sandbox
 from tests.test_blackbox_install_llm_setup import _extract_unix_config_writer
+
+
+#: Off, and no version check either: `enabled: false` alone still asks the npm registry every 30 minutes (TEL-01).
+OFF = {"enabled": False, "source": "monorepo"}
 
 
 def _write_config(home: Path) -> tuple[dict, subprocess.CompletedProcess[str]]:
@@ -48,7 +53,7 @@ def test_an_entry_already_there_is_turned_off_and_said(tmp_path, entry):
 
     assert config["autoUpdate"]["enabled"] is False
     if isinstance(entry, dict):
-        assert {**config["autoUpdate"], **entry, "enabled": False} == config["autoUpdate"]   # its other settings stay
+        assert config["autoUpdate"] == {**entry, **OFF}   # its other settings stay
     assert "auto-update is now off" in result.stderr and str(home / "config.json") in result.stderr
     assert result.stdout.strip() == "changed"   # the one word the installer reads
 
@@ -62,14 +67,14 @@ def test_auto_update_a_person_turns_on_afterwards_stays_on(tmp_path):
 
     for _ in range(2):   # and on every later run
         kept, result = _write_config(home)
-        assert kept["autoUpdate"]["enabled"] is True
+        assert kept["autoUpdate"] == {"enabled": True}   # our source would keep the node from updating
         assert "auto-update stays on" in result.stderr
 
 
 def test_a_choice_made_on_a_new_node_is_respected_too(tmp_path):
     home = tmp_path / ".dkg"
     config, result = _write_config(home)
-    assert config["autoUpdate"] == {"enabled": False} and result.stderr == ""
+    assert config["autoUpdate"] == OFF and result.stderr == ""
 
     config["autoUpdate"]["enabled"] = True
     (home / "config.json").write_text(json.dumps(config), encoding="utf-8")
@@ -80,8 +85,16 @@ def test_a_second_run_with_it_off_changes_and_says_nothing(tmp_path):
     home = tmp_path / ".dkg"
     _write_config(home)
     config, result = _write_config(home)
-    assert config["autoUpdate"] == {"enabled": False}
+    assert config["autoUpdate"] == OFF
     assert result.stdout.strip() == "unchanged" and result.stderr == ""
+
+
+def test_an_upgrade_from_off_alone_stops_the_version_check_too(tmp_path):
+    """What every install before 1.10.0 wrote, its mark included."""
+    home = _node(tmp_path, {"enabled": False})
+    (home / ".blackbox-auto-update-off").write_text("off", encoding="utf-8")
+    config, result = _write_config(home)
+    assert config["autoUpdate"] == OFF and result.stderr == ""
 
 
 def test_a_rolled_back_run_leaves_no_mark_behind(tmp_path):
@@ -105,3 +118,24 @@ false
     assert result.returncode != 0 and "changed" in result.stdout
     assert {p.name for p in home.iterdir()} == before
     assert json.loads((home / "config.json").read_text(encoding="utf-8")) == {"autoUpdate": {"enabled": True}}
+
+
+def _windows_auto_update(data: dict) -> dict:
+    """The Windows installer's own auto-update step, taken from its config writer and run on *data*."""
+    text = (REPO / "scripts" / "blackbox-install.ps1").read_text(encoding="utf-8-sig")
+    step = re.search(r'^data\["syncContextGraphPriorities"\] = priorities\n(?P<code>.*?)^data\["chain"\]', text, re.MULTILINE | re.DOTALL)
+    assert step is not None
+    exec(step["code"], {"data": data})
+    return data
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ({}, OFF),
+    ({"autoUpdate": {"enabled": False}}, OFF),
+    ({"autoUpdate": {"enabled": False, "checkIntervalMinutes": 5}}, {**OFF, "checkIntervalMinutes": 5}),
+    ({"autoUpdate": OFF}, OFF),
+    ({"autoUpdate": {"enabled": True, "source": "monorepo"}}, {"enabled": True}),
+    ({"autoUpdate": {"enabled": True, "source": "npm"}}, {"enabled": True, "source": "npm"}),
+], ids=["fresh", "upgrade", "other settings stay", "again", "turned on since", "a person's on"])
+def test_the_windows_installer_stops_the_version_check_too(before, after):
+    assert _windows_auto_update(json.loads(json.dumps(before)))["autoUpdate"] == after

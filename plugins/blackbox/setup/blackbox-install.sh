@@ -510,8 +510,9 @@ blackbox_helper() {
 }
 
 # The node unit's memory lines below 8 GB (empty on 8 GB and up): Oxigraph runs as the node's child,
-# so the cap holds both; MemoryHigh reclaims first, MemoryMax keeps a kill inside Blackbox's cgroup.
-# The cap is the backstop; two lines make a kill both rarer and cheaper (BB-028, round 6):
+# so the cap holds both and MemoryMax keeps a kill inside Blackbox's cgroup. No MemoryHigh: over it the
+# kernel stalls node and store together until the node's supervisor kills the node (BB-LINUX-158,
+# sync/process_limits.py). The cap is the backstop; the other lines make a kill rarer and cheaper (BB-028, round 6):
 #   MALLOC_ARENA_MAX - the pinned Oxigraph (0.5.8, linux_gnu) allocates through glibc malloc, which
 #     gives each of RocksDB's busy threads its own arena (up to 8 per core); freed memory stays in
 #     them as anonymous memory. Two arenas hold the store's anonymous growth to what it uses.
@@ -519,11 +520,17 @@ blackbox_helper() {
 #     it, so a store killed at the cap took the node down and its sync with it. With continue the
 #     node lives, respawns its store (DKG's Oxigraph supervisor) and its durable sync resumes from
 #     its checkpoints. A killed node still restarts (Restart=on-failure).
+#   DKG_CATCHUP_MAX_CONCURRENT_PEERS - how many peers the node reads the graph's shared memory from at once.
+#     The node reads it ONLY from the environment (default 4). Without this line the service ran 3 at a time:
+#     they filled its sync slots, re-read up to 1.4 million rows into memory and timed out, while the verified
+#     download waited with nothing running: about 120 of 2,815 assets an hour (4 GB, 2026-12-25). Holding shared
+#     memory back is no way out: after a restart the node itself starts a catch-up that includes it.
 blackbox_dkg_memory_cap_lines() {
     local malloc_arenas=2
-    [ -n "${BLACKBOX_DKG_MEMORY_HIGH_MB:-}" ] && [ -n "${BLACKBOX_DKG_MEMORY_MAX_MB:-}" ] || return 0
-    printf 'MemoryHigh=%sM\nMemoryMax=%sM\nOOMPolicy=continue\nEnvironment=MALLOC_ARENA_MAX=%s\n' \
-        "$BLACKBOX_DKG_MEMORY_HIGH_MB" "$BLACKBOX_DKG_MEMORY_MAX_MB" "$malloc_arenas"
+    [ -n "${BLACKBOX_DKG_MEMORY_MAX_MB:-}" ] || return 0
+    printf 'MemoryMax=%sM\nOOMPolicy=continue\nEnvironment=MALLOC_ARENA_MAX=%s\n' \
+        "$BLACKBOX_DKG_MEMORY_MAX_MB" "$malloc_arenas"
+    printf 'Environment=DKG_CATCHUP_MAX_CONCURRENT_PEERS=%s\n' "${BLACKBOX_DKG_CATCHUP_MAX_CONCURRENT_PEERS:-1}"
 }
 
 blackbox_store_port_tool() {
@@ -558,10 +565,9 @@ prepare_blackbox_dkg_process_environment() {
     # The node's memory cap below 8 GB (sync/process_limits.memory_cap, BB-PENDING-980c58): the
     # systemd unit carries it, so the store's growth in a first sync is held inside Blackbox's cgroup.
     local cap=""
-    BLACKBOX_DKG_MEMORY_HIGH_MB="" BLACKBOX_DKG_MEMORY_MAX_MB=""
-    if cap="$("$VENV_DIR/bin/python" "$helper" memory-cap)" && [[ "$cap" =~ ^[1-9][0-9]*\ [1-9][0-9]*$ ]]; then
-        BLACKBOX_DKG_MEMORY_HIGH_MB="${cap%% *}"
-        BLACKBOX_DKG_MEMORY_MAX_MB="${cap##* }"
+    BLACKBOX_DKG_MEMORY_MAX_MB=""
+    if cap="$("$VENV_DIR/bin/python" "$helper" memory-cap)" && [[ "$cap" =~ ^[1-9][0-9]*$ ]]; then
+        BLACKBOX_DKG_MEMORY_MAX_MB="$cap"
     fi
     # Record them so Blackbox's own node restarts (blackbox sync, the dashboard)
     # relaunch with the same limits (sync/process_limits.py). Not fatal: without
@@ -1621,17 +1627,22 @@ data["syncContextGraphPriorities"] = priorities
 # whatever the registry serves next. The node reads every entry but `enabled: false` as on, and
 # nothing says who wrote one. So one found on is turned off ONCE, and said; the mark records that
 # Blackbox did it. Found on again beside the mark, somebody turned it on since: their choice, kept.
+# WHY "monorepo": with `enabled: false` alone DKG 10.1.2 still asks the npm registry for a newer version
+# every 30 minutes; this source starts no check. Never "git": turned on later, it follows the DKG GitHub branch.
+NO_VERSION_CHECK_SOURCE = "monorepo"
 auto_update_mark = home / ".blackbox-auto-update-off"
 auto_update = data.get("autoUpdate")
 auto_update_settings = auto_update if isinstance(auto_update, dict) else {}
 auto_update_on = auto_update is not None and auto_update_settings.get("enabled") is not False
 if auto_update_on and auto_update_mark.exists():
+    if auto_update_settings.get("source") == NO_VERSION_CHECK_SOURCE:
+        del auto_update_settings["source"]   # ours: left in, updates would silently stay off
     print(f"The DKG node's auto-update stays on, as it was set in {cfg_path}.", file=sys.stderr)
 else:
-    data["autoUpdate"] = {**auto_update_settings, "enabled": False}
+    data["autoUpdate"] = {**auto_update_settings, "enabled": False, "source": NO_VERSION_CHECK_SOURCE}
     if auto_update_on:
         print("The DKG node's auto-update is now off: Blackbox installs one DKG release and checks it. "
-              f"To keep auto-update on, set autoUpdate.enabled to true in {cfg_path}; "
+              f"To keep auto-update on, set autoUpdate.enabled to true and remove autoUpdate.source in {cfg_path}; "
               "the installer will not turn it off again.", file=sys.stderr)
 data["chain"] = {
     "type": "evm",
@@ -4287,6 +4298,31 @@ node_library_present() {
     return 1
 }
 
+# How long apt-get waits for another program's package install (a new machine updates itself at its first
+# boot, BB-LINUX-173), and the pause before the second try.
+BLACKBOX_PACKAGE_LOCK_WAIT_SECONDS=120
+BLACKBOX_PACKAGE_RETRY_PAUSE_SECONDS=10
+
+# Install Node's system library with the package command given ("$@", run through sudo at the terminal):
+# 0 when the linker then lists it. A first failure is tried once more, for apt-get after reading its package
+# lists again (a new machine's can be missing or old). A refused sudo is not asked twice. When it still fails
+# it prints the last lines the command said, for the caller to show. Its messages go to stderr.
+install_node_library() {
+    local try said=""
+    for try in 1 2; do
+        if [ "$try" = 2 ]; then
+            step "That did not work; trying once more in $BLACKBOX_PACKAGE_RETRY_PAUSE_SECONDS seconds" >&2
+            sleep "$BLACKBOX_PACKAGE_RETRY_PAUSE_SECONDS"
+            [ "$1" != apt-get ] || sudo_with_tty apt-get update >/dev/null 2>&1 || true
+        fi
+        said="$(sudo_with_tty "$@" 2>&1)" || true
+        if node_library_present; then return 0; fi
+        [ "$(id -u)" = 0 ] || "$(system_sudo)" -n true 2>/dev/null || break
+    done
+    printf '%s\n' "$said" | tr '\r' '\n' | grep -v '^[[:space:]]*$' | tail -n 5 || true
+    return 1
+}
+
 # Linux: the Node that Hermes's setup stages links libatomic.so.1, which a minimal or desktop
 # install may lack (BB-LINUX-129: Ubuntu 24.04 arm64 had none). Hermes's setup tries `sudo -n`, which
 # fails wherever sudo asks a password, so the install went through the helper and a rollback first.
@@ -4300,16 +4336,18 @@ preflight_node_library() {
         ok "Node's library libatomic.so.1: present"
         return 0
     fi
-    local install_command=""
+    local install_command="" lock_wait="" said="" line
     if command -v apt-get >/dev/null 2>&1; then
         install_command="apt-get install -y libatomic1"
+        lock_wait="-o DPkg::Lock::Timeout=$BLACKBOX_PACKAGE_LOCK_WAIT_SECONDS"   # dnf waits by itself
     elif command -v dnf >/dev/null 2>&1; then
         install_command="dnf install -y libatomic"
     fi
     if [ -n "$install_command" ]; then
         step "Node.js needs libatomic.so.1, which this machine lacks: installing it (sudo $install_command); sudo may ask for your password"
+        [ -z "$lock_wait" ] || step "If this machine is installing updates, this waits for them, up to $((BLACKBOX_PACKAGE_LOCK_WAIT_SECONDS / 60)) minutes at a time"
         # shellcheck disable=SC2086 # the command's words are meant to split
-        sudo_with_tty $install_command >/dev/null 2>&1 || true
+        said="$(install_node_library "${install_command%% *}" $lock_wait ${install_command#* })" || true
         "$(system_sudo)" -k 2>/dev/null || true
     fi
     if node_library_present; then
@@ -4317,6 +4355,10 @@ preflight_node_library() {
         return 0
     fi
     err "Node.js needs libatomic.so.1, and this machine does not have it."
+    if [ -n "$said" ]; then
+        step "What the install of it said last:"
+        while IFS= read -r line; do printf '    %s\n' "$line"; done <<<"$said"
+    fi
     step "Install it (Debian/Ubuntu: sudo apt-get install -y libatomic1; Fedora/RHEL: sudo dnf install -y libatomic), then run the installer again."
     exit 1
 }
@@ -4827,6 +4869,25 @@ release_install_lock() {
     return 0
 }
 
+# Blackbox's services that run now, one "<manager> <name>" a line, asked of the service manager itself.
+# WHY not of the node's port (BB-249): a run that looks for the node in another folder or on another port
+# finds none there, and its rollback then left the person's node and read front stopped for good.
+install_services_running() {
+    local label name
+    if command -v launchctl >/dev/null 2>&1; then
+        for label in $BLACKBOX_LAUNCHD_LABELS; do
+            launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 && printf 'launchd %s\n' "$label"
+        done
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        for name in $BLACKBOX_SERVICE_NAMES; do
+            systemctl is-active --quiet "$name" 2>/dev/null && printf 'systemd %s\n' "$name"
+            systemctl --user is-active --quiet "$name" 2>/dev/null && printf 'systemd-user %s\n' "$name"
+        done
+    fi
+    return 0
+}
+
 install_record_begin() {
     local path
     INSTALL_RECORD_DIR="$(mktemp -d)"
@@ -4873,6 +4934,7 @@ install_record_begin() {
     if blackbox_has_dkg_state && blackbox_dkg_answers 2>/dev/null; then
         : >"$INSTALL_RECORD_DIR/node-was-running"
     fi
+    install_services_running >"$INSTALL_RECORD_DIR/services-running"
     if [ -n "${USER:-}" ] && [ -e "$BLACKBOX_LINGER_DIR/$USER" ]; then
         : >"$INSTALL_RECORD_DIR/linger-was-on"
     fi
@@ -5061,7 +5123,9 @@ rollback_install() {
     rollback_repo_head
     rollback_checkout_layout
     rollback_restart_previous
+    rollback_restart_services
     rollback_restart_dashboard
+    rollback_confirm_services
     # Said only after looking (KI-609's lesson: a check mark is a check, never an assumption).
     local left
     left="$(rollback_leftovers)"
@@ -5083,7 +5147,8 @@ rollback_leftovers() {
         [ -n "$path" ] && install_path_removable "$path" && rollback_left "$path" && printf '%s\n' "$path"
     done <"$INSTALL_RECORD_DIR/absent"
     while IFS="$(printf '\t')" read -r path copy; do
-        if [ -n "$path" ] && install_path_removable "$path" && ! diff -rq "$copy" "$path" >/dev/null 2>&1; then
+        # Not Python's caches: what runs from the restored folder writes them there at once (BB-328).
+        if [ -n "$path" ] && install_path_removable "$path" && ! diff -rq -x __pycache__ "$copy" "$path" >/dev/null 2>&1; then
             printf '%s (not restored)\n' "$path"
         fi
     done <"$INSTALL_RECORD_DIR/saved"
@@ -5320,14 +5385,106 @@ rollback_checkout_layout() {
     return 0
 }
 
+# Whether the service UNIT (blackbox-dkg …) ran before this run, under any manager: a launchd label ends in
+# the systemd unit's name (ai.umanitek.blackbox-dkg).
+rollback_ran_before() {
+    grep -qE -- "[ .]$1\$" "$INSTALL_RECORD_DIR/services-running" 2>/dev/null
+}
+
 # An upgrade whose node was running before runs again on its restored settings: its service
 # re-reads the definition rollback_files put back (a restart would run the failed attempt's).
 rollback_restart_previous() {
-    [ -e "$INSTALL_RECORD_DIR/node-was-running" ] || return 0
-    blackbox_dkg_control reload >/dev/null 2>&1 || blackbox_dkg start >/dev/null 2>&1 ||
-        warn "Could not restart the Blackbox DKG node that was running before."
+    if [ -e "$INSTALL_RECORD_DIR/node-was-running" ]; then
+        blackbox_dkg_control reload >/dev/null 2>&1 || blackbox_dkg start >/dev/null 2>&1 ||
+            warn "Could not restart the Blackbox DKG node that was running before."
+    elif rollback_ran_before blackbox-dkg; then
+        # Its service ran, but not in the folder this run used (BB-249): through the service only. `dkg start`
+        # would start a node in this run's folder, the second one this rollback has just taken away.
+        blackbox_dkg_control reload >/dev/null 2>&1 ||
+            warn "Could not restart the Blackbox DKG node that was running before."
+    fi
     return 0
 }
+
+# Every other service that ran before runs again. The read front is reloaded, not only started: it runs the
+# definition it was loaded with, and this run may have pointed that at a folder that is gone (BB-249). The rest
+# (a curator node's own units) are started when they no longer run; one still running is not interrupted.
+rollback_restart_services() {
+    local manager name action
+    [ -s "$INSTALL_RECORD_DIR/services-running" ] || return 0
+    while read -r manager name; do
+        case "$name" in
+            *blackbox-dkg | *blackbox-dashboard) continue ;;   # rollback_restart_previous, rollback_restart_dashboard
+            blackbox-read-front) action=restart ;;
+            *) action=start ;;
+        esac
+        case "$manager" in
+            launchd) blackbox_launchd_reload "$name" ;;
+            systemd) systemctl daemon-reload; systemctl "$action" "$name" || systemctl is-active --quiet "$name" ;;
+            systemd-user) systemctl --user daemon-reload; systemctl --user "$action" "$name" ;;
+        esac </dev/null >/dev/null 2>&1 || warn "Could not start $name again; it ran before this install attempt."
+    done <"$INSTALL_RECORD_DIR/services-running"
+    return 0
+}
+
+# The URL of the node the restored service definition runs: its DKG_HOME's own port. WHY not this run's
+# BLACKBOX_DKG_DAEMON_URL alone: a run that made a second node carries that one's port (BB-249).
+rollback_node_url() {
+    local file home="" port=""
+    for file in "$HOME/Library/LaunchAgents/$BLACKBOX_DKG_LAUNCHD_LABEL.plist" \
+        "$BLACKBOX_SYSTEMD_DIR/blackbox-dkg.service" "$HOME/.config/systemd/user/blackbox-dkg.service"; do
+        [ -f "$file" ] || continue
+        home="$(sed -nE -e 's/^Environment="?DKG_HOME=([^"]*)"?$/\1/p' \
+            -e 's/.*<key>DKG_HOME<\/key>[[:space:]]*<string>([^<]*)<\/string>.*/\1/p' "$file" |
+            sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' | head -n 1)"
+        [ -z "$home" ] || break
+    done
+    if [ -n "$home" ] && [ -f "$home/config.json" ]; then
+        port="$(sed -nE 's/.*"apiPort"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p' "$home/config.json" | head -n 1)"
+    fi
+    if [ -n "$port" ]; then printf 'http://127.0.0.1:%s' "$port"; else printf '%s' "$BLACKBOX_DKG_DAEMON_URL"; fi
+}
+
+# What ran before is said to run again only after it answered: the node, then a lookup through the read front.
+# The rules are compiled again on the way: a generation compiled while the front was away has no store to ask,
+# and every lookup stayed "could not tell" after the front was back (BB-249).
+rollback_confirm_services() {
+    local url hermes
+    [ -e "$INSTALL_RECORD_DIR/node-was-running" ] || rollback_ran_before blackbox-dkg || return 0
+    url="$(rollback_node_url)"
+    step "Waiting for the DKG node that ran before to answer again (up to $BLACKBOX_DKG_RUNTIME_WAIT_SECONDS seconds) ..."
+    if ! BLACKBOX_DKG_DAEMON_URL="$url" blackbox_answers_within "$BLACKBOX_DKG_RUNTIME_WAIT_SECONDS" blackbox_dkg_answers; then
+        warn "The DKG node that ran before does not answer at $url yet, so packages are not checked against the threat graph. Look again with: blackbox status"
+        return 0
+    fi
+    ok "The DKG node that ran before answers again at $url."
+    rollback_ran_before blackbox-read-front || return 0
+    hermes="${HERMES_BIN:-}"
+    [ -x "$hermes" ] || hermes="$HOME/.local/bin/hermes"
+    if [ -x "$hermes" ] && rollback_compile_rules "$hermes"; then
+        ok "Lookups in the threat graph answer again."
+    else
+        warn "Lookups in the threat graph do not answer yet. Compile the rules again with: blackbox sync"
+    fi
+    return 0
+}
+
+# Compiles the rules again with the restored Blackbox ($1: its hermes). An older Blackbox has no `recompile`
+# (exit 2, its usage): its `sync` compiles them.
+rollback_compile_rules() {
+    local code=0
+    rollback_run_restored "$1" blackbox read-front recompile --wait "$BLACKBOX_READ_FRONT_PROOF_WAIT_SECONDS" || code=$?
+    [ "$code" -eq 2 ] || return "$code"
+    rollback_run_restored "$1" blackbox sync
+}
+
+# Runs a command on the restored settings: this run's node folder and address are taken out of its environment,
+# where they would win over config.yaml.
+rollback_run_restored() (
+    unset BLACKBOX_DKG_HOME BLACKBOX_DKG_URL BLACKBOX_DKG_DAEMON_URL BLACKBOX_DKG_PORT DKG_HOME
+    export HERMES_HOME BLACKBOX_HOME
+    "$@" </dev/null >/dev/null 2>&1
+)
 
 # A dashboard service that existed before this run is restarted once the files are back:
 # it may have loaded this run's code, and would keep running it beside the restored plugin
@@ -5450,7 +5607,7 @@ register_boot_service() {
             if ! unplain="$(blackbox_unit_values_plain "$node_bin_dir" "$BLACKBOX_DKG_OXIGRAPH_PATH_DIR" "$BLACKBOX_SERVICE_SYSTEM_PATH" \
                     "$BLACKBOX_DKG_HOME" "$BLACKBOX_DKG_BIN" "${BLACKBOX_DKG_NODE_OPTIONS// /}" "$BLACKBOX_DKG_STORE_QUEUE_LIMIT" \
                     "$BLACKBOX_DKG_EXACT_BATCH_STREAM_ENABLED" "$BLACKBOX_DKG_VM_RECOVERY_PREFETCH_ENABLED" \
-                    "${BLACKBOX_DKG_MEMORY_HIGH_MB:-}" "${BLACKBOX_DKG_MEMORY_MAX_MB:-}")"; then
+                    "${BLACKBOX_DKG_MEMORY_MAX_MB:-}")"; then
                 warn "The DKG node's boot service was not written: a value it needs holds a character a systemd unit would read as syntax ($(printf '%q' "$unplain")). Install from a folder whose path is ASCII letters, digits and - _ . / only (no space)."
                 return 0
             fi
@@ -5526,6 +5683,10 @@ UNIT
             [ -n "$node_bin_dir" ] || { warn "$no_node"; return 0; }
             # Every Blackbox LaunchAgent runs with Umask 63 (0o077): a file its program makes is the
             # person's alone unless the program sets the mode itself (the audit log, the store, keys).
+            # And as ProcessType Interactive: an agent's command waits on all three (the dashboard's engine
+            # checks it; its lookup goes through the read front to this node's store). Without the key
+            # launchd runs a job below ordinary programs, and on a Mac with every CPU busy each command
+            # waited about 10 s (BB-223). The graph sync steps back by itself (sync/background/argv.py).
             local plist="$HOME/Library/LaunchAgents/$BLACKBOX_DKG_LAUNCHD_LABEL.plist"
             local written="$plist.new.$$"
             mkdir -p "$HOME/Library/LaunchAgents"
@@ -5548,6 +5709,7 @@ UNIT
   </dict>
   <key>RunAtLoad</key><true/>
   <key>Umask</key><integer>63</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardErrorPath</key><string>$(xml_escape "$(blackbox_dkg_launchd_error_log)")</string>
 </dict></plist>
@@ -5812,6 +5974,7 @@ DASHUNIT
   </dict>
   <key>RunAtLoad</key><true/>
   <key>Umask</key><integer>63</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>KeepAlive</key><true/>
 </dict></plist>
 DASHPLIST
@@ -5899,6 +6062,7 @@ register_read_front_service() {
   </dict>
   <key>RunAtLoad</key><true/>
   <key>Umask</key><integer>63</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>KeepAlive</key><true/>
 </dict></plist>
 FRONTPLIST

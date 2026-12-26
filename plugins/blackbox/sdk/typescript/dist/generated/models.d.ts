@@ -212,7 +212,7 @@ export interface SshApproval {
     label?: string;
     origin?: "local" | "organisation" | (string & {});
 }
-/** Whether this machine is frozen, since when and why; at which ``level`` (``trusted``: only approved keys and the organisation's addresses), by which ``organisation`` ("" the person's own), whether it is ``in_effect`` now, and when it lifts by itself (``auto_release_at``, unix seconds; None when it does not). The owner freezes at the trusted level (``shields.network.freeze_machine``) and lifts a freeze (``shields.network.unfreeze``). */
+/** Whether this machine is frozen, since when and why; at which ``level`` (``trusted``: only approved keys and the organisation's addresses), by which ``organisation`` ("" the person's own), and when it lifts by itself (``auto_release_at``, unix seconds; None when it does not). What it does now, part by part: ``agents_paused`` (every AI agent's action is refused); ``in_effect`` (the network is closed, as measured) and why in ``network``: ``in_effect``, ``not_supported`` (Blackbox can not close the network on this system yet), ``waiting`` (not closed yet), ``unconfirmed`` (nothing reports on it), ``failed``, or "" when not frozen. ``detail`` says the same in plain words. A change that was applied means it was asked: read these. The owner freezes at the trusted level (``shields.network.freeze_machine``) and lifts a freeze (``shields.network.unfreeze``). */
 export interface FreezeStatus {
     frozen?: boolean;
     since?: number | null;
@@ -221,6 +221,9 @@ export interface FreezeStatus {
     organisation?: string;
     in_effect?: boolean;
     auto_release_at?: number | null;
+    agents_paused?: boolean;
+    network?: string;
+    detail?: string;
 }
 /** SSH access as Network Shield sees it. *enabled*: the helper reports SSH control in effect now; *sessions*: live sessions into this machine; *keys_waiting*: keys that can log in and are not approved. The Network Shield page's whole view: the stored and effective level and every level there is, the organisation that manages it, why the level would lock everyone out (``refused``, "" when it would not), the helper's control, the keys that can log in (``keys_complete`` False with ``keys_reason`` when they could not all be read), the fingerprints the person approved here (``own_approvals``), stored approvals not in force, the sessions now, recent events and the freeze. */
 export interface SshAccessStatus {

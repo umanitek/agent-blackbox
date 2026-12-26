@@ -18,9 +18,11 @@ from ......kernel import engine_link
 
 from .. import posix_scripts
 from ...permissions.egress_ports import LIVE_FOLDER
+from ..codex_start import SWITCH_ARGUMENTS
 from ..posix_scripts import ONCE_MINUTES, PROJECT_INDEX, RUN_INFIX, quote_shell, with_tools
 from .profile import EGRESS_BEGIN, EGRESS_END, EGRESS_PORT_MARK, PROFILE_SUFFIX, SANDBOX_EXEC
-from .launch import LISTENING, env_sockets_script, exec_function, grants_script, keychains_script, smart_ports_script, strict_home_script
+from .launch import (LISTENING, env_sockets_script, exec_function, grants_script, keychains_script, own_sandbox_script,
+                     smart_ports_script, strict_home_script)
 from .sbpl import REFUSAL_TAG
 
 #: The folder beside the profiles (``<sandbox>/started``) where the launcher records each start by its
@@ -166,7 +168,7 @@ t="$t
 (allow mach-lookup (global-name \\"{LAUNCH_CONTROL}\\"))
 (deny mach-lookup (global-name \\"{LAUNCH_PROBE_PREFIX}$n\\") (with no-report))"
 {env_sockets_script()}port=$(printf '%s\\n' "$r" | /usr/bin/sed -n 's/^{EGRESS_PORT_MARK}\\([0-9][0-9]*\\)$/\\1/p' | /usr/bin/head -n 1)
-{strict_home_script()}{keychains_script()}{smart_ports_script(listening, owner)}{grants_script(python)}{exec_function(python)}if [ -z "$port" ]; then bb_exec {SANDBOX_EXEC} -p "$t" "$@"; fi
+{strict_home_script()}{keychains_script()}{smart_ports_script(listening, owner)}{grants_script(python)}{exec_function(python)}{own_sandbox_script(python)}if [ -z "$port" ]; then bb_codex open "$@"; bb_exec {SANDBOX_EXEC} -p "$t" "$@"; fi
 case $p in */profiles/*) l="${{p%/profiles/*}}/{LIVE_FOLDER}"; {{ /bin/mkdir -p "$l" && echo "$$" >>"$l/$port"; }} 2>/dev/null;; esac
 closed=""
 if {lsof} -nP -a -u "$(/usr/bin/id -u)" -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; then closed="{EGRESS_TAKEN}"
@@ -174,7 +176,7 @@ elif s={quote_shell(status)}; [ -f "$s" ] && [ "$(/usr/bin/stat -f %u "$s")" = {
   closed="{EGRESS_UNHELD}"
 fi
 if [ -n "$closed" ]; then
-  echo "blackbox: $closed" >&2
+  echo "blackbox: $closed" >&2; bb_codex open "$@"
   bb_exec {SANDBOX_EXEC} -p "$(printf '%s\\n' "$t" | /usr/bin/sed "/^(allow network-outbound (remote ip \\"localhost:$port\\"))$/d")" "$@"
 fi
 if /usr/bin/nc -z -G {EGRESS_WAIT_SECONDS} 127.0.0.1 "$port" >/dev/null 2>&1; then
@@ -182,9 +184,10 @@ if /usr/bin/nc -z -G {EGRESS_WAIT_SECONDS} 127.0.0.1 "$port" >/dev/null 2>&1; th
   export HTTPS_PROXY="$u" https_proxy="$u" HTTP_PROXY="$u" http_proxy="$u" ALL_PROXY="$u" all_proxy="$u"
   export NO_PROXY="$local_hosts" no_proxy="$local_hosts"
   [ -n "$GIT_SSH_COMMAND" ] || export GIT_SSH_COMMAND="ssh -o \\"ProxyCommand=/usr/bin/nc -X connect -x 127.0.0.1:$port %h %p\\""
-  bb_exec {SANDBOX_EXEC} -p "$t" "$@"
+  bb_codex limited "$@"
+  {SWITCH_ARGUMENTS}  bb_exec {SANDBOX_EXEC} -p "$t" "$@"
 fi
-echo "blackbox: {EGRESS_OFF}" >&2
+echo "blackbox: {EGRESS_OFF}" >&2; bb_codex open "$@"
 bb_exec {SANDBOX_EXEC} -p "$(printf '%s\\n' "$t" | /usr/bin/sed '/^{EGRESS_BEGIN}$/,/^{EGRESS_END}$/d')" "$@"
 """
 

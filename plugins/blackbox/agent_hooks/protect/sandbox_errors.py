@@ -124,12 +124,19 @@ _WHY = {
 _WHAT = {SETUID: "{name}, a setuid program", APP_DRIVER: "{name}", OPEN_APP: "open",
          SIGNAL: "a signal to a process outside the sandbox", UNSEEN_SIGNAL: "a signal to process {name}", NESTED: "a second sandbox", DOCKER: "Docker", TOOL_FOLDER: "{name}", SIGN_IN: "{name}", LOCAL_PORT: f"a service on {THIS_MACHINE}", FILE: "{name}", STARTUP: "{name}",
          PERSISTENCE: "{name}", DEV_TOKENS: "{name}", SYSTEM_SERVICES: "the session bus", DISPLAY: "the display"}
+KINDS = frozenset({*_WHAT, OWN})   #: every kind there is: what a stored refusal is read back against
+def _script_words(why: str) -> str:
+    """How Node, Ruby, Perl and PHP name a file the system refused, *why* being its words for it (BB-183)."""
+    return (rf"|(?:EPERM|EACCES|EROFS|EBUSY): {why}, \w+ '(?P<node>/[^'\n]+)'" rf"|{why} @ \w+ - \(?(?P<ruby>/[^\n,]+?)(?:\)|,| \(Errno|$)"
+            rf"|'(?P<perl>/[^'\n]+)'\)?(?: for \w+)?: '?{why}" rf"|\((?P<php>/[^()\n]+)\): (?:failed to open \w+: )?{why}")
+
+
 #: zsh: ``(eval):1: operation not permitted: sudo``; bash: ``bash: /usr/bin/sudo: Operation not
 #: permitted``; sandbox-exec itself: ``execvp() of '/bin/ps' failed: Operation not permitted``.
 _EXEC = re.compile(r"operation not permitted: (?P<z>\S+)\s*$|(?:^|\s)(?P<b>/\S+): operation not permitted"
                    r"|execvp\(\) of '(?P<x>[^']+)' failed: operation not permitted"
                    r"|\[Errno 1\] operation not permitted: '(?P<p>/[^']+)'"
-                   r"|unable to access '(?P<q>/[^']+)': operation not permitted", re.IGNORECASE | re.MULTILINE)
+                   r"|unable to access '(?P<q>/[^']+)': operation not permitted" + _script_words("operation not permitted"), re.IGNORECASE | re.MULTILINE)
 _OPEN = Chain("LSOpenURLs", r"\w", r"\(\) failed", r"[^\n]", "error -54", flags=re.IGNORECASE)
 _SIGNAL = re.compile(r"kill(?::\d+:?)? kill (?:-\S+ )?\d+ failed: operation not permitted|kill: \(\d+\) - operation not permitted"
                      r"|kill: \d+: operation not permitted", re.IGNORECASE)
@@ -196,11 +203,11 @@ _LOCAL_PORT = re.compile(r"(?:localhost|127\.0\.0\.1|\[?::1\]?)[^\n]{0,120}(?:op
 #: ``mv: cannot move 'a' to 'b': Device or resource busy``, ``cat: /home/me/Taxes/x: Permission
 #: denied``. A Permission denied is read only inside the person's home (outside it, an ordinary
 #: file permission says the same).
-_WORDS = r"(?P<why{n}>Read-only file system|Device or resource busy|Permission denied)"
+_WORDS = r"(?:Read-only file system|Device or resource busy|resource busy or locked|Permission denied)"
 _LINUX_PLACE = re.compile("|".join([
-    r"'(?P<quoted>/[^'\n]+)'(?: to '[^'\n]*')?: " + _WORDS.format(n=1),
-    r"(?:^|\s)(?P<bare>/[^\s:'\n]+): " + _WORDS.format(n=2),
-    r"\[Errno (?:13|16|30)\] " + _WORDS.format(n=3) + r": '(?P<python>/[^'\n]+)'"]), re.IGNORECASE | re.MULTILINE)
+    r"'(?P<quoted>/[^'\n]+)'(?: to '[^'\n]*')?: " + _WORDS,
+    r"(?:^|\s)(?P<bare>/[^\s:'\n]+): " + _WORDS,
+    r"\[Errno (?:13|16|30)\] " + _WORDS + r": '(?P<python>/[^'\n]+)'"]) + _script_words(_WORDS), re.IGNORECASE | re.MULTILINE)
 _NO_NEW_PRIVILEGES = re.compile(r"^(?P<name>sudo|su|pkexec|doas|crontab|at|passwd|newgrp)\b[^\n]*(?:\"no new privileges\" flag is set"
                                 r"|must be setuid root|cannot set groups|Authentication failure)", re.IGNORECASE | re.MULTILINE)
 _BUS = re.compile(r"Failed to connect to (?:user )?bus|Could not connect: (?:Permission denied|No such file)"
@@ -325,9 +332,7 @@ def refusals(output: str, run: SandboxRun = SandboxRun()) -> list[Refusal]:
     if LINUX:
         found += _linux_refusals(text)
     for match in _EXEC.finditer(text):
-        word = match.group("z") or match.group("b") or match.group("x") or match.group("p") or match.group("q") or ""
-        if word:
-            found.append(_exec_kind(word, text))
+        found.append(_exec_kind(match[match.lastgroup], text))   # each form names one thing
     return list(dict.fromkeys(found))[:MAX_FOUND]
 
 
@@ -340,9 +345,8 @@ def _linux_refusals(text: str) -> list[Refusal]:
         found.append(Refusal(DISPLAY))
     homes = tuple({os.path.expanduser("~").rstrip("/") + "/", os.path.realpath(os.path.expanduser("~")).rstrip("/") + "/"})
     for match in _LINUX_PLACE.finditer(text):
-        path = match.group("quoted") or match.group("bare") or match.group("python")
-        why = match.group("why1") or match.group("why2") or match.group("why3")
-        if why.lower() == "permission denied" and not path.startswith(homes):
+        path = match[match.lastgroup]
+        if "permission denied" in match[0].lower() and not path.startswith(homes):
             continue
         found.append(_exec_kind(path, text))
     return found
@@ -367,11 +371,17 @@ RETRY_WORDS = {
 }
 
 
+def _line(refused: Refusal, agent: str, folder: str) -> str:
+    """:meth:`Refusal.line`, or for a file the person's own folder rule closes, that rule (never "a protected item")."""
+    rule = sandbox_run.folder_rule(refused.name, agent, folder) if refused.kind == FILE else ""
+    return f"{refused.name}): the person's folder rule keeps this folder {rule} for this agent" if rule else refused.line()
+
+
 def note(found: list[Refusal], agent: str = "", folder: str = "") -> str:
     """One line per refusal, "Blackbox's sandbox refused this (<what>): <why>." — "" for none, and
     nothing for what Blackbox's own stand-in already said. When the person is asked about it (*agent* in *folder*,
     ``sandbox_run.retry_route``), the line says how to go on once they allow it."""
-    return " ".join(f"Blackbox's sandbox refused this ({each.line()})." + RETRY_WORDS.get(sandbox_run.retry_route(each.kind, agent, folder), "")
+    return " ".join(f"Blackbox's sandbox refused this ({_line(each, agent, folder)})." + RETRY_WORDS.get(sandbox_run.retry_route(each.kind, agent, folder), "")
                     for each in found if each.kind != OWN)
 
 

@@ -58,7 +58,7 @@ def _loosened_at(before: Settings, after: Settings, permission: Any, scope: Scop
         return None
     what = permission.name + (f" for {named(target)}" if target else "")
     return Worded(f"Let {_who(scope)} use {what} ({'ask you each time' if now is Mode.ASK else 'without asking'}; "
-                  f"was: {was.value})", [scope.project, target])
+                  f"was: {was.value})" + (f": {permission.cost}" if permission.cost_told else ""), [scope.project, target])
 
 
 def loosened(before: Optional[Settings], after: Settings) -> list[str]:

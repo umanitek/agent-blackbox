@@ -8,7 +8,9 @@ Contracts, in both languages:
   title), and stops after ``--max``;
 - every example file is committed and none is ignored;
 - the guarded bot runs an allowed command, refuses a blocked one and says why, fails open when Blackbox is
-  down, and refuses then when ``--fail-closed``.
+  down, and refuses then when ``--fail-closed``;
+- the guarded bot's ``--register`` makes one check under the bot's name with the OWNER's client (what registers a name
+  on the real engine: ``test_blackbox_sdk_docs_own_agent_real``), and says so when Blackbox did not judge it.
 """
 
 from __future__ import annotations
@@ -125,3 +127,15 @@ def test_the_guarded_bot_runs_refuses_and_fails_open_or_closed(language, request
         fake.stop()
         assert _run(language, "guarded_bot", ["ls"], home, app).strip() == "ran: ls"
         assert _run(language, "guarded_bot", ["--fail-closed", "ls"], home, app).strip().startswith("refused:")
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_the_guarded_bot_registers_its_name_with_the_owners_client(language, request):
+    app = request.getfixturevalue("typescript_app") if language == "typescript" else None
+    with FakeEngine() as fake:
+        assert _run(language, "guarded_bot", ["--register"], fake.home, app).strip() == "registered"
+        assert [check["agent"] for check in fake.checked] == ["custom:demo-bot"]
+        assert [scope for operation, scope in fake.calls if operation == "check.run"] == ["owner"]
+        home = fake.home
+        fake.stop()
+        assert _run(language, "guarded_bot", ["--register"], home, app).strip().startswith("not registered: ")

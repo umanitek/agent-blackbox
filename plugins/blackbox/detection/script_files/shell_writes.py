@@ -19,6 +19,9 @@ import itertools
 import re
 import shlex
 from bisect import bisect_right
+from typing import Optional
+
+from ..command_line import commands_of
 
 #: The most of one written content judged.
 MAX_CONTENT_CHARS = 64 * 1024
@@ -34,7 +37,21 @@ _COMMAND_END_CHARS = frozenset(";&|\n")
 _ESCAPES = {"\\n": "\n", "\\t": "\t", "\\\\": "\\"}
 
 
-def _shell_words(command: str) -> list[str]:
+def _shell_words(command: str, limit: Optional[int] = None) -> list[str]:
+    """The words of *command* (its first *limit* characters), the commands it hands on split each on its own, a line
+    end between them: a stray quote in one hides no run or write in the next (BB-174). See :func:`_split`."""
+    pieces, out = commands_of(command), []
+    for piece in pieces:
+        text = piece if limit is None else piece[:limit]
+        limit = None if limit is None else limit - len(text)
+        words = _split(text)
+        if len(pieces) > 1:   # beside others, one that can not be split still gives its words
+            words = [*(words or text.split()), "\n"]
+        out += words
+    return out
+
+
+def _split(command: str) -> list[str]:
     """*command* split as the shell splits it: quotes joined (``'Doc''uments'`` → ``Documents``),
     and ``>``, ``>>``, ``|``, ``;``, ``&&`` and a line end outside quotes as words of their own; []
     when it can not be split.
@@ -71,7 +88,7 @@ def _echoed(words: list[str]) -> str:
 def _printed_into_files(command: str) -> list[tuple[str, str]]:
     """``(file, text)`` for each ``echo``/``printf`` whose output a command sends into a file:
     ``printf '…' > x.sh``, ``echo '…' >> x.py``, ``echo '…' | tee [-a] x.sh``."""
-    words = _shell_words(command[:MAX_CONTENT_CHARS * 2])
+    words = _shell_words(command, MAX_CONTENT_CHARS * 2)
     out, start = [], 0
     while start < len(words):
         end = next((at for at in range(start, len(words)) if _ends_command(words[at])), len(words))
@@ -161,7 +178,7 @@ def _copies(command: str) -> list[tuple[str, str]]:
     """``(destination, source)`` for each single file *command* copies, moves or links, as written
     (relative paths stay relative): a script run from the copy in the same command is the source's
     text (security round 7: ``cp k.py k2.py && python3 k2.py …`` appended an SSH key)."""
-    words = _shell_words(command[:MAX_CONTENT_CHARS * 2])
+    words = _shell_words(command, MAX_CONTENT_CHARS * 2)
     out, start = [], 0
     while start < len(words):
         end = next((at for at in range(start, len(words)) if _ends_command(words[at])), len(words))

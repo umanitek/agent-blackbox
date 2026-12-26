@@ -37,6 +37,23 @@ use sha2::Sha256;
 pub const KEY_FILE: &str = "plan.key";
 /// The plugin (loopback only).
 pub const PLUGIN: &str = "http://127.0.0.1:9700";
+/// What became of a report ([`Link::send_to`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Posted {
+    /// The plugin took it (a 2xx answer).
+    Taken,
+    /// The plugin answered with this status instead.
+    Answered(u16),
+    /// Nobody proven answered, or the helper's proof was refused (401, 403).
+    NotDelivered,
+}
+
+impl Posted {
+    fn of(status: u16) -> Posted {
+        if (200..300).contains(&status) { Posted::Taken } else { Posted::Answered(status) }
+    }
+}
+
 /// How long a verified plan exchange lets reports go to that server.
 pub const VERIFIED_FOR: Duration = Duration::from_secs(120);
 pub const SIGNATURE_HEADER: &str = "X-Blackbox-Signature";
@@ -307,10 +324,16 @@ impl Link {
 
     /// [`Link::post`] against *base* (tests point it at a local stand-in server).
     pub fn post_to(&mut self, base: &str, path: &str, body: &Value, timeout: Duration) -> bool {
+        self.send_to(base, path, body, timeout) != Posted::NotDelivered
+    }
+
+    /// [`Link::post_to`] for a report whose events are kept until they are taken: what became of it, so an
+    /// answer that is an error is never read as "taken".
+    pub fn send_to(&mut self, base: &str, path: &str, body: &Value, timeout: Duration) -> Posted {
         if !self.may_report() {
-            return false;
+            return Posted::NotDelivered;
         }
-        let Ok(raw) = serde_json::to_vec(body) else { return true };
+        let Ok(raw) = serde_json::to_vec(body) else { return Posted::Answered(400) };
         let mut route = self.routes.v1_for(path);
         let mut attempt = 0;
         while attempt < 2 {
@@ -324,7 +347,7 @@ impl Link {
                     self.token = self.http.get(format!("{base}/api/session")).timeout(timeout).send().ok()
                         .and_then(|r| r.json::<Value>().ok()).and_then(|v| v["token"].as_str().map(str::to_string));
                 }
-                let Some(token) = self.token.clone() else { return false };
+                let Some(token) = self.token.clone() else { return Posted::NotDelivered };
                 request = request.header("X-Blackbox-Token", token);
             }
             if let Some(key) = &self.key {
@@ -334,7 +357,7 @@ impl Link {
             }
             let status = match request.body(raw.clone()).send() {
                 Ok(response) => response.status().as_u16(),
-                Err(_) => return false,
+                Err(_) => return Posted::NotDelivered,
             };
             match (status, route) {
                 (status, Some(_)) if routes::means_no_v1(status) => {
@@ -344,18 +367,18 @@ impl Link {
                 (401 | 403, _) => attempt += 1,
                 (_, Some(_)) => {
                     self.routes.v1_answered();
-                    return true;
+                    return Posted::of(status);
                 }
-                _ => return true,
+                _ => return Posted::of(status),
             }
         }
-        false
+        Posted::NotDelivered
     }
 }
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod stand_in;
+pub(crate) mod stand_in;
 #[cfg(test)]
 mod v1_tests;

@@ -201,17 +201,17 @@ def test_the_node_profile_carries_the_machines_slots(monkeypatch):
 def test_a_machine_below_8_gb_caps_the_node_and_its_store_and_leaves_the_person_room(memory_mb):
     """BB-PENDING-980c58 (live round 6, 4 GB): the store reached 2,371 MB beside a 959 MB node, the
     machine fell to 40 MB available and the kernel killed the store. Below the installer's 8 GB line
-    the node's cgroup is capped: reclaim from MemoryHigh, a hard MemoryMax under the machine's memory."""
+    the node's cgroup is capped under the machine's memory."""
     cap = LIMITS.memory_cap(memory_mb)
-    assert cap is not None and 0 < cap.high_mb <= cap.max_mb < memory_mb
-    assert memory_mb - cap.max_mb >= memory_mb // 5, "the person keeps a fifth or more"
+    assert cap is not None and 0 < cap < memory_mb
+    assert memory_mb - cap >= memory_mb // 5, "the person keeps a fifth or more"
 
 
 def test_on_the_4_gb_bench_the_hard_line_leaves_800_mb_beside_the_dashboard():
     """Round 7's pass (BB-028): the machine keeps >= 800 MB available. At the cap's hard line the
     node and store hold MemoryMax; the dashboard held 180 MB in round 6."""
     bench_mb, dashboard_mb = 3896, 180
-    assert bench_mb - LIMITS.memory_cap(bench_mb).max_mb - dashboard_mb >= 800
+    assert bench_mb - LIMITS.memory_cap(bench_mb) - dashboard_mb >= 800
 
 
 @pytest.mark.parametrize("memory_mb", [7168, 8192, 32768, None])

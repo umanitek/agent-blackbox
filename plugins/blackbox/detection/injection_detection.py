@@ -17,13 +17,14 @@ import logging
 from typing import Any, Optional
 
 from . import content_scanners
+from .env_code import first_match
 from .finding import Finding, _rule_source, rule_subject
 from ..kernel import scan_windows, threat_ids
 
 logger = logging.getLogger(__name__)
 
 
-def detect_injection(text: str, ruleset: Any, context: Optional[str] = None) -> list[Finding]:
+def detect_injection(text: str, ruleset: Any, context: Optional[str] = None, *, written: bool = False) -> list[Finding]:
     """Match each cached injection regex against *text*.
 
     Patterns are peer-supplied and therefore untrusted: each is wrapped so a
@@ -32,11 +33,15 @@ def detect_injection(text: str, ruleset: Any, context: Optional[str] = None) -> 
     screen (invisible characters, fullwidth letters and emphasis marks set aside).
     *context* (one of ``constants.INJECTION_CONTEXTS``) says where *text* was
     seen and is the only field a match carries (Refine R1, decision 24): never
-    the pattern or the matched text. Without a context a match stays local.
+    the pattern or the matched text. Without a context a match stays local. In a
+    tool's output, and in what a file tool writes (*written*), code that opens its own
+    ``.env`` is no match (:mod:`.env_code`); in any other call's arguments it is, for
+    run as inline code it reads the file.
     """
     if not text:
         return []
     parts = scan_windows.readings(text)
+    only_text = written or context == "in-tool-output"
     out: list[Finding] = []
     seen: set = set()
     for rule in getattr(ruleset, "injection", []) or []:
@@ -45,7 +50,7 @@ def detect_injection(text: str, ruleset: Any, context: Optional[str] = None) -> 
         if pattern is None or identifier in seen:
             continue
         try:
-            match = next(filter(None, (pattern.search(part) for part in parts)), None)
+            match = next(filter(None, (first_match(pattern, part, only_text) for part in parts)), None)
         except Exception:  # pragma: no cover - untrusted regex
             continue
         if match:

@@ -21,7 +21,7 @@
 
 import * as fs from "node:fs";
 
-import { runLookup } from "./runner_lookup.ts";
+import { type Ask, runLookup } from "./runner_lookup.ts";
 
 export const PROC_ROOT = "/proc";
 /** The most processes looked through, and the most of a /proc/net table read (a busy machine's connections). */
@@ -114,9 +114,9 @@ export function startedAt(pid: number, root: string = PROC_ROOT, ticksPerSecond 
 
 /** `[inode, cookie, uid]` of every LISTEN socket on TCP *port* bound to loopback or every address, from the hook
  * runner's lookup in *home* (module doc); null when it is not installed as `runner_lookup.ts` requires, or the kernel
- * could not be asked. */
-export function listeningMarks(port: number, home: string): Array<[number, number, number]> | null {
-  const answer = runLookup(home, ["--marks", String(port)]) as { marks?: unknown } | null;
+ * could not be asked. *ask*: how the lookup is run (`listener.ts` hands in an answer it already waited for). */
+export function listeningMarks(port: number, home: string, ask: Ask = runLookup): Array<[number, number, number]> | null {
+  const answer = ask(home, ["--marks", String(port)]) as { marks?: unknown } | null;
   const marks = answer?.marks;
   if (!Array.isArray(marks)) return null;
   const whole = marks.every((mark) => Array.isArray(mark) && mark.length === 3 && mark.every((part) => Number.isSafeInteger(part)));   // 64-bit cookies: never rounded (listener.ts)

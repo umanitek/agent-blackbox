@@ -3,7 +3,7 @@
 //! [`watch`]: inbound SSH sessions, whether Remote Login is on, and fingerprints of the login
 //! files. [`logstream`] + [`remote`] (+ [`remote_procs`]): who is in this Mac right now and how —
 //! remote logins as macOS logs them, joined with the inbound sessions on the remote-access ports.
-//! [`exposure`] (listeners the network can reach), [`persistence`] (what starts by itself), [`run_later`] (what runs at a login, a shell or a typed command),
+//! Both judge a service on or off with [`listener`]. [`exposure`] (listeners the network can reach), [`persistence`] (what starts by itself), [`run_later`] (what runs at a login, a shell or a typed command),
 //! [`keychains`] (a person's keychain replaced by another), [`backup_exclusions`] (an item newly excluded from Time Machine), [`tamper`] (DNS / proxy / VPN / firewall / Blackbox's helper changed) and [`posture`] (the
 //! facts behind the posture check) — read by [`super::system_guard`]. [`file_watch`]: File
 //! Shield's real-time file events (FSEvents) — read by [`super::file_shield`].
@@ -14,6 +14,7 @@ pub mod backup_exclusions;
 pub mod exposure;
 pub mod file_watch;
 pub mod keychains;
+pub mod listener;
 pub mod logstream;
 pub mod persistence;
 pub mod posture;
@@ -29,6 +30,7 @@ mod tests {
     /// Every observe source, read at build time: none may name the enforce side.
     const SOURCES: &[(&str, &str)] = &[
         ("observe/watch.rs", include_str!("watch.rs")),
+        ("observe/listener.rs", include_str!("listener.rs")),
         ("observe/logstream.rs", include_str!("logstream.rs")),
         ("observe/remote.rs", include_str!("remote.rs")),
         ("observe/remote_procs.rs", include_str!("remote_procs.rs")),

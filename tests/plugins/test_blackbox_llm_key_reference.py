@@ -65,7 +65,8 @@ def test_saving_a_typed_key_removes_the_variable_name():
 
     settings.write_settings({"llm": {"api_key": FAKE_KEY}})
 
-    assert _stored_llm().get("api_key") == FAKE_KEY and "api_key_env" not in _stored_llm()
+    assert not {"api_key", "api_key_env"} & set(_stored_llm())   # it has a file of its own (host_secrets.reviewer_key)
+    assert config_mod.load_blackbox_config().llm_api_key == FAKE_KEY
 
 
 @pytest.mark.parametrize("name", ["OPENAI API KEY", "1ABC", "$(id)", "ÖPENAI"])

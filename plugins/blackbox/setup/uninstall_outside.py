@@ -106,11 +106,11 @@ def _remove_helper_key(report: list[str]) -> None:
 def _remove_from_agents(plan: UninstallPlan, report: list[str]) -> list[Path]:
     """Detach every agent; returns the Hermes homes where Hermes itself installed the plugin."""
     from ..attach import detach_all, detach_hermes, forget_update_record, is_managed_blackbox_chat_profile   # attach's public entry
-    detach_all(hermes=True, openclaw=True, remove_files=False, dry_run=False)
+    detach_all(hermes=True, openclaw=True, remove_files=False, dry_run=False, remove_command=True)
     hermes_installed: list[Path] = []
     for home in plan.hermes_homes:
         if is_managed_blackbox_chat_profile(home):   # the sweep leaves Blackbox's own chat profile alone
-            detach_hermes(home)
+            detach_hermes(home, remove_command=True)
         config = home / "config.yaml"
         data = yaml_files.load_yaml(config)   # an unreadable config has no entry to remove: never written
         plugins = data.get("plugins")

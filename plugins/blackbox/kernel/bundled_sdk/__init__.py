@@ -4,7 +4,10 @@
 Usage::
 
     sdk = bundled_sdk.client()
-    bb = bundled_sdk.connect()         # this install's engine; never raises when no engine answers: bb.running is False
+    try:
+        bb = bundled_sdk.connect()     # this install's engine; never raises when no engine answers: bb.running is False
+    except sdk.errors.BlackboxError as unusable:   # a program answers on its port, and it is not an engine to use
+        print(bundled_sdk.why_unusable(unusable))
     if bb.running and bb.scope == "owner": bb.approvals.list()   # owner calls need the key: scope says so
 
 WHY loaded under a private name (:data:`PACKAGE`) and never by putting its folder on ``sys.path``: a person may have
@@ -54,10 +57,31 @@ def connect() -> Any:
     WHY the home is given, never found by asking the port: the plugin keeps one engine for every Hermes profile in
     the main Hermes home (``constants.blackbox_home``), and its record names the port it took. Asking the default
     port would find another program there, or nothing while the engine runs on another port. Returns what the
-    client's ``connect`` returns (a client, whose ``running`` says whether the engine answered)."""
+    client's ``connect`` returns (a client, whose ``running`` says whether the engine answered); raises what it raises
+    for a program that answers on the port and can not be used (:func:`why_unusable` words it)."""
     from .. import constants   # imported when used: client() loads the SDK without reading any Hermes setting
 
-    return client().connect(home=constants.blackbox_home())
+    sdk = client()
+    bb = sdk.connect(home=constants.blackbox_home())
+    if not bb.running and bb.why_not_running == sdk.errors.NOT_CONNECTED_WHY[sdk.errors.OtherProgram]:
+        # WHY raised here: to a guarded agent the engine is just not there, but the person must hear that their
+        # dashboard's port is another program's (BB-201).
+        raise sdk.errors.EngineIdentityUnproven("another program answers on the dashboard's port")
+    return bb
 
 
-__all__ = ["PACKAGE", "ROOT", "client", "connect"]
+def why_unusable(error: Any) -> str:
+    """Why the program that answers on the engine's port is not used, in words for the person: *error* is the
+    ``BlackboxError`` :func:`connect` raised. An older engine, else a program that is not trusted (BB-201).
+
+    WHY every other error is one answer: a stranger's error depends on what it happens to answer (no proof, a web
+    page, a 404), and what the person must do is the same. WHY never ``error.message``, for an older engine either:
+    without the owner key nothing is proven, so those words (and the version in them) may be the stranger's own —
+    escape codes, or advice to run something."""
+    if isinstance(error, client().errors.EngineTooOld):
+        return "running, but older than this command; restart it after an upgrade"
+    return ("NOT trusted — a program on the dashboard's port did not prove it is Blackbox. Stop that program, then run "
+            "`blackbox dashboard`; until then do not open the dashboard's address")
+
+
+__all__ = ["PACKAGE", "ROOT", "client", "connect", "why_unusable"]

@@ -14,13 +14,38 @@ INSIDE the Hermes process, so it can say all three exactly:
 Usage::
 
     facts(platform="cli")   # {"cwd": "/Users/me/app", "pid": 4242, "launch": "headless"}
+
+It also knows what of this process runs in Blackbox's sandbox (:func:`entered`), so :func:`refused_in` picks the sandbox's
+refusals out of a tool's output before the audit drops that output (BB-318). They are read by ``agent_hooks``, which the
+guard may not import: the plugin's root hands its reader in (:func:`read_refusals_with`, Strategy).
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Protocol, Sequence
+
+logger = logging.getLogger(__name__)
+
+
+class Cover(Protocol):
+    """What the guard reads of ``shields.enter_hermes_process()``'s answer: which of Hermes' tools the sandbox holds."""
+
+    @property
+    def shells(self) -> bool: ...
+
+    @property
+    def execute_code(self) -> bool: ...
+
+
+#: ``reader(tool_name, output) -> rows``: the sandbox refusals a program tool's output shows, as the audit row keeps them.
+RefusalReader = Callable[[str, str], list[dict[str, str]]]
+_reader: list[RefusalReader] = []
+_cover: list[Cover] = []
+#: Hermes' tool whose Python the sandbox can hold apart from its shells.
+_CODE_TOOL = "execute_code"
 
 #: The command-line options that make a Hermes run a single query with no terminal UI.
 HEADLESS_OPTIONS = ("-q", "--query", "--query-file")
@@ -44,4 +69,27 @@ def facts(platform: str = "", argv: Optional[Sequence[str]] = None) -> dict[str,
             "launch": launch(sys.argv if argv is None else argv, platform)}
 
 
-__all__ = ["HEADLESS_OPTIONS", "facts", "launch"]
+def read_refusals_with(reader: RefusalReader) -> None:
+    """Hands in what reads the sandbox's refusals from an output (one; the last wins)."""
+    _reader[:] = [reader]
+
+
+def entered(cover: Cover) -> Cover:
+    """Remembers what of this process the sandbox holds (the same for all its sessions), and answers it."""
+    _cover[:] = [cover]
+    return cover
+
+
+def refused_in(tool_name: str, result: Any) -> dict[str, Any]:
+    """``{"refused": rows}`` for the audit row when *result* shows the sandbox's refusals; {} for none and outside it."""
+    if not (_reader and _cover and result) or not (_cover[0].shells is True or (tool_name == _CODE_TOOL and _cover[0].execute_code is True)):
+        return {}
+    try:
+        rows = _reader[0](tool_name, result if isinstance(result, str) else str(result))
+    except Exception:   # health: allow BLE001 -- the call is still recorded; only its refusals are not counted, and said
+        logger.warning("blackbox: the sandbox's refusals in a tool's output could not be read", exc_info=True)
+        return {}
+    return {"refused": rows} if rows else {}
+
+
+__all__ = ["HEADLESS_OPTIONS", "entered", "facts", "launch", "read_refusals_with", "refused_in"]

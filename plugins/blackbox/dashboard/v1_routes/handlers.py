@@ -193,12 +193,15 @@ def _threat_lookup(call: Call) -> Any:
             response = answers.error(call.request, 429, "rate_limited", f"too many lookups; try again in {wait} s")
             response.headers["Retry-After"] = str(wait)
             return response
+    from ... import ruleset   # heavy: loaded by the first lookup, as the facade does
     value = call.query.get("value") or ""
     if not value.strip() or len(value) > MAX_VALUE_CHARS:
         return answers.error(call.request, 400, "invalid_request", f"value is one exact value, 1 to {MAX_VALUE_CHARS} characters",
                              param="value")
     try:
         return answers.ok(call.front.threat_lookup(value))
+    except ruleset.UnreadableValue as unread:   # the value, not the graph: the asker corrects it, and is not told to wait
+        return answers.error(call.request, 400, "invalid_request", f"could not tell: {unread}"[:300], param="value")
     except LookupError as unknown:   # could not tell is said so, never answered as clean (LES-PENDING-6de9d4), with why
         why = str(unknown) or "the threat graph could not be asked about this value"   # e.g. still downloading (BB-012)
         return answers.error(call.request, 503, "graph_unavailable", f"could not tell: {why}"[:300])

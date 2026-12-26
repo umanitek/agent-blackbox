@@ -28,9 +28,14 @@ came out empty (LES-146, LES-152). This wrapper:
 4. **Keeps to three workers on a Mac people work on** (:data:`MAC_WORKERS`), whatever
    ``HERMES_TEST_WORKERS`` asks for; fewer is fine. Linux and a macOS VM use what is asked,
    or one worker per CPU. It prints the count it used.
+5. **Carries ``BLACKBOX_LIVE_PROBES=1`` to the tests.** The runner wipes the environment, so the
+   switch was dropped and live tests skipped in a green run. With the switch set, a test that
+   still skips for it fails the run. Live tests act on the machine they run on, so the switch
+   is refused on a Mac that is no VM, and so is any value but ``1``.
 
 Exit status: 0 only when the runner passed, every file reported, and no skip came from a
-missing module. 2 means the list or the interpreter was refused before anything ran.
+missing module or, in a live run, for the live switch. 2 means the list, the interpreter or
+the live switch was refused before anything ran.
 
 This is a stdlib-only script, not a package: nothing in the plugin imports it.
 """
@@ -69,6 +74,9 @@ WORKERS_VARIABLE = "HERMES_TEST_WORKERS"  # what the runner reads its worker cou
 # WHY three: more slowed the Mac for the person and the other sessions on it, and a loaded
 # machine makes timing tests fail that pass alone.
 MAC_WORKERS = 3
+LIVE_VARIABLE = "BLACKBOX_LIVE_PROBES"  # "1" turns the live tests on; they read no other value
+# The runner forwards pytest arguments but not this variable: the plugin sets it in each test process.
+LIVE_ARGUMENTS = ("-p", "tests.plugins._blackbox_live_probes")
 # Once the runner closes its output it is exiting; this only bounds a wedged exit.
 EXIT_TIMEOUT_S = 120
 
@@ -88,6 +96,11 @@ class Skip:
     @property
     def missing_module(self) -> bool:
         return any(marker in self.reason.lower() for marker in MISSING_MODULE_MARKERS)
+
+    @property
+    def not_live(self) -> bool:
+        """A live test that did not run: every one names the switch in its skip reason."""
+        return LIVE_VARIABLE in self.reason
 
 
 # ---------------------------------------------------------------- the list
@@ -169,9 +182,14 @@ def workers(asked: Optional[str]) -> tuple[int, str]:
         wanted = 0
     if wanted < 1:
         raise Refused(f"{WORKERS_VARIABLE} is not a number of workers: {asked}")
-    if wanted > MAC_WORKERS and platform.system() == "Darwin" and _vm_flag() != "1":
+    if wanted > MAC_WORKERS and _is_a_persons_mac():
         return MAC_WORKERS, f" (not {wanted}: at most {MAC_WORKERS} on a Mac that is no VM)"
     return wanted, ""
+
+
+def _is_a_persons_mac() -> bool:
+    """True on a Mac that does not say it is a VM."""
+    return platform.system() == "Darwin" and _vm_flag() != "1"
 
 
 def _vm_flag() -> str:
@@ -183,6 +201,23 @@ def _vm_flag() -> str:
         ).stdout.strip()
     except OSError:
         return ""
+
+
+# ---------------------------------------------------------------- the live switch
+
+
+def live_probes(asked: Optional[str]) -> bool:
+    """Whether this is a live run. *asked* is ``BLACKBOX_LIVE_PROBES`` (None, empty or "0": no).
+
+    Raises :class:`Refused` for a value the tests do not read as on, and on a Mac that is no VM.
+    """
+    if asked in (None, "", "0"):
+        return False
+    if asked != "1":
+        raise Refused(f"{LIVE_VARIABLE} is {asked!r}; the live tests read only 1")
+    if _is_a_persons_mac():
+        raise Refused(f"{LIVE_VARIABLE}=1 on a Mac that is no VM: live tests act on the machine; use a test VM")
+    return True
 
 
 # ---------------------------------------------------------------- the run
@@ -272,17 +307,20 @@ def _file_from_classname(classname: str) -> str:
 
 
 def summarise(files: Sequence[str], reported: Iterable[str], skips: Sequence[Skip],
-              selecting: bool = False) -> list[str]:
+              selecting: bool = False, live: bool = False) -> list[str]:
     """Print the skip reasons and return the problems that make the run not green.
 
     A file that wrote no report is could-not-tell, and that is a problem, unless *selecting*
     is set (``-k``/``-m`` was passed). With a selection, a file whose tests were all
-    deselected is expected to stay silent, so it gets a warning instead.
+    deselected is expected to stay silent, so it gets a warning instead. In a *live* run a test
+    that skipped for the live switch is a problem too: it was asked for and did not run.
     """
     print(f"\n▶ skip reasons ({len(skips)} skipped)")
     for skip in skips:
         print(f"  SKIPPED {skip.file}::{skip.test} — {skip.reason}")
     problems = [f"skipped for a missing module: {s.file}::{s.test}" for s in skips if s.missing_module]
+    if live:
+        problems += [f"live test skipped in a live run: {s.file}::{s.test}" for s in skips if s.not_live]
     silent = sorted(set(files) - set(reported))
     if silent and selecting:
         print("  note: no tests selected in: " + ", ".join(silent))
@@ -305,17 +343,21 @@ def main(argv: Optional[Sequence[str]] = None, repo_root: Optional[Path] = None)
             print(f"  {file}")
         worker_count, note = workers(os.environ.get(WORKERS_VARIABLE))
         print(f"▶ workers: {worker_count}{note}")
+        live = live_probes(os.environ.get(LIVE_VARIABLE))
+        if live:
+            print(f"▶ live run: {LIVE_VARIABLE}=1 is handed to every test process")
+        passthrough = [*args.passthrough, *(LIVE_ARGUMENTS if live else ())]
         python = Path(args.python) if args.python else default_python(root)
         check_python(python)
         with tempfile.TemporaryDirectory(prefix="bb-targeted-") as reports:
-            status = run(runner_command(root, files, args.passthrough, Path(reports)), python, root,
+            status = run(runner_command(root, files, passthrough, Path(reports)), python, root,
                          worker_count)
             reported, skips = read_reports(Path(reports))
     except Refused as refusal:
         print(f"✗ refused: {refusal}", file=sys.stderr)
         return REFUSED
     selecting = any(arg in ("-k", "-m") or arg.startswith(("-k=", "-m=")) for arg in args.passthrough)
-    problems = summarise(files, reported, skips, selecting)
+    problems = summarise(files, reported, skips, selecting, live)
     for problem in problems:
         print(f"✗ {problem}", file=sys.stderr)
     return status or (1 if problems else 0)

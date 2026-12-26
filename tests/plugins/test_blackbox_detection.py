@@ -127,11 +127,12 @@ def test_version_spellings_stay_exact_outside_pypi_and_for_other_releases():
     assert detection.detect_dependency("terminal", {"command": "npm install left-pad@1.0.0"}, rs) == []
 
 
-def test_detect_dependency_ignores_unpinned_and_unknown():
+def test_detect_dependency_says_when_an_unpinned_install_could_bring_a_listed_version():
     key = "npm:event-stream@3.3.6"
     rs = _ruleset(dependency={key: {"identifier": "dep:npm:event-stream@3.3.6", "severity": "critical", "name": "x"}})
-    # Unpinned → only a package-level `@*` rule could match, and none exists here.
-    assert detection.detect_dependency("terminal", {"command": "npm install event-stream"}, rs) == []
+    # Unpinned → which version it brings is not known, and one is listed (BB-315): said, never confirmed.
+    [found] = detection.detect_dependency("terminal", {"command": "npm install event-stream"}, rs)
+    assert found.matched == "package-version-unknown" and not found.confirmed
     # Different version → not in ruleset.
     assert detection.detect_dependency("terminal", {"command": "npm install event-stream@4.0.0"}, rs) == []
 

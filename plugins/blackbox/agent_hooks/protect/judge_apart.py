@@ -42,6 +42,8 @@ FRAME_GRACE_SECONDS = 0.7
 ENDS_AFTER_SECONDS = 4
 #: What the fork sends before its answer: exit code, length of stdout, length of stderr.
 _HEAD = struct.Struct(">iII")
+#: How each process here is started: isolated, and writing no Python cache where the runner found it may not (BB-226).
+_PYTHON = (sys.executable, "-I", "-S", *(("-B",) if sys.dont_write_bytecode else ()))
 #: The most of an answer read (an answer is a decision and a short message).
 MAX_ANSWER_BYTES = 256 * 1024
 #: What the agent is told when the judgement ended without an answer.
@@ -173,7 +175,7 @@ def again(argv: list, raw: bytes, deadline: float, tell=None) -> tuple[int, str,
         if left <= 0.05:
             return _NOT_ANSWERED
         try:
-            done = subprocess.run([sys.executable, "-I", "-S", os.path.abspath(argv[0]), *argv[1:4], UNFRAMED], input=payload,  # health: allow HX011 -- our own runner
+            done = subprocess.run([*_PYTHON, os.path.abspath(argv[0]), *argv[1:4], UNFRAMED], input=payload,  # health: allow HX011 -- our own runner
                                   capture_output=True, timeout=left, check=False)
         except (OSError, subprocess.SubprocessError):   # TimeoutExpired among them
             return _NOT_ANSWERED
@@ -283,7 +285,7 @@ def judge_apart(event: str, body: dict, deadline: float):
     when no process can be started (``runner.decide`` then refuses a tool call)."""
     from judge_here import NOT_CHECKED_IN_TIME, Verdict
     raw = json.dumps(body, ensure_ascii=False).encode("utf-8", "surrogatepass")
-    child = subprocess.Popen([sys.executable, "-I", "-S", os.path.abspath(__file__), str(deadline)], stdin=subprocess.PIPE,  # health: allow HX011 -- our own file, the running interpreter
+    child = subprocess.Popen([*_PYTHON, os.path.abspath(__file__), str(deadline)], stdin=subprocess.PIPE,  # health: allow HX011 -- our own file, the running interpreter
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     threading.Thread(target=_feed, args=(child.stdin, raw), daemon=True).start()   # health: allow HX012 -- stdlib-only runner: no profile scope to carry
     lines, late = _lines(child.stdout.fileno(), deadline)
@@ -367,6 +369,7 @@ def _main() -> None:
     """The judgement's process: load the plugin and say so, then read the event, judge it, answer in one line, record."""
     _ends_by(float(sys.argv[1]) if len(sys.argv) > 1 else time.time())
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    sys.dont_write_bytecode = not os.access(sys.path[0], os.W_OK)   # as in runner.py; the sandbox closes the plugin's folder with it
     import judge_here
     out = os.dup(1)   # ours alone: what the plugin prints never mixes with the answer
     os.dup2(os.open(os.devnull, os.O_RDWR), 1)
@@ -379,16 +382,16 @@ def _main() -> None:
         return
     body = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogatepass"))
     try:
-        answer, judged = events.judge(body)
+        answer, record = judge_here.judged_with(events, body)
     except Exception as broken:   # health: allow BLE001 -- it raises only when a plain call fails too (events.judge)
         _send(out, json.dumps({"answer": {}, "broken": type(broken).__name__}).encode() + b"\n")
         return
-    records = judged is not None and judge_here.records_here()
+    records = record is not None and judge_here.records_here()
     _send(out, json.dumps({"answer": answer, "recorded": records}, default=str).encode() + b"\n")
     os.close(out)
     _let_go(judge_here.RECORD_SECONDS)
     if records:
-        events.bookkeep(judged)
+        record()
 
 
 if __name__ == "__main__":

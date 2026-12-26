@@ -54,6 +54,7 @@ from .apps import APPS, ELECTRON_FLAGS, open_app
 from .launchers import ONCE_MINUTES, ONCE_SUFFIX, PROJECT_INDEX, RUN_INFIX, command_shim, launcher_script, shell_shim
 from .applescript import run_script
 from .credentials import run_security
+from .launch.unlimited import internet_limits
 from .opener import FOLDER_OPENER, find_app, find_person_app, is_driver, open_folder, open_url, open_with
 from .processes import SYSTEM_NAME, ProcessFacts, describe, is_system, process_is_sandboxed, terminate
 from .profile import APP_DRIVERS, LOCAL_SSH, PROFILE_SUFFIX, SANDBOX_EXEC, hides_socket, render
@@ -120,6 +121,7 @@ __all__ = [
     "find_app",
     "find_person_app",
     "hides_socket",
+    "internet_limits",
     "is_driver",
     "is_system",
     "launcher_script",

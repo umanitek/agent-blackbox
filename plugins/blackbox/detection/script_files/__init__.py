@@ -77,8 +77,9 @@ SCRIPT_ENDINGS = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".mts", ".rb", ".
 _RUNNERS = frozenset({"python", "python3", "python2", "py", "pypy", "pypy3", "node", "nodejs", "bun", "deno", "tsx", "ts-node",
                       "ruby", "perl", "php", "sh", "bash", "zsh", "dash", "ksh", "fish", "osascript", "lua", "Rscript",
                       "swift", "source", "."})
-_FILE_TOOLS = frozenset({"write_file", "write", "create_file", "patch", "edit", "edit_file", "str_replace", "multiedit",
-                         "notebookedit", "apply_patch", "replace", "write_to_file", "replace_in_file"})
+#: The tools that write a file and run nothing (lower case).
+FILE_TOOLS = frozenset({"write_file", "write", "create_file", "patch", "edit", "edit_file", "str_replace", "multiedit",
+                        "notebookedit", "apply_patch", "replace", "write_to_file", "replace_in_file"})
 _PATH_KEYS = ("path", "file_path", "filePath", "filename", "target_file", "notebook_path")
 _CONTENT_KEYS = ("content", "new_string", "newString", "new_str", "text", "patch", "diff", "code", "file_text")
 
@@ -101,7 +102,7 @@ def _expanded(path: str) -> str:
 
 
 def _tool_write(tool_name: str, args: Any) -> list[tuple[str, str]]:
-    if not isinstance(args, dict) or (tool_name or "").strip().lower() not in _FILE_TOOLS:
+    if not isinstance(args, dict) or (tool_name or "").strip().lower() not in FILE_TOOLS:
         return []
     path = next((str(args[key]) for key in _PATH_KEYS if isinstance(args.get(key), str) and args[key].strip()), "")
     content = next((str(args[key]) for key in _CONTENT_KEYS if isinstance(args.get(key), str)), "")

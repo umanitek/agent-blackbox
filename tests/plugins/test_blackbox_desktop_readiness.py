@@ -384,10 +384,10 @@ def test_the_page_gets_the_whole_reason_and_what_to_do_not_the_undo_line(monkeyp
                                provided={name for name in ("rollback_system_protection rollback_stop_started rollback_services "
                                                            "rollback_docker_store rollback_docker_desktop rollback_launchers rollback_files "
                                                            "rollback_repo_head rollback_checkout_layout rollback_restart_previous "
-                                                           "rollback_restart_dashboard rollback_leftovers").split()}),
+                                                           "rollback_restart_services rollback_restart_dashboard rollback_confirm_services rollback_leftovers").split()}),
         *(f"{name}() {{ :; }}" for name in ("rollback_system_protection rollback_stop_started rollback_services rollback_docker_store "
                                             "rollback_docker_desktop rollback_launchers rollback_files rollback_repo_head "
-                                            "rollback_checkout_layout rollback_restart_previous rollback_restart_dashboard rollback_leftovers").split()),
+                                            "rollback_checkout_layout rollback_restart_previous rollback_restart_services rollback_restart_dashboard rollback_confirm_services rollback_leftovers").split()),
         "BLACKBOX_NEW_INSTALL=true BLACKBOX_SETUP_ONLY=true BLACKBOX_HELPER_DAEMON=/nonexistent/x",
         "trap rollback_install EXIT", 'helper_unavailable "nobody is at a terminal to type the administrator password"',
     ]), encoding="utf-8")

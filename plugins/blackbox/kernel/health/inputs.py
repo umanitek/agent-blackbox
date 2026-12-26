@@ -74,6 +74,8 @@ class HealthInputs:
     #: counts are moving), "stalled", "starting" (no numbers yet, bounded), or "" (not syncing,
     #: or nobody watching — the CLI).
     first_sync: str = ""
+    #: The graph's first download is on record as not complete (``ruleset.live.first_load.still_loading``).
+    first_download: bool = False
     #: Whether the graph's owner has admitted this node, as the node's own listing says
     #: (``community.Admission`` value: owner / approved / waiting / open / unknown; "" = not read).
     admission: str = ""

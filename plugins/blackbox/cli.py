@@ -15,8 +15,8 @@ import logging
 from typing import Any, Optional
 import time
 from . import attach, audit, community, ruleset, shields, sync
-from .approvals import add_terminal_parsers
-from .kernel import agent_hosts, health, system_helper
+from .approvals import add_terminal_parsers, stop_new_agents
+from .kernel import agent_hosts, health, node_pause, system_helper
 from .kernel.config import load_blackbox_config, reads_graph_directly
 from .kernel.dkg_client import DkgClient, DkgError
 from .attach import add_attach_parsers
@@ -77,30 +77,32 @@ def setup_cli(parser: argparse.ArgumentParser) -> None:
     setup_llm.add_argument("--api-key", help="Use this key (other programs can see it; prefer BLACKBOX_LLM_API_KEY)")
     setup_llm.add_argument("--auto", action="store_true",
                            help="Reuse the key Hermes already has for its provider (asks on a terminal; else changes nothing)")
-    setup_llm.add_argument("--configure", action="store_true",
-                           help="Prompt for provider, API key, and model even when reusable config exists")
+    setup_llm.add_argument("--configure", action="store_true", help="Prompt for provider, API key, and model even when reusable config exists")
     setup_llm.add_argument("--disable", action="store_true", help="Turn the LLM reviewer off and exit")
     setup_llm.set_defaults(func=cmd_setup_llm)
 
 
 def _add_attach_parsers(sub) -> None:
     add_attach_parsers(sub)
-    sub.choices["attach"].set_defaults(func=_cmd_attach)
+    sub.choices["attach"].set_defaults(func=_cmd_attach, stop_new_agents=stop_new_agents)
+    sub.choices["detach"].set_defaults(find_coding_agents=_coding_agents)
+
+
+def _coding_agents() -> attach.CodingAgents:
+    from . import agent_hooks   # late: only status, attach and detach read the agents
+    return attach.CodingAgents(agent_hooks.rows, lambda kind, on: agent_hooks.set_protection(kind, on, retrust=False))
 
 
 def _cmd_attach(args: argparse.Namespace) -> int:
-    """``blackbox attach`` (the installer runs it on install and upgrade), then File Shield's agent
-    sandbox default and its profiles rendered again — every agent found here picked unless the person took it out (gated off until
-    the system-level VM test passes — ``shields`` ``sandbox.defaults``)."""
-    from . import agent_hooks   # late: only status and attach read the agents; "every agent" covers them too (BB-171)
-    args.coding_agents = attach.CodingAgents(agent_hooks.rows, lambda kind, on: agent_hooks.set_protection(kind, on, retrust=False))
+    """``blackbox attach`` (the installer runs it on install and upgrade), then File Shield's agent sandbox default
+    (every agent found, unless the person took it out: ``shields`` ``sandbox.defaults``) and its profiles rendered again."""
+    args.coding_agents = _coding_agents()   # "every agent" covers them too (BB-171)
     code = attach.cmd_attach(args)
     try:
         agent_hosts.agent_installs.record(agent_hosts.HOSTS)   # the person-run moment each agent's install is recorded (BB-074)
     except OSError:
         logger.warning("blackbox attach: the agents' installs could not be recorded", exc_info=True)
-    added = shields.apply_sandbox_default()
-    if added:
+    if added := shields.apply_sandbox_default():
         print(f"  agent sandbox: {', '.join(added)} will start inside Blackbox's sandbox (turn off per agent in Settings)")
     try:
         shields.sync_sandbox()   # the profiles rendered again from the settings as they are now (BB-074 round)
@@ -111,8 +113,7 @@ def _cmd_attach(args: argparse.Namespace) -> int:
 
 
 def _cmd_dashboard(args: argparse.Namespace) -> int:
-    """Start the dashboard — first folding logs a Hermes profile kept in its own folder (before one
-    Blackbox served every profile, 2026-11-19) into the shared ones, so the page shows them."""
+    """Start the dashboard, first folding the logs a profile once kept (before 2026-11-19) into the shared ones."""
     audit.fold_profile_logs()
     return cmd_dashboard(args)
 
@@ -124,7 +125,7 @@ def _add_sync_parser(sub) -> None:
                              "empty to download the graph again")
     parser.add_argument("--wait", action="store_true", help="Wait for DKG catch-up before refreshing the Blackbox cache")
     parser.add_argument("--timeout", type=int, default=3600,
-                        help="Seconds to wait for complete curator catch-up with --wait (default: 3600)")
+                        help="Seconds to wait with --wait (default: 3600); with no engine running, a download still moving is watched on")
     parser.add_argument("--require-rules", action="store_true",
                         help="Return non-zero if the refreshed ruleset is empty (used by installers)")
     parser.add_argument("--node-profile-only", action="store_true",
@@ -163,6 +164,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if reads_graph_directly(cfg):
         print("  protection source: live local graph queries (no ruleset export)")
         print("  counts below:      confirmed graph entities; not a full-coverage proof")
+    _print_freeze()
     settings = _engine_settings(engine := _print_engine()) or cfg   # the engine's own (and its section) when it answers
     print(f"  mode:              {settings.mode}")
     print(f"  block severity:    {settings.block_severity}")
@@ -189,9 +191,15 @@ def _cmd_status(args: argparse.Namespace) -> int:
         print("  !! UNPROTECTED:    threat ruleset is EMPTY — detection has no rules.")
         print("                     Run 'hermes blackbox sync --wait' to load the threat graph.")
     _print_this_machine(cfg, engine)
-    _print_attached_targets()
+    attach.print_attached_targets()
     _print_coding_agents()
     return 0
+
+
+def _print_freeze() -> None:
+    """A freeze in force, loudly: every AI agent is refused while it holds, so status is where a person looks first."""
+    if (freeze := shields.freeze_status())["frozen"]:
+        print(f"  !! FROZEN:         {freeze['detail']} Lift it on the dashboard's Network Shield page.")
 
 
 def _counts_text(counts: dict[str, int]) -> str:
@@ -214,8 +222,8 @@ def _print_engine() -> Any:
     sdk = bundled_sdk.client()
     try:
         bb = bundled_sdk.connect()
-    except sdk.errors.EngineTooOld as old:
-        print(f"  engine:            running, but older than this command ({old.message}); restart it after an upgrade")
+    except sdk.errors.BlackboxError as unusable:   # too old, or another program on its port (BB-201)
+        print(f"  engine:            {bundled_sdk.why_unusable(unusable)}")
         return None
     if not bb.running:
         state = ("starting — run `blackbox status` again in a moment" if bb.why_not_running == "starting"   # WHY not health():
@@ -231,7 +239,7 @@ def _print_engine() -> Any:
         print(f"  engine:            running, but it did not answer ({refused.message})")
         return None
     print(f"  engine:            running, version {health.engine_version} ({health.state})")
-    print("  protection:        STOPPED — `blackbox start` turns it back on" if stop.stopped else "  protection:        on")
+    print("  protection:        STOPPED — `blackbox start` turns it back on" if stop.stopped else "  protection:        on" + (", but checks against the threat graph are paused" if node_pause.reason() else ""))
     if waiting:
         print(f"  waiting for you:   {len(waiting)} change(s) that turn protection down — confirm with `blackbox approve`")
     return bb
@@ -277,14 +285,15 @@ def _findings_count(engine: Any) -> Optional[int]:
 def _verified_lookups_text(rs: Any) -> str:
     """DKG-lookup: where public rules are answered from, and whether the store answers."""
     scope = getattr(rs, "verified_scope", None)
+    if paused := node_pause.reason():
+        return f"PAUSED to protect the disk ({paused}): packages are not being checked against the threat graph"
     if scope is None or not scope.ready:
         return "not live yet (no verified scope — compiled rules only)"
-    state = ruleset.live.HEALTH.read()
-    where = f"live against {scope.store_url} ({len(scope.assertion_graphs)} verified assets)"
+    state, where = ruleset.live.HEALTH.read(), f"live against {scope.store_url} ({len(scope.assertion_graphs)} verified assets)"
     if not state.degraded and ruleset.live.first_load.still_loading(getattr(rs, "context_graph_id", "")):
         return f"NOT live yet — {ruleset.live.first_load.STATUS_TEXT}"   # BB-020
-    if not state.degraded:
-        return where
+    if not state.degraded:   # that is the last lookup; whether the store answers NOW is asked (BB-249)
+        return where if ruleset.live.graph_reachable(scope) is not False else f"NOT answering now ({scope.store_url}): packages are not being checked against the threat graph"
     if state.store_answers:   # BB-095: the store answers; only some assets are not believed
         answering = "verified checks still run and flag what they match, but clear no package until this ends"
     elif scope.fallback == "index":
@@ -302,14 +311,14 @@ def _print_verified_progress(cfg: Any, rs: Any) -> None:
     if not done or not done.get("assets_total"):
         return
     scope = getattr(rs, "verified_scope", None)
-    live = scope is not None and scope.ready and not ruleset.live.HEALTH.read().degraded \
-        and not ruleset.live.first_load.still_loading(getattr(rs, "context_graph_id", ""))   # the meter's "live"
+    loading = ruleset.live.first_load.still_loading(getattr(rs, "context_graph_id", ""))
+    live = scope is not None and scope.ready and not ruleset.live.HEALTH.read().degraded and not loading   # the meter's "live"
     older = ruleset.verified_older_full_read(done.get("assets_compiled"), len(scope.assertion_graphs) if live else None,
                                              done.get("at"), lookups_live=live)
     if older:
         print(f"  verified graph:    {older} (verified checks are answered live from the graph)")
         return
-    line = f"  verified graph:    {done['assets_compiled']} of {done['assets_total']} assets compiled into rules"
+    line = f"  verified graph:    {done['assets_compiled']} of {done['assets_total']} assets{' that have arrived so far' if loading else ''} compiled into rules"
     if done.get("stopped_early"):
         line += f" ({done['stopped_early']})"
     print(line)
@@ -331,7 +340,7 @@ def _print_health(cfg: Any, rs: Any, client: DkgClient, reachable: bool) -> None
                                                  verified_lookup_problem=lookups.problem(), verified_lookup_store_answers=lookups.store_answers,
                                                  node_starting=not reachable and sync.node_starting(cfg),
                                                  store_damage="" if reachable else sync.store_damage(cfg), store_open=sync.store_open(cfg),
-                                                 graph_sync_problem=sync.unfinished_reason(cfg)))
+                                                 graph_sync_problem=sync.unfinished_reason(cfg), first_download=ruleset.live.first_load.still_loading(cfg.context_graph_id)))
     items += status_health_items(time.time())   # a curator node's own alarms: self-test suspension, halted quorum
     if cfg.context_graph_id:   # who curates, who is trusted, what is confirmed (the dashboard's trust panel shows the same)
         for line in community.trust_status_lines(community.trust_panel(read)):
@@ -342,8 +351,7 @@ def _print_health(cfg: Any, rs: Any, client: DkgClient, reachable: bool) -> None
 
 
 def _print_shield_warnings() -> None:
-    """Each warning an engaged shield's card shows (a list that blocks nothing, a protection not applied): said here
-    too, so a terminal never reads a shield as working when its card does not."""
+    """Each warning an engaged shield's card shows, so a terminal never reads a shield as working when its card does not."""
     try:
         cards = shields.statuses()
     except Exception as exc:  # health: allow BLE001 -- status never crashes on a shield; the dashboard still shows it
@@ -352,20 +360,6 @@ def _print_shield_warnings() -> None:
     for card in (card for card in cards if card.mode.enabled):
         for row in (row for section in card.sections for row in section.rows if row.state == "warn"):
             print(f"  !! {shields.shield_name(card.shield_id)}: {row.text}" + (f" — {row.sub}" if row.sub else ""))
-
-
-def _print_attached_targets() -> None:
-    """List which local Hermes homes / OpenClaw workspaces have Blackbox attached, by
-    attach's own check (``attach.is_attached``) — the one a sweep and the dashboard use."""
-    attached_hermes = [str(home) for home in attach.discover_hermes_homes() if attach.is_attached("hermes", home)]
-    attached_openclaw = [str(target) for target in attach.discover_openclaw_workspaces()
-                         if attach.is_attached("openclaw", target)]
-    print(f"  attached (hermes): {len(attached_hermes)}")
-    for path in attached_hermes:
-        print(f"      - {path}")
-    print(f"  attached (openclaw): {len(attached_openclaw)}")
-    for path in attached_openclaw:
-        print(f"      - {path}")
 
 
 #: Coding-agent states where Blackbox's hooks are installed but do NOT run (said loudly).
@@ -379,8 +373,8 @@ def _print_coding_agents(only_unseen: bool = False, named_only: bool = False) ->
     hooks waited for the person's trust): just those, under a heading. Last, except for attach (an install's first
     attach would name an agent its next step protects), each agent found without Blackbox's hooks (``available``) is
     NAMED with the one command that protects it (``kernel.agent_hosts.not_protected``; LES-067: an install with no
-    terminal leaves them, so it says so; one the person switched off is their choice); *named_only*: just that.
-    Fail-open: neither command crashes on an agent's config."""
+    terminal leaves them, so it says so; one the person switched off is their choice); *named_only*: these two
+    lists only. Fail-open: neither command crashes on an agent's config."""
     from . import agent_hooks   # late: only status and attach read the agents
     try:
         rows = agent_hooks.rows()
@@ -388,7 +382,7 @@ def _print_coding_agents(only_unseen: bool = False, named_only: bool = False) ->
         logger.debug("blackbox status: coding agents skipped", exc_info=True)
         return
     unseen = [row for row in rows if row.state in _UNSEEN_STATES]
-    if only_unseen and unseen:
+    if (only_unseen or named_only) and unseen:   # hooked but not running is not protected (Codex before its trust)
         print("  NOT protected yet — Blackbox's hooks are in place but do not run until you act:")
         for row in unseen:
             print(f"      - !! {row.name}: {row.state} — {row.detail}")

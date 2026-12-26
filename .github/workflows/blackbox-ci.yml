@@ -13,9 +13,9 @@ name: Blackbox CI
 #
 # And the root helper's Rust crate (plugins/blackbox/helper) on Linux x86_64 and
 # arm64 — only when the crate or this file changed: ``cargo test --locked`` (its
-# Linux platform code and fixture tests, and the nftables tests inside an
-# unprivileged user + network namespace), then a release build of the musl
-# targets the Linux release ships (built only, never uploaded).
+# Linux platform code and fixture tests, and the real-kernel tests, each required
+# to run), the quick-login test as root against a real sshd, then a release build
+# of the musl targets the Linux release ships (built only, never uploaded).
 
 on:
   workflow_call:
@@ -138,7 +138,7 @@ jobs:
             echo "helper=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Rust toolchain, nftables, musl and an unprivileged network namespace
+      - name: Rust toolchain, nftables, sshd, musl and an unprivileged network namespace
         if: steps.changed.outputs.helper == 'true'
         # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor;
         # the nftables tests need one (``unshare -rn``), so the runner lifts it.
@@ -151,17 +151,50 @@ jobs:
           fi
           rustup target add "${{ matrix.musl }}"
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y nftables musl-tools
+          sudo apt-get install --no-install-recommends -y nftables musl-tools openssh-server
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           unshare -rn true
+
+      - name: Kernel modules the netlink test's control opens
+        if: steps.changed.outputs.helper == 'true'
+        # A cloud kernel may ship crypto_user and xfrm_user in its extra-modules package.
+        run: |
+          set -euo pipefail
+          sudo modprobe -a crypto_user xfrm_user || {
+            sudo apt-get install --no-install-recommends -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe -a crypto_user xfrm_user
+          }
 
       - name: cargo test
         if: steps.changed.outputs.helper == 'true'
         env:
-          # The nftables tests must run here, not skip (they skip on a machine
-          # without an unprivileged network namespace).
+          # A real-kernel test returns early, and counts as passed, on a machine that
+          # lacks what it needs. Each switch makes that a failure here (LES-257).
           BLACKBOX_REQUIRE_NETNS: '1'
-        run: cargo test --locked
+          BLACKBOX_REQUIRE_IO_URING: '1'
+          BLACKBOX_REQUIRE_AF_ALG: '1'
+          BLACKBOX_REQUIRE_NETLINK_CRYPTO: '1'
+          BLACKBOX_REQUIRE_CGROUP: '1'
+        # The cgroup tests make agents' scopes under the cgroup they run in and move
+        # processes between them, so this step runs in one the runner's user owns.
+        run: |
+          set -euo pipefail
+          sudo mkdir /sys/fs/cgroup/blackbox-helper-tests
+          sudo chown -R "$(id -u)" /sys/fs/cgroup/blackbox-helper-tests
+          echo $$ | sudo tee /sys/fs/cgroup/blackbox-helper-tests/cgroup.procs >/dev/null
+          cargo test --locked --no-fail-fast
+
+      - name: The quick-login test, as root
+        if: steps.changed.outputs.helper == 'true'
+        # A real sshd on 127.0.0.1 and the real journal. Only this test runs as root
+        # (the link-owner tests fail there): cargo builds as the runner's user and
+        # starts the test program through sudo. A filter that matches nothing also
+        # ends well, so the passed test is looked for by name.
+        run: |
+          set -euo pipefail
+          SAID="$(cargo test --locked --lib --config "target.'cfg(unix)'.runner = ['sudo', 'env', 'BLACKBOX_REQUIRE_SSHD=1']" logins_live_tests 2>&1)" || { echo "$SAID"; exit 1; }
+          echo "$SAID"
+          grep -q '^test .*logins_live_tests::.* ok$' <<<"$SAID"
 
       - name: Release build of the musl target (not uploaded)
         if: steps.changed.outputs.helper == 'true'

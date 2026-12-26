@@ -234,7 +234,7 @@ def test_a_whole_threat_correction_whose_value_is_not_its_entitys_suppresses_not
 @pytest.mark.parametrize("command,kind,found", [
     ("npm install bb-versioned@1.0.4", "malware", True),       # a listed version
     ("npm install bb-versioned@2.0.0", "malware", False),      # another version of the same package
-    ("npm install bb-versioned", "malware", True),             # no version: the protective reading
+    ("npm install bb-versioned", "malware", False),            # no version: flagged as unknown, never judged (BB-323)
     ("npm install bb-versioned@1.0.4", "vulnerability", True),  # found, and (below) never blocked
 ])
 def test_a_bb_package_record_covers_the_versions_it_lists(command, kind, found):
@@ -248,6 +248,7 @@ def test_a_bb_package_record_covers_the_versions_it_lists(command, kind, found):
     read = graph_read.read_for_action(cfg, "terminal", {"command": command}, client=node)
     findings = detection.detect_all("terminal", {"command": command}, read.rules, discover=False)
     assert bool([f for f in findings if f.identifier == "dep:npm:bb-versioned@*"]) is found
+    assert ("package-version-unknown" in [f.matched for f in findings]) is command.endswith("bb-versioned")
     hooks = load_blackbox("guard.hooks")
     assert bool(hooks._would_block(replace(cfg, mode="block"), findings)) is (found and kind == "malware")
 

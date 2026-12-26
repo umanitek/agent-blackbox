@@ -62,6 +62,10 @@ export class EngineStarting extends EngineUnavailable {
 export class EngineNotRunning extends EngineUnavailable {
     static defaultCode = "engine_not_running";
 }
+/** Another program answers on the engine's port, and nothing it says is an engine's (a web page, another service): the
+ * engine is not there. A program that answers like one and can not prove it is `EngineIdentityUnproven`. */
+export class OtherProgram extends EngineNotRunning {
+}
 export class EngineTimeout extends EngineUnavailable {
     static defaultCode = "engine_timeout";
 }
@@ -70,10 +74,10 @@ export class EngineConnectionLost extends EngineUnavailable {
     static defaultCode = "engine_connection_lost";
 }
 /** Why a client `connect()` gave is not connected, by the error it caught (`whyNotRunning`): the errors that leave a
- * client anyway. An engine that can not prove itself or is too old is an error of `connect()` instead. */
+ * client anyway (the narrower class first: the first match is the reason). An engine that can not prove itself or is too old is an error of `connect()` instead. */
 export const NOT_CONNECTED_WHY = [
-    [EngineStarting, "starting"], [EngineNotRunning, "not running"], [EngineTimeout, "timed out"],
-    [EngineConnectionLost, "connection lost"]
+    [EngineStarting, "starting"], [OtherProgram, "another program"], [EngineNotRunning, "not running"],
+    [EngineTimeout, "timed out"], [EngineConnectionLost, "connection lost"]
 ];
 export class EngineIdentityUnproven extends EngineUnavailable {
     static defaultCode = "engine_identity_unproven";

@@ -10,12 +10,13 @@
  * whether there is a lookup to ask at all (see `proveListener`).
  */
 
-import { lookupInstalled, runLookup } from "./runner_lookup.ts";
+import { type Ask, lookupInstalled, runLookup } from "./runner_lookup.ts";
 
 export { lookupInstalled };
 
-export function listenerOf(port: number, home: string): { pid: number; start: number } | null {
-  const answer = runLookup(home, [String(port)]) as { pid?: unknown; start?: unknown } | null;
+/** *ask*: how the lookup is run (`listener.ts` hands in an answer it already waited for). */
+export function listenerOf(port: number, home: string, ask: Ask = runLookup): { pid: number; start: number } | null {
+  const answer = ask(home, [String(port)]) as { pid?: unknown; start?: unknown } | null;
   return Number.isInteger(answer?.pid) && Number.isInteger(answer?.start)
     ? { pid: answer!.pid as number, start: answer!.start as number } : null;
 }

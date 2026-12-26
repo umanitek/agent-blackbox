@@ -36,7 +36,7 @@ from typing import Optional
 from ..kernel.config import BlackboxConfig
 from . import platform as os_platform
 from .platform.model import (DASHBOARD_LAUNCHD_LABEL, DASHBOARD_SYSTEMD_UNIT, LAUNCHD_LABEL, LAUNCHD_LABELS,
-                             SYSTEM_UNIT_DIR, SYSTEMD_UNIT, SYSTEMD_UNITS, WINDOWS_TASKS, NodeService)
+                             SYSTEM_UNIT_DIR, SYSTEMD_UNIT, SYSTEMD_UNITS, WINDOWS_TASKS, NodeDefinition, NodeService)
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,12 @@ def registered(cfg: BlackboxConfig, home: Optional[Path] = None) -> Optional[Nod
     not loaded IS this install's service — restarting it loads it (KI-529).
     """
     return os_platform.registered(cfg, home if home is not None else Path.home())
+
+
+def definitions(home: Optional[Path] = None) -> Optional[tuple[NodeDefinition, ...]]:
+    """What the service definitions of a Blackbox node on this machine say, whichever install's: () when there is
+    none, None on a system whose definitions can not be read here (Windows). Files only: no service manager is asked."""
+    return os_platform.definitions(home if home is not None else Path.home())
 
 
 def trim_error_log(dkg_home: Path, max_bytes: int = ERROR_LOG_MAX_BYTES, keep_bytes: int = ERROR_LOG_KEEP_BYTES) -> bool:
@@ -101,7 +107,9 @@ __all__ = [
     "SYSTEMD_UNITS",
     "SYSTEM_UNIT_DIR",
     "WINDOWS_TASKS",
+    "NodeDefinition",
     "NodeService",
+    "definitions",
     "registered",
     "systemd_unit",
     "trim_error_log",

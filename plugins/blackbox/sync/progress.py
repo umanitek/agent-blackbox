@@ -132,9 +132,9 @@ _RECONCILE_PASS_RE = re.compile(
     re.MULTILINE,
 )
 # Beside each pass the node logs the graph's on-chain size: ``reconcile <graph>: watermark A -> B
-# (head=N, …, pending=M)``. After a restart the node re-checks assets it already holds, so
+# (head=N, …, pending=M)``, or ``watermark held at A (head=N, …)`` when the pass closed no gap. After a restart the node re-checks assets it already holds, so
 # ``pending`` then counts held assets too; ``head`` is the graph's real size.
-_RECONCILE_HEAD_RE = re.compile(r"^\S+ \S+ .*\breconcile (?P<graph>.+?): watermark \d+ -> \d+ \(head=(?P<head>\d+)", re.MULTILINE)
+_RECONCILE_HEAD_RE = re.compile(r"^\S+ \S+ .*\breconcile (?P<graph>.+?): watermark (?:\d+ -> \d+|held at \d+) \(head=(?P<head>\d+)", re.MULTILINE)
 # The node logs one reconcile pass every minute or two; the last megabyte of
 # its log always holds the newest one without reading a multi-GB file.
 _RECONCILE_TAIL_BYTES = 1_000_000
@@ -182,3 +182,25 @@ def read_recovery_backlog(dkg_home: str, context_graph_id: str) -> Optional[Reco
     heads = [int(match.group("head")) for match in _RECONCILE_HEAD_RE.finditer(text) if match.group("graph") == context_graph_id]
     return RecoveryBacklog(pending=int(newest.group("pending")), logged_at=newest.group("logged_at"),
                            head=heads[-1] if heads else None)
+
+
+#: A snapshot job that covers less than this share of the graph's on-chain size completed no download. Not 1.0: the
+#: two numbers are read at different moments, and the node fetches assets published in between by itself.
+WHOLE_GRAPH_SHARE = 0.95
+
+
+def graph_size(dkg_home: str, context_graph_id: str) -> Optional[int]:
+    """How many verified assets the graph has on chain, from the node's own log; None when it states no size (a node
+    that follows nothing logs no pass): could not tell."""
+    backlog = read_recovery_backlog(dkg_home, context_graph_id)
+    return backlog.head if backlog is not None else None
+
+
+def checked_against_graph(dkg_home: str, context_graph_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    """A completed snapshot job's *result* (or the sync record that kept its counts), with ``current`` False and why under ``short`` when it covers far fewer
+    assets than the node's own log says the graph has on chain (BB-221: 810 of 2,815 read as the whole graph).
+    Unchanged when the log states no size: the job's own counts then stand."""
+    size = graph_size(dkg_home, context_graph_id)
+    if size is None or result["assets"] >= size * WHOLE_GRAPH_SHARE:
+        return result
+    return {**result, "current": False, "short": f"the job covered {result['assets']} of the graph's {size} assets"}

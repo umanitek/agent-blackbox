@@ -32,7 +32,7 @@ def test_empty_graph_status_distinguishes_setup_and_compilation(
         "assets_total": 10, "assets_compiled": 3,
     })
     monkeypatch.setattr(cli, "_print_health", lambda *args: None)
-    monkeypatch.setattr(cli, "_print_attached_targets", lambda: None)
+    monkeypatch.setattr(cli.attach, "print_attached_targets", lambda: None)
     monkeypatch.setattr(cli, "_print_engine", lambda: None)   # never a real port in a test (LES-120)
     monkeypatch.setattr(cli, "print_community_status", lambda cfg: None)
     monkeypatch.setattr(cli.audit, "count_findings", lambda: 0)
@@ -65,13 +65,15 @@ def test_status_names_an_older_full_reads_date_only_while_lookups_answer_live(mo
     monkeypatch.setattr(cli.ruleset.live.first_load, "still_loading", lambda graph: False)
     monkeypatch.setattr(cli.ruleset.live.HEALTH, "read", lambda: SimpleNamespace(degraded=not lookups_live,
                                                                                     store_answers=False, problem=lambda: "down"))
+    monkeypatch.setattr(cli.ruleset.live, "graph_reachable", lambda _scope: lookups_live)   # status asks the store itself
     counts = dict.fromkeys(["injection", "escalation", "dependency", "fileaccess", "skill", "ioc"], 1)
     rs = SimpleNamespace(verified_scope=scope, context_graph_id="g", counts=lambda: counts)
     monkeypatch.setattr(cli, "load_blackbox_config", lambda: config.BlackboxConfig(detection_backend="legacy-cache"))
     monkeypatch.setattr(cli, "DkgClient", dkg_client_fake(lambda **kwargs: SimpleNamespace(reachable=lambda: True)))
     monkeypatch.setattr(cli.ruleset, "get", lambda cfg: rs)
-    for quiet in ("_print_engine", "_print_health", "_print_attached_targets", "_print_this_machine", "_print_coding_agents"):
+    for quiet in ("_print_engine", "_print_health", "_print_this_machine", "_print_coding_agents"):
         monkeypatch.setattr(cli, quiet, lambda *args: None)
+    monkeypatch.setattr(cli.attach, "print_attached_targets", lambda: None)
     monkeypatch.setattr(cli, "print_community_status", lambda cfg: None)
     connects = []   # never a real port in a test (LES-120): every connect is recorded and refused
     monkeypatch.setattr(socket.socket, "connect", lambda self, address: connects.append(address) or _refuse())

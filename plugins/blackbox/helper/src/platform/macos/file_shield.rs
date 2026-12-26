@@ -9,13 +9,16 @@
 //! * beside it, the kernel sandbox's refusals for the same paths, read from the system log
 //!   ([`super::observe::sandbox_denials`]) — File Shield Layer 2 — reported the same way (`denied`);
 //! * each change, batched for [`BATCH`] (FSEvents delivers in bursts), `POST …/file-report`,
-//!   signed — so the person sees it within about a second.
+//!   signed — so the person sees it within about a second;
+//! * a refusal is kept on disk until the plugin took it ([`super::refusals_kept`]), and a time in which none
+//!   were read is reported as that ([`super::refusal_reading`]). A file change is not kept: news only now.
 //!
 //! An unreachable plugin keeps the last plan (a dashboard restart never stops the watch); only an
 //! explicit `"watch": false` stops it. The plugin checks every path again and keeps only those
 //! inside its current items and folders: the helper reports, the plugin decides.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -24,6 +27,8 @@ use serde_json::{json, Value};
 
 use super::observe::file_watch::{Change, Watch};
 use super::observe::sandbox_denials::Denials;
+use super::refusal_reading::{alive, Reading};
+use super::refusals_kept::Kept;
 
 const PLAN_PATH: &str = "/api/shields/file-shield/api/watch-plan";
 const REPORT_PATH: &str = "/api/shields/file-shield/api/file-report";
@@ -100,109 +105,174 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// One change as the plugin reads it, at the time it was read (*at* when it carries none).
+pub fn event(c: &Change, at: u64) -> Value {
+    let mut event = json!({"path": c.path, "kind": c.kind, "ts": if c.at > 0 { c.at } else { at }});
+    if !c.program.is_empty() {
+        event["program"] = json!(c.program);
+    }
+    if c.pid > 0 {
+        event["pid"] = json!(c.pid);
+    }
+    if !c.refused.is_empty() {
+        event["refused"] = json!(c.refused);
+    }
+    if !c.host.is_empty() {
+        event["host"] = json!(c.host);
+    }
+    if c.count > 0 {
+        event["count"] = json!(c.count);
+    }
+    if c.path.is_empty() {
+        event.as_object_mut().map(|fields| fields.remove("path"));   // a refusal that named no path
+    }
+    event
+}
+
 /// One report's body: each change with its time, at most [`MAX_EVENTS`] (the rest wait for the next).
 pub fn report(changes: &mut Vec<Change>, at: u64) -> Value {
     let taken: Vec<Change> = changes.drain(..changes.len().min(MAX_EVENTS)).collect();
-    json!({"at": at, "events": taken.iter().map(|c| {
-        let mut event = json!({"path": c.path, "kind": c.kind, "ts": at});
-        if !c.program.is_empty() {
-            event["program"] = json!(c.program);
+    json!({"at": at, "events": taken.iter().map(|change| event(change, at)).collect::<Vec<_>>()})
+}
+
+/// Whether *change* is a refusal: kept until the plugin takes it ([`super::refusals_kept`]). A file change is
+/// news only now.
+fn is_refusal(change: &Change) -> bool {
+    matches!(change.kind, "denied" | SANDBOX_REFUSAL)
+}
+
+/// The running streams, feeding one channel. Each may fail to start alone.
+struct Streams {
+    _watch: Option<Watch>,
+    /// The refusals inside the watched paths, and every other one: None when not wanted.
+    denials: Option<Denials>,
+    every: Option<Denials>,
+    receiver: Receiver<Change>,
+}
+
+impl Streams {
+    fn start(watching: &[String], started: &str, refusals: bool) -> Option<Streams> {
+        let (sender, receiver) = channel();
+        let started = PathBuf::from(started);
+        let denials = if watching.is_empty() { None } else { Denials::start(watching, started.clone(), sender.clone()) };
+        // The live stream leaves to the protected-paths stream exactly what it reads.
+        let covered = if denials.is_some() { watching.to_vec() } else { vec![] };
+        let every = if refusals { Denials::start_every(started, covered, sender.clone()) } else { None };
+        let watch = if watching.is_empty() { None } else { Watch::start(watching, sender) };
+        (watch.is_some() || denials.is_some() || every.is_some()).then_some(Streams { _watch: watch, denials, every, receiver })
+    }
+
+    /// Whether every wanted reader of refusals still reads the log.
+    fn reading(&mut self, watching: bool, refusals: bool) -> bool {
+        let reads = |stream: &mut Option<Denials>| stream.as_mut().is_some_and(Denials::reading);
+        (!watching || reads(&mut self.denials)) && (!refusals || reads(&mut self.every))
+    }
+}
+
+/// Takes what *receiver* hands over within one batch: empty when nothing came in [`PLAN_EVERY`].
+fn gather(receiver: &Receiver<Change>) -> Vec<Change> {
+    let mut gathered: Vec<Change> = match receiver.recv_timeout(PLAN_EVERY) {
+        Ok(change) => vec![change],
+        Err(RecvTimeoutError::Timeout) => vec![],
+        Err(RecvTimeoutError::Disconnected) => {
+            std::thread::sleep(PLAN_EVERY);   // every stream ended: they are started again at the next plan
+            vec![]
         }
-        if c.pid > 0 {
-            event["pid"] = json!(c.pid);
+    };
+    let started = Instant::now();
+    while !gathered.is_empty() && started.elapsed() < BATCH {
+        match receiver.recv_timeout(BATCH.saturating_sub(started.elapsed())) {
+            Ok(more) => gathered.push(more),
+            Err(_) => break,
         }
-        if !c.refused.is_empty() {
-            event["refused"] = json!(c.refused);
-        }
-        if !c.host.is_empty() {
-            event["host"] = json!(c.host);
-        }
-        if c.count > 0 {
-            event["count"] = json!(c.count);
-        }
-        if c.path.is_empty() {
-            event.as_object_mut().map(|fields| fields.remove("path"));   // a refusal that named no path
-        }
-        event
-    }).collect::<Vec<_>>()})
+    }
+    gathered
 }
 
 /// The loop (started by the helper; runs until the process ends).
 pub fn run() {
-    let Ok(mut link) = crate::link::Link::new(Path::new(super::HOME)) else { return };
+    follow(Path::new(super::HOME), crate::link::PLUGIN, &AtomicBool::new(false));
+}
+
+/// [`run`] with its files in *home* and the plugin at *base*, until *stop* (a test's own).
+fn follow(home: &Path, base: &str, stop: &AtomicBool) {
+    let Ok(mut link) = crate::link::Link::new(home) else { return };
+    let mut kept = Kept::open(home);
+    let mut reading = Reading::new(home, super::enforce::pf::boot_time());
     let mut plan = WatchPlan::default();
     let mut watching: Vec<String> = vec![];
-    // The FSEvents watch and the sandbox's denials feed one channel; either may fail to start alone.
-    let mut stream: Option<(Option<Watch>, Option<Denials>, Option<Denials>, Receiver<Change>)> = None;
+    let mut streams: Option<Streams> = None;
     let mut refusals = false;
-    let mut pending: Vec<Change> = vec![];
     let mut last_plan: Option<Instant> = None;
-    loop {
+    // Whether refusals were being read when the streams last ran: a stream started after one that ended, or
+    // for the first time, has a gap before it; one started again for a changed plan has none.
+    let mut was_reading = false;
+    let mut planned = false;
+    while !stop.load(Ordering::Relaxed) {
         if last_plan.is_none_or(|at| at.elapsed() >= PLAN_EVERY) {
             last_plan = Some(Instant::now());
-            if let crate::link::Fetched::Plan(fresh) = link.plan::<WatchPlan>(PLAN_PATH, "", TIMEOUT) {
-                plan = fresh;
-            }
+            let fetched = match link.plan_from::<WatchPlan>(base, PLAN_PATH, "", TIMEOUT) {
+                crate::link::Fetched::Plan(fresh) => { plan = fresh; true }
+                crate::link::Fetched::Refused(_) => false,
+            };
+            planned |= fetched;
             let wanted = watchable(&plan, |p| Path::new(p).exists());
             let want_refusals = refusals_wanted(&plan);
-            if wanted != watching || want_refusals != refusals {
-                stream = None;   // stops the old streams first
+            let any = !wanted.is_empty() || want_refusals;
+            let ended = streams.as_mut().is_some_and(|streams| !streams.reading(!watching.is_empty(), refusals));
+            if ended && was_reading {
+                eprintln!("blackbox-netd: the system log's reader of sandbox refusals ended: started again");
+                was_reading = false;
+            }
+            if wanted != watching || want_refusals != refusals || (any && (ended || streams.is_none())) {
+                drop(streams.take());   // stops the old streams first
                 watching = wanted;
                 refusals = want_refusals;
-                if !watching.is_empty() || refusals {
-                    let (sender, receiver) = channel();
-                    let started = PathBuf::from(&plan.started);
-                    let denials = if watching.is_empty() { None } else { Denials::start(&watching, started.clone(), sender.clone()) };
-                    // The live stream leaves to the protected-paths stream exactly what it reads.
-                    let covered = if denials.is_some() { watching.clone() } else { vec![] };
-                    let every = if refusals { Denials::start_every(started, covered, sender.clone()) } else { None };
-                    let watch = if watching.is_empty() { None } else { Watch::start(&watching, sender) };
-                    if watch.is_some() || denials.is_some() || every.is_some() {
-                        stream = Some((watch, denials, every, receiver));
-                    }
+                streams = if any { Streams::start(&watching, &plan.started, refusals) } else { None };
+                if any && !was_reading {
+                    reading.starts();
+                    was_reading = true;
                 }
             }
+            if fetched && !any {
+                reading.off();
+                was_reading = false;
+            }
+            kept.deliver(planned.then_some(plan.event_kinds.as_slice()), now(), |body| link.send_to(base, REPORT_PATH, body, TIMEOUT));
         }
-        let Some((_, _, _, receiver)) = &stream else {
+        let Some(running) = &mut streams else {
             std::thread::sleep(PLAN_EVERY);
             continue;
         };
-        match receiver.recv_timeout(PLAN_EVERY) {
-            Ok(change) => {
-                pending.push(change);
-                let started = Instant::now();
-                while started.elapsed() < BATCH {
-                    match receiver.recv_timeout(BATCH.saturating_sub(started.elapsed())) {
-                        Ok(more) => pending.push(more),
-                        Err(_) => break,
-                    }
-                }
-                while !pending.is_empty() {
-                    let body = report(&mut pending, now());
-                    if !link.post(REPORT_PATH, &body, TIMEOUT) {
-                        break;   // not delivered: these are dropped (a change is news only now)
-                    }
-                }
-                pending.clear();
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => stream = None,
-        }
+        let began = now();
+        // Refusals are kept until the plugin takes them; a file change is news only now.
+        let (denied, mut changed): (Vec<Change>, Vec<Change>) = gather(&running.receiver).into_iter().partition(is_refusal);
+        kept.keep(denied.iter().map(|change| event(change, now())).collect());
         // What the live stream held back over a label's budget goes out on every pass, even when no
         // new refusal arrived (a flood that stopped still says how much it was).
-        if let Some((_, _, Some(every), _)) = &stream {
-            let mut held = held_events(every.held.take(), held_wanted(&plan));
-            while !held.is_empty() {
-                let body = report(&mut held, now());
-                if !link.post(REPORT_PATH, &body, TIMEOUT) {
-                    eprintln!("blackbox-netd: held-back refusal counts not delivered: {}", body["events"]);   // never silent
-                    break;
-                }
+        if let Some(every) = &running.every {
+            kept.keep(held_events(every.held.take(), held_wanted(&plan)).iter().map(|held| event(held, now())).collect());
+        }
+        if running.reading(!watching.is_empty(), refusals) {
+            if let Some(gap) = reading.tick(began, Path::new(&plan.started), alive) {
+                eprintln!("blackbox-netd: sandbox refusals were not read for a time: {gap}");
+                kept.keep(vec![gap]);
+                reading.told();
+            }
+        }
+        kept.deliver(planned.then_some(plan.event_kinds.as_slice()), now(), |body| link.send_to(base, REPORT_PATH, body, TIMEOUT));
+        while !changed.is_empty() {
+            let waiting = changed.len();
+            if !link.post_to(base, REPORT_PATH, &report(&mut changed, now()), TIMEOUT) {
+                eprintln!("blackbox-netd: {waiting} file change(s) not delivered: the dashboard is away");
+                break;
             }
         }
     }
 }
 
+#[cfg(test)]
+mod live_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

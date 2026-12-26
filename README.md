@@ -66,12 +66,26 @@ the same threat graph, and shows up in the same dashboard, labelled with its nam
 and trust Blackbox's hooks. Until then Blackbox shows Codex as **not protected**, and a Codex run
 with untrusted hooks is a HIGH finding. Blackbox never approves them for you.
 
-**What every agent gets.** It cannot read the files you protect (`~/.ssh`, `.env`, keys, wallets),
-install a package the verified graph lists as malicious (Block mode), switch off its own hooks,
-leave something that starts by itself later, or stop or change Blackbox. In **Audit** mode threats
-are flagged; in **Block** mode a verified threat is refused. Self-protection, your protected files
-and the startup places are enforced in both modes. **Docker** and **stopping one of your own
-programs** ask you first.
+**What every agent gets.** It cannot install a package the verified graph lists as malicious (Block
+mode), switch off its own hooks, leave something that starts by itself later, or stop or change
+Blackbox. In **Audit** mode threats are flagged; in **Block** mode a verified threat is refused.
+Self-protection, the items you add to File Shield and the startup places (launchd jobs, login items,
+systemd units, cron, `at`, SSH login files) are enforced in both modes. Your shell startup files
+(`~/.zshrc`, `~/.bashrc` …) are open by default, because installers write them: an agent's edit the
+hooks see is recorded and flagged in both modes, not refused. You can set that permission to ask or
+block. **Docker** and **stopping one of your own programs** ask you first.
+
+**What the hooks and the sandbox each keep closed.** Files and folders you add to File Shield are
+refused in every mode, also when a script file the agent runs names them. Blackbox's built-in list
+(SSH keys, AWS credentials, `.env` files, key files) is checked in what the tool call itself says:
+refused in Block mode, flagged in Audit mode. The sandbox closes your SSH keys and AWS credentials to
+the agent and everything it starts. A project's own `.env` and key files stay readable to the
+programs an agent runs, so add the ones that matter to File Shield. An agent outside the sandbox
+(started another way, as below; OpenClaw; or any agent while File Shield is off) has the hooks only.
+
+**Crypto wallet files are not protected until you choose it.** Switch on Trader Shield: agents are then
+refused your wallets' key stores in Block mode, and flagged in Audit mode. Or add a wallet's folder
+to File Shield, which refuses agents in both modes.
 
 **Inside the sandbox when started by name.** Blackbox puts a launcher for each agent first on your
 PATH, so `claude`, `codex`, `gemini`, `cline`, `opencode`, `copilot` or `cursor-agent` typed in a
@@ -95,7 +109,7 @@ recorded test runs: [`plugins/blackbox/docs/agent-compat/`](plugins/blackbox/doc
 | **Linux** (Ubuntu 24.04, 22.04 tested): the same, built on namespaces, seccomp, Landlock, nftables and systemd | **A Linux helper download:** on Linux, build the system protection helper from source for now; the Linux sandbox, DNS Shield and Threat Firewall come with it |
 | **Proven with the real agents** on macOS and Linux: Hermes, Claude Code, Codex, Gemini CLI, Cline, OpenCode | **Real-agent rounds for** Cursor, GitHub Copilot CLI and Windsurf (built from their official docs) and a live OpenClaw round (parity-tested today) |
 | **Self-protection in every mode:** an agent cannot switch off its hooks, change Blackbox, stop its services or signal its processes, or leave startup items | **Codex:** approve its hooks once (`/hooks`) to switch its protection on |
-| **Packages** checked against the threat graph, including lockfiles and transitive dependencies | **The first sync** takes about half an hour of download and CPU (at low priority); the built-in rules protect meanwhile |
+| **Packages** checked against the threat graph, including lockfiles and transitive dependencies | **The first sync** takes about half an hour of download and CPU (at low priority), or hours on a Linux machine with 4 GB of memory; the built-in rules protect meanwhile |
 | **Prompt injection** checked on prompts and on tool output | |
 | **Weakening changes wait for you;** a session running without Blackbox is a HIGH finding | |
 
@@ -125,7 +139,7 @@ iwr -useb blackbox-w.umanitek.ai | iex
 | Hermes (the host runtime) + the Blackbox plugin | `blackbox` becomes a shortcut for `hermes blackbox`; a Hermes you already have is reused |
 | Blackbox's own DKG node | `@origintrail-official/dkg` **10.1.2**, checked against its published sha512, on DKG mainnet (`mainnet-base`), at `http://127.0.0.1:9320` in its own home; reading needs no funds |
 | The node's store | Blazegraph in Docker when Docker works; otherwise **Oxigraph**, which needs no Docker (`--store oxigraph`) |
-| The verified threat graph | Umanitek's curated graph; the first sync runs in the background (about half an hour) |
+| The verified threat graph | Umanitek's curated graph; the first sync runs in the background (about half an hour; hours on a Linux machine with 4 GB of memory) |
 | Your agents | **"Protect every agent, now and later?"** (yes at Enter); each agent found starts inside the sandbox |
 | The mode | **Audit**, unless you say yes to "Turn on Block mode now?" |
 | The dashboard | `http://127.0.0.1:9700`, this computer only, started at login |
@@ -238,7 +252,8 @@ agent: every boundary fails open.
 
 **What the sandbox closes:** your protected files and keys; Blackbox's own files and settings
 (Hermes's `config.yaml` and `.env`); startup places (launchd, systemd, cron, `at`, `~/.ssh` login
-files, Homebrew's folders); shell startup files; your own PATH folders; every agent's hook settings
+files, Homebrew's folders); shell startup files once you set their permission to ask or block (open by
+default); your own PATH folders; every agent's hook settings
 and the folders above them; the Docker socket; `sudo` and setuid programs; signals to programs
 outside it.
 
@@ -263,8 +278,8 @@ Detail for each: [plugin README → The protection layers](plugins/blackbox/READ
 | Shield | What it protects | Needs the helper for |
 |---|---|---|
 | **File Shield** | the files and folders you choose, from every agent, by every route, in every mode | real-time watching |
-| **Network Shield** | agent network lockdown (allowed hosts only), your block list, live system and connection status; **DNS Shield** (malicious domains refused for every program that uses this machine's DNS settings; one with its own secure DNS is not covered), the **Threat Firewall** (pf on macOS, nftables on Linux), cutting malicious connections, SSH lockdown — each repairs itself within seconds with a HIGH alert | DNS Shield, the Threat Firewall, cutting connections, SSH lockdown |
-| **Trader Shield** | wallets (11 supported), seed phrases, private keys, exchange API keys, drainer approvals | — |
+| **Network Shield** | Off until you switch it on in Settings → Shields. Agent network lockdown (allowed hosts only), your block list, live system and connection status; **DNS Shield** (malicious domains refused for every program that uses this machine's DNS settings; one with its own secure DNS is not covered), the **Threat Firewall** (pf on macOS, nftables on Linux), cutting malicious connections, SSH lockdown — each repairs itself within seconds with a HIGH alert | DNS Shield, the Threat Firewall, cutting connections, SSH lockdown |
+| **Trader Shield** | Off until you switch it on in Settings → Shields. Wallets (11 supported), seed phrases, private keys, exchange API keys, drainer approvals | — |
 
 Detail: [plugin README → Shields](plugins/blackbox/README.md#shields).
 
@@ -371,9 +386,9 @@ In the default audit mode every one is flagged and logged, nothing is stopped. S
 | Dangerous command | `escalation:<tool>:<arg shape>` | `escalation:terminal:remote-script-pipe` | verified rules block |
 | Sensitive file access | `fileaccess:<tool>:<category>` | `fileaccess:read_file:ssh-private-key` | verified rules block |
 | Suspicious skill | `skill:<name>@<version>` (registry) · `skill:artifact:<sha256>:<shape>` (local) | `skill:sneaky-skill@1.0.0` | verified rules block |
-| Known-bad indicator | `ioc:<type>:<value>`, types `domain` `url` `ip` `hash` `wallet` `contract` | `ioc:domain:evil.example` | flags in tool calls; DNS Shield refuses listed domains for programs that use this machine's DNS settings, and the Threat Firewall refuses listed addresses machine-wide |
+| Known-bad indicator | `ioc:<type>:<value>`, types `domain` `url` `ip` `hash` `wallet` `contract` | `ioc:domain:evil.example` | only flags in tool calls, in Block mode too. Once you switch them on, DNS Shield refuses listed domains for programs that use this machine's DNS settings, and the Threat Firewall refuses listed IP addresses machine-wide. URLs, hashes, wallets and contracts are only flagged, except approving a listed wallet, which Block mode refuses |
 | Secret exposure | `secret:<type>` | records the type of secret, never its value | blocks at `block_severity`; a secret sent off-box is rated critical |
-| Your protected paths | local rule | `~/.ssh/*`, `**/.env` | blocks, in every mode |
+| Your protected paths | local rule | `~/.ssh/*`, `**/.env` | blocks in Block mode, flags in Audit mode; an item you add to File Shield is refused in every mode |
 | Root | `agent:elevation-request`, `agent:running-as-root` | `sudo …` | not refused: flagged, shown on the agent, notified |
 
 A block needs three things: `mode: block`, a severity at or above `block_severity` (default
@@ -385,6 +400,8 @@ medium, alert-only risk.
 **Packages** are checked by the names an install command writes, and by the lockfiles and manifests
 an install reads (npm, pnpm, yarn, bun, pip requirements, uv, poetry, Pipfile, pyproject, Cargo,
 Gemfile), down the whole dependency tree; a block names the package, version, file and chain.
+An install that names no version (`npm install name`) of a package with only certain versions listed is
+flagged, not stopped, in Block mode too: name an exact version to have it checked before it is installed.
 Prompt injection is checked on prompts and on tool output. Detail and limits:
 [plugin README → What it catches](plugins/blackbox/README.md#what-it-catches).
 
@@ -730,7 +747,7 @@ Start with `blackbox status`: every alarm names what to do.
 
 | Problem | What to do |
 |---|---|
-| `DEGRADED: verified rules cannot be looked up`, or the first sync is slow | right after an install the store is still starting and the first sync still running (about half an hour, longer on a slow machine); follow it on the dashboard's Threat graph panel. Stuck? `blackbox sync --wait --timeout 180`, and include the peer ID and DKG log it shows when you report it |
+| `DEGRADED: verified rules cannot be looked up`, or the first sync is slow | right after an install the store is still starting and the first sync still running (about half an hour, longer on a slow machine, hours on a Linux machine with 4 GB of memory); follow it on the dashboard's Threat graph panel. Stuck? `blackbox sync --wait --timeout 180`, and include the peer ID and DKG log it shows when you report it |
 | "Needs the system protection helper" | run the installer again: it adds the helper. Details: [plugin README → The system protection helper](plugins/blackbox/README.md#the-system-protection-helper) |
 | Codex shows **not protected** | run `codex`, type `/hooks` and trust Blackbox's hooks |
 | An agent is not shown as protected, or shows "hooks only" | press **Protect** on the dashboard's line, or `blackbox attach --all`; open a new terminal and start the agent by name so its sandbox launcher is used; restart a running agent |
@@ -967,35 +984,35 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,121 Python files, 167,373 lines, counted from the code on 2026-12-25 (`scripts/blackbox-readme-inventory.py`).
+1,145 Python files, 171,902 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 211 | 30,351 | `████████████████████` |
-| `kernel/` | 150 | 20,163 | `█████████████` |
-| `detection/` | 89 | 15,189 | `██████████` |
+| `shields/` | 217 | 30,997 | `████████████████████` |
+| `kernel/` | 155 | 20,847 | `█████████████` |
+| `detection/` | 90 | 15,649 | `██████████` |
 | `curate/` | 88 | 14,848 | `██████████` |
-| `agent_hooks/` | 61 | 12,427 | `████████` |
-| `community/` | 73 | 11,005 | `███████` |
-| `engine/` | 66 | 9,794 | `██████` |
-| `ruleset/` | 48 | 9,074 | `██████` |
-| `dashboard/` | 69 | 8,526 | `██████` |
-| `sdk/` | 70 | 8,498 | `██████` |
-| `sync/` | 42 | 7,279 | `█████` |
-| `setup/` | 22 | 3,055 | `██` |
-| `guard/` | 20 | 2,802 | `██` |
-| `attach/` | 15 | 2,656 | `██` |
-| `audit/` | 15 | 2,403 | `██` |
-| `approvals/` | 15 | 2,001 | `█` |
-| `notify/` | 12 | 1,726 | `█` |
-| `desktop/` | 4 | 913 | `█` |
-| `devtools/` | 4 | 891 | `█` |
+| `agent_hooks/` | 67 | 13,335 | `█████████` |
+| `community/` | 73 | 11,032 | `███████` |
+| `engine/` | 66 | 9,823 | `██████` |
+| `ruleset/` | 49 | 9,239 | `██████` |
+| `dashboard/` | 70 | 8,670 | `██████` |
+| `sdk/` | 70 | 8,557 | `██████` |
+| `sync/` | 43 | 7,541 | `█████` |
+| `setup/` | 23 | 3,229 | `██` |
+| `attach/` | 17 | 3,110 | `██` |
+| `guard/` | 20 | 2,883 | `██` |
+| `audit/` | 15 | 2,565 | `██` |
+| `approvals/` | 15 | 2,027 | `█` |
+| `notify/` | 12 | 1,890 | `█` |
+| `devtools/` | 4 | 933 | `█` |
+| `desktop/` | 4 | 923 | `█` |
 | `playground/` | 5 | 608 | `█` |
 | `killlist/` | 5 | 574 | `█` |
-| `chat/` | 3 | 477 | `█` |
+| `chat/` | 3 | 497 | `█` |
 | `watch/` | 3 | 422 | `█` |
+| `docs/` | 19 | 394 | `█` |
 | `model_connect/` | 3 | 393 | `█` |
-| `docs/` | 19 | 387 | `█` |
 | `semantic/` | 4 | 278 | `█` |
 | `overrides/` | 3 | 188 | `█` |
 
@@ -1004,7 +1021,7 @@ plugins/blackbox/
 Click a module to open its file list.
 
 <details>
-<summary><b><code>guard/</code></b> · 20 files · 2,802 lines · The hooks. Every tool call and model request passes here first.</summary>
+<summary><b><code>guard/</code></b> · 20 files · 2,883 lines · The hooks. Every tool call and model request passes here first.</summary>
 
 | File | What it does |
 |---|---|
@@ -1032,7 +1049,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>detection/</code></b> · 89 files · 15,189 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
+<summary><b><code>detection/</code></b> · 90 files · 15,649 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
 
 | File | What it does |
 |---|---|
@@ -1060,6 +1077,7 @@ Click a module to open its file list.
 | `content_scanners.py` | Content scanners: what is IN the text an agent is about to act on |
 | `detectors.py` | Pure, testable matcher over a:class:`~plugins.blackbox.ruleset.Ruleset` |
 | `elevation.py` | An AI agent ASKING for root: ``sudo`` and every other way a tool call reaches for more than |
+| `env_code/__init__.py` | Program code that opens its own ``.env`` and does nothing else with it, told from everything that only looks like it |
 | `finding.py` | The detection result type, shared by every detector |
 | `hidden_commands.py` | The commands a command line runs that its own words do not show — read so every check sees them |
 | `hook_switches/__init__.py` | An agent may not switch off an agent's hooks — its own or another's, user-level or in any |
@@ -1129,7 +1147,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>ruleset/</code></b> · 48 files · 9,074 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
+<summary><b><code>ruleset/</code></b> · 49 files · 9,239 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
 
 | File | What it does |
 |---|---|
@@ -1181,11 +1199,12 @@ Click a module to open its file list.
 | `row_adapters.py` | Row adapters: one verified-graph result row -> one rule / graph entry |
 | `safe_regex.py` | Compile a scanning regex only if it cannot blow up |
 | `value_lookup/__init__.py` | ``lookup_value(value)``: what the threat graph says about one exact value (the engine's ``threats.lookup`` |
+| `value_lookup/reading.py` | What a looked-up value could be: the packages and the indicators to ask the graph for |
 
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 211 files · 30,351 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 217 files · 30,997 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1205,6 +1224,7 @@ Click a module to open its file list.
 | `files/mode.py` | File Shield's setting: on or off, the files and folders the person protected from every AI |
 | `files/mounts.py` | The host folders a container command mounts (``docker run -v ~/Documents/Taxes:/x …``) |
 | `files/protect.py` | File Shield inside Blackbox's guard: no AI agent touches an item the person protected |
+| `files/refusal_gaps.py` | Sandbox refusals the helper could not keep, said as that |
 | `files/refusals.py` | Every Blackbox sandbox refusal the system protection helper reports live |
 | `files/sandbox/__init__.py` | File Shield, Layer 2: AI agents run inside an operating-system sandbox built from the person's |
 | `files/sandbox/addon_places.py` | The add-on places the agent sandbox keeps closed to writes, as it keeps the plugin's own |
@@ -1238,12 +1258,15 @@ Click a module to open its file list.
 | `files/sandbox/permissions/section.py` | The person's sandbox permissions in the config: ``plugins.entries.blackbox.agent_sandbox`` |
 | `files/sandbox/places.py` | What an agent sandbox refuses, worked out once for every operating system (no OS calls here) |
 | `files/sandbox/platform/__init__.py` | The operating-system seam of the agent sandbox: one module per OS (per-OS structure, product decision |
+| `files/sandbox/platform/codex_start.py` | What both POSIX launchers share to start Codex without its own sandbox, once the person said yes |
+| `files/sandbox/platform/internet_limit.py` | Which running agents have no internet limit although they were started with one, as every OS answers it |
 | `files/sandbox/platform/linux/__init__.py` | Layer 2 on Linux: the agent sandbox is ``blackbox-sandbox`` (the helper crate's second program |
 | `files/sandbox/platform/linux/agent_placeholders.py` | The "no hooks" form of every closed file an agent or Hermes reads (security finding, HIGH |
 | `files/sandbox/platform/linux/apps.py` | GUI editors (Cursor, Windsurf) relaunched inside the sandbox on Linux. An Electron |
 | `files/sandbox/platform/linux/browser_roots.py` | Browser profile roots that appear while their browser is not installed, reported (Linux) |
 | `files/sandbox/platform/linux/closing/__init__.py` | Which places the Linux sandbox closes as a whole folder, and which no agent starts without |
 | `files/sandbox/platform/linux/cover_events/__init__.py` | Records every sandbox cover the Linux launcher lost and put back, or could not put back |
+| `files/sandbox/platform/linux/launch/__init__.py` | Codex started without its own sandbox on Linux, once the person said yes |
 | `files/sandbox/platform/linux/launchers.py` | The shell launchers on Linux: the POSIX ports' shared scripts (``platform/posix_scripts.py``) with |
 | `files/sandbox/platform/linux/network.py` | The per-agent network rules a Linux policy asks of the root helper (design "Linux deep layers" |
 | `files/sandbox/platform/linux/opener.py` | Opening a web link or a file in an app FOR a sandboxed agent, outside the sandbox (sandbox |
@@ -1282,8 +1305,10 @@ Click a module to open its file list.
 | `files/sandbox/platform/macos/launch/env_sockets.py` | The session servers the agent's OWN environment names, closed by the launcher for that one start |
 | `files/sandbox/platform/macos/launch/grants.py` | The launcher's check of the terminal's privacy grants (the package doc of ``sandbox/terminal_grants.py``) |
 | `files/sandbox/platform/macos/launch/keychains.py` | The launcher refreshes which keychains the person has, at each start |
+| `files/sandbox/platform/macos/launch/own_sandbox.py` | Codex started without its own sandbox on macOS, once the person said yes |
 | `files/sandbox/platform/macos/launch/smart_ports.py` | Smart local ports: an agent reaches the |
 | `files/sandbox/platform/macos/launch/strict_home.py` | Strict home's started-in folder: the launcher |
+| `files/sandbox/platform/macos/launch/unlimited.py` | Which running agents the launcher started without their internet limit (``launchers.EGRESS_OFF``), asked of macOS |
 | `files/sandbox/platform/macos/launchers.py` | The shell launchers that start a program inside the profile: one per command-line agent (first on |
 | `files/sandbox/platform/macos/on_request_agents.py` | Per-user launch agents that start work on request: refused to every sandboxed agent |
 | `files/sandbox/platform/macos/opener.py` | Opening a web link or a file in an app FOR a sandboxed agent, outside the sandbox (sandbox |
@@ -1404,7 +1429,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>community/</code></b> · 73 files · 11,005 lines · Everything about the community graph: write, sign, read, verify, stage.</summary>
+<summary><b><code>community/</code></b> · 73 files · 11,032 lines · Everything about the community graph: write, sign, read, verify, stage.</summary>
 
 | File | What it does |
 |---|---|
@@ -1485,7 +1510,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sync/</code></b> · 42 files · 7,279 lines · Runs the local DKG node and catches up the verified graph.</summary>
+<summary><b><code>sync/</code></b> · 43 files · 7,541 lines · Runs the local DKG node and catches up the verified graph.</summary>
 
 | File | What it does |
 |---|---|
@@ -1521,6 +1546,7 @@ Click a module to open its file list.
 | `read_front/command.py` | ``blackbox read-front``: the read front's service entry and the installer's proof step, run through Blackbox's |
 | `read_front/keywords.py` | What the SPARQL parser reads as keywords in a query: a small lexer for the read front's SERVICE check |
 | `read_front/policy.py` | What the read front lets through: one SPARQL query, and nothing else |
+| `read_front/recompile.py` | Lookups answer again after the front was away: ``blackbox read-front recompile`` |
 | `read_front/server.py` | The read front's relay and its supervision |
 | `read_front/service.py` | The read front as a service: put it in service, find the store, run it |
 | `read_front/shapes.py` | The read front relays a query only when it has the shape of one Blackbox's readers send |
@@ -1535,7 +1561,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>audit/</code></b> · 15 files · 2,403 lines · What Blackbox saw, kept locally and redacted.</summary>
+<summary><b><code>audit/</code></b> · 15 files · 2,565 lines · What Blackbox saw, kept locally and redacted.</summary>
 
 | File | What it does |
 |---|---|
@@ -1550,7 +1576,7 @@ Click a module to open its file list.
 | `log_store.py` | The local JSONL log files under ``$BLACKBOX_HOME`` and their size cap |
 | `private_ka.py` | The private working-memory audit record kept in the local DKG node |
 | `profile_logs.py` | Fold the logs a Hermes profile kept in its own Blackbox folder into the shared ones |
-| `protection_log.py` | The protection log: a hash-chained, append-only record of what Blackbox's protection refused |
+| `protection_log.py` | The protection log: a hash-chained, append-only record of what Blackbox's protection refused, and of each time |
 | `redaction.py` | Redaction for anything written to the local audit logs |
 | `share_ledger.py` | Outbound-report bookkeeping: the share ledger, per-threat cooldown, daily cap |
 | `tamper.py` | Tamper counts: how often something tried to switch Blackbox off or get around it, and was refused |
@@ -1558,7 +1584,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>dashboard/</code></b> · 69 files · 8,526 lines · The loopback web UI and its API.</summary>
+<summary><b><code>dashboard/</code></b> · 70 files · 8,670 lines · The loopback web UI and its API.</summary>
 
 | File | What it does |
 |---|---|
@@ -1574,6 +1600,7 @@ Click a module to open its file list.
 | `assistant/runner.py` | One Blackbox assistant turn (``blackbox chat`` in the managed profile) — the one runner |
 | `assistant/state_brief.py` | A short, fresh snapshot of Blackbox's state handed to the assistant with every question |
 | `background/__init__.py` | The dashboard's background work, started and stopped with the app: the agent rescanner, the automatic |
+| `background/entry_reports.py` | Says what the entry watch found (``attach.entry_watch``): one HIGH finding per lost or unreadable agent entry, in the |
 | `background/ruleset_loop.py` | The dashboard's automatic verified-graph sync: one daemon loop that refreshes the verified rows every |
 | `background/runtime.py` | The dashboard-owned Agent Blackbox backend: one supervised ``hermes`` gateway process on 127.0.0.1:9121, run |
 | `command.py` | ``blackbox dashboard`` — start the local dashboard (replacing a stale one on the port) |
@@ -1635,7 +1662,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>attach/</code></b> · 15 files · 2,656 lines · Finds every local agent and wires protection into it.</summary>
+<summary><b><code>attach/</code></b> · 17 files · 3,110 lines · Finds every local agent and wires protection into it.</summary>
 
 | File | What it does |
 |---|---|
@@ -1645,6 +1672,8 @@ Click a module to open its file list.
 | `copy_fingerprint.py` | The content fingerprint of a plugin tree — how an installed copy is known to be current |
 | `coverage.py` | Which agents on this machine Blackbox protects, and which new ones it just protected |
 | `declined.py` | The agents the operator switched protection OFF for — so no automatic sweep switches it back on |
+| `entry_record/__init__.py` | What the entry watch keeps on disk: the agents Blackbox's entry was put into, and the losses not yet said |
+| `entry_watch/__init__.py` | Blackbox's entry in Hermes's and OpenClaw's settings, watched: one that disappears without Blackbox's own switch-off |
 | `hermes_homes.py` | Protecting Hermes agents: discover homes, enable/disable Blackbox in each |
 | `openclaw_bridge.py` | Protecting OpenClaw workspaces through the bundled JS bridge plugin |
 | `openclaw_discovery.py` | Finding OpenClaw workspaces and reading their config and version |
@@ -1778,7 +1807,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>chat/</code></b> · 3 files · 477 lines · The Blackbox operator chat.</summary>
+<summary><b><code>chat/</code></b> · 3 files · 497 lines · The Blackbox operator chat.</summary>
 
 | File | What it does |
 |---|---|
@@ -1789,7 +1818,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 150 files · 20,163 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 155 files · 20,847 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -1815,6 +1844,7 @@ Click a module to open its file list.
 | `bounded_files/atomic_write.py` | Write a small file so a reader never sees a torn one — the one implementation |
 | `bounded_files/json_files.py` | Read a small JSON state file — the one reader for "an object, or nothing" |
 | `bounded_files/jsonl.py` | Line-per-record log files (JSONL) — the one append and the one read |
+| `bounded_files/kept_json.py` | A small JSON object on disk that still holds in this process when the disk refuses it |
 | `bounded_files/locking.py` | One cross-process file lock — the platform branches, written once |
 | `bounded_files/probe_stamp.py` | One shared "last probe" time across every Blackbox process on this machine |
 | `browser_boundary/__init__.py` | The browser boundary two web apps share |
@@ -1865,6 +1895,7 @@ Click a module to open its file list.
 | `host_command/agent_model.py` | Does a Hermes agent have an AI model it can use? Hermes answers; Blackbox only asks |
 | `host_command/hermes_root.py` | The machine's MAIN Hermes home — where the one Blackbox for every profile lives |
 | `host_secrets/__init__.py` | Reading a credential the way Hermes hands it out — the one route for secrets |
+| `host_secrets/reviewer_key.py` | The AI reviewer's TYPED key, in a key file of its own in Blackbox's home (``key_files.REVIEWER``, mode 0600) |
 | `identity.py` | This node's reporting identity — the agent address it speaks for |
 | `json_values/__init__.py` | Reading numbers and lists out of JSON another component sent (a shield's endpoint, the system protection helper) |
 | `key_files/__init__.py` | The names of the key files Blackbox keeps in its home: ONE list, read by every module that writes one and by |
@@ -1896,6 +1927,7 @@ Click a module to open its file list.
 | `process_guard/platform/unsupported.py` | Every OS without its own module: nothing done, and said |
 | `protected_defaults.py` | The protected paths Blackbox starts with: high-signal credential stores and Blackbox's own files |
 | `protection_stop/__init__.py` | The person's Stop: while the stopped mark is in Blackbox's home, protection is OFF — the coding |
+| `protection_stop/command_only.py` | The Hermes homes the person detached: Hermes loads Blackbox there for its ``blackbox`` command only, with no hook |
 | `public_suffix/__init__.py` | The Public Suffix List — registrable domains and shared-hosting suffixes |
 | `query_values/__init__.py` | Reading the values a caller wrote in a request's query (``?cursor=40``): never trusted, so a value that is not |
 | `rdf_terms.py` | N-Triples terms and quads, with the DKG's literal-size limits enforced |
@@ -1939,6 +1971,8 @@ Click a module to open its file list.
 | `threat_ids/__init__.py` | Deterministic threat identifiers and URIs — the shared naming vocabulary |
 | `threat_ids/address_spellings.py` | An address written another way: a number, hex, short dotted form, a bracketed or IPv4-mapped IPv6 |
 | `threat_ids/ioc.py` | IOC identifiers: the network and crypto indicator types, their canonical spellings and the |
+| `threat_ids/manager_spellings.py` | How a package manager may be spelled in a command: its program, what stands before its verb, and the verb. The ONE |
+| `threat_ids/package_rules.py` | Which of the graph's rules cover a package at a version, and which of them judges it: the ONE definition the hook's |
 | `threat_ids/private_hosts.py` | Names and addresses that belong to a person's own network: never sent in a community report |
 | `threat_ids/versions.py` | Version ranges an install names, and whether a listed version is one the range could install |
 | `whole_numbers/__init__.py` | Numbers read out of text someone else wrote: total, bounded, and said plainly when there is none |
@@ -1947,11 +1981,13 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>agent_hooks/</code></b> · 61 files · 12,427 lines</summary>
+<summary><b><code>agent_hooks/</code></b> · 67 files · 13,335 lines</summary>
 
 | File | What it does |
 |---|---|
 | `__init__.py` | Agent Hooks: Blackbox protects the coding agents on this machine through their own hooks |
+| `codex_launch/__init__.py` | Whether Blackbox's launcher starts Codex without Codex's own sandbox |
+| `codex_launch/command_line.py` | Codex's command line, as far as its sandbox depends on it (``utils/cli/src/shared_options.rs``, ``cli/src/main.rs`` |
 | `hermes_load.py` | The back-stop for a Hermes that started WITHOUT Blackbox: its plugin did not load, or its guard |
 | `hermes_sessions.py` | The Hermes agent — Blackbox's own host — in the instance tree, beside the coding agents |
 | `instances/__init__.py` | Every instance of every coding agent: live, and kept as history |
@@ -1962,6 +1998,9 @@ Click a module to open its file list.
 | `instances/store.py` | Where instances live: in memory for the live view, on disk for history |
 | `instances/views.py` | What the dashboard and a companion app read: the live tree, the history and one instance |
 | `judge_python.py` | Which Pythons can run the hook runner's local judgement — the ones the hook launcher names first |
+| `launcher/__init__.py` | The hook launcher (``agent-hooks/python``): the small shell script every coding agent's hook names instead of a Python |
+| `launcher/mark.py` | The mark the hook launcher leaves when it finds no Python: the time, in the hook spool (``protect.spool.folder``) |
+| `launcher/unchecked.py` | The agents' actions went unchecked because the hook launcher found no Python: said once, and never "connected" over it |
 | `observe/__init__.py` | Which coding-agent processes run on this machine right now — whether or not Blackbox has a |
 | `observe/asker.py` | Which process is asking the dashboard, from the connection it came in on — and whether it is a real web browser |
 | `observe/hook_program.py` | Whose a hook event is when several agents run ONE agent's hook file |
@@ -2007,6 +2046,7 @@ Click a module to open its file list.
 | `protect/spool/__init__.py` | The hook spool: events a coding agent's hook could not hand to the dashboard, recorded once the |
 | `protect/tool_shapes.py` | Tool calls that need more than a rename to become the guard's — the runner's sibling |
 | `protect/unverified/__init__.py` | Hook events no hook runner was proven to send: answered, never recorded, only counted |
+| `protect/unverified/unplaced.py` | A copy of an agent Blackbox can not place: the hook runner that sent the event is Blackbox's and an agent process ran it |
 | `root_watch.py` | An AI agent's programs running as root — the FACT, seen in the process list (read-only) |
 | `state_secrets.py` | An agent saving the person's secrets in its OWN state files: flagged, never refused |
 | `tracking.py` | Tracking: every hook event becomes part of an instance, and the live view knows which agent |
@@ -2016,7 +2056,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>approvals/</code></b> · 15 files · 2,001 lines</summary>
+<summary><b><code>approvals/</code></b> · 15 files · 2,027 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2039,7 +2079,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>desktop/</code></b> · 4 files · 913 lines</summary>
+<summary><b><code>desktop/</code></b> · 4 files · 923 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2051,7 +2091,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>devtools/</code></b> · 4 files · 891 lines</summary>
+<summary><b><code>devtools/</code></b> · 4 files · 933 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2063,7 +2103,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>docs/</code></b> · 19 files · 387 lines</summary>
+<summary><b><code>docs/</code></b> · 19 files · 394 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2090,7 +2130,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>engine/</code></b> · 66 files · 9,794 lines</summary>
+<summary><b><code>engine/</code></b> · 66 files · 9,823 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2175,7 +2215,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>notify/</code></b> · 12 files · 1,726 lines</summary>
+<summary><b><code>notify/</code></b> · 12 files · 1,890 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2189,7 +2229,7 @@ Click a module to open its file list.
 | `platform/macos/session.py` | macOS: is the person at this Mac — and can they see a banner right now? |
 | `platform/unsupported.py` | An operating system without a notifier yet: nothing is shown, and that is said plainly |
 | `policy.py` | What the person wants to be told: the notification policy (``notifications.*`` in config.yaml) |
-| `sources.py` | Where notices come from: four things Blackbox already records, read and compared each tick |
+| `sources.py` | Where notices come from: six things Blackbox already records, read and compared each tick |
 | `wording.py` | How a notification is worded: WHICH agent, WHAT it did in plain words, and Blackbox's VERDICT |
 
 </details>
@@ -2208,7 +2248,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sdk/</code></b> · 70 files · 8,498 lines</summary>
+<summary><b><code>sdk/</code></b> · 70 files · 8,557 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2298,7 +2338,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>setup/</code></b> · 22 files · 3,055 lines</summary>
+<summary><b><code>setup/</code></b> · 23 files · 3,229 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2312,6 +2352,7 @@ Click a module to open its file list.
 | `elevate/__main__.py` | ``python -m plugins.blackbox.setup.elevate install\|uninstall``: the installer's root step through the system's |
 | `host_removal.py` | Which parts of the Hermes host an install set up may go, and which stay because the person has |
 | `install_manifest.py` | What Blackbox's installer put on this machine besides Blackbox itself — the install manifest — and |
+| `installed_node.py` | The DKG node this machine already has, so ``blackbox setup`` uses it and never starts a second one |
 | `notifier.py` | ``blackbox notifications`` — the plugin's own native notifier, from the command line |
 | `platform/__init__.py` | The operating-system seam of ``blackbox uninstall``: what only the system's own tools can remove |
 | `platform/contract.py` | What every ``setup/platform/<os>`` module is given: the runner it reaches the system through |
@@ -2486,6 +2527,17 @@ wallet address, which every statement carries as the reporter, is unchanged.
 | vulnerability findings | dependency reports leave only as malware |
 | locally authored skill names | local skills are reported by code hash only |
 | exact times | reports carry the day; digests carry the ISO week |
+
+Blackbox sends no telemetry or usage data. Its installer and its DKG node do contact outside services to do
+their work, whether sharing is on or off. None of them is sent your prompts, commands, files or findings.
+
+| Outside service | Why | What it sees |
+|---|---|---|
+| npm's registry (`registry.npmjs.org`) | the node's software is downloaded from it when Blackbox is installed or updated. The node itself contacts it only if you turned the node's updates on: Blackbox switches them off | your IP address |
+| Three public services for the Base blockchain: `mainnet.base.org`, `base-rpc.publicnode.com`, `base.drpc.org` | the node checks the threat graph against its record on chain | your IP address, which public records the node asks about, and the node's own blockchain address (also the reporter address on your reports, if you turn sharing on) |
+
+The other network calls (the graph's peers, package lookups, the optional AI reviewer) are listed in
+[What Blackbox does on your machine](plugins/blackbox/README.md#what-blackbox-does-on-your-machine).
 
 ---
 

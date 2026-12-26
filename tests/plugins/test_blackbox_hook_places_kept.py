@@ -20,6 +20,7 @@ import traceback
 import pytest
 
 from plugins.blackbox.kernel import persistence_places
+from plugins.blackbox.kernel.persistence_places import xdg_homes
 
 #: A second reading with nothing changed is checked, not worked out: far under this.
 KEPT_READING_SECONDS = 0.02
@@ -33,6 +34,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(real / ".hermes"))
     for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME"):
         monkeypatch.delenv(name, raising=False)
+    # The machine's own files too: GitHub's Ubuntu sets XDG_CONFIG_HOME in 99-environment.conf, which rightly wins over 10-x.conf.
+    monkeypatch.setattr(xdg_homes, "SYSTEM_ENVIRONMENT_D", ())
     return real
 
 

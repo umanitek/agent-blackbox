@@ -354,6 +354,9 @@ const FREEZESTATUS_FIELDS: readonly Field[] = [
   ["organisation", () => ""],
   ["in_effect", () => false],
   ["auto_release_at", () => null],
+  ["agents_paused", () => false],
+  ["network", () => ""],
+  ["detail", () => ""],
 ];
 
 export function decodeFreezeStatus(body: unknown): m.FreezeStatus {

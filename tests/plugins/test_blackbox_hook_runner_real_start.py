@@ -3,7 +3,7 @@
 
 Two contracts:
 1. The hook command exactly as Blackbox installs it — ``/bin/sh -c '<launcher> <runner.py> <agent> <event> <url>'``,
-   the launcher a ``/bin/sh`` script that ``exec``s a recorded interpreter with ``-I -S`` — run as REAL processes
+   the launcher a ``/bin/sh`` script that runs a recorded interpreter with ``-I -S`` — run as REAL processes
    holding a REAL connection, is proven to be the runner (conditions 1-3 of ``observe/sender.py``). Reproduced
    green on a developer Mac (2026-12-14), so this guards the shape; the VM's difference is named by (2).
 2. An event the check does not believe says WHICH condition failed, with the facts behind it (an interpreter
@@ -36,7 +36,7 @@ def installed(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / ".blackbox"))
     agent_hooks._write_judge_here()
-    return agent_hooks._python(), agent_hooks.install_runner()
+    return agent_hooks.launcher.write(), agent_hooks.install_runner()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the hook command is a /bin/sh line on macOS and Linux")

@@ -7058,6 +7058,10 @@
     blocked: "Threat blocked",
   };
   function evtLabel(ev) { return EVT_LABEL[ev] || (ev || "event").replace(/_/g, " "); }
+  // A finding's row reads "flagged" in the feed whatever was decided: its label follows the decision stored with it.
+  function threatEvent(entry) {
+    return entry.event === "flagged" && (entry.detail || {}).decision === "block" ? "blocked" : entry.event;
+  }
 
   // Format timestamps: "3:46:07 PM" for today, "Jul 5, 3:46 PM" otherwise.
   function fmtTime(ts, iso) {
@@ -7102,7 +7106,16 @@
     return "";
   }
 
-  function parseToolResult(result) {
+  // How a tool call ended: from the row's own outcome, or from the result a row written before BB-318 still holds.
+  function parseToolResult(detail) {
+    var status = detail.result_status, ended = detail.exit_code;
+    if (status) {
+      if (status === "blocked") return parseToolResult({ result: { error: "BLOCKED" } });
+      // An exit code is shown only when it agrees: Hermes gives a refused or failed command one too (-1, even 0).
+      if (status === "ok" ? ended === 0 : ended > 0) return parseToolResult({ result: { exit_code: ended } });
+      return status === "error" ? parseToolResult({ result: { error: "error" } }) : "";
+    }
+    var result = detail.result;
     if (result == null) return "";
     var obj = result;
     if (typeof result === "string") {
@@ -7154,7 +7167,7 @@
         : esc(toolName);
       var bits2 = [];
       if (ev === "post_tool_call") {
-        var res = parseToolResult(detail.result);
+        var res = parseToolResult(detail);
         if (res) bits2.push(res);
       }
       if (detail.duration_ms != null) bits2.push(fmtDuration(detail.duration_ms));
@@ -7219,7 +7232,7 @@
       fwIcon(fw) +
       '<span>' + esc(agentName(fw, entry.workspace, (entry.detail || {}).agent)) + '</span>' +
       '</span>';
-    var eventCell = '<span class="au-event ev-' + grp + '">' + esc(evtLabel(entry.event)) + '</span>' +
+    var eventCell = '<span class="au-event ev-' + grp + '">' + esc(evtLabel(threatEvent(entry))) + '</span>' +
       (entry.sandbox ? ' <span class="sb-tag">SANDBOX</span>' : '');
     return '<tr class="' + (isThreat ? "threat-row" : "") + '" data-idx="' + idx + '">' +
       '<td>' + fmtTime(entry.ts, entry.iso) + '</td>' +
@@ -7393,7 +7406,7 @@
     var actionText = toolActionText(detail.tool_name, detail.args);
     if (!actionText && detail.tool_call_id && toolCmdById[detail.tool_call_id]) actionText = toolCmdById[detail.tool_call_id];
     if (actionText) kv += '<dt>Command</dt><dd><code>' + esc(actionText) + '</code></dd>';
-    var resStatus = parseToolResult(detail.result);
+    var resStatus = parseToolResult(detail);
     if (resStatus) kv += '<dt>Result</dt><dd>' + resStatus + '</dd>';
     if (detail.model) kv += '<dt>Model</dt><dd>' + esc(detail.model) + '</dd>';
     if (detail.provider) kv += '<dt>Provider</dt><dd>' + esc(detail.provider) + '</dd>';
@@ -7413,6 +7426,19 @@
     return kv + '<div class="ad-json">' + esc(raw) + '</div>';
   }
 
+  function criticalsIn(rows) { return rows.filter(function (f) { return sevClass(f.severity) === "critical"; }).length; }
+  // "N critical" of every finding the audit holds (/api/graph-status counts them; the table loads only the newest).
+  // Before that has answered, "N+": at least the loaded ones. *duplicates*: critical rows the table merged into another.
+  function criticalText(list, duplicates, loadedAll) {
+    var loaded = criticalsIn(list);
+    var stored = lastStatus && lastStatus.findings_critical;
+    if (loadedAll || typeof stored !== "number") {
+      return loaded > 0 ? (loaded + (loadedAll ? "" : "+") + " critical") : "across all sessions";
+    }
+    var count = Math.max(loaded, stored - duplicates);
+    return count > 0 ? (count + " critical") : "across all sessions";
+  }
+
   function renderFindings(data) {
     if (data !== undefined) findingsCache = data;   // cache latest fetch
     data = findingsCache;
@@ -7427,11 +7453,7 @@
     var duplicateCount = rawList.length - list.length;
     var openCount = (total != null) ? Math.max(list.length, total - duplicateCount) : list.length;
     $("stat-findings").textContent = num(openCount);
-    var crit = 0;
-    for (var i = 0; i < list.length; i++) {
-      if (sevClass(list[i].severity) === "critical") crit++;
-    }
-    $("stat-findings-meta").textContent = crit > 0 ? (crit + " critical") : "across all sessions";
+    $("stat-findings-meta").textContent = criticalText(list, criticalsIn(rawList) - criticalsIn(list), list.length >= openCount);
 
     var onboarding = $("findings-onboarding");
     var findingsPanel = $("findings-panel");
@@ -8851,7 +8873,7 @@
         <div class="set-row">
           <div class="set-rl">
             <div class="set-rt">OSV vulnerability lookup</div>
-            <div class="set-rh">Check dependencies against the OSV database for known advisories.</div>
+            <div class="set-rh">Check the packages Hermes installs against the OSV database for known advisories. OpenClaw's plugin does its own lookup, with its own setting (osvLookup). For other agents, only the versions the threat graph lists are checked.</div>
           </div>
           <div class="set-rc">
             <label class="set-toggle"><input type="checkbox" id="set-osv" /><span class="set-track"></span></label>

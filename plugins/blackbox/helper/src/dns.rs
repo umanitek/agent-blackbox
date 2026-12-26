@@ -45,7 +45,7 @@ pub type Names = HashSet<Box<str>>;
 /// The names to refuse, with the user's allow list on top — exactly as the plan states them.
 /// *verified* (the graph's: a complete one is over a million names) is shared, never copied: the
 /// helper's kept lists ([`crate::plan::Kept`]) point at the same set.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Blocklists {
     pub verified: std::sync::Arc<Names>,
     pub lists: Names,

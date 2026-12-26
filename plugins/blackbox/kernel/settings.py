@@ -26,6 +26,7 @@ from . import yaml_files
 from .config import default_protected_paths, MODE_STARTING, agent_activity, hook_payload_limit_mb, load_blackbox_config, mode_answer
 from .config_values import schema
 from .config_values.schema import DETECTION_CATEGORIES, MAX_PROTECTED_PATHS
+from .host_secrets import reviewer_key
 
 logger = logging.getLogger(__name__)
 
@@ -299,13 +300,12 @@ def _is_error_list(errors: Any) -> bool:
 
 @yaml_files.edits_config
 def _persist(updates: dict[str, Any]) -> bool:
-    """Merge *updates* into the blackbox config entry. Prefer hermes' writer.
-
+    """Merge *updates* into the blackbox config entry (a typed reviewer key goes to its own file). Prefer hermes' writer.
     Held under the kernel's one config-edit lock (``yaml_files.edits_config``) so
     concurrent saves, and a save beside an attach, can never lose updates (KI-030);
     both writers end in atomic tmp+rename inside their respective helpers.
     """
-    return _persist_locked(updates)
+    return reviewer_key.save_apart(updates, _persist_locked)
 
 
 @yaml_files.edits_config   # also for a direct caller; the lock is re-entrant

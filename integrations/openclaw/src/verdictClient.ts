@@ -21,6 +21,10 @@
  * from a call made to fail, UNREAD. The caller refuses LATE and UNREAD, as Blackbox refuses a call it did not judge.
  * Each call asks again.
  *
+ * Before it asks, it proves that the listener is Blackbox (DEC-176). A proof that did not finish in time says nothing
+ * about the listener, only that the computer is busy: UNPROVEN_IN_TIME, never null, which would skip Blackbox (BB-208).
+ * The caller refuses the call in Block mode, and records it in Audit.
+ *
  * The service answers local processes; a web page is refused by its Origin check. No token is sent: an agent's
  * runtime asks about its own calls only, and the change token belongs to the person and Blackbox's own programs (one
  * connection rule, BB-PENDING-d11842: the token came from `GET /api/session`, which gives it to paired browsers only,
@@ -32,11 +36,13 @@
  *   const verdicts = new VerdictClient("http://127.0.0.1:9700");
  *   const verdict = await verdicts.ask("exec", { command: "npm install left-pad" });
  *   if (verdict === LATE) { ...refuse the call... }
+ *   if (verdict === UNPROVEN_IN_TIME) { ...refuse the call in Block mode, else record it and use the built-in checks... }
  *   if (verdict === null) { ...use the built-in checks... }
  *   verdict.findings, verdict.blocked, verdict.decision, verdict.message
  */
 
-import { BlackboxError, EngineNotRunning, EngineTimeout, EngineTooOld, NotFound, connect, loadPlatformCode, proveListener, type ListenerProof } from "../../../plugins/blackbox/sdk/typescript/dist/index.js";
+import { BlackboxError, EngineNotRunning, EngineTimeout, EngineTooOld, NotFound, connect, proveListenerInTime, type ListenerProof } from "../../../plugins/blackbox/sdk/typescript/dist/index.js";
+import { connect as openSocket } from "node:net";
 import { localFetch } from "./localHttp.js";
 
 /** One finding as Blackbox's Python writes it (`Finding.to_dict()`); only these fields are read. */
@@ -69,6 +75,10 @@ type Fetch = (url: string, init?: Record<string, unknown>) => Promise<{ ok: bool
 
 /** How long one question may take: the same budget every other agent's hook has (`judge_here.BUDGET_SECONDS`). */
 export const VERDICT_TIMEOUT_MS = 6500;
+/** What the listener's proof leaves of that for the verdict itself (at most half of a shorter budget). */
+const VERDICT_SHARE_MS = 1500;
+/** The answer when the listener could not be proven to be Blackbox in time (module doc). */
+export const UNPROVEN_IN_TIME = "unproven-in-time";
 /** The answer to a call that could not be judged in time: refused. */
 export const LATE = "late";
 /** What the agent is told then (the hook runner's `NOT_CHECKED_IN_TIME`). */
@@ -246,24 +256,41 @@ function portOf(baseUrl: string): number {
   return match ? Number(match[1]) : 9700;
 }
 
+/** Whether nothing listens on *port* (the connection is refused): Blackbox is stopped, whatever its record says. Any
+ * other outcome, no answer within 500 ms included, is false: something may be there. */
+function nobodyListens(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = openSocket({ host: "127.0.0.1", port });
+    const finish = (refused: boolean): void => { socket.destroy(); resolve(refused); };
+    socket.setTimeout(500, () => finish(false));
+    socket.once("connect", () => finish(false));
+    socket.once("error", (error) => finish(notRunning(error)));
+  });
+}
+
+/** Proves the listener within *timeoutMs* (the SDK's `proveListenerInTime`; a test passes its own). */
+type Prove = (timeoutMs: number) => ListenerProof | "timed-out" | Promise<ListenerProof | "timed-out">;
+
 export class VerdictClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly legacy: LegacyVerdictClient;
-  private readonly prove: () => ListenerProof;
+  private readonly prove: Prove;
+  /** The proof being waited for: calls made meanwhile share it, so a busy computer runs one lookup, not one a call. */
+  private proving: Promise<ListenerProof | "timed-out"> | null = null;
   private linkPromise: Promise<Link> | null;
   /** Why the last call was not asked: the listener was not proven to be Blackbox's ("" when it was asked). */
-  lastUnproven: "" | "not-ours" | "could-not-tell" = "";
+  lastUnproven: "" | "not-ours" | "could-not-tell" | "timed-out" = "";
 
   /** `link` (an SDK connection), `fetchImpl` (the older route's), `prove` (the listener's proof) and `timeoutMs` are
    * seams for tests; an empty `baseUrl` means "never ask". */
-  constructor(baseUrl: string, seams: { link?: Link; fetchImpl?: Fetch; prove?: () => ListenerProof } = {},
+  constructor(baseUrl: string, seams: { link?: Link; fetchImpl?: Fetch; prove?: Prove } = {},
               timeoutMs: number = VERDICT_TIMEOUT_MS) {
     this.baseUrl = (baseUrl || "").replace(/\/+$/, "");
     this.timeoutMs = timeoutMs;
     this.legacy = new LegacyVerdictClient(this.baseUrl, seams.fetchImpl, timeoutMs);
     this.linkPromise = seams.link ? Promise.resolve(seams.link) : null;
-    this.prove = seams.prove ?? (() => proveListener(portOf(this.baseUrl)));
+    this.prove = seams.prove ?? ((within) => proveListenerInTime(portOf(this.baseUrl), within));
   }
 
   private link(): Promise<Link> {
@@ -277,20 +304,20 @@ export class VerdictClient {
   /**
    * Blackbox's verdict for this call, with the module doc's policy unchanged (DEC-297): `LATE` when the engine was
    * there and did not answer in time; `UNREAD` when it did not judge this call while it judges others (or that can
-   * not be told); null only when it is not running, or answers every call with an error. Every call asks again.
+   * not be told); `UNPROVEN_IN_TIME` when it could not be proven to be Blackbox in time; null only when it is not
+   * running, or answers every call with an error. The proof and the verdict share the one budget. Every call asks again.
    */
-  async ask(toolName: string, args: unknown): Promise<RemoteVerdict | typeof LATE | typeof UNREAD | null> {
+  async ask(toolName: string, args: unknown): Promise<RemoteVerdict | typeof LATE | typeof UNREAD | typeof UNPROVEN_IN_TIME | null> {
     if (!this.baseUrl) return null;
+    const deadline = Date.now() + this.timeoutMs;
     // DEC-176, as the hook runner: a verdict only from a listener proven to be Blackbox's engine. Any local program that
     // binds the port first (before the engine starts, after it stopped) would otherwise answer "allow" to every call.
     // Unproven: the answer is not taken and the plugin's own checks decide ("unchecked": only an OS with no lookup at
-    // all, Windows; a Mac whose home has no lookup can not tell, U4). The proof's OS code is loaded first: it is never
-    // awaited where the bundle loads (a host may load it with a synchronous require), so here, before the first proof.
-    await loadPlatformCode();
-    const proof = this.prove();
-    this.lastUnproven = proof === "not-ours" || proof === "could-not-tell" ? proof : "";
+    // all, Windows; a Mac whose home has no lookup can not tell, U4).
+    const proof = await this.proved();
+    this.lastUnproven = proof === "proven" || proof === "unchecked" ? "" : proof;
+    if (proof === "timed-out") return (await nobodyListens(portOf(this.baseUrl))) ? null : UNPROVEN_IN_TIME;
     if (this.lastUnproven) return null;
-    const deadline = Date.now() + this.timeoutMs;
     try {
       const answer = await (await this.link()).request("POST", "/api/v1/check", { body: { tool: toolName, args }, timeoutMs: this.left(deadline) });
       return fromV1(answer.body) ?? await this.afterFailure(deadline);   // an answer that is not a verdict
@@ -308,6 +335,12 @@ export class VerdictClient {
       if (error instanceof BlackboxError && NOT_READ.has(error.status)) return UNREAD;
       return this.afterFailure(deadline);   // an error status, a cut connection, a call this process can not write
     }
+  }
+
+  private proved(): Promise<ListenerProof | "timed-out"> {
+    const within = this.timeoutMs - Math.min(VERDICT_SHARE_MS, this.timeoutMs / 2);
+    this.proving ??= Promise.resolve(this.prove(within)).finally(() => { this.proving = null; });
+    return this.proving;
   }
 
   private left(deadline: number): number {

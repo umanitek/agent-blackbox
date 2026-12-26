@@ -282,7 +282,7 @@ def reaches(word: str) -> bool:
         return True
     parent, wildcard = path.rstrip(os.sep) + os.sep, any(char in path for char in _GLOB_CHARS)
     if wildcard:
-        return any(overlaps(path, place) for place in (*places, *real_files))
+        return any(overlaps(path, place, scope() == OWN) for place in (*places, *real_files))   # above it: Blackbox's own only, as ``holds``
     return any(real.lower().startswith(parent.lower()) for real in real_files)   # a parent folder of one, in any case
 
 

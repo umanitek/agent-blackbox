@@ -3,6 +3,7 @@
  * so it can not ask for the signed nonce an owner connection checks). Node only.
  *
  *   proveListener(9700, home)   // -> "proven" | "not-ours" | "could-not-tell" | "unchecked"
+ *   await proveListenerInTime(9700, 5000, home)   // the same without blocking, or "timed-out": ask again, or refuse
  *
  * "proven": the one process listening on the port is the one the engine recorded in its home (`engine.json`: its pid),
  * and it started no later than the record was written (a reused pid never passes). "not-ours": another process holds
@@ -39,3 +40,10 @@ export declare const PROOF_TTL_MS = 30000;
  * proved by its recorded socket marks must be reached there.
  */
 export declare function proveListener(port: number, home?: string | null, platform?: string, env?: NodeJS.ProcessEnv, root?: string, now?: () => number, host?: string): ListenerProof;
+/**
+ * `proveListener` for a caller that must not freeze and can wait up to *timeoutMs* (the OpenClaw plugin, inside the
+ * agents' own process): the OS lookup runs without blocking, and one that did not answer in time is "timed-out".
+ * "timed-out" says nothing about the listener. Never read it as "could-not-tell" and go on without Blackbox: ask again,
+ * or refuse what you were about to do. The OS code is loaded first, as `loadPlatformCode()` does.
+ */
+export declare function proveListenerInTime(port: number, timeoutMs: number, home?: string | null, platform?: string, env?: NodeJS.ProcessEnv, host?: string): Promise<ListenerProof | "timed-out">;

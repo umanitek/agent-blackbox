@@ -1230,7 +1230,14 @@ if not isinstance(priorities, dict):
     priorities = {}
 priorities.update({context_graph_id: 100, "agents": -100, "ontology": -100})
 data["syncContextGraphPriorities"] = priorities
-data.setdefault("autoUpdate", {"enabled": False})
+# WHY "monorepo": with `enabled: false` alone DKG 10.1.2 still asks the npm registry for a newer version
+# every 30 minutes; this source starts no check. Never "git": turned on later, it follows the DKG GitHub branch.
+auto_update = data.setdefault("autoUpdate", {"enabled": False})
+if isinstance(auto_update, dict):
+    if auto_update.get("enabled") is False:
+        auto_update["source"] = "monorepo"
+    elif auto_update.get("source") == "monorepo":
+        del auto_update["source"]   # ours: left in, updates would silently stay off
 data["chain"] = {
     "type": "evm",
     "rpcUrl": "https://mainnet.base.org",

@@ -18,6 +18,9 @@ Both packages are not yet published to PyPI or npm.
 Needs Blackbox 1.10.0 or newer (API v1): the version of the Blackbox tree it ships in, raised with it at
 each release.
 
+- **`threats.lookup` refuses a value no check covers** (an email address, a package form it does not read, a stray
+  character): 400 `invalid_request` on `value`, `InvalidRequest` in both clients, with the reason. It answered
+  `found: false`. A graph that can not answer is still 503 `graph_unavailable`, an `EngineError`.
 - **Breaking: the namespaces' layout for 1.10** (one subject per place, up to about 15 calls a place, every shield under
   `bb.shields`; both clients alike, the TypeScript names camel-cased). The v1 routes and operation ids do not change;
   no old name is kept. `plugins/blackbox/sdk/placement.json` holds every call's place and the operation it reaches.
@@ -41,6 +44,12 @@ each release.
   - TypeScript: every optional argument is in the one options object (`agents.protect(id, { on })`,
     `protection.set({ stopped })`, `shields.network.freeze.lift({ releaseCode })`, …); `settings.set` takes camelCase
     options (`{ conversationText }`), not the wire record; `acceptOpenPlace` takes `{ path, row }` only.
+- `FreezeStatus` says what a freeze does part by part: `agents_paused`, `network` (`in_effect`, `not_supported`,
+  `waiting`, `unconfirmed`, `failed`, or empty when not frozen) and `detail` in plain words. `applied` on
+  `freeze.start` and `freeze.lift` still means the change was not held for the person; read these for its effect.
+- TypeScript: `proveListenerInTime(port, timeoutMs)` proves the listener without blocking the event loop, and answers
+  `timed-out` when the lookup did not answer in time. `proveListener` is unchanged: a lookup over 2 seconds is
+  `could-not-tell` there.
 - On Linux the listener proof (`prove_listener` / `proveListener`) proves the dashboard by its listening sockets'
   kernel marks when its record carries them (`agent-hooks/dashboard.json`, `listeners`: inode and cookie). It is
   proven when every recorded socket is there with its cookie and this user's uid, and the host this program connects to

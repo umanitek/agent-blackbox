@@ -119,9 +119,9 @@ export function startedAt(pid, root = PROC_ROOT, ticksPerSecond = 100) {
 }
 /** `[inode, cookie, uid]` of every LISTEN socket on TCP *port* bound to loopback or every address, from the hook
  * runner's lookup in *home* (module doc); null when it is not installed as `runner_lookup.ts` requires, or the kernel
- * could not be asked. */
-export function listeningMarks(port, home) {
-    const answer = runLookup(home, ["--marks", String(port)]);
+ * could not be asked. *ask*: how the lookup is run (`listener.ts` hands in an answer it already waited for). */
+export function listeningMarks(port, home, ask = runLookup) {
+    const answer = ask(home, ["--marks", String(port)]);
     const marks = answer?.marks;
     if (!Array.isArray(marks))
         return null;

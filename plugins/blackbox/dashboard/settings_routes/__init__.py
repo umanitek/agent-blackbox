@@ -28,7 +28,7 @@ def register(app: Any, swr_store: Callable[..., Any]) -> None:
     from fastapi import Body
     from fastapi.responses import JSONResponse
 
-    from ... import community, shields
+    from ... import audit, community, shields
     from ...kernel import settings
     from .. import community_routes, shields_routes
 
@@ -55,7 +55,8 @@ def register(app: Any, swr_store: Callable[..., Any]) -> None:
         malformed body can't corrupt config.
         """
         try:
-            result = community.consent.save_settings(payload, validators=shields.settings_validators())   # turning sharing on = opting in
+            with audit.protection_log.mode_switch("dashboard"), audit.protection_log.noting_new_agents():
+                result = community.consent.save_settings(payload, validators=shields.settings_validators())   # turning sharing on = opting in
             if result.get("ok"):
                 shields_routes.refresh_after_save(swr_store)
             return JSONResponse(shields_routes.with_shields(community_routes.effective_sharing(result)), status_code=200 if result.get("ok") else 400)

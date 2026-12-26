@@ -54,6 +54,13 @@ OWN_EXTRA = {
 #: Claude Code's settings file and its lock and backups beside it in the home folder.
 CLAUDE_JSON = r"\.claude\.json(\.[^/]*)?"
 KIND = PERMISSION
+#: What the agents' hook is, in Blackbox's ``agent-hooks`` folder: its launcher, the runner and the modules it imports, the
+#: dashboard lookup, where the plugin is, and the running dashboard's record. By NAME, never the folder: the agents'
+#: timelines and state lie beside them. A test holds this equal to what an install writes.
+HOOK_FILES = ("python", "runner.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py",
+              "dashboard_lookup.py", "judge-here.json", "dashboard.json")
+#: Blackbox's own copy of its saved settings, in its home (``kernel.config_values.entry_snapshot``; never the AI reviewer's key).
+SETTINGS_COPY = "settings-snapshot.json"
 
 
 def own_folders(agent: str, home: str) -> tuple[str, ...]:
@@ -72,11 +79,30 @@ def own_folders(agent: str, home: str) -> tuple[str, ...]:
 
 
 def _engine_folders() -> tuple[str, ...]:
-    """What Blackbox's own hooks read inside the sandbox: the engine's interpreter, the plugin and
-    Hermes' plugin folder (read only; Hermes' home itself stays closed to other agents)."""
+    """What of Blackbox's own the agent reads inside the sandbox (read only; the rest of Hermes' home stays closed to
+    other agents):
+    - for its hooks: the engine's interpreter, the plugin and Hermes' plugin folder;
+    - the commands Blackbox puts first on its PATH (the launchers and ``sandbox-tools``: ps, npm, open, sudo …). Closed,
+      each ended with "Operation not permitted", and nothing the person is asked about could be asked (BB-347). They are
+      generated scripts that hold no secret;
+    - the empty folder git takes as its template."""
+    from ....layout import home as sandbox_home, launcher_dir   # lazy, both: they import this platform
+    from ..launchers import GIT_TEMPLATE_FOLDER
     plugin = Path(__file__).resolve().parents[6]   # plugins/blackbox
-    return tuple(dict.fromkeys(os.path.realpath(path) for path in (sys.prefix, sys.base_prefix, str(plugin),
-                                                                    str(constants.hermes_home() / "plugins"))))
+    return tuple(dict.fromkeys(os.path.realpath(path) for path in (
+        sys.prefix, sys.base_prefix, str(plugin), str(constants.hermes_home() / "plugins"), str(launcher_dir()),
+        str(sandbox_home() / GIT_TEMPLATE_FOLDER))))
+
+
+def _hook_lines() -> list[str]:
+    """What the agent's hook reads to start and to judge a call (read only). WHY (BB-346): closed, the hook ended with
+    "Operation not permitted" before it ran, which an agent takes for "go on", so no tool call was checked, in Block mode too.
+    The folder itself is opened to be listed (names only: Python looks its modules up there). The settings copy tells a hook
+    that judges alone, the dashboard being down, the person's mode (without it: Audit); the settings file stays closed."""
+    folder = os.path.realpath(constants.blackbox_home() / "agent-hooks")
+    files = (folder, *(os.path.join(folder, name) for name in HOOK_FILES),
+             os.path.realpath(constants.blackbox_home() / SETTINGS_COPY))
+    return [f"(allow {READ_OPS} " + " ".join(f"(literal {quote(path)})" for path in files) + ")"]
 
 
 def _regex_body(text: str) -> str:
@@ -98,7 +124,7 @@ def home_lines(allowances: Allowances, home: str = "") -> list[str]:
     claude = f' (regex #"^{_regex_body(home)}/{CLAUDE_JSON}$")' if allowances.agent in ("", "claude-code") else ""
     engine = " ".join(f"(subpath {quote(path)})" for path in _engine_folders())
     lines = tagged([f"(deny {WRITE_OPS} (subpath {quote(home)}))", f"(deny {READ_OPS} {dotted})"], KIND)
-    lines += [f"(allow {WRITE_OPS} {_paths(home, WRITABLE)})", f"(allow {READ_OPS} {_paths(home, READABLE)} {engine})"]
+    lines += [f"(allow {WRITE_OPS} {_paths(home, WRITABLE)})", f"(allow {READ_OPS} {_paths(home, READABLE)} {engine})", *_hook_lines()]
     lines += tagged([f"(deny {READ_OPS} {WRITE_OPS} {_paths(home, RESEALED)})"], KIND)
     lines += [f"(allow {READ_OPS} {WRITE_OPS} {_paths(home, REOPENED)})"]
     lines += [f"(allow {READ_OPS} {WRITE_OPS} {own}{claude})"] if own or claude else []
@@ -108,5 +134,5 @@ def home_lines(allowances: Allowances, home: str = "") -> list[str]:
     return [*lines, PROJECT_MARK]
 
 
-__all__ = ["CLAUDE_JSON", "OWN_EXTRA", "PERMISSION", "PROJECT_MARK", "READABLE", "READ_OPS", "REOPENED", "RESEALED", "SIGN_INS",
+__all__ = ["CLAUDE_JSON", "HOOK_FILES", "OWN_EXTRA", "PERMISSION", "PROJECT_MARK", "READABLE", "READ_OPS", "REOPENED", "RESEALED", "SIGN_INS",
            "WRITABLE", "WRITE_OPS", "home_lines", "own_folders"]

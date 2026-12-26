@@ -51,6 +51,7 @@ def status_payload(wiring: Any, _swr: Callable[..., Any], _node_reachable: Calla
         "community": community,
         "sightings": sightings,
         "findings_logged": audit.count_findings(),
+        "findings_critical": audit.count_findings("critical"),
         "connection": connection,
         "sync_progress": progress["sync_progress"],
     }

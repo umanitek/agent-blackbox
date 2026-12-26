@@ -109,10 +109,15 @@ def resolved(pythons: list[str]) -> list[str]:
     out: list[str] = []
     for python in pythons:
         real = os.path.realpath(python)
-        folder = os.path.dirname(real)
-        if os.access(real, os.X_OK) and not any(os.path.isfile(os.path.join(place, VENV_MARKER)) for place in (folder, os.path.dirname(folder))):
+        if os.access(real, os.X_OK) and not in_an_environment(real):
             out.append(real)
     return list(dict.fromkeys(out))
+
+
+def in_an_environment(python: str) -> bool:
+    """Whether a :data:`VENV_MARKER` lies in *python*'s folder or the one above it, where Python looks for one."""
+    folder = os.path.dirname(python)
+    return any(os.path.isfile(os.path.join(place, VENV_MARKER)) for place in (folder, os.path.dirname(folder)))
 
 
 def library_folders() -> list[str]:

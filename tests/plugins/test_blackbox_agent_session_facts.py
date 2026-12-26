@@ -44,7 +44,7 @@ def _fresh(monkeypatch, tmp_path):
     monkeypatch.setattr(agent_hooks, "_home", lambda: tmp_path)
     monkeypatch.setattr(tracking, "agent_process", lambda key, parent, agent: parent)
     monkeypatch.setattr(events.guard, "tool_call_verdict", lambda **_k: {"findings": [], "blocked": [], "decision": "", "message": ""})
-    monkeypatch.setattr(events.guard, "text_verdict", lambda _t: {"findings": [], "blocked": [], "decision": "", "message": ""})
+    monkeypatch.setattr(events.guard, "text_verdict", lambda _t, **_k: {"findings": [], "blocked": [], "decision": "", "message": ""})
     tracking._seen.update(at=0.0, read_at=0.0, table={}, running=[], pids=frozenset(), new_profiles=False)
     yield tmp_path
     store.reset()

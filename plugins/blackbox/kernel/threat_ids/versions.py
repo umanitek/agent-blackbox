@@ -17,6 +17,7 @@ Usage::
     is_range("npm", "~1.11.21")                  # True
     admits("npm", "~1.11.21", "1.11.21")         # True
     admits("npm", "^1.2.3", "2.0.0")             # False
+    canonical("npm", "=v1.2.3+build.5")          # "1.2.3", the release npm installs
 """
 
 from __future__ import annotations
@@ -24,11 +25,14 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from ..whole_numbers import whole_number
+from ..whole_numbers import plain_digits, whole_number
 
 #: The ecosystems whose ranges are judged here; every other one is matched by exact version.
 RANGE_ECOSYSTEMS = frozenset({"npm"})
 _EXACT = re.compile(r"=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+#: One version as npm reads it in a spec (node-semver's loose parse): ``=``, ``v`` and spaces before it, leading zeros,
+#: a pre-release with or without its hyphen (``3.3.67.1`` is 3.3.6-7.1 to npm), and build metadata after a ``+``.
+_LOOSE = re.compile(r"[v=\s]*+([0-9]++)\.([0-9]++)\.([0-9]++(?!\.)|[0-9]+(?=[0-9]\.))(?:-?([0-9A-Za-z-][0-9A-Za-z.-]*+))?(?:\+[0-9A-Za-z.-]++)?\s*+")
 _PART = r"(?:\d+|[xX*])"
 _PARTIAL = re.compile(rf"v?(?P<major>{_PART})(?:\.(?P<minor>{_PART})(?:\.(?P<patch>{_PART})(?:-(?P<pre>[0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?)?)?")
 #: Possessive, and never started inside a run of spaces: a version never starts with one, so giving them back finds
@@ -61,6 +65,18 @@ def parse(version: str) -> Optional[Version]:
         return None
     match = _PARTIAL.fullmatch(text.lstrip("="))
     return ((_number(match["major"]), _number(match["minor"]), _number(match["patch"])), match["pre"] or "")
+
+
+def canonical(ecosystem: str, version: str) -> str:
+    """The release *version* names as the npm registry knows it: ``=v1.02.3+b1`` is ``1.2.3``. Build metadata never
+    names another release (semver §10), so a key made with it misses the listed version. *version* as given for a range,
+    a tag, and every other ecosystem (a PyPI ``+local`` part and Go's ``+incompatible`` do name another one)."""
+    match = _LOOSE.fullmatch(version) if ecosystem.strip().lower() == "npm" else None
+    if match is None:
+        return version
+    release = ".".join(plain_digits(part) or "0" for part in match.group(1, 2, 3))
+    pre = ".".join((plain_digits(part) or "0") if part.isdecimal() else part for part in (match[4] or "").split("."))
+    return f"{release}-{pre}" if pre else release
 
 
 def _parts(text: str) -> Optional[tuple[list[int], str]]:
@@ -160,4 +176,4 @@ def admits(ecosystem: str, spec: str, version: str) -> bool:
                for low, low_in, high, high_in in intervals)
 
 
-__all__ = ["RANGE_ECOSYSTEMS", "admits", "is_range", "parse"]
+__all__ = ["RANGE_ECOSYSTEMS", "admits", "canonical", "is_range", "parse"]

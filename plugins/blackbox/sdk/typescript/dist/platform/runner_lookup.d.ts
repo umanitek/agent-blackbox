@@ -6,6 +6,7 @@
  *
  *   lookupInstalled(home)               // -> whether there is a lookup to ask at all
  *   runLookup(home, ["9700"])           // -> its answer (the last JSON line it printed), null when it could not tell
+ *   await runLookupInTime(home, ["9700"], 5000)   // the same without blocking; TIMED_OUT when none answered by then
  *
  * Never `/usr/bin/python3`: on a Mac without the developer tools that one opens an install dialog. null means could
  * not tell (no lookup, no answer in time, or an answer that is not JSON): the caller trusts nothing.
@@ -23,9 +24,22 @@
 import { type AccountLookups } from "./owner_group.ts";
 /** How long one lookup may take (it lists this user's processes' sockets: a few milliseconds, plus Python's start). */
 export declare const LOOKUP_TIMEOUT_MS = 2000;
+/** `runLookupInTime`'s answer when no lookup answered in time: the computer is busy, which says nothing about the port. */
+export declare const TIMED_OUT: unique symbol;
+/** How a lookup is asked: `runLookup`'s shape. */
+export type Ask = (home: string, args: string[]) => unknown;
 /** Whether this home has the hook runner's lookup and an interpreter recorded to run it, all of them files only this
  * user or root can change (module doc). */
 export declare function lookupInstalled(home: string, files?: AccountLookups): boolean;
 /** The lookup's answer for *args*: the last line it printed, parsed as JSON; null when it is not installed as
  * :func:`lookupInstalled` requires, did not answer in time, or printed no JSON. */
 export declare function runLookup(home: string, args: string[]): unknown;
+/**
+ * `runLookup` for a caller that must stay responsive and has *timeoutMs* to spend: the event loop keeps running, and an
+ * answer that did not come in time is `TIMED_OUT`, never null. WHY told apart: null is the lookup's own "could not
+ * tell"; a caller that read a busy computer as that skipped Blackbox.
+ * A lookup still silent after `LOOKUP_TIMEOUT_MS` may be slow or stuck, so a second one is started BESIDE it and the
+ * first to answer counts: ending the slow one to start over would throw away the time it had already waited. One that
+ * fails (null) decides only when no other is still running: the other may yet answer, or run out of time.
+ */
+export declare function runLookupInTime(home: string, args: string[], timeoutMs: number): Promise<unknown>;

@@ -17,4 +17,4 @@ export { EventStream, Subscription, type StreamOptions } from "./events.ts";
 export type * from "./generated/models.ts";
 export { ROUTES } from "./generated/models.ts";
 export { Change, PageNotFollowable, type JobWait, type Page, type SettingsOptions } from "./namespaces.ts";
-export { loadPlatformCode, proveListener, type ListenerProof } from "./listener.ts";
+export { loadPlatformCode, proveListener, proveListenerInTime, type ListenerProof } from "./listener.ts";

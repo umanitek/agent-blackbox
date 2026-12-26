@@ -14,7 +14,7 @@
  * before the key is sent; the version. A 401 re-reads the key once. The key is never shown.
  */
 
-import { BlackboxError, EngineConnectionLost, EngineIdentityUnproven, EngineNotRunning, EngineStarting, EngineTimeout, EngineTooOld, NOT_CONNECTED_WHY, NotAuthorized, RateLimited } from "./errors.ts";
+import { BlackboxError, EngineConnectionLost, EngineIdentityUnproven, EngineNotRunning, EngineStarting, EngineTimeout, EngineTooOld, NOT_CONNECTED_WHY, NotAuthorized, OtherProgram, RateLimited } from "./errors.ts";
 import { Agent, type AgentOptions } from "./agent.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -96,28 +96,45 @@ function older(a: number[], b: number[]): boolean {
   return false;
 }
 
-/** A health answer decoded, or null when it is not one: while the engine is still being identified, a program that
- * answers anything else names no home and proves nothing (EngineIdentityUnproven follows), never a decode error. */
-function healthOf(body: unknown): m.Health | null {
-  try { return decodeHealth(body); } catch { return null; }
-}
-
-/** The health answer (`healthOf`), or EngineTooOld when the program on the port serves no /api/v1. WHY a bare 403 is
+/** The health answer, or EngineTooOld when the program on the port serves no /api/v1. WHY a bare 403 is
  * too old: a released 1.9 engine's gate refuses every /api/v1 path with an un-enveloped 403 before any router, and a
  * current engine's own refusal is always enveloped. WHY no baseUrl: the program that answered may not yet be proven
- * Blackbox, and an error's help link never points at it (the identity errors' rule). */
-async function readHealth(transport: Transport, owner: OwnerProof | null): Promise<m.Health | null> {
+ * Blackbox, and an error's help link never points at it (the identity errors' rule).
+ *
+ * OtherProgram when the answer is no engine's at all (a web page, a bare 404, a redirect, another service's
+ * JSON): the engine is not there, so the caller's fail-safe applies. WHY asked again without the key when the proof
+ * failed: only the bare answer tells an ordinary site from a program posing as Blackbox. */
+async function readHealth(transport: Transport, owner: OwnerProof | null): Promise<m.Health> {
+  const other = () => new OtherProgram(`another program, not Blackbox, answers on port ${transport.port}`);
+  let body: unknown;
   try {
-    return healthOf((await transport.send("GET", HEALTH_PATH, { owner })).body);
+    body = (await transport.send("GET", HEALTH_PATH, { owner })).body;
   } catch (error) {
-    if (!(error instanceof BlackboxError) || error.status !== 403 || error.enveloped) throw error;
+    if (error instanceof EngineIdentityUnproven && owner) {
+      const bare: unknown = await readHealth(transport, null).catch((again: unknown) => again);
+      throw bare instanceof OtherProgram ? bare : error;   // an engine's answer, or none: the failed proof is what to say
+    }
+    if (!(error instanceof BlackboxError) || error.enveloped || error instanceof EngineIdentityUnproven
+        || NOT_CONNECTED_WHY.some(([kind]) => error instanceof kind)) throw error;
+    // WHY not "another program" for a 5xx: a broken engine may answer this too, and a check then blocks
+    if (error.status >= 500) throw new EngineConnectionLost(`the program on port ${transport.port} answered ${error.status} and nothing an engine says`);
+    if (error.status !== 403) throw other();
     throw new EngineTooOld(`this SDK needs Blackbox ${MIN_ENGINE_VERSION} or newer (API ${API}); this Blackbox serves no /api/${API}: it is older`);
   }
+  try { return decodeHealth(body); } catch { throw other(); }
 }
 
-function unchecked(decision: "allow" | "block", reason: string): m.Verdict {
+/** What a refused agent name means and what to do. WHY the client's own words and not the engine's message: an
+ * agent client holds no key, so the program that answered is not proven to be Blackbox. */
+function nameRefused(name: string): string {
+  return `. The agent name ${name} is not registered for this program. Register it first: run this program once with the `
+    + "owner's client, connect() without asAgent: true, and make one check under the name. If another program already has "
+    + `the name, free it with \`blackbox forget-agent ${name.split(":")[1] ?? ""}\``;
+}
+
+function unchecked(decision: "allow" | "block", reason: string, why = ""): m.Verdict {
   return { decision, checked: false, reason, findings: [], overridden: false, ask_id: null, doc_url: "",
-           message: "Blackbox could not judge this call" + (decision === "block" ? ": refused" : "") };
+           message: "Blackbox could not judge this call" + (decision === "block" ? ": refused" : "") + why };
 }
 
 type Settled = Required<ClientOptions>;
@@ -165,7 +182,7 @@ class Link {
     let home = this.home;
     let expected: number | undefined;
     if (!home) {
-      const named = (await readHealth(new Transport("127.0.0.1", this.port, this.options.timeoutMs), null))?.home;
+      const named = (await readHealth(new Transport("127.0.0.1", this.port, this.options.timeoutMs), null)).home;
       if (!named) throw new EngineIdentityUnproven(`the program on port ${this.port} does not name an engine home`);
       home = named; expected = this.port;
       // J14: an owner believes only the expected home; any program can set up a home and a key of its own.
@@ -185,9 +202,9 @@ class Link {
       console.warn(`blackbox: ${discovery.NOT_SUPPORTED}`);
     }
     const owner = key ? { key, port: record.port, instanceId: record.instanceId } : null;
-    const health = (await readHealth(transport, owner)) ?? ({} as m.Health);   // proven first when owner
-    if (health?.api !== API || older(version(String(health.engine_version ?? "")), version(MIN_ENGINE_VERSION))) {
-      throw new EngineTooOld(`this SDK needs Blackbox ${MIN_ENGINE_VERSION} or newer (API ${API}); you have ${health?.engine_version || "an unknown version"}`, { baseUrl: transport.baseUrl });
+    const health = await readHealth(transport, owner);   // proven first when owner
+    if (health.api !== API || older(version(String(health.engine_version ?? "")), version(MIN_ENGINE_VERSION))) {
+      throw new EngineTooOld(`this SDK needs Blackbox ${MIN_ENGINE_VERSION} or newer (API ${API}); you have ${health.engine_version || "an unknown version"}`, { baseUrl: transport.baseUrl });
     }
     this.home = home; this.record = record; this.transport = transport; this.token = key; this.whyNotRunning = "";
   }
@@ -294,7 +311,7 @@ export class AgentClient implements ns.Requester {
    *
    * COOPERATIVE, NOT A BOUNDARY (security review S3): it protects a program that calls it and obeys it; a program
    * that skips it is protected only by Blackbox's hooks and sandbox. Without a verdict, `checked` is false
-   * and `reason` says why: nothing listening, or an engine still starting, gives `onUnavailable` (the client's,
+   * and `reason` says why: nothing listening, an ordinary site instead of an engine, or an engine still starting, gives `onUnavailable` (the client's,
    * "allow" by default); an engine that was reached and gave anything but a verdict, connecting or checking (late,
    * an error, a half-formed answer, a connection cut without one) is a block.
    */
@@ -310,7 +327,8 @@ export class AgentClient implements ns.Requester {
     } catch (error) {
       // gone, or answered "not ready yet": not there; anything else after the check was sent is a block
       if (error instanceof EngineNotRunning || error instanceof EngineStarting) return unchecked(onUnavailable, error.code);
-      return unchecked("block", error instanceof BlackboxError ? error.code : "internal");
+      const code = error instanceof BlackboxError ? error.code : "internal";
+      return unchecked("block", code, code === "agent_not_trusted" ? nameRefused(options.agent ?? "") : "");
     }
     const verdict = answer.body as Partial<m.Verdict> | null;
     if (answer.status !== 200 || !verdict || typeof verdict !== "object" || typeof verdict.decision !== "string"

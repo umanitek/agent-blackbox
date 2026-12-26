@@ -215,7 +215,7 @@ def test_status_screams_when_ruleset_empty(bb_home, tmp_path, monkeypatch, capsy
     monkeypatch.setattr(cli, "DkgClient", dkg_client_fake(lambda **kw: QuietClient()))
     monkeypatch.setattr(cli.ruleset, "get", lambda cfg: EmptyRs())
     monkeypatch.setattr(cli.audit, "count_findings", lambda: 0)
-    monkeypatch.setattr(cli, "_print_attached_targets", lambda: None)
+    monkeypatch.setattr(cli.attach, "print_attached_targets", lambda: None)
     monkeypatch.setattr(cli, "_print_engine", lambda: None)   # never a real port in a test (LES-120)
     cli._cmd_status(argparse.Namespace())
     out = capsys.readouterr().out
@@ -236,7 +236,7 @@ def test_status_quiet_when_rules_present(bb_home, monkeypatch, capsys):
     monkeypatch.setattr(cli, "DkgClient", dkg_client_fake(lambda **kw: QuietClient()))
     monkeypatch.setattr(cli.ruleset, "get", lambda cfg: FullRs())
     monkeypatch.setattr(cli.audit, "count_findings", lambda: 0)
-    monkeypatch.setattr(cli, "_print_attached_targets", lambda: None)
+    monkeypatch.setattr(cli.attach, "print_attached_targets", lambda: None)
     monkeypatch.setattr(cli, "_print_engine", lambda: None)   # never a real port in a test (LES-120)
     cli._cmd_status(argparse.Namespace())
     out = capsys.readouterr().out

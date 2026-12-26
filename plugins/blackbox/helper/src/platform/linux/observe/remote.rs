@@ -63,7 +63,7 @@ fn method_of(word: &str) -> String {
 /// line counts only when its connection logged no "Failed" line.
 /// An address as sshd writes it: an IPv4 or IPv6 address, an IPv6 one with its "%scope" (the
 /// interface of a link-local address, fe80::1%eth0) taken off.
-fn address(word: &str) -> Option<IpAddr> {
+pub(super) fn address(word: &str) -> Option<IpAddr> {
     word.split_once('%').map_or(word, |(address, _scope)| address).parse().ok()
 }
 
@@ -134,7 +134,7 @@ pub fn probe_readback(nonce: &str, pid: u32) -> Vec<String> {
 
 /// Sends journald one line tagged [`PROBE_TAG`] holding a fresh random nonce, by its native
 /// socket (no program run); the nonce, None when it could not be sent.
-fn send_probe() -> Option<String> {
+pub(super) fn send_probe() -> Option<String> {
     use std::io::Read;
     let mut bytes = [0u8; 12];
     std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut bytes).ok()?;
@@ -142,6 +142,16 @@ fn send_probe() -> Option<String> {
     let socket = std::os::unix::net::UnixDatagram::unbound().ok()?;
     socket.send_to(format!("SYSLOG_IDENTIFIER={PROBE_TAG}\nPRIORITY=7\nMESSAGE={nonce}\n").as_bytes(), JOURNAL_SOCKET).ok()?;
     Some(nonce)
+}
+
+/// Whether the journal holds the probe line with *nonce* this helper sent.
+pub(super) fn probe_found(nonce: &str) -> bool {
+    // The nonce itself, from root and from this helper's own process only (review): the tag is
+    // anyone's to log under, so "the last 50 lines tagged" let any person push the nonce out with
+    // 50 lines of their own and switch the auto-block off.
+    let args = probe_readback(nonce, std::process::id());
+    command::output(Command::new(JOURNALCTL).args(&args), command::TIMEOUT).ok().filter(|out| out.status.success())
+        .is_some_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim() == nonce))
 }
 
 /// `(message, pid)` of each journal entry in `journalctl -o json` *output*, and the last cursor.
@@ -220,12 +230,7 @@ impl Failures {
             return self.journal_live;
         }
         if let Some(nonce) = self.probe.take() {
-            // The nonce itself, from root and from this helper's own process only (review): the
-            // tag is anyone's to log under, so "the last 50 lines tagged" let any person push the
-            // nonce out with 50 lines of their own and switch the auto-block off.
-            let args = probe_readback(&nonce, std::process::id());
-            self.journal_live = command::output(Command::new(JOURNALCTL).args(&args), command::TIMEOUT).ok().filter(|out| out.status.success())
-                .is_some_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim() == nonce));
+            self.journal_live = probe_found(&nonce);
         }
         self.probe = send_probe();
         self.probed = Some(std::time::Instant::now());

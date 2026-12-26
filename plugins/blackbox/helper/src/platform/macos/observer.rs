@@ -36,7 +36,7 @@ impl Observer for MacObserver {
             return false;
         }
         let (netstat, files) = watch::look();
-        self.watch.lock().unwrap().tick(&netstat, files, now())
+        self.watch.lock().unwrap().tick(netstat.as_deref(), files, now())
     }
 
     fn look_remote(&self, watching: bool) -> bool {

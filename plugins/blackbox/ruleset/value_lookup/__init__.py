@@ -12,43 +12,31 @@ compiled ruleset is asked (``Ruleset.ioc_rules`` / ``dependency_rules`` / ``pack
 compiled rules after). ``outcome`` is ``hit``, ``clean`` or ``could-not-tell``: a lookup that could not tell is said
 so, never read as clean (LES-PENDING-6de9d4). Exact values only: never a substring search (LES-186).
 
-What is checked, and said (BB-PENDING-702925: a bare package name read as a domain only answered "not listed" while
-the hook blocked the npm package): ``ecosystem:name@version`` is the exact check; ``ecosystem:name`` that ecosystem,
-any version; a bare name shaped like a package (:data:`PACKAGE_NAME`) in every ecosystem the graph holds, any
-version, and as a domain too only when it is a plausible one (its last label a public suffix, or a reserved name);
-anything else as the indicators it is. ``checked`` names every check made ("npm package", "domain", …), ``matches``
-every identifier that matched, and ``hint`` asks for ``ecosystem:name@version`` whenever the check was not exact:
-never a check claimed that was not made.
+What is checked, and said: :mod:`.reading` says what a value could be (BB-PENDING-702925, BB-290: a bare package name
+read as a domain only, and a package asked about with a version, answered "not listed" while the hook blocked them). A
+version is checked against every rule that covers it (``threat_ids.package_rules``). ``checked`` names every check made
+("npm package", "domain", …), ``matches`` every identifier that matched, the one that judges first, and ``hint`` asks for
+``ecosystem:name@version`` whenever the check was not exact. A value no check covers is could-not-tell with the reason
+(:data:`NO_KIND`): never a check claimed that was not made.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
-from ...kernel import public_suffix, threat_ids
-from ..live import CLEAN, COULD_NOT_TELL, HIT
+from ...kernel import threat_ids
+from ..live import CLEAN, COULD_NOT_TELL, HIT, LookupAnswer
+from . import reading
+from .reading import Package
 
-#: A package written ``ecosystem:name@version`` (a scoped npm name keeps its ``@scope/``), for an ecosystem Blackbox
-#: names a dependency in (``threat_ids.PACKAGE_ECOSYSTEMS``): ``https://user@host`` or ``mailto:a@b`` is never a package.
-PACKAGE = re.compile(r"^(" + "|".join(map(re.escape, threat_ids.PACKAGE_ECOSYSTEMS)) + r"):(@?[^@\s]+)@([^@\s]+)$",
-                     re.IGNORECASE)
-#: ``ecosystem:name`` with no version: that ecosystem, any version.
-PACKAGE_ANY_VERSION = re.compile(r"^(" + "|".join(map(re.escape, threat_ids.PACKAGE_ECOSYSTEMS)) + r"):(@?[^@\s:]+)$",
-                                 re.IGNORECASE)
-#: A bare name a package registry could hold (npm's ``@scope/name``, PyPI's dots and dashes): letters, digits,
-#: ``.``, ``-``, ``_``, starting with a letter or digit. An address, a URL or a hash is read as an indicator.
-PACKAGE_NAME = re.compile(r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$", re.IGNORECASE)
-#: Names reserved for documentation and private networks (RFC 2606, 6761, 6762): domains, though no public suffix lists them.
-RESERVED_SUFFIXES = frozenset({"example", "test", "invalid", "localhost", "local", "onion", "internal", "arpa"})
 #: The hint an answer carries when its check was not the exact one.
 EXACT_HINT = "give ecosystem:name@version for an exact check"
 #: The longest value looked up: a longer one is not read, and its answer is could-not-tell (never its first part's).
 MAX_VALUE_CHARS = 2048
 #: Why a value was not looked up.
 TOO_LONG = f"the value is longer than {MAX_VALUE_CHARS} characters, so it was not read"
-NO_KIND = "not a value the threat graph holds (a domain, an address, a URL, a hash, a wallet or ecosystem:name@version)"
+NO_KIND = threat_ids.NOTHING_CHECKED
 
 
 @dataclass(frozen=True)
@@ -67,44 +55,13 @@ class ValueLookup:
     matches: tuple[str, ...] = ()
     #: :data:`EXACT_HINT` when the check was not an exact ``ecosystem:name@version``, else "".
     hint: str = ""
+    #: Nothing was asked because of the VALUE itself (no check covers it): the asker's to correct, no fault of the graph.
+    unreadable: bool = False
 
 
-def _ioc_identifiers(value: str) -> list[str]:
-    found = []
-    for ioc_type in threat_ids.IOC_TYPES:
-        canonical = threat_ids.normalize_ioc_value(ioc_type, value)
-        if threat_ids.ioc_value_is_well_formed(ioc_type, canonical):
-            found.append(threat_ids.ioc_identifier(ioc_type, value))
-    return found
-
-
-def _plausible_domain(name: str) -> bool:
-    """Whether *name* could be a domain someone means: a dot, and a last label that is a public suffix or a reserved
-    name. An unreadable suffix list answers yes (both are then checked: never a check left out)."""
-    if "." not in name:
-        return False
-    suffixes = public_suffix.load().rules
-    last = name.lower().rstrip(".").rpartition(".")[2]
-    return not suffixes or last in suffixes or last in RESERVED_SUFFIXES
-
-
-def _checks(text: str) -> tuple[list[tuple[str, str]], list[str], bool]:
-    """(packages to check any version, indicator identifiers to check, whether the check is exact) for *text*."""
-    named = PACKAGE_ANY_VERSION.match(text)
-    if named:
-        return [(named.group(1).lower(), named.group(2))], [], False
-    identifiers = _ioc_identifiers(text)
-    domains = [ident for ident in identifiers if ident.startswith("ioc:domain:")]
-    if not PACKAGE_NAME.match(text) or len(domains) < len(identifiers):   # an address, a URL, a hash: an indicator
-        return [], identifiers, True
-    packages = [(ecosystem, text) for ecosystem in threat_ids.PACKAGE_ECOSYSTEMS]
-    return packages, (domains if _plausible_domain(text) else []), False
-
-
-def _checked(packages: list[tuple[str, str]], identifiers: list[str]) -> tuple[str, ...]:
-    kinds = [f"{ecosystem} package" for ecosystem, _name in packages]
-    kinds += [ident.split(":", 2)[1] for ident in identifiers]
-    return tuple(dict.fromkeys(kinds))
+class UnreadableValue(LookupError):
+    """A lookup that could not tell because of the value itself, for a caller that raises (``engine.threat_lookup``):
+    a graph that could not be asked is a plain :class:`LookupError`."""
 
 
 def lookup_value(value: str, *, config: Any = None) -> ValueLookup:
@@ -112,35 +69,50 @@ def lookup_value(value: str, *, config: Any = None) -> ValueLookup:
     from ... import ruleset   # the package entry's ruleset (compiled once, shared); read at call time
     text = str(value or "").strip()
     if len(text) > MAX_VALUE_CHARS:   # an unread value has not been checked (LES-PENDING-d0a9dd)
-        return ValueLookup(text[:MAX_VALUE_CHARS], outcome=COULD_NOT_TELL, reason=TOO_LONG)
-    exact = PACKAGE.match(text)
-    if exact:
-        return _exact_package(ruleset.get(config), text, exact)
-    packages, identifiers, is_exact = _checks(text)
-    if not packages and not identifiers:
-        return ValueLookup(text, reason=NO_KIND)
+        return ValueLookup(text[:MAX_VALUE_CHARS], outcome=COULD_NOT_TELL, reason=TOO_LONG, unreadable=True)
+    read = reading.read(text)
+    if not read.packages and not read.identifiers:
+        return ValueLookup(text, outcome=COULD_NOT_TELL, reason=NO_KIND, unreadable=True)
     rules = ruleset.get(config)
-    answers = ([rules.package_rules(packages)] if packages else []) + ([rules.ioc_rules(identifiers)] if identifiers else [])
+    versioned = [package for package in read.packages if package.version]
+    named = [(package.ecosystem, package.name) for package in read.packages if not package.version]
+    answers = [ask(asked) for ask, asked in ((lambda asked: _versions(rules, asked), versioned), (rules.package_rules, named),
+                                             (rules.ioc_rules, list(read.identifiers))) if asked]
     found = {key: rule for answer in answers for key, rule in answer.rules.items()}
-    checked, hint = _checked(packages, identifiers), "" if is_exact else EXACT_HINT
+    checked, hint = _checked(read), "" if read.exact else EXACT_HINT
     if found:
-        first = next(iter(found))
-        return ValueLookup(text, True, HIT, first, found[first], checked=checked, matches=tuple(found), hint=hint)
+        matches = sorted(found, key=lambda key: (threat_ids.package_rules.precedence(key, found[key]), key))
+        return ValueLookup(text, True, HIT, matches[0], found[matches[0]], checked=checked, matches=tuple(matches), hint=hint)
     unknown = [answer for answer in answers if answer.outcome == COULD_NOT_TELL]
     return ValueLookup(text, False, COULD_NOT_TELL if unknown else CLEAN, reason=getattr(unknown[0], "reason", "") if unknown else "",
                        checked=checked, hint=hint)
 
 
-def _exact_package(rules: Any, text: str, package: Any) -> ValueLookup:
-    """``ecosystem:name@version``: the exact check the hook makes (its version, and the whole-package rule)."""
-    ecosystem, name, version = package.group(1).lower(), package.group(2), package.group(3)
-    answer = rules.dependency_rules([(ecosystem, name, version)])
-    key = threat_ids.dependency_key(ecosystem, name, version)
-    checked = (f"{ecosystem} package",)
-    if key in answer.rules:
-        return ValueLookup(text, True, HIT, key, answer.rules[key], checked=checked, matches=(key,))
-    outcome = COULD_NOT_TELL if answer.outcome == COULD_NOT_TELL else CLEAN
-    return ValueLookup(text, False, outcome, reason=getattr(answer, "reason", ""), checked=checked)
+def _versions(rules: Any, packages: list[Package]) -> LookupAnswer:
+    """The rules that cover each of *packages* at its version, an exact one or an npm range: the version's own in any
+    spelling of the release, the whole package's (``@*``), and each listed version a range could install."""
+    spellings = {package: _spellings(package.ecosystem, package.version) for package in packages}
+    answer = rules.dependency_rules([(package.ecosystem, package.name, version)
+                                     for package, written in spellings.items() for version in (*written, "*")])
+    covering = {}
+    for package, written in spellings.items():
+        prefix = threat_ids.dependency_key(package.ecosystem, package.name, "")
+        covering |= {key: rule for key, rule in answer.rules.items() if key.rpartition("@")[0] + "@" == prefix
+                     and any(threat_ids.package_rules.affects(rule, package.ecosystem, version) for version in written)}
+    return LookupAnswer(covering, answer.outcome, getattr(answer, "reason", ""))
 
 
-__all__ = ["EXACT_HINT", "MAX_VALUE_CHARS", "NO_KIND", "TOO_LONG", "ValueLookup", "lookup_value"]
+def _spellings(ecosystem: str, version: str) -> list[str]:
+    """Every spelling of *version*, the given one first: the ecosystem's (``threat_ids.version_spellings``), and with or
+    without the ``v`` or ``=`` people write before a number."""
+    bare = version.lstrip("=").lstrip("vV")
+    written = [version, *([bare, f"v{bare}"] if reading.EXACT_VERSION.fullmatch(version) else [])]
+    return list(dict.fromkeys(spelling for one in written for spelling in threat_ids.version_spellings(ecosystem, one)))
+
+
+def _checked(read: reading.Reading) -> tuple[str, ...]:
+    kinds = [f"{package.ecosystem} package" for package in read.packages]
+    return tuple(dict.fromkeys(kinds + [ident.split(":", 2)[1] for ident in read.identifiers]))
+
+
+__all__ = ["EXACT_HINT", "MAX_VALUE_CHARS", "NO_KIND", "TOO_LONG", "UnreadableValue", "ValueLookup", "lookup_value"]

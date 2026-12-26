@@ -62,6 +62,10 @@ export declare class EngineStarting extends EngineUnavailable {
 export declare class EngineNotRunning extends EngineUnavailable {
     static defaultCode: string;
 }
+/** Another program answers on the engine's port, and nothing it says is an engine's (a web page, another service): the
+ * engine is not there. A program that answers like one and can not prove it is `EngineIdentityUnproven`. */
+export declare class OtherProgram extends EngineNotRunning {
+}
 export declare class EngineTimeout extends EngineUnavailable {
     static defaultCode: string;
 }
@@ -70,7 +74,7 @@ export declare class EngineConnectionLost extends EngineUnavailable {
     static defaultCode: string;
 }
 /** Why a client `connect()` gave is not connected, by the error it caught (`whyNotRunning`): the errors that leave a
- * client anyway. An engine that can not prove itself or is too old is an error of `connect()` instead. */
+ * client anyway (the narrower class first: the first match is the reason). An engine that can not prove itself or is too old is an error of `connect()` instead. */
 export declare const NOT_CONNECTED_WHY: ReadonlyArray<readonly [new (...args: never[]) => BlackboxError, string]>;
 export declare class EngineIdentityUnproven extends EngineUnavailable {
     static defaultCode: string;

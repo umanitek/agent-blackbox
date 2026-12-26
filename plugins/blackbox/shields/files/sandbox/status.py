@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ....kernel import agent_hosts, engine_link, shell_path
 from ...contract import OPTION_NOT_INSTALLED, OPTION_SUPPORTED, OPTION_UNAVAILABLE, ShieldMode
 from . import platform
 from .hermes import HERMES_SHELLS, code_note
 from .layout import CLI_AGENTS, chosen, hermes_shell_dir, launcher_dir, profile_path
+from .platform.internet_limit import InternetLimits
 
 #: What the person is told before opening an editor protected (KI-534: its own sandbox can not
 #: start inside Blackbox's, so it runs with that one off).
@@ -63,6 +64,12 @@ def status(mode: ShieldMode) -> dict[str, Any]:
     }
 
 
+def internet_limits() -> Optional[InternetLimits]:
+    """The running agents that started without their internet limit, measured now (``platform.internet_limits``); None on
+    an OS where no agent starts that way."""
+    return platform.internet_limits()
+
+
 def offer(agent: str) -> tuple[str, str]:
     """``(status, note)`` of *agent* as a sandbox choice on this machine: ``unavailable`` with
     the reason when this OS can not sandbox agents, ``not installed`` when its program is not
@@ -95,4 +102,4 @@ def _level(level: str, note: str) -> dict[str, str]:
     return {"protection": level, "protection_label": agent_hosts.PROTECTION_LABELS[level], "protection_note": note}
 
 
-__all__ = ["APP_NOTE", "HOOKS_ONLY", "NOT_INSTALLED_NOTE", "SANDBOXED", "SHELLS_ONLY", "offer", "protection", "status"]
+__all__ = ["APP_NOTE", "HOOKS_ONLY", "NOT_INSTALLED_NOTE", "SANDBOXED", "SHELLS_ONLY", "internet_limits", "offer", "protection", "status"]

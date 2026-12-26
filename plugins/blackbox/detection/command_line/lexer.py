@@ -4,38 +4,36 @@
 
 What it does, the way bash does it:
 
-* whitespace separates words, and an unquoted line break ends a command the way ``;`` does (a ``;``
-  word), except straight after an operator that carries on to the next line (``&&``, ``||``, ``|``,
-  ``|&``, ``(``) and at the start of the text; ``'…'`` keeps everything literal; ``"…"`` keeps everything but
-  ``\\$``, ``\\```, ``\\"``, ``\\\\`` and a line continuation; a backslash outside quotes takes the next
-  character literally;
-* ``;`` ``&`` ``|`` ``<`` ``>`` runs are operator words (``&&``, ``>>``, ``2>&1`` → ``2`` ``>&`` ``1``),
-  and ``(`` / ``)`` (a subshell, ``(cd ~ && cat x)``) are words of their own;
-* ``$'…'`` is decoded as bash decodes it (:func:`.quoted.ansi_c_decoded`) and ``$"…"`` read as ``"…"`` (bash's
-  locale translation changes nothing a check reads); a ``$'…'`` that can not be read as text leaves the line
-  UNREAD — the call is refused in every mode (:func:`.unread.cut_short`), never judged as other words (BB-123);
+* whitespace separates words, and an unquoted line break ends a command the way ``;`` does (a ``;`` word), except
+  straight after an operator that carries on to the next line (``&&``, ``||``, ``|``, ``|&``, ``(``) and at the start
+  of the text; ``'…'`` keeps everything literal; ``"…"`` keeps everything but ``\\$``, ``\\```, ``\\"``, ``\\\\`` and a
+  line continuation; a backslash outside quotes takes the next character literally;
+* ``;`` ``&`` ``|`` ``<`` ``>`` runs are operator words (``&&``, ``>>``, ``2>&1`` → ``2`` ``>&`` ``1``), and ``(`` /
+  ``)`` (a subshell, ``(cd ~ && cat x)``) are words of their own;
+* ``$'…'`` is decoded as bash decodes it (:func:`.quoted.ansi_c_decoded`) and ``$"…"`` read as ``"…"`` (bash's locale
+  translation changes nothing a check reads); a ``$'…'`` that can not be read as text leaves the line UNREAD — the call
+  is refused in every mode (:func:`.unread.cut_short`), never judged as other words (BB-123);
 * ``$(…)``, ``${…}`` and backticks stay whole inside their word, untouched (what they run is read by
   ``detection.hidden_commands``; ``${HOME:-x}`` by :func:`.shell_words.with_variables`);
 * ``#`` starts a comment only at the start of a word (``https://x/#top`` is one word);
-* brace expansion — ``~/.s{s,}h/id_rsa`` is the two words ``~/.ssh/id_rsa`` ``~/.sh/id_rsa``,
-  ``f{1..3}`` three — bounded by :data:`MAX_BRACE_WORDS`; a group past the bound stays as written
-  and the line is marked :func:`unresolved` (File Shield's "a hook cannot read this" flag).
+* brace expansion — ``~/.s{s,}h/id_rsa`` is the two words ``~/.ssh/id_rsa`` ``~/.sh/id_rsa``, ``f{1..3}`` three —
+  bounded by :data:`MAX_BRACE_WORDS`; a group past the bound stays as written and the line is marked :func:`unresolved`
+  (File Shield's "a hook cannot read this" flag).
 
-Windows paths: a backslash is a separator there, not an escape. That is decided PER WORD — a word
-is a Windows path from the backslash after a drive (``C:\\``), a ``%VAR%``, ``~``, ``$HOME``,
-``$env:NAME`` or a leading ``.``/``..`` on — so one Windows path never switches quote handling off
-for the other words of the line (``echo C:\\x; cat ~/.s"s"h/id_rsa`` reads ``~/.ssh/id_rsa``).
+Windows paths: a backslash is a separator there, not an escape. That is decided PER WORD — a word is a Windows path
+from the backslash after a drive (``C:\\``), a ``%VAR%``, ``~``, ``$HOME``, ``$env:NAME`` or a leading ``.``/``..`` on
+— so one Windows path never switches quote handling off for the other words of the line (``echo C:\\x; cat
+~/.s"s"h/id_rsa`` reads ``~/.ssh/id_rsa``).
 
-An unbalanced quote (a line the shell itself refuses) falls back to plain whitespace splitting,
-line by line with the same ``;`` between lines, so a malformed command still yields its paths.
+An unbalanced quote (a line the shell itself refuses) falls back to plain whitespace splitting, line by line with the
+same ``;`` between lines, so a malformed command still yields its paths. The commands one hands on (:class:`.Commands`)
+are split each on its own: a stray quote in one never reaches the next (BB-174).
 
-WHY the line break: a file an agent writes is read as a command too (an install written into a
-README), and prose after a bare ``npm install`` on the next line was read as its packages —
-``npm install`` ⏎ ``It listens at 3000`` named the npm packages ``at`` and ``listens`` (field report,
-2026-11-27). A real two-line script was misread the same way.
+WHY the line break: a file an agent writes is read as a command too (an install written into a README), and prose after
+a bare ``npm install`` on the next line was read as its packages — ``npm install`` ⏎ ``It listens at 3000`` named the
+npm packages ``at`` and ``listens`` (field report, 2026-11-27). A real two-line script was misread the same way.
 
-Deterministic; reads no files. Linear in the line's length. Its one side effect: an undecodable ``$'…'`` is noted
-unread on the judgement under way (no-op outside one).
+Deterministic, linear; reads no files. Its one side effect: an undecodable ``$'…'`` notes the judgement as unread.
 
 Usage::
 
@@ -50,6 +48,7 @@ import itertools
 import re
 
 from . import quoted, unread
+from ..command_line import commands_of
 
 #: The most words one brace-expanded word becomes; a group past it is left as written.
 MAX_BRACE_WORDS = 64
@@ -70,12 +69,12 @@ _WINDOWS_BEFORE = re.compile(r"(?:^|[^A-Za-z0-9])[A-Za-z]:$|%[A-Za-z_][A-Za-z0-9
                              re.IGNORECASE)
 #: A Windows path inside double quotes (``"C:\\Program Files\\x"``): its backslashes stay as written.
 _WINDOWS_INSIDE = re.compile(r"(?:^|[^A-Za-z0-9])[A-Za-z]:\\|%[A-Za-z_][A-Za-z0-9_]*%\\|^(?:\.{1,2}|~)\\")
-#: A run of characters that mean nothing special inside a word.
-#: How much of the word being built the Windows-path checks read: they look only at its end (a drive
-#: letter, ``%VAR%``, ``~`` or ``..`` just before a backslash), so a bounded tail keeps the lexer
-#: linear. WHY: re-joining the whole word at every quote or backslash was quadratic — a 900,000
-#: character call of nested JSON hung the hook for minutes (CI, 2026-11-27).
+#: How much of the word being built the Windows-path checks read: they look only at its end (a drive letter, ``%VAR%``,
+#: ``~`` or ``..`` just before a backslash), so a bounded tail keeps the lexer linear. WHY: re-joining the whole word
+#: at every quote or backslash was quadratic — a 900,000 character call of nested JSON hung the hook for minutes (CI,
+#: 2026-11-27).
 _WINDOWS_TAIL = 256
+#: A run of characters that mean nothing special inside a word.
 _PLAIN = re.compile(r"[^\s;&|<>()\\'\"$`{},]+")
 #: The longest body a ``{1..3}`` / ``{a..c}`` sequence can have (two six-digit signed numbers and ``..``).
 _MAX_SEQUENCE_BODY = 16
@@ -87,8 +86,7 @@ class _Unbalanced(ValueError):
 
 
 def _closing(text: str, start: int, open_char: str, close_char: str) -> int:
-    """The index just past the *close_char* that balances the *open_char* before *start*; quotes
-    inside are skipped as the shell skips them."""
+    """The index just past the *close_char* that balances the *open_char* before *start*, past any quotes inside."""
     depth, index, length = 1, start, len(text)
     while index < length:
         char = text[index]
@@ -156,15 +154,13 @@ class _Lexer:
         self.tail = joined[-_WINDOWS_TAIL:]
 
     def _anchored(self, text: str) -> str:
-        """*text* as the checks read it. A word cut to its tail does not start where the word does, so
-        a letter goes in front: nothing anchors at the cut (``^`` and a non-letter boundary), and the
-        place it hides was already read with its real neighbours when it was the end of the word."""
+        """*text* as the checks read it. A word cut to its tail does not start where the word does, so a letter goes in
+        front: nothing anchors at the cut, and the place it hides was read when it was the end of the word."""
         return "a" + text if self.long else text
 
     def finish(self) -> None:
         if self.started:
-            for word in _expanded("".join(self.current), self):
-                self.words.append(word)
+            self.words += _expanded("".join(self.current), self)
         self.current, self.started, self.windows = [], False, False
         self._reset_word()
 
@@ -284,9 +280,8 @@ def _expanded(word: str, lexer: _Lexer) -> list[str]:
 
 
 def _groups(word: str) -> dict[int, tuple[int, list[int]]]:
-    """Every ``{`` mark of *word* that is closed: its index -> (the closing ``}`` mark's index, its
-    top-level commas). One pass with a stack. WHY: scanning to the end of the word for each ``{`` was
-    quadratic — 150,000 nested braces hung the hook (CI, 2026-11-27)."""
+    """Every ``{`` mark of *word* that is closed: its index -> (the closing ``}`` mark's index, its top-level commas). One
+    pass with a stack. WHY: a scan of the word for each ``{`` was quadratic — 150,000 nested braces hung the hook."""
     found: dict[int, tuple[int, list[int]]] = {}
     open_marks: list[tuple[int, list[int]]] = []
     for index, char in enumerate(word):
@@ -363,7 +358,13 @@ def _choices(word: str, groups: dict[int, tuple[int, list[int]]], at: int, depth
 
 @functools.lru_cache(maxsize=8)
 def _lexed(command: str) -> tuple[tuple[str, ...], bool, bool]:
-    """(words, a brace group left unexpanded, a ``$'…'`` not decoded)"""
+    """(words, a brace group left unexpanded, a ``$'…'`` not decoded); a ``;`` between commands split on their own."""
+    read = [_lexed_alone(each) for each in commands_of(command)]
+    words = [word for found, _unresolved, _undecodable in read for word in (_LINE_END, *found)][1:]
+    return tuple(words), any(each[1] for each in read), any(each[2] for each in read)
+
+
+def _lexed_alone(command: str) -> tuple[tuple[str, ...], bool, bool]:
     lexer = _Lexer(command)
     try:
         return lexer.run(), lexer.unresolved, lexer.undecodable
@@ -374,8 +375,7 @@ def _lexed(command: str) -> tuple[tuple[str, ...], bool, bool]:
 def _plain_words(command: str) -> tuple[str, ...]:
     """*command* split on whitespace, a ``;`` between its lines (the fallback for an unbalanced quote)."""
     out: list[str] = []
-    for line in command.split("\n"):
-        words = line.split()
+    for words in map(str.split, command.split("\n")):
         if words and out and out[-1] not in _CARRIES_ON:
             out.append(_LINE_END)
         out += words

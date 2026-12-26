@@ -196,6 +196,19 @@ def record(part: Optional[dict[str, Any]], now: float) -> None:
     frozen_mark.sync(freeze(now) or requests.pending_freeze(now))
 
 
+def lifted_here(freeze_id: str) -> None:
+    """Freeze *freeze_id* was lifted without the helper (silent or removed): its last report no longer says frozen.
+    WHY: a report never replaced kept the machine "frozen" after the lift, and the next freeze then paused nobody.
+    A helper that comes back still holding it reports so, and is believed (:func:`record`)."""
+    with _lock:
+        kept = read_json_object(_path()) or {}
+        held = kept.get("freeze")
+        if isinstance(held, dict) and held.get("frozen") and held.get("freeze_id") == freeze_id:
+            kept["freeze"] = {"supported": held.get("supported", True), "applied": False, "in_effect": False, "error": None,
+                              "frozen": False, "freeze_id": freeze_id}
+            write_json_object(_path(), kept, what="SSH access's helper report")
+
+
 def state(now: Optional[float] = None) -> dict[str, Any]:
     """The last part kept, with ``fresh`` (the helper reported lately)."""
     now = time.time() if now is None else now

@@ -67,11 +67,16 @@ def osv_ecosystem(ecosystem: str) -> Optional[str]:
     return _ECOSYSTEM_MAP.get((ecosystem or "").strip().lower())
 
 
-def _severity_of(vuln: dict[str, Any]) -> str:
-    """Severity of an OSV record as a level on Blackbox's ladder: OSV's own label, with its
-    ``moderate`` read as ``medium``; ``high`` when it gives none or one the ladder lacks (a
-    label outside the ladder ranks below every threshold, so the finding would vanish)."""
-    return constants.normalize_severity(_severity_label(vuln), fallback="high")
+#: What an advisory with no usable severity label counts as (a label outside the ladder ranks below
+#: every threshold, so the finding would vanish).
+UNLABELLED_SEVERITY = "high"
+
+
+def _rank(vuln: dict[str, Any]) -> int:
+    """Where an OSV record's label stands on Blackbox's ladder (its ``moderate`` is ``medium``); -1 when it has none
+    the ladder knows. WHY unlabelled ranks last: PyPI and crates.io list most advisories twice, once without a label;
+    read as "high" the twin would raise every such package."""
+    return constants.SEVERITY_RANK.get(constants.normalize_severity(_severity_label(vuln), fallback=""), -1)
 
 
 def _severity_label(vuln: dict[str, Any]) -> str:
@@ -114,7 +119,8 @@ def lookup(ecosystem: str, name: str, version: str) -> Optional[dict[str, str]]:
     """Return ``{advisory_id, severity, kind}`` if OSV knows *name@version* bad.
 
     ``kind`` is ``malware`` when any advisory is a malicious-package (MAL-)
-    one — that advisory is the one returned — else ``vulnerability``.
+    one — that advisory is the one returned — else ``vulnerability``. The severity is the worst advisory's
+    (:func:`_finding`).
     Returns ``None`` when the package is clean, the ecosystem is unsupported,
     the version is missing, or anything fails (fail-open). An ANSWER is cached per
     process; a query that failed is not, so the package is asked about again.
@@ -160,14 +166,21 @@ def advisory_status(ecosystem: str, name: str, version: str) -> tuple[str, Optio
 
 def _finding(data: Optional[dict[str, Any]]) -> Optional[dict[str, str]]:
     """``{advisory_id, severity, kind}`` from one OSV answer, or None when it
-    names no advisory (or is no answer at all)."""
+    names no advisory (or is no answer at all). The severity is the WORST label among the package's advisories (OSV
+    gives them in id order, not by severity) and the advisory named has it; :data:`UNLABELLED_SEVERITY` when none
+    has a label. A malicious-package advisory outranks any vulnerability advisory: it is the one named, never below
+    :data:`UNLABELLED_SEVERITY`. OpenClaw's copy is ``integrations/openclaw/src/osv.ts``; one test holds both."""
     if not isinstance(data, dict):
         return None
     vulns = data.get("vulns")
     if not isinstance(vulns, list) or not vulns:
         return None
     records = [v for v in vulns if isinstance(v, dict)] or [{}]
-    # A malicious-package advisory outranks any vulnerability advisory.
-    first = next((v for v in records if advisory_kind(v.get("id")) == "malware"), records[0])
-    advisory_id = str(first.get("id") or "OSV")
-    return {"advisory_id": advisory_id, "severity": _severity_of(first), "kind": advisory_kind(advisory_id)}
+    worst = max(records, key=_rank)   # the first of equals
+    malicious = next((v for v in records if advisory_kind(v.get("id")) == "malware"), None)
+    unlabelled = constants.SEVERITY_RANK[UNLABELLED_SEVERITY]
+    rank = _rank(worst) if _rank(worst) >= 0 else unlabelled
+    if malicious is not None:
+        rank = max(rank, unlabelled)
+    advisory_id = str((malicious or worst).get("id") or "OSV")
+    return {"advisory_id": advisory_id, "severity": constants.SEVERITY_ORDER[rank], "kind": advisory_kind(advisory_id)}

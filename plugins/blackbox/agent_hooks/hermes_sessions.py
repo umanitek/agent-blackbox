@@ -43,6 +43,7 @@ import logging
 import threading
 import time
 from collections import OrderedDict, deque
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -203,7 +204,7 @@ def apply(row: Mapping[str, Any]) -> bool:
     # Each thing refused is counted once on the instance, paired with the kernel's log line of it (KI-637).
     code_call = kind == "post_tool" and tool == CODE_TOOL and facts.get("code_sandboxed") is True
     reads = kind == "post_tool" and (fields["shells_sandboxed"] or code_call) and sandbox_errors.read_output_of(tool)
-    refused = sandbox_errors.refusals(str(detail.get("result") or "")) if reads else []
+    refused = _refusals_of(detail) if reads else []
     fields.update(ts=now, refused=sandbox_errors.counted(refused))
     if fields["refused"]:   # KI-590 / KI-600
         decision, reason = "block", sandbox_errors.note(refused, HERMES_ID, str(detail.get("cwd") or ""))
@@ -211,6 +212,21 @@ def apply(row: Mapping[str, Any]) -> bool:
         sandbox_errors.emit(refused, HERMES_ID, key, str(detail.get("cwd") or ""))
     record(fields, key, decision=decision if decision == "block" else "", findings=int(row.get("findingCount") or 0), reason=reason)
     return True
+
+
+def refusals_in(tool_name: str, output: str) -> list[dict[str, str]]:
+    """The sandbox refusals *tool_name*'s *output* shows, as its audit row keeps them (``detail.refused``): read in Hermes'
+    own process, because the row keeps no output (BB-318). [] for a tool that runs no program."""
+    return [asdict(found) for found in sandbox_errors.refusals(output)] if sandbox_errors.read_output_of(tool_name) else []
+
+
+def _refusals_of(detail: Mapping[str, Any]) -> list[sandbox_errors.Refusal]:
+    """What :func:`refusals_in` kept in a row; from the output itself in a row an older Blackbox wrote."""
+    if "result" in detail:
+        return sandbox_errors.refusals(str(detail.get("result") or ""))
+    rows = detail.get("refused")
+    return [sandbox_errors.Refusal(*(str(row.get(field) or "") for field in ("kind", "name", "installer")))
+            for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict) and row.get("kind") in sandbox_errors.KINDS]
 
 
 def _rows(text: str) -> list[dict[str, Any]]:

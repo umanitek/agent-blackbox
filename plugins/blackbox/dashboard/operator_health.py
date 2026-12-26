@@ -51,7 +51,8 @@ def reading(community_read: CommunityReadSource, node_reachable: Callable[[Any],
                            sharing_consent_problem=community.consent.why_not(),
                            verified_lookup_problem=lookups.problem(), verified_lookup_store_answers=lookups.store_answers,
                            first_sync=sync_meter.first_sync_state(),
-                           admission=admission_value(cfg), sharing_since=community.consent.in_force_since(), graph_sync_problem=sync.unfinished_reason(cfg))
+                           admission=admission_value(cfg), sharing_since=community.consent.in_force_since(), graph_sync_problem=sync.unfinished_reason(cfg),
+                           first_download=ruleset.live.first_load.still_loading(getattr(cfg, "context_graph_id", "")))
     return health.operator_health(inputs), inputs
 
 

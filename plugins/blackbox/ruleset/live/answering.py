@@ -75,7 +75,7 @@ class LiveAnswering:
         answer = self._live_answer(lambda lookup: lookup.dependencies(candidates))
         keys = [threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates]
         ranges = threat_ids.version_ranges(candidates)   # a range admits every compiled version it could install
-        keys += [key for key in (self.dependency if ranges else ()) if threat_ids.in_version_range(key, ranges)]
+        keys += threat_ids.keys_in_ranges(self.dependency, ranges)
         return _fill_from_dict(answer, keys, self.dependency)
 
     def ioc_rules(self, identifiers: Sequence[str]) -> LookupAnswer:

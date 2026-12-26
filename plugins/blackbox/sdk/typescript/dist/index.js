@@ -16,4 +16,4 @@ export * from "./errors.js";
 export { EventStream, Subscription } from "./events.js";
 export { ROUTES } from "./generated/models.js";
 export { Change, PageNotFollowable } from "./namespaces.js";
-export { loadPlatformCode, proveListener } from "./listener.js";
+export { loadPlatformCode, proveListener, proveListenerInTime } from "./listener.js";

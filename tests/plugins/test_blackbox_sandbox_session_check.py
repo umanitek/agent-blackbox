@@ -105,7 +105,7 @@ def test_a_refused_session_s_tool_call_is_blocked_by_the_hook_judge(monkeypatch)
     from plugins.blackbox.agent_hooks.protect import events, runner
     finding = {"identifier": "agent-outside-sandbox", "category": "fileaccess", "severity": "high", "title": "t",
                "matched": "agent-outside-sandbox", "advice": "Start it again from a new terminal.", "fields": {}}
-    monkeypatch.setattr(session_start, "_refusal", lambda agent, session: finding if session == "s-out" else None)
+    monkeypatch.setattr(session_start, "_refusal", lambda agent, session, _unplaced: finding if session == "s-out" else None)
     payload = {"session_id": "s-out", "cwd": "/tmp", "hook_event_name": "PreToolUse", "tool_name": "Bash",
                "tool_input": {"command": "ls"}, "tool_use_id": "t1"}
     events._answered.clear()

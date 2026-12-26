@@ -61,7 +61,7 @@ def test_with_an_engine_the_sync_is_its_job(here, monkeypatch, states, require, 
 
 
 def test_without_an_engine_it_syncs_here(here, monkeypatch):
-    monkeypatch.setattr(sdk, "connect", lambda **_: type("Down", (), {"running": False})())
+    monkeypatch.setattr(sdk, "connect", lambda **_: type("Down", (), {"running": False, "why_not_running": "not running"})())
     assert person.person_sync(_args()) == 7 and len(here) == 1
 
 

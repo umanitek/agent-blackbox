@@ -85,12 +85,13 @@ def test_a_page_at_a_time(v1):
 
 
 def test_an_entry_holds_no_prompt_command_input_or_output(v1):
-    audit = load_blackbox("audit")
-    audit.record(event="post_tool_call", detail={"session_id": "s1", "tool_name": "read_file", "tool_call_id": "tc-3",
+    row = dict(event="post_tool_call", detail={"session_id": "s1", "tool_name": "read_file", "tool_call_id": "tc-3",
                                                  "args": {"path": "/tmp/notes.txt"}, "result": "the file's text",
                                                  "context": {"turns": [{"role": "user", "text": PROMPT}],
                                                              "input": COMMAND}})
-    _trail()
+    _trail()   # and a row an older Blackbox wrote, with the tool's output in it (BB-318)
+    with open(v1.home / "audit.jsonl", "a", encoding="utf-8") as log:
+        log.write(json.dumps({"ts": 1_800_000_000.0, **row}) + "\n")
     answer = _owner(v1, limit=50)
     for item in answer.json()["items"]:
         assert set(item) == ENTRY_FIELDS

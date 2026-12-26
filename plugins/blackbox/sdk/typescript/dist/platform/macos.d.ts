@@ -9,9 +9,10 @@
  * (no answer in time, or an answer that is not the shape): the caller trusts nothing. `lookupInstalled(home)` says
  * whether there is a lookup to ask at all (see `proveListener`).
  */
-import { lookupInstalled } from "./runner_lookup.ts";
+import { type Ask, lookupInstalled } from "./runner_lookup.ts";
 export { lookupInstalled };
-export declare function listenerOf(port: number, home: string): {
+/** *ask*: how the lookup is run (`listener.ts` hands in an answer it already waited for). */
+export declare function listenerOf(port: number, home: string, ask?: Ask): {
     pid: number;
     start: number;
 } | null;

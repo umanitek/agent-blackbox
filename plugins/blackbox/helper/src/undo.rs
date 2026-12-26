@@ -91,6 +91,17 @@ fn put_back_access(enforcer: &impl platform::AccessControl, state: &mut State) -
 mod tests {
     use super::*;
 
+    /// A system with no freeze firewall of its own (macOS): the contract's defaults.
+    struct NoFirewall;
+    impl platform::AccessControl for NoFirewall {}
+
+    #[test]
+    fn an_uninstall_clears_a_freeze_where_the_network_part_is_not_supported() {
+        let mut state = State { freeze: Some(Default::default()), ..State::default() };
+        assert_eq!(put_back_access(&NoFirewall, &mut state), Vec::<String>::new());
+        assert!(state.freeze.is_none());
+    }
+
     #[test]
     fn stopping_or_repairing_the_helper_never_reopens_the_mac() {
         let service = undo_for(Stopping::Service);

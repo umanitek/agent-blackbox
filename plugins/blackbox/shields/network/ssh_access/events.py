@@ -1,6 +1,7 @@
 """SSH access's events, told in plain words: what the root helper saw or did (unapproved sessions
 and keys, sshd's configuration changed, sessions ended, a freeze started, ended, tampered with or
-a release refused; a tightening of sshd it refused, an organisation statement it refused) and what
+a release refused; a tightening of sshd it refused, an organisation statement it refused; sshd's
+log it can not read, so a short login may go unseen) and what
 this side refused itself.
 
 Kept in Blackbox's folder (``network-shield/ssh-events.json``), newest first, at most
@@ -27,13 +28,14 @@ from ..events import NO_SESSION
 
 KINDS = ("ssh_unapproved_session", "ssh_unapproved_key", "ssh_config_changed", "ssh_session_ended",
          "freeze_started", "freeze_ended", "freeze_tampered", "freeze_release_refused", "freeze_upgraded",
-         "ssh_control_refused", "organisation_statement_refused")
+         "ssh_control_refused", "organisation_statement_refused", "ssh_log_unreadable")
 #: The text fields an event may carry (each checked by the report's validator).
 EVENT_FIELDS = ("user", "remote_ip", "fingerprint", "method", "file", "what", "freeze_id", "level", "by", "trigger", "reason")
 SEVERITY = {"ssh_unapproved_session": "high", "ssh_unapproved_key": "high", "ssh_config_changed": "high",
             "ssh_session_ended": "medium", "freeze_started": "critical", "freeze_ended": "high",
             "freeze_tampered": "critical", "freeze_release_refused": "high", "freeze_upgraded": "critical",
-            "ssh_control_refused": "high", "organisation_statement_refused": "high"}
+            "ssh_control_refused": "high", "organisation_statement_refused": "high",
+            "ssh_log_unreadable": "medium"}
 #: The events whose outcome is something refused (the rest flag what was seen).
 BLOCKED_KINDS = ("ssh_session_ended", "freeze_release_refused", "organisation_statement_refused")
 MAX_EVENTS = 300
@@ -90,6 +92,9 @@ def text_of(event: Mapping[str, Any]) -> str:
     if kind == "organisation_statement_refused":
         return (f"A copy of your organisation's SSH rules was refused ({event.get('what') or 'it did not verify'}). "
                 "Blackbox keeps the last rules it verified.")
+    if kind == "ssh_log_unreadable":
+        return (f"Blackbox can not see short SSH logins: {event.get('what') or 'the log of logins could not be read'}. "
+                "Someone who logs in and leaves within a second or two may not be reported.")
     return f"A request to lift the freeze was refused ({event.get('by') or 'unknown'})."
 
 

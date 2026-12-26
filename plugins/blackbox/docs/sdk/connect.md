@@ -103,6 +103,17 @@ const proof = blackbox.proveListener(9700); // TypeScript
 On Linux the proof reads `/proc`. On macOS it asks the lookup Blackbox installs beside its hook runner, run with the
 interpreter Blackbox recorded; with no lookup there it can not tell, and never answers `unchecked`.
 
+The macOS and Linux lookup is a short program. On a busy computer it can take longer than the 2 seconds
+`proveListener` gives it, and the answer is then `could-not-tell`. TypeScript code that runs inside an agent should use
+`proveListenerInTime` instead. It waits up to the time you give it without blocking the event loop, and answers
+`timed-out` when no answer came:
+
+```ts
+const proof = await blackbox.proveListenerInTime(9700, 5000); // TypeScript
+```
+
+`timed-out` says nothing about the listener. Do not go on as if Blackbox were absent: ask again, or refuse the action.
+
 An agent client sends no secret at all. Blackbox works out which agent is
 asking from the connection itself. Agent scope may check actions, read its own findings and ask
 for a permission. It can never change anything, so an agent cannot loosen its own rules.
@@ -142,7 +153,7 @@ Only two things make `connect()` raise. Both mean something is wrong, not just s
 
 | Error | What it means | What to do |
 |---|---|---|
-| `EngineIdentityUnproven` | Something on the port could not prove it is Blackbox | Do not trust that port. Check what is running on it |
+| `EngineIdentityUnproven` | Something on the port answers like Blackbox and could not prove it is | Do not trust that port. Check what is running on it |
 | `EngineTooOld` | Blackbox is older than this SDK needs | Update Blackbox to the release this SDK ships in, or newer (`MIN_ENGINE_VERSION`) |
 
 Every error has a `code` and a `message`; each code has a [help page](errors/README.md). It may also have a `doc_url` (`docUrl` in TypeScript),

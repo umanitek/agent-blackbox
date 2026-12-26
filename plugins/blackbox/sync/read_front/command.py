@@ -11,6 +11,8 @@ python finds no ``plugins`` package, so the front and its proof never ran and ve
 * ``blackbox read-front prove <port> --dkg-home <dir> [--wait S] [--node-uid N]`` — wait for the front to answer a
   fresh nonce with this node's proof, then put it in service (:func:`.service.enable`); exit 1, saying why, when it
   never does (the installer then leaves readers asking the store, fail-open).
+* ``blackbox read-front recompile [--wait S]`` — after a rollback restarted the front: compile the rules again and
+  prove a lookup answers (:mod:`.recompile`); exit 1, saying why, when it does not.
 
 Usage (the installer)::
 
@@ -43,6 +45,9 @@ def add_read_front_parser(sub) -> None:
     prove.add_argument("--wait", type=float, default=30.0)
     prove.add_argument("--node-uid", type=int, default=None)
     prove.set_defaults(func=_cmd_prove)
+    again = steps.add_parser("recompile", help="Compile the rules again once the front answers, and prove a lookup does")
+    again.add_argument("--wait", type=float, default=60.0)
+    again.set_defaults(func=_cmd_recompile)
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
@@ -52,6 +57,15 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
 def _cmd_prove(args: argparse.Namespace) -> int:
     why = prove_and_enable(args.port, args.dkg_home, args.wait, args.node_uid)
+    if why:
+        print(why, file=sys.stderr)
+        return 1
+    return 0
+
+
+def _cmd_recompile(args: argparse.Namespace) -> int:
+    from .recompile import compile_again
+    why = compile_again(args.wait)
     if why:
         print(why, file=sys.stderr)
         return 1

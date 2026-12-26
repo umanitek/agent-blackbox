@@ -41,12 +41,13 @@ def names(glob: str, name: str) -> bool:
 _ANY_DEPTH_WORD, _ANY_DEPTH_PLACE = "**", "*"
 
 
-def overlaps(word: str, place: str) -> bool:
+def overlaps(word: str, place: str, above: bool = True) -> bool:
     """True when the absolute glob *word* can name *place*, a folder above it or a path inside it,
     matched part by part so a ``*`` never crosses a ``/`` (as the shell expands it). WHY against the
     PATTERNS, not only existing files (LOOP-002/26): ``rm ~/.herme?/blackbo?/config.yaml`` names a file
     no list of existing files held. The one matcher of every place set (``guard_places.judging``). The parts of
-    *place* each word part can stand at are kept as a set, so every pair of parts is looked at once."""
+    *place* each word part can stand at are kept as a set, so every pair of parts is looked at once. *above* False: a *word* that
+    ends in a bare ``*`` and can only name a folder above *place* does not count (``git add *`` beside ``.git/hooks``, BB-198)."""
     words, parts = word.strip(os.sep).split(os.sep), place.strip(os.sep).split(os.sep)
     reached = {0}
     for index, each in enumerate(words):
@@ -63,7 +64,7 @@ def overlaps(word: str, place: str) -> bool:
                 following.add(at + 1)
         if not (reached := following):
             return False
-    return True   # the word is a folder above the place
+    return above or words[-1] != "*" or len(parts) in reached   # else the word is a folder above the place
 
 
 @functools.lru_cache(maxsize=4096)

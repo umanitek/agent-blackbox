@@ -12,12 +12,13 @@
 //!   on macOS 27.2.1 (`pfctl -n`, no kernel load): 24,000 rules took 164 s with it and 4.7 s with
 //!   `-o none`. The sub-anchor is always loaded with [`LOAD_FLAGS`].
 //!
-//! Refused with `return`, as the rest of the anchor (LES-156): a listed pair fails at once.
+//! Refused with `return`. On macOS that answers UDP at once but leaves a TCP connect hanging (BB-349): before the pairs
+//! are wired, their TCP needs the turn to loopback `pf.rs` gives its own lists (`refused_at_once`).
 //!
 //! What the gate can not see: pf evaluates `/etc/pf.conf` and every anchor before Blackbox's
 //! (`com.apple/250.BlackboxFirewall`) first. A `pass out quick` there (the person's own rules, a VPN's
 //! or another tool's anchor) ends evaluation before the gate, and that traffic is never checked
-//! against the pairs. Blackbox's own anchor holds no outbound pass (pinned by a test in `pf.rs`).
+//! against the pairs. Blackbox's own anchor passes outbound only what it refuses on loopback (pinned by a test in `pf.rs`).
 //!
 //! NOT wired into [`super::pf::apply`] yet. The kernel load time at full size is not measured (it
 //! needs root pf, a bench VM). A failed pairs load must also not fail the threat firewall or read

@@ -41,6 +41,11 @@ MACOS = sys.platform == "darwin"
 INTERNET_ELSEWHERE = "this system limits each agent's network its own way"
 #: "this Mac" / "this computer".
 THIS_MACHINE = machine_words()
+#: What an agent reaches while local services are allowed. WHY per OS: macOS's internet limit, on by default, closes every
+#: local port but the listed ones too (``platform/macos/egress_profile``); the Linux limit leaves them open (BB-341).
+LOCAL_SERVICES_COST = ("while the agent's internet is limited (the default) it reaches only the ports you list and Blackbox's "
+                       "dashboard; without that limit it can reach other programs listening on this Mac too. Listing a port lets agents "
+                       "reach whatever runs there" if MACOS else f"the agent can talk to anything listening on {THIS_MACHINE}")
 
 BLOCK_ASK_ALLOW = (Mode.BLOCK, Mode.ASK, Mode.ALLOW)
 BLOCK_ALLOW = (Mode.BLOCK, Mode.ALLOW)
@@ -123,16 +128,28 @@ PERMISSIONS: tuple[Permission, ...] = (
                Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW,
                controllable=LINUX, note=NESTED_PODMAN_NOTE if LINUX else "Linux only",
                when_blocked="the agent's own sandboxing fails inside: run a browser with --no-sandbox, or allow this for the agent"),
+    # BB-216, BB-224: Codex's own sandbox can not start inside Blackbox's, so every command it ran failed. Off only after the person's
+    # yes, told what is lost, and only for a start that passes every check (agent_hooks/codex_launch).
+    Permission("codex-own-sandbox", "Codex without its own sandbox", "Codex runs commands inside Blackbox's sandbox: its own "
+               "can not start there, so Blackbox starts Codex with its own switched off, one start at a time",
+               "you lose what Codex's own sandbox adds: Codex can write outside the project, in your other folders too, and its "
+               "commands reach the internet through Blackbox's check. Blackbox's sandbox still holds; " + ("block Your whole home "
+               "folder for Codex to keep its writes to the project" if MACOS else "a folder rule keeps a folder out of Codex's reach"), Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW,
+               controllable=MACOS or LINUX, note="Codex only" if MACOS or LINUX else "macOS and Linux only", cost_told=True,
+               when_blocked="Codex started by name can not run commands; Blackbox says so when it starts. Read-only and a managed "
+                            "policy are never overridden"),
     Permission("local-ports", f"Services on {THIS_MACHINE}", f"connecting to programs listening on {THIS_MACHINE} (databases, dev servers)",
-               f"the agent can talk to anything listening on {THIS_MACHINE}", Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
+               LOCAL_SERVICES_COST, Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
                refusal_kinds=(KIND_LOCAL_PORT,), ports=True,
-               when_blocked="connections to databases and dev servers on this machine fail, except the ports you list"),
+               when_blocked="connections to databases and dev servers on this machine fail, except the ports you list. "
+                            "Listing a port lets agents reach whatever runs there"),
     Permission("internet", "Internet without Blackbox's check", "connecting to any address on the internet directly, "
                "not through Blackbox's proxy",
                "the agent can reach any server, known-bad ones too, and send out what it can read",
                Route.PROFILE, Mode.BLOCK, BLOCK_ALLOW, controllable=MACOS or LINUX, note="" if MACOS or LINUX else INTERNET_ELSEWHERE,
-               when_blocked="the agent reaches the internet only through Blackbox's proxy, which refuses known-bad hosts; "
-                            "tools that ignore proxy settings can not connect"),
+               when_blocked="the agent reaches the internet only through Blackbox's proxy. While DNS Shield is on, the proxy "
+                            "refuses the domains on its lists; listed IP addresses need the Threat Firewall. Tools that "
+                            "ignore proxy settings can not connect"),
     Permission("terminal-permissions", "Your terminal's privacy permissions",
                "the agent uses what you allowed your terminal app: Full Disk Access, ~/Documents, ~/Desktop, ~/Downloads, "
                "the camera and the others in Privacy & Security, without asking you again",
@@ -146,7 +163,8 @@ PERMISSIONS: tuple[Permission, ...] = (
                "the agent can reach any system service on this Mac that Blackbox does not refuse by name",
                Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW, controllable=MACOS, note="" if MACOS else "macOS only",
                when_blocked="the agent runs in the strict sandbox: a tool that needs an unlisted system service fails, "
-                            "and the refusal names the service"),
+                            "and the refusal names the service. This does not close your keychain: set Keychain to ask or "
+                            "block for that (Codex can not reach its model then)"),
     Permission("clipboard", "Clipboard", "pbpaste and reading what you last copied",
                "what you last copied may be a password or a key (blocking it also stops copy and paste inside an editor "
                "opened in the sandbox)", Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
@@ -161,7 +179,8 @@ PERMISSIONS: tuple[Permission, ...] = (
                controllable=not LINUX, note=KEYCHAIN_BLOCKED if LINUX else "",
                when_blocked="keychain reads fail: git's keychain helper, gh and agents that keep their sign-in in the "
                             "keychain (Claude Code) are signed out inside the sandbox; use a token in the environment "
-                            "or a file instead (on ask, the agent's own sign-in still works)"),
+                            "or a file instead (on ask, the agent's own sign-in still works). On ask or block Codex can not "
+                            "reach its model on macOS and blames the network: allow this for Codex"),
     Permission("ssh-hosts", "ssh to other machines", "ssh, scp and git over ssh to a host you allowed, one host at a time "
                "(your ssh-agent signs; the key files stay closed)",
                "the agent can log in to that machine and run commands there, outside the sandbox", Route.BROKER, Mode.ASK,
@@ -256,8 +275,9 @@ PERMISSIONS: tuple[Permission, ...] = (
                "vulnerability (it is still flagged on the dashboard)",
                "a vulnerable version stays in the project until someone upgrades it", Route.HOOK, Mode.ALLOW, BLOCK_ALLOW,
                hook_findings=(constants.KIND_VULNERABILITY,),
-               when_blocked="in Block mode the install is refused and the agent is told to pick a fixed version; malware is "
-                            "refused either way"),
+               when_blocked="in Block mode a version the threat graph lists is refused and the agent is told to pick a fixed one; "
+                            "malware is refused either way. The vulnerability database (OSV.dev) is looked up only for Hermes "
+                            "and OpenClaw, and only flags"),
     # FIX-0619: could-not-tell is never "clean" (LES-159); the person decides, once per install, in Block mode.
     Permission("unchecked-packages", "Packages Blackbox could not check", "install a package while Blackbox can not reach the "
                "verified threat graph (its rules are still loading, or its store is slow or down); it is still flagged",
@@ -272,8 +292,7 @@ BY_ID: dict[str, Permission] = {permission.id: permission for permission in PERM
 NEVER: tuple[Never, ...] = (
     Never("blackbox", "Blackbox's own files", "its settings, keys, canary, rendered profiles and project index"),
     Never("settings", "Hermes' config.yaml and .env", "they hold every Blackbox setting"),
-    Never("hooks", "Every agent's hook settings, and your shell startup files from inside the sandbox",
-          "they keep later agents inside the sandbox (outside it, see Editing your shell startup files)"),
+    Never("hooks", "Every agent's hook settings", "they are how every tool call reaches Blackbox"),
     Never("persistence", "Places something starts from by itself, from inside the sandbox",
           ("systemd units, autostart entries, cron and at, ~/.ssh login files, Homebrew's folders" if LINUX else
            "launchd jobs, login items, cron and at, ~/.ssh login files, Homebrew's folders") + ": a job left there runs outside the sandbox"),

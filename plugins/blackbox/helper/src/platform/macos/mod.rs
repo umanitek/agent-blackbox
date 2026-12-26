@@ -15,6 +15,8 @@ pub mod observe;
 mod observer;
 pub mod pf_status;
 pub mod sockets;
+mod refusal_reading;
+mod refusals_kept;
 pub(crate) mod system_guard;
 
 pub use enforcer::MacEnforcer as SystemEnforcer;

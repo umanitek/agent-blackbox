@@ -26,9 +26,8 @@ Usage::
 
 from __future__ import annotations
 
-import glob
 import json
-import os
+import logging
 import shlex
 import sys
 import time
@@ -40,22 +39,24 @@ from ..kernel import constants, engine_link
 from ..kernel.bounded_files import atomic_write, narrow_mode
 from .. import audit
 from ..kernel.config import hook_payload_limit_mb, load_blackbox_config
-from . import judge_python, owners, process_facts, profiles, prompt_text, tracking, versions
+from . import hermes_sessions, judge_python, launcher, owners, process_facts, profiles, prompt_text, tracking, versions
 from .instances import entry_id, instance_of
-from .observe import hook_trust
+from .launcher import mark as no_python_mark, unchecked as hook_gap
+from .observe import Sender, hook_trust
 from .observe.launched import SandboxedProcess, still_sandboxed
 from .observe.asker import Asker, launch_folder, process_asker, process_started, who_asks
-from .observe.sender import Sender
 from .protect import config_edit, foreign_hooks, hook_watch, own_files, recorder, spool, unverified
 from .protect.identity import LOOKUP_FILE, LOOKUP_SOURCES
 from .protect.judge_here import INTERPRETERS_KEY, JUDGE_HERE_FILE, LIBRARY_KEY, LIMIT_KEY, SPOOL_KEY
 from .protect.sandbox_errors import RefusalSeen, on_sandbox_refusal
-from .protect.sandbox_run import answer_hidden_sockets_with, answer_retry_with
+from .protect.sandbox_run import answer_hidden_sockets_with, answer_retry_with, name_folder_rules_with
 from .protect.events import answer_event, note_error, read_state, record_event, write_state
 from .observe.session_start import SessionStart, on_session_start, refuse_sessions_with
 from ..kernel.agent_hosts import BY_ID, HOSTS, Host, agent_installs, runner_record
 
-__all__ = ["KINDS", "AgentRow", "Asker", "RefusalSeen", "SandboxedProcess", "Sender", "SessionStart", "answer_event", "answer_hidden_sockets_with", "answer_retry_with", "entry_id", "hooked_agents", "install_runner", "instance_of", "keep_hooks", "launch_folder", "note_error", "on_sandbox_refusal", "on_session_start", "owners", "present", "process_asker", "process_facts", "process_started", "prompt_text", "record_event", "refuse_sessions_with", "remove_all", "rows", "set_protection", "settle", "spool_folder", "still_sandboxed", "sweep", "tracking", "unverified", "versions", "who_asks"]
+__all__ = ["KINDS", "AgentRow", "Asker", "RefusalSeen", "SandboxedProcess", "Sender", "SessionStart", "answer_event", "answer_hidden_sockets_with", "answer_retry_with", "entry_id", "hermes_sessions", "hooked_agents", "install_runner", "instance_of", "keep_hooks", "launch_folder", "name_folder_rules_with", "note_error", "on_sandbox_refusal", "on_session_start", "owners", "present", "process_asker", "process_facts", "process_started", "prompt_text", "record_event", "refuse_sessions_with", "remove_all", "rows", "set_protection", "settle", "spool_folder", "still_sandboxed", "sweep", "tracking", "unverified", "versions", "who_asks"]
+
+logger = logging.getLogger(__name__)
 
 #: Where hook events wait while the dashboard is away (``protect.spool``); uninstall deletes it with the data.
 spool_folder = spool.folder
@@ -99,7 +100,7 @@ RUNNER_LOOKUPS = LOOKUP_SOURCES   # the runner's own definition (protect.identit
 
 def install_runner() -> Path:
     """The runner, its siblings, this OS's lookup and judge-here, in the runner's folder (every hooked install, the engine's
-    look); :func:`_python` writes the launcher there. Every write lands by rename: a hook may be starting (LES-167)."""
+    look); :mod:`.launcher` writes the launcher there. Every write lands by rename: a hook may be starting (LES-167)."""
     folder, lookup = constants.blackbox_home() / "agent-hooks", RUNNER_LOOKUPS.get(sys.platform)
     narrow_mode(folder, runner_record.FOLDER_MODE, make=True)
     for source_name, name in [(name, name) for name in RUNNER_FILES] + ([(lookup, LOOKUP_FILE)] if lookup else []):
@@ -117,64 +118,29 @@ def _write_judge_here(retrust: bool = False) -> None:
     target = constants.blackbox_home() / "agent-hooks" / JUDGE_HERE_FILE
     text = json.dumps({"plugin": engine_link.stable(str(Path(__file__).resolve().parent.parent)), "hermes_home": str(constants.hermes_root()),
                        "blackbox_home": str(constants.blackbox_home()), SPOOL_KEY: str(spool.folder()),
-                       LIMIT_KEY: hook_payload_limit_mb(), INTERPRETERS_KEY: _believed_pythons(),
-                       LIBRARY_KEY: judge_python.library_folders(), runner_record.HASHES_KEY: runner_record.hashes(_believed_pythons(), retrust), **agent_installs.kept()}, indent=1) + "\n"
+                       LIMIT_KEY: hook_payload_limit_mb(), INTERPRETERS_KEY: launcher.believed_pythons(),
+                       LIBRARY_KEY: judge_python.library_folders(), runner_record.HASHES_KEY: runner_record.hashes(launcher.believed_pythons(), retrust), **agent_installs.kept()}, indent=1) + "\n"
     if not target.exists() or target.read_text(encoding="utf-8-sig") != text:
         atomic_write(target, text, mode=runner_record.FILE_MODE)
     narrow_mode(target, runner_record.FILE_MODE)
 
 
-LAUNCHER_NAME = "python"   # the launcher every hook names instead of a Python path (:func:`_python`)
-
-
-def _python() -> Path:
-    """A launcher in Blackbox's data folder that runs the runner with a Python that exists.
-
-    WHY: hooks named ``sys.executable`` — Hermes's VERSIONED environment, which an update can prune,
-    leaving every hook on a missing Python (E2E 2026-11-21). The runner's local judgement reads config
-    through the plugin's YAML library, so the launcher tries first the interpreters of the Pythons proven
-    to import it (:func:`_launcher_pythons`), always ``-I -S`` (no environment variable, ``.pth`` or
-    ``pyvenv.cfg`` runs code in it), then the newest Hermes environment, and lets the agent go on (exit 0)
-    when none is — leaving the time in ``hook_watch.no_python_mark()``, a HIGH finding (FIX-0561)."""
-    target = constants.blackbox_home() / "agent-hooks" / LAUNCHER_NAME
-    hermes_envs = shlex.quote(str(constants.hermes_root())) + "/installs/*/environments/*/venv/bin/python3"
-    first = " ".join(shlex.quote(python) for python in _launcher_pythons())
-    text = (
-        "#!/bin/sh\n"
-        "# Blackbox: the Python that runs coding agents' hooks. Rewritten by Blackbox; safe to delete.\n"
-        f"for py in {first} $(ls -t {hermes_envs} 2>/dev/null); do\n"
-        '    [ -x "$py" ] && exec "$py" -I -S "$@"\n'
-        "done\n"
-        f"date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(str(hook_watch.no_python_mark()))} 2>/dev/null\n"
-        "exit 0   # no Python left: the agent goes on (fail-open), and the next hook watch says so\n"
-    )
-    if not target.exists() or target.read_text(encoding="utf-8-sig") != text:
-        atomic_write(target, text, mode=runner_record.LAUNCHER_MODE)   # by rename: a shell running the old one reads it to its end
-    narrow_mode(target, runner_record.LAUNCHER_MODE)
-    return target
-
-
-def _launcher_pythons() -> list[str]:
-    """The launcher's first interpreters: the base ones the sender check believes (:func:`_believed_pythons`),
-    then the stable links as given (LES-179: an engine update keeps the hooks running, unproven, until a rewrite)."""
-    stable = [engine_link.stable(python) for python in judge_python.judgement_pythons() or [sys.executable]]
-    return list(dict.fromkeys([*_believed_pythons(), *stable]))
-
-
-def _believed_pythons() -> list[str]:
-    return judge_python.resolved(judge_python.judgement_pythons() or [sys.executable])   # FIX-0935 review
-
-
-def _python_now() -> str:
-    """The first Python the hook launcher would run now ("" = none): checking has resumed."""
-    envs = sorted(glob.glob(str(constants.hermes_root() / "installs/*/environments/*/venv/bin/python3")))
-    return next((python for python in [*_launcher_pythons(), *envs] if os.access(python, os.X_OK)), "")
+def _runner_there() -> Path:
+    """:func:`install_runner`; when its files can not be written, the runner already there (as ``launcher.current``)."""
+    installed = constants.blackbox_home() / "agent-hooks" / RUNNER_FILES[0]
+    try:
+        return install_runner()
+    except OSError:
+        if not installed.is_file():
+            raise
+        logger.warning("blackbox: the hook runner could not be brought up to date; the one there stays", exc_info=True)
+        return installed
 
 
 def _invocations(host: Host) -> dict[str, tuple[list[str], str]]:
     url = f"http://127.0.0.1:{load_blackbox_config().dashboard_port}"
-    runner = str(install_runner())
-    python = str(_python())
+    runner = str(_runner_there())
+    python = str(launcher.current())
     out = {}
     for agent_event, kind in host.events.items():
         argv = [python, runner, host.id, kind, url]
@@ -215,18 +181,36 @@ def _remember(host: Host) -> None:
 
 
 def _report_unchecked() -> list[dict[str, Any]]:
-    """The launcher's no-Python mark and a changed interpreter, each recorded once as a HIGH finding (``hook_watch``)."""
+    """A launcher that finds no Python (``launcher.unchecked``) and a changed interpreter (``hook_watch``), each a HIGH
+    finding; then the launcher brought up to date."""
     changed = hook_watch.take_interpreter_changed_finding()
     if changed:
         audit.record_for("agent-hooks", event="agent_hook_interpreter_changed", findings=[changed], detail={"decision": "flag"})
-    if not hook_watch.no_python_mark().exists():
-        return [{"kind": "agent-hooks", "restored": False, "lost": changed["fields"]["interpreters"]}] if changed else []
-    _python()   # rewritten with the Pythons there are now
-    unchecked = hook_watch.take_no_python_finding(_python_now())
-    if not unchecked:
-        return []
-    audit.record_for("agent-hooks", event="agent_hook_no_python", findings=[unchecked], detail={"decision": "flag"})
-    return [{"kind": "agent-hooks", "restored": False, "lost": [hook_watch.NO_PYTHON_FILE]}]
+    unchecked = hook_gap.look(lambda: bool(hooked_agents()))
+    if launcher.path().is_file():
+        # Every look, not only the sweep's: with automatic protection off an upgrade left the older launcher (BB-327). After
+        # the look above, which judges the launcher the agents have been running. It writes only a difference.
+        launcher.current()
+    if unchecked:
+        audit.record_for("agent-hooks", event="agent_hook_no_python", findings=[unchecked], detail={"decision": "flag"})
+    return [{"kind": "agent-hooks", "restored": False, "lost": lost} for lost in
+            (changed and changed["fields"]["interpreters"], unchecked and [no_python_mark.MARK]) if lost]
+
+
+def _put_back(host: Host, lost: list[str]) -> tuple[bool, list[str]]:
+    """Whether *host*'s *lost* hook is back, and what was moved aside for it. One that can not be written is not back: it
+    is said, and the look goes on to the next agent."""
+    moved: list[str] = []
+    if not hook_watch.safe(_home(), lost):
+        return False, moved
+    try:
+        moved = hook_watch.quarantine(lost)
+        placed = install(host).ok
+    except OSError:
+        logger.warning("blackbox: the hook of %s could not be put back", host.name, exc_info=True)
+        return False, moved
+    now = hook_watch.fingerprint(host, _home(), _editor(host).installed_commands(host, _home()))
+    return placed and not hook_watch.changed(_watch_key(host), now) and not hook_watch.cut_off(host, _home()), moved
 
 
 def keep_hooks() -> list[dict[str, Any]]:
@@ -234,7 +218,10 @@ def keep_hooks() -> list[dict[str, Any]]:
     HIGH finding, put back where the path is safe (``protect.hook_watch``; a file not Blackbox's in its place is moved aside).
     A hook older than this watch is adopted; an agent removed is forgotten. One ``{kind, restored, lost}`` per change (a cut-off wait too)."""
     if (constants.blackbox_home() / "agent-hooks" / JUDGE_HERE_FILE).exists():
-        _write_judge_here()   # a changed payload limit reaches the runner within one look (it rewrites only a change)
+        try:
+            _write_judge_here()   # a changed payload limit reaches the runner within one look (it rewrites only a change)
+        except (OSError, ValueError):   # ValueError: the file there does not decode. The look below must run (BB-336)
+            logger.warning("blackbox: what the hook runner reads could not be brought up to date", exc_info=True)
     state = read_state()["agents"]
     done = _report_unchecked()
     for host in HOSTS:
@@ -258,11 +245,7 @@ def keep_hooks() -> list[dict[str, Any]]:
             lost = hook_watch.changed(key, now) or hook_watch.cut_off(variant, _home())   # a cut-off wait: not in the fingerprint
             if not lost:
                 continue
-            restored, moved = False, []
-            if hook_watch.safe(_home(), lost):
-                moved = hook_watch.quarantine(lost)
-                restored = install(variant).ok and not hook_watch.changed(key, hook_watch.fingerprint(
-                    variant, _home(), _editor(variant).installed_commands(variant, _home()))) and not hook_watch.cut_off(variant, _home())
+            restored, moved = _put_back(variant, lost)
             if not restored:
                 hook_watch.remember(key, now)   # said once; the next change is new again
             still = tuple(foreign_hooks.still_loaded(host, _home()))
@@ -289,9 +272,8 @@ def _invalid(host: Host) -> list[str]:
 
 def _state_of(host: Host, hooked: bool, runnable: bool, record: dict[str, Any], invalid: tuple[str, ...] = (),
               trust: Optional[hook_trust.HookTrust] = None) -> tuple[str, str]:
-    """The honest state of *host* and why. *trust*: what the agent itself makes of Blackbox's
-    hooks (``observe.hook_trust``; None for an agent with no trust step) — a hook the agent will
-    not run is never "hooked" or "connected", whatever events an earlier run sent (L7: Codex)."""
+    """The honest state of *host* and why. *trust*: what the agent itself makes of Blackbox's hooks (``observe.hook_trust``; None
+    for an agent with no trust step) — a hook the agent will not run is never "hooked" or "connected", whatever an earlier run sent."""
     last, last_error = record.get("last_event") or 0, record.get("last_error") or 0
     if record.get("disabled"):
         return "off", "You stopped protecting it."
@@ -299,12 +281,16 @@ def _state_of(host: Host, hooked: bool, runnable: bool, record: dict[str, Any], 
         return "available", "Found on this machine; Blackbox's hooks are not installed."
     if not runnable:
         return "degraded", "The hook cannot run: the Python or the runner it names is gone. Protect it again."
+    if unchecked := hook_gap.status(last, CONNECTED_SECONDS):   # never "connected" over it (BB-307)
+        return "degraded", unchecked
     if invalid:
         return "degraded", f"{host.name} would not run Blackbox's hook as written ({invalid[0]}). Protect it again."
     if trust is not None and not trust.runs and trust.state != hook_trust.NOT_HOOKED:
         return ("degraded" if trust.state == hook_trust.DISABLED else "trust-required"), trust.detail
     if last_error > last:
         return "degraded", "Its latest hook event could not be checked."
+    if outside := unverified.unplaced.recent(record, host.name, CONNECTED_SECONDS):   # never "connected" for it (BB-057)
+        return "degraded", outside
     if last and time.time() - last < CONNECTED_SECONDS:
         return "connected", "Blackbox checked its actions in the last 15 minutes."
     if not last and host.trust_note and trust is None:   # a trust step Blackbox cannot read: unproven until an event

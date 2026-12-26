@@ -91,6 +91,57 @@ function isoNow(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+// A longer answer is not parsed for its exit code: only its length and first words tell — as in Python.
+const MAX_PARSED = 1024 * 1024;
+const MAX_TEXT_DEPTH = 5;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** How many characters (code points, as Python counts them) of text `value` holds. */
+function textChars(value: unknown, depth = 0): number {
+  if (typeof value === "string") {
+    let count = 0;
+    for (const _char of value) count += 1;
+    return count;
+  }
+  if (depth > MAX_TEXT_DEPTH || typeof value !== "object" || value === null) return 0;
+  return Object.values(value).reduce((sum: number, item) => sum + textChars(item, depth + 1), 0);
+}
+
+/**
+ * What a row keeps of a tool's answer, never its text (BB-318): `result_status` ("ok", "error", "blocked", "" for no
+ * answer), `result_chars`, and `exit_code` when there is one. Mirrors Python `audit.redaction.outcome_of`.
+ */
+export function outcomeOf(result: unknown, error?: unknown): Record<string, unknown> {
+  let answer = result;
+  if (typeof result === "string" && result.trimStart().startsWith("{") && result.length <= MAX_PARSED) {
+    try {
+      answer = JSON.parse(result);
+    } catch {
+      /* not JSON after all: judged as plain text */
+    }
+  }
+  const parts = isRecord(answer) ? [answer, answer.details].filter(isRecord) : [];
+  const code = parts.flatMap((part) => [part.exit_code, part.exitCode]).find((value) => Number.isInteger(value));
+  const failure = error || parts.map((part) => part.error).find(Boolean);
+  const said = typeof failure === "string" ? failure : typeof answer === "string" ? answer : "";
+  const words = said.trimStart().slice(0, 64).toLowerCase();
+  const failed = parts.some((part) => part.isError === true || part.success === false || part.status === "error" || part.status === "failed");
+  let status = result == null ? "" : "ok";
+  if (/^(?:blackbox )?blocked/.test(words)) status = "blocked";
+  else if (failure || code || failed || /^(?:error|traceback \(most recent call last\))/.test(words)) status = "error";
+  return { result_status: status, result_chars: textChars(result), ...(code === undefined ? {} : { exit_code: code }) };
+}
+
+/** `detail` as a row keeps it: of a tool call that ended, its outcome in place of its result and error text. */
+function kept(event: string, detail: Record<string, unknown>): Record<string, unknown> {
+  if (event !== "post_tool_call") return detail;
+  const { result, error, ...rest } = detail;
+  return { ...rest, ...outcomeOf(result, error) };
+}
+
 /** Append one routine OpenClaw lifecycle/tool event to the shared audit home. */
 export function recordEvent(
   home: string,
@@ -109,7 +160,7 @@ export function recordEvent(
         event,
         framework: FRAMEWORK,
         workspace: currentWorkspace(),
-        detail: redact(detail),
+        detail: redact(kept(event, detail)),
       }) + "\n",
       "utf8",
     );

@@ -40,8 +40,8 @@ DESCRIPTIONS = {
     "caller_unverified": ("Blackbox could not tell which program is asking, or whether it is an agent's, so it may not "
                           "use this."),
     "agent_not_trusted": ("This agent name is bound to another program, or is not registered yet (only the person's own "
-                          "programs, with the owner key, register a name). Blackbox does not trust the label until the "
-                          "person re-trusts it."),
+                          "programs, with the owner key, register a name). Register it with one check by the same program "
+                          "through the owner's client; a name another program has is freed with `blackbox forget-agent`."),
     "approval_denied": "The person said no to this change.",
     "approval_expired": "Nobody answered the request for confirmation in time.",
     "not_found": "There is no such item, or no such route.",

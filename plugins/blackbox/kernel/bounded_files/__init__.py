@@ -78,6 +78,7 @@ def _read_up_to(descriptor: int, limit: int) -> bytes:
 from .probe_stamp import ProbeStamp   # the stamp shares this package: a small file read on the hot path
 from .atomic_write import atomic_write, create_once, narrow_mode   # and the one torn-free write, the create-if-absent for secrets, a mode cap
 from .json_files import read_json_object, write_json_object   # and the one "a JSON object, or nothing" read
+from .kept_json import KeptJson   # and one that holds in memory while the disk refuses it
 from .jsonl import append_line, read_jsonl   # and the one log-file append and read
 from .locking import file_lock   # and the one cross-process lock
-__all__ = ["ProbeStamp", "append_line", "atomic_write", "create_once", "file_lock", "narrow_mode", "read_json_object", "read_jsonl", "read_small_text", "write_json_object"]   # the surface other modules may import
+__all__ = ["KeptJson", "ProbeStamp", "append_line", "atomic_write", "create_once", "file_lock", "narrow_mode", "read_json_object", "read_jsonl", "read_small_text", "write_json_object"]   # the surface other modules may import

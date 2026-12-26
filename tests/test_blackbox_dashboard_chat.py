@@ -72,7 +72,7 @@ def test_dashboard_public_graph_uses_vm_verified_ruleset_rows(monkeypatch):
     fake_ruleset = FakeRuleset()
     monkeypatch.setattr(config, "load_blackbox_config", lambda: cfg)
     monkeypatch.setattr(ruleset, "peek", lambda _cfg=None: fake_ruleset)
-    monkeypatch.setattr(audit, "count_findings", lambda: 0)
+    monkeypatch.setattr(audit, "count_findings", lambda severity="": 0)
     monkeypatch.setattr(dkg_client.DkgClient, "reachable", lambda self, timeout=None: False)
     monkeypatch.setattr(
         dkg_client.DkgClient,
@@ -143,7 +143,7 @@ def test_dashboard_keeps_partial_vm_count_loading_during_curator_transfer(monkey
     }
     monkeypatch.setattr(config, "load_blackbox_config", lambda: cfg)
     monkeypatch.setattr(ruleset, "peek", lambda _cfg=None: PartialRuleset())
-    monkeypatch.setattr(audit, "count_findings", lambda: 0)
+    monkeypatch.setattr(audit, "count_findings", lambda severity="": 0)
     monkeypatch.setattr(sync_state, "read", lambda: state)
     monkeypatch.setattr(dkg_client.DkgClient, "reachable", lambda self, timeout=None: True)
     monkeypatch.setattr(

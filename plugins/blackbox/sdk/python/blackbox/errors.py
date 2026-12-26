@@ -90,6 +90,11 @@ class EngineNotRunning(EngineUnavailable):
     default_code = "engine_not_running"
 
 
+class OtherProgram(EngineNotRunning):
+    """Another program answers on the engine's port, and nothing it says is an engine's (a web page, another service):
+    the engine is not there. A program that answers like one and can not prove it is :class:`EngineIdentityUnproven`."""
+
+
 class EngineTimeout(EngineUnavailable):
     """The engine was reached but did not answer in time."""
 
@@ -104,10 +109,11 @@ class EngineConnectionLost(EngineUnavailable):
 
 
 #: Why a client ``connect()`` gave is not connected, by the error it caught (``Client.why_not_running``): the errors
-#: that leave a client anyway, which connects on its next call. An engine that can not prove itself or is too old is
-#: an error of ``connect()`` instead, so it has no reason here.
-NOT_CONNECTED_WHY: Mapping[type, str] = MappingProxyType({EngineStarting: "starting", EngineNotRunning: "not running",
-                                                          EngineTimeout: "timed out", EngineConnectionLost: "connection lost"})
+#: that leave a client anyway, which connects on its next call (the narrower class first: the first match is the
+#: reason). An engine that can not prove itself or is too old is an error of ``connect()`` instead.
+NOT_CONNECTED_WHY: Mapping[type, str] = MappingProxyType({
+    EngineStarting: "starting", OtherProgram: "another program", EngineNotRunning: "not running",
+    EngineTimeout: "timed out", EngineConnectionLost: "connection lost"})
 
 
 def not_connected_why(failure: BaseException) -> str:
@@ -275,6 +281,7 @@ __all__ = [
     "InvalidRequest",
     "NotAuthorized",
     "NotFound",
+    "OtherProgram",
     "RateLimited",
     "ScopeRefused",
     "TooLarge",

@@ -193,12 +193,13 @@ def _tool_action(tool_name: Any, args: Any) -> str:
     return ""
 
 
-def _result_status(result: Any) -> Optional[str]:
-    """Classify a tool result as ``blocked`` | ``error`` | ``ok`` (or None).
+def _ended(detail: dict[str, Any]) -> Optional[str]:
+    """How a tool call ended, from its row: ``blocked`` | ``error`` | ``ok`` (or None)."""
+    return str(detail.get("result_status") or "")[:16] or _result_status(detail.get("result"))
 
-    Reads the redacted result string so the graph can colour a node by outcome
-    without shipping the raw payload to the browser.
-    """
+
+def _result_status(result: Any) -> Optional[str]:
+    """The same, read from the redacted result a row written before BB-318 still holds."""
     if not result:
         return None
     text = result if isinstance(result, str) else json.dumps(result)
@@ -334,11 +335,11 @@ def _build_local_activity(max_sessions: int) -> dict[str, Any]:   # health: allo
             call = s["_calls"].get(tcid)
             if call:
                 call["durationMs"] = det.get("duration_ms")
-                call["resultStatus"] = _result_status(det.get("result"))
+                call["resultStatus"] = _ended(det)
             else:
                 s["events"].append({
                     "type": "tool", "ts": ts, "tool": det.get("tool_name") or "tool", "action": "",
-                    "toolCallId": tcid, "resultStatus": _result_status(det.get("result")),
+                    "toolCallId": tcid, "resultStatus": _ended(det),
                     "durationMs": det.get("duration_ms"),
                     "threats": list(threats_by_call.get((sid, tcid), [])),
                 })

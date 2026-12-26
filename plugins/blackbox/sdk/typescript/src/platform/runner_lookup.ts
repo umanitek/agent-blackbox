@@ -6,6 +6,7 @@
  *
  *   lookupInstalled(home)               // -> whether there is a lookup to ask at all
  *   runLookup(home, ["9700"])           // -> its answer (the last JSON line it printed), null when it could not tell
+ *   await runLookupInTime(home, ["9700"], 5000)   // the same without blocking; TIMED_OUT when none answered by then
  *
  * Never `/usr/bin/python3`: on a Mac without the developer tools that one opens an install dialog. null means could
  * not tell (no lookup, no answer in time, or an answer that is not JSON): the caller trusts nothing.
@@ -21,7 +22,7 @@
  * client's `platform/macos.py` alike.
  */
 
-import { execFileSync } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -30,8 +31,14 @@ import { type AccountLookups, personalGroup, systemLookups } from "./owner_group
 
 /** How long one lookup may take (it lists this user's processes' sockets: a few milliseconds, plus Python's start). */
 export const LOOKUP_TIMEOUT_MS = 2000;
+/** `runLookupInTime`'s answer when no lookup answered in time: the computer is busy, which says nothing about the port. */
+export const TIMED_OUT = Symbol("timed out");
+/** How a lookup is asked: `runLookup`'s shape. */
+export type Ask = (home: string, args: string[]) => unknown;
 const RECORD_FILE = "judge-here.json";
 const LOOKUP_FILE = "dashboard_lookup.py";
+/** The lookup's whole environment: none of ours. */
+const ENV = { PATH: "/usr/bin:/bin" };
 /** The record's key for the interpreters' SHA-256s (`kernel.agent_hosts.runner_record.HASHES_KEY`). */
 const HASHES_KEY = "interpreter_hashes";
 /** The most bytes hashed of one binary (a standalone Python is tens of MB). */
@@ -151,11 +158,63 @@ export function runLookup(home: string, args: string[]): unknown {
   const folder = path.join(home, "agent-hooks");
   if (!lookupInstalled(home)) return null;
   try {
-    const out = execFileSync(recordedInterpreter(folder), ["-I", "-S", path.join(folder, LOOKUP_FILE), ...args],
-                             { encoding: "utf8", timeout: LOOKUP_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"],
-                               env: { PATH: "/usr/bin:/bin" } });
+    return parsed(execFileSync(recordedInterpreter(folder), commandLine(folder, args),
+                               { encoding: "utf8", timeout: LOOKUP_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"], env: ENV }));
+  } catch {
+    return null;
+  }
+}
+
+function commandLine(folder: string, args: string[]): string[] {
+  return ["-I", "-S", path.join(folder, LOOKUP_FILE), ...args];
+}
+
+/** The last line of what the lookup printed, as JSON; null when it is not. */
+function parsed(out: string): unknown {
+  try {
     return JSON.parse(out.trim().split("\n").pop() || "null");
   } catch {
     return null;
   }
+}
+
+/**
+ * `runLookup` for a caller that must stay responsive and has *timeoutMs* to spend: the event loop keeps running, and an
+ * answer that did not come in time is `TIMED_OUT`, never null. WHY told apart: null is the lookup's own "could not
+ * tell"; a caller that read a busy computer as that skipped Blackbox.
+ * A lookup still silent after `LOOKUP_TIMEOUT_MS` may be slow or stuck, so a second one is started BESIDE it and the
+ * first to answer counts: ending the slow one to start over would throw away the time it had already waited. One that
+ * fails (null) decides only when no other is still running: the other may yet answer, or run out of time.
+ */
+export function runLookupInTime(home: string, args: string[], timeoutMs: number): Promise<unknown> {
+  const folder = path.join(home, "agent-hooks");
+  if (!lookupInstalled(home)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const running: ChildProcess[] = [];
+    const timers: NodeJS.Timeout[] = [];
+    const finish = (answer: unknown): void => {   // the first call decides; a later one changes nothing
+      resolve(answer);
+      timers.forEach(clearTimeout);
+      for (const child of running) child.kill("SIGKILL");
+    };
+    let waiting = 0;   // lookups started and not ended yet
+    const ended = (answer: unknown): void => {
+      waiting -= 1;
+      if (answer !== null || waiting === 0) finish(answer);
+    };
+    const start = (): void => {
+      waiting += 1;
+      try {
+        const child = execFile(recordedInterpreter(folder), commandLine(folder, args), { encoding: "utf8", env: ENV },
+                               (error, out) => ended(error ? null : parsed(out)));
+        child.stdin?.end();
+        running.push(child);
+      } catch {
+        ended(null);
+      }
+    };
+    timers.push(setTimeout(() => finish(TIMED_OUT), timeoutMs));
+    if (timeoutMs > LOOKUP_TIMEOUT_MS) timers.push(setTimeout(start, LOOKUP_TIMEOUT_MS));
+    start();
+  });
 }

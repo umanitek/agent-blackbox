@@ -8,7 +8,8 @@ every Hermes profile is its own trust and credential boundary.
 ``--auto`` / ``--no-auto`` save the operator's answer to "protect every agent added later?"
 (``auto_attach``, kept by the dashboard's sweep). It is the ONE writer every installer and
 ``blackbox setup`` uses, so the Mac/Linux and Windows installers never each write the
-config themselves: ``blackbox attach --all --auto`` protects every agent now and later.
+config themselves: ``blackbox attach --all --auto`` protects every agent now and later. ``--no-auto`` turns protection
+down, so it is never written here: the person confirms it through the engine (``stop_new_agents``, BB-288).
 
 ``--refresh`` is for an updater: after the engine's files were replaced, it brings the plugin
 copy of each Hermes home that already has one (the named ones, or every one found) in line with
@@ -25,7 +26,9 @@ from typing import Any, Callable
 from .. import attach
 from ..kernel import settings
 from ..kernel.display_safety import show_hidden
+from ..kernel.protection_stop import command_only
 from ..kernel.terminal_question import ask as _ask_terminal
+from .coverage import attached_lines
 
 #: What a bare ``blackbox attach`` tells an operator it could not ask.
 _HOW_TO_CHOOSE = ("Name the agents to protect:  blackbox attach <hermes-home-or-openclaw-workspace> ...\n"
@@ -58,12 +61,15 @@ def add_attach_parsers(sub: argparse._SubParsersAction) -> None:
     new_agents.add_argument("--auto", dest="attach_new_agents", action="store_const", const=True, default=None,
                             help="Also protect every Hermes profile and OpenClaw workspace added later (saved)")
     new_agents.add_argument("--no-auto", dest="attach_new_agents", action="store_const", const=False,
-                            help="Stop protecting agents added later automatically (saved; protected ones stay)")
+                            help="Stop protecting agents added later automatically (asks you to confirm; protected ones stay)")
     attach_p.set_defaults(func=cmd_attach)
 
-    detach_p = sub.add_parser("detach", help="Disable Blackbox in every local agent")
+    detach_p = sub.add_parser("detach", help="Switch Blackbox off in every Hermes home and OpenClaw workspace",
+                              description="Switch Blackbox off in every Hermes home and OpenClaw workspace found. Coding "
+                                          "agents keep their hooks. The blackbox command stays; `blackbox attach` undoes it.")
+    detach_p.add_argument("--yes", "-y", action="store_true", help="Do not ask")
     detach_p.add_argument("--dry-run", action="store_true", help="Show what would change; write nothing")
-    detach_p.add_argument("--remove-files", action="store_true", help="Also delete copied plugin files")
+    detach_p.add_argument("--remove-files", action="store_true", help="Also delete copied plugin files (not those the blackbox command runs from)")
     detach_p.add_argument("--hermes-only", action="store_true", help="Only detach from Hermes homes")
     detach_p.add_argument("--openclaw-only", action="store_true", help="Only detach from OpenClaw workspaces")
     detach_p.set_defaults(func=cmd_detach)
@@ -92,6 +98,15 @@ class CodingAgents:
             logger.warning("blackbox attach: the coding agents could not be read", exc_info=True)
             return {}
         return {row.id: row.name + (SWITCHED_OFF if row.state == "off" else "") for row in rows if row.state in _UNHOOKED}
+
+    def hooked(self) -> list[str]:
+        """The names of the agents that have Blackbox's hooks. When their configs can not be read it says so by name:
+        a detach never claims that none is left."""
+        try:
+            return [row.name for row in self.rows() if row.state not in _UNHOOKED]
+        except Exception:   # health: allow BLE001 -- an agent's config never fails a detach
+            logger.warning("blackbox detach: the coding agents could not be read", exc_info=True)
+            return ["any coding agent with Blackbox's hooks (they could not be read)"]
 
     def protect_all(self, waiting: dict[str, str]) -> int:
         """Protect each of *waiting* now, one failure never stopping the next (logged); prints a line each. 0 when every
@@ -131,7 +146,7 @@ def cmd_attach(args: argparse.Namespace) -> int:
         print("Name agents OR use --all, not both.")
         return 2
     new_agents = getattr(args, "attach_new_agents", None)
-    if new_agents is not None and not args.dry_run and not _save_new_agents(new_agents):
+    if new_agents is not None and not args.dry_run and not _save_new_agents(new_agents, getattr(args, "stop_new_agents", None)):
         return 1
     if new_agents is not None and not (named or args.attach_every_agent):
         return 0   # only the setting was asked for
@@ -169,9 +184,14 @@ def _refresh_copies(named: list[str]) -> int:
     return 0 if matching == len(rows) else 1
 
 
-def _save_new_agents(protect: bool) -> bool:
-    """Save ``auto_attach`` = *protect* (through the settings writer, under the config lock)."""
-    result = settings.write_settings({"auto_attach": protect})
+def _save_new_agents(protect: bool, stop: Callable[[], bool] | None) -> bool:
+    """Save ``auto_attach`` = *protect*. On is written here; off, unless it is off already, only by *stop*
+    (``approvals.stop_new_agents``, handed in by the CLI: ``attach`` may not import it), which asks the person."""
+    if not protect:
+        now = settings.read_settings()   # "starting": the saved settings are not read yet, so its value is only a default
+        if (now["starting"] or now["auto_attach"]) and (stop is None or not stop()):
+            return False
+    result = settings.write_settings({"auto_attach": True}) if protect else {"ok": True}
     if not result.get("ok"):
         print("Could not save the setting: " + "; ".join(result.get("errors") or ["unknown error"]))
         return False
@@ -228,36 +248,98 @@ def _print_attach_report(report: dict[str, Any], *, dry_run: bool) -> int:
         print(f"\nDry run: Blackbox would watch {count} agent(s). Nothing was written.")
     else:
         print(f"\nBlackbox is watching {count} agent(s). Restart any running agent to activate.")
-    failed = any(row.get("error") for group in ("hermes", "openclaw") for row in report.get(group, []))
+    failed = any(row.get("error") or (row.get("ok") is False and not dry_run)
+                 for group in ("hermes", "openclaw") for row in report.get(group, []))
     return 1 if failed or report.get("unknown") else 0
 
 
 def cmd_detach(args: argparse.Namespace) -> int:
-    do_hermes = not args.openclaw_only
-    do_openclaw = not args.hermes_only
-    report = attach.detach_all(
-        hermes=do_hermes, openclaw=do_openclaw, remove_files=args.remove_files, dry_run=args.dry_run
-    )
-    prefix = "Would detach" if args.dry_run else "Detached"
-    for row in report.get("hermes", []):
+    """Detach every agent of the asked kinds after a yes (at the terminal, or ``--yes``), then say what was detached, what
+    Blackbox still checks and the way back. Exit 1 when a target failed or there was nobody to ask."""
+    kinds = {"hermes": not args.openclaw_only, "openclaw": not args.hermes_only}
+    find = getattr(args, "find_coding_agents", None)
+    coding = find().hooked() if find else []
+    if not args.dry_run and not getattr(args, "yes", False):
+        choice = _confirm_detach(attach.detach_all(remove_files=args.remove_files, dry_run=True, **kinds), coding)
+        if choice != "yes":
+            return 1 if choice == "no-terminal" else 0
+    report = attach.detach_all(remove_files=args.remove_files, dry_run=args.dry_run, **kinds)
+    _print_detach_rows(report, dry_run=args.dry_run)
+    if args.dry_run:
+        print("\nDry run: nothing was detached. Nothing was written.")
+    elif _detached(report):
+        print("\nBlackbox no longer checks the agents detached above. Restart any of them that is running.\n"
+              "Protect them again: blackbox attach --all    Remove Blackbox: blackbox uninstall")
+    _print_still_checked(coding, [] if args.dry_run else _attached_now())
+    return 1 if any(row.get("error") for row in report.get("hermes", []) + report.get("openclaw", [])) else 0
+
+
+def _detached(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rows of a detach *report* that switched something off (or would)."""
+    return [row for row in report.get("hermes", []) + report.get("openclaw", [])
+            if not row.get("error") and (row.get("removed") or not row.get("already"))]
+
+
+def _confirm_detach(planned: dict[str, Any], coding: list[str]) -> str:
+    """Show what a detach would switch off (*planned*: its dry run) and ask. ``"yes"`` (also when there is nothing to
+    ask about), ``"no"`` or ``"no-terminal"``."""
+    rows = _detached(planned)
+    if not rows:
+        return "yes"
+    print("Blackbox will stop checking:")
+    for row in rows:
+        print(f"  - {show_hidden(row.get('target'))} ({row.get('kind')})")
+    if coding:
+        print(f"It goes on checking {', '.join(coding)}.")
+    answer = _ask_terminal(f"Detach Blackbox from {len(rows)} agent(s)? [y/N] ")
+    if answer is None:
+        print("\nNo terminal to ask on. Nothing changed. Run it at a terminal, or with --yes.")
+        return "no-terminal"
+    if answer.strip().lower() in {"y", "yes"}:
+        return "yes"
+    print("Nothing changed.")
+    return "no"
+
+
+def _print_detach_rows(report: dict[str, Any], *, dry_run: bool) -> None:
+    prefix = "Would detach" if dry_run else "Detached"
+    for row in report.get("hermes", []) + report.get("openclaw", []):
+        name = f"{row['target']} ({row.get('kind')})"
         if row.get("error"):
-            print(f"  ! {row['target']} (hermes): {row['error']}")
+            print(f"  ! {name}: {row['error']}")
         elif row.get("already") and not row.get("removed"):
-            print(f"  - {row['target']} (hermes): already detached")
+            print(f"  - {name}: already detached")
         else:
-            extra = ", files removed" if row.get("removed") else ""
-            print(f"  {prefix} {row['target']} (hermes){extra}")
-    for row in report.get("openclaw", []):
-        if row.get("error"):
-            print(f"  ! {row['target']} (openclaw): {row['error']}")
-        elif row.get("already"):
-            print(f"  - {row['target']} (openclaw): already detached")
-        else:
-            note = f"  note: {row['note']}" if row.get("note") else ""
-            print(f"  {prefix} {row['target']} (openclaw){note}")
-    print("\nBlackbox detached. Restart any running agent to apply.")
-    failed = any(row.get("error") for group in ("hermes", "openclaw") for row in report.get(group, []))
-    return 1 if failed else 0   # like `attach`: a target that failed is a failed command
+            files = f", files {'would be ' if dry_run else ''}removed" if row.get("removed") else ""
+            print(f"  {prefix} {name}{files}" + (f"  note: {row['note']}" if row.get("note") else ""))
+    if not _detached(report) and not any(row.get("error") for row in report.get("hermes", []) + report.get("openclaw", [])):
+        print("Nothing to detach: Blackbox is attached to no Hermes home or OpenClaw workspace asked for.")
+
+
+def _attached_now() -> list[str]:
+    """Every Hermes home and OpenClaw workspace Blackbox is still attached to (not asked for, or failed)."""
+    found = [("hermes", each) for each in attach.discover_hermes_homes()]
+    found += [("openclaw", each) for each in attach.discover_openclaw_workspaces()]
+    return [f"{target} ({kind})" for kind, target in found if attach.is_attached(kind, target)]
+
+
+def _print_still_checked(coding: list[str], attached: list[str]) -> None:
+    if coding or attached:
+        print(f"\nStill checked by Blackbox: {', '.join(coding + attached)}.")
+    if coding:
+        print("Detach leaves coding agents' hooks in place. Switch one off on the dashboard, under Local agents.")
+
+
+def print_attached_targets() -> None:
+    """``blackbox status``: the Hermes homes and OpenClaw workspaces that load Blackbox (:func:`~.coverage.attached_lines`),
+    then the Hermes homes that run Blackbox's command and none of its checks (``command_only``)."""
+    hermes = attach.discover_hermes_homes()
+    print(*attached_lines((("hermes", hermes), ("openclaw", attach.discover_openclaw_workspaces()))), sep="\n")
+    homes = [home for home in hermes if command_only.holds(home)]
+    if homes:
+        print("  detached (hermes): not checked by Blackbox; protect again with `blackbox attach <home>`")
+    for home in homes:
+        print(f"      - {home}")
 
 
 def print_hermes_attach_row(row: dict[str, Any], prefix: str) -> None:
@@ -281,6 +363,9 @@ def print_hermes_attach_row(row: dict[str, Any], prefix: str) -> None:
 def print_openclaw_attach_row(row: dict[str, Any], prefix: str) -> None:
     if row.get("error"):
         print(f"  ! {row['target']} (openclaw): {row['error']}")
+        return
+    if row.get("ok") is False:   # switched on in its config, with no plugin to load (BB-215)
+        print(f"  ! {row['target']} (openclaw): NOT protected — {row.get('note') or 'OpenClaw does not load Blackbox'}")
         return
     if row.get("already"):
         print(f"  - {row['target']} (openclaw): already protected")

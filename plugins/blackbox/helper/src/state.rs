@@ -43,6 +43,8 @@ pub struct State {
     /// `user fingerprint` of every key already reported (an event per key once; "new" keys trip
     /// an automatic freeze). None until the first inventory: what was there before is not "new".
     pub ssh_keys_seen: Option<Vec<String>>,
+    /// How far sshd's log was read for logins, and those told, as of the last report delivered.
+    pub ssh_logins: crate::ssh_access::logins::Progress,
     /// The organisation's last verified statement (kept when a plan carries none: the person's
     /// side can not drop the organisation's rules by withholding it).
     pub organisation_held: Option<crate::ssh_access::organisation::Held>,

@@ -73,14 +73,6 @@ def cmd_sync(args: argparse.Namespace) -> int:
         return 130
 
 
-def _terminal_sync_details(state: dict[str, Any]) -> dict[str, Any]:
-    return {
-        key: value
-        for key, value in state.items()
-        if key not in {"status", "started_at", "updated_at", "pid"}
-    }
-
-
 def _last_sync_counts(context_graph_id: str = "") -> tuple[int, int]:
     previous = (
         sync_state.read_for_graph(context_graph_id)
@@ -142,29 +134,23 @@ def _cmd_sync_with_managed_dkg(cfg: BlackboxConfig, args: argparse.Namespace) ->
             return 2 if getattr(args, "require_rules", False) else 0
 
         known_public, known_community = _last_sync_counts(cfg.context_graph_id)
+        before = sync_state.read_for_graph(cfg.context_graph_id)
         sync_state.write(
             "running",
             context_graph_id=cfg.context_graph_id,
             graph_peer_id=cfg.graph_peer_id,
-            phase="preparing-managed-sync",
+            phase=sync_state.PREPARING_PHASE,
             public_entries=known_public,
             community_entries=known_community,
+            **sync_state.coverage_of(before),
         )
-        terminal_state: dict[str, Any] = {}
         profile_changed = managed_node._set_persisted_dkg_sync_state(cfg)
         if profile_changed or not managed_node._managed_dkg_sync_mode_matches(
             cfg, managed_node.expected_node_settings(cfg)
         ):
             managed_node._restart_managed_dkg(cfg)
         result = native.route(cfg, _cmd_sync_impl)(args)
-        terminal_state = sync_state.read_for_graph(cfg.context_graph_id)
-        status = str(terminal_state.get("status") or "")
-        if status == "running" or not status:
-            status = "done" if result == 0 else "failed"
-        final_details = _terminal_sync_details(terminal_state)
-        if status == "failed" and not final_details.get("error"):
-            final_details["error"] = "required threat graph sync did not complete"
-        sync_state.write(status, **final_details)
+        sync_state.settle(cfg.context_graph_id, before=before, exit_code=result)
         return result
 
 
@@ -212,7 +198,10 @@ class _CatchupSync:
     def run(self) -> int:
         """Run the sync to completion, failure or the deadline; the exit code (2 = required rules missing)."""
         if self.release_graph and self.wait and self.require_rules and not self.authoritative_available:
-            print("  Required curator-pinned VM recovery is unavailable in this DKG build.")
+            error = "Required curator-pinned VM recovery is unavailable in this DKG build."
+            print(f"  {error}")
+            sync_state.write("failed", context_graph_id=self.cfg.context_graph_id, graph_peer_id=self.cfg.graph_peer_id,
+                             phase="recovering-verifiable-memory", error=error)
             return 2
         self._start()
         while True:

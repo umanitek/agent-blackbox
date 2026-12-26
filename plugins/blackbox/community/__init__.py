@@ -74,7 +74,7 @@ from .report_builder import build_false_positive_quads, build_report_quads, buil
 from .sighting import canonical_tool, injection_host_identifier, sighting_fields
 from .membership import (ADMISSION_TEXT, JOIN_STATE_TEXT, Admission, JoinState, MembershipStatus,
                          ensure_community_subscription, ensure_report_lane, read_join_state,
-                         read_membership_status)
+                         read_membership_status, restore_subscription)
 from .sharing import ALREADY_SEALED_REPLY, NEVER_SHARED_SOURCES, CommunitySharePolicy, spawn_community_share
 from .graph_stats import community_agents, contributing_agent_count, most_reported_threats, reports_signed_by
 from . import page   # the community page's counts and their reads (dashboard and v1)
@@ -193,6 +193,7 @@ __all__ = [
     "reports_reader",
     "reports_signed_by",
     "reputation",
+    "restore_subscription",
     "retry_due_shares",
     "shadow",
     "share_retry_stats",

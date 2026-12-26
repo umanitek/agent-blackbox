@@ -41,6 +41,8 @@ pub struct Change {
     pub host: String,
     /// A `sandbox_refusal_held` event's count: how many refusals of its label the stream held back.
     pub count: u64,
+    /// When a refusal was read (unix seconds): it may be delivered much later. 0 from FSEvents: news only now.
+    pub at: u64,
 }
 
 /// What a set of FSEvents flags says happened (the most telling first).

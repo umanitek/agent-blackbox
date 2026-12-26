@@ -7,7 +7,10 @@ password (``blackbox approve``'s flow, :func:`.approve_command.held_change`), an
 script or an agent can not answer: the question is on ``/dev/tty`` and the proof needs the password.
 
 ``start`` turns protection back on. It only strengthens, so it applies at once — through the engine when it answers,
-else by removing the mark directly (``kernel.protection_stop.start``): protection never waits for a running engine.
+else directly (``audit.protection_log.start_protection``): protection never waits for a running engine.
+
+``blackbox attach --no-auto`` (stop protecting the agents added later) is held and confirmed the same way
+(:func:`stop_new_agents`, BB-288); ``attach`` is handed the function by the CLI, as it may not import this package.
 
 Usage::
 
@@ -20,7 +23,7 @@ from __future__ import annotations
 import argparse
 from typing import Any, Callable, TextIO
 
-from ..kernel import protection_stop
+from ..audit import protection_log
 from .approve_command import _owner_client, add_approve_parser, confirm_held, held_change, open_terminal
 
 #: How a held change is confirmed (``blackbox approve`` on the owner client; tests pass a fake).
@@ -49,6 +52,30 @@ def stop(tty: TextIO, bb: Any = None, confirm: Approve = confirm_held) -> int:
     return 0
 
 
+#: What blackbox attach --no-auto says when no engine answers.
+NEW_AGENTS_NOT_RUNNING = ("Not changed: Blackbox is not running, and this is confirmed through it. Start it with "
+                          "`blackbox dashboard`, then run `blackbox attach --no-auto` again.")
+
+
+def stop_new_agents(open_tty: Callable[[], TextIO] = open_terminal, bb: Any = None, confirm: Approve = confirm_held) -> bool:
+    """Stop protecting the agents added later, once the person confirmed it on their own terminal: the change goes to
+    the engine, which holds it as it does the dashboard's. True when it is off (*open_tty*, *bb*: tests pass fakes)."""
+    try:
+        tty = open_tty()
+    except OSError:
+        print("Not changed: blackbox attach --no-auto needs your own terminal (it asks you there, and sudo asks for your password).")
+        return False
+    with tty:
+        bb = bb if bb is not None else _owner_client(tty, NEW_AGENTS_NOT_RUNNING)
+        saved = held_change(bb, tty, lambda: bb.settings.set(auto_attach=False), confirm=confirm,
+                            asking="No longer protecting the agents you add later needs your confirmation.",
+                            declined="Not changed: agents added later are still protected automatically.",
+                            not_done="Not changed") if bb is not None else None
+        if saved is not None and saved.auto_attach is not False:   # saved, yet the environment's value wins over it
+            print("Saved, but BLACKBOX_AUTO_ATTACH still turns it on: agents added later are protected.", file=tty)
+    return saved is not None and saved.auto_attach is False
+
+
 def start(bb: Any = None) -> int:
     """Turn protection back on: through the engine when it answers (*bb*: tests pass a fake), else directly."""
     from ..kernel import bundled_sdk
@@ -61,7 +88,7 @@ def start(bb: Any = None) -> int:
     except sdk.errors.BlackboxError:
         started = False
     if not started:
-        protection_stop.start()   # strengthening needs no one's approval, and never waits for the engine
+        protection_log.start_protection("terminal")   # strengthening needs no one's approval, and never waits for the engine
     print("Blackbox is protecting your agents again. Agents started while it was stopped run outside the sandbox until you restart them.")
     return 0
 

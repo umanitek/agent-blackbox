@@ -207,6 +207,9 @@ pub trait Enforcer: Send + Sync {
     fn point_dns_at_shield(&self, already: &SavedDns) -> Pointed;
     /// Puts each service's DNS back exactly as saved; answers what failed (nothing → empty).
     fn restore_dns(&self, saved: &SavedDns) -> Vec<String>;
+    /// Makes the system forget the answers it cached, so a name just listed is asked of the resolver again. No default:
+    /// an OS that does not do it says so (LES-160).
+    fn forget_dns_answers(&self) -> Result<(), String>;
     /// The DNS servers the system resolves with now (the resolver's upstreams).
     fn current_upstreams(&self) -> Vec<SocketAddr>;
     /// The DNS servers this network handed out (DHCP).

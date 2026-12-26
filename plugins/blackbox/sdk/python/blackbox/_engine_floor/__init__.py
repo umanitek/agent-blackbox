@@ -32,12 +32,32 @@ def read_health(transport: Transport, owner: Optional[OwnerProof] = None) -> Hea
     WHY a bare 403 is too old: a released 1.9 engine's gate refuses every /api/v1 path with an un-enveloped 403
     (``{"error": "missing or invalid session token"}``) before any router, and a current engine's own refusal is
     always enveloped (``BlackboxError.enveloped``). WHY no ``base_url``: the program that answered may not yet be
-    proven Blackbox, and an error's help link never points at it (the identity errors' rule)."""
+    proven Blackbox, and an error's help link never points at it (the identity errors' rule).
+
+    :class:`errors.OtherProgram` when the answer is no engine's at all (a web page, a bare 404, a redirect,
+    another service's JSON): the engine is not there, so the caller's fail-safe applies. WHY asked again without the
+    key when the proof failed: only the bare answer tells an ordinary site from a program posing as Blackbox."""
     try:
         return Health.from_json(transport.send("GET", HEALTH_PATH, owner=owner).body)
+    except errors.EngineIdentityUnproven:
+        if owner is not None:
+            try:
+                read_health(transport)
+            except errors.OtherProgram:
+                raise
+            except errors.BlackboxError:
+                pass   # an engine's answer, or none: the failed proof below is what to say
+        raise
+    except tuple(errors.NOT_CONNECTED_WHY):
+        raise
     except errors.BlackboxError as error:
-        if error.status != 403 or error.enveloped:
+        if error.enveloped:
             raise
+        if error.status >= 500:   # WHY not "another program": a broken engine may answer this too, and a check then blocks
+            raise errors.EngineConnectionLost(f"the program on port {transport.port} answered {error.status} and nothing "
+                                              "an engine says") from None
+        if error.status != 403:
+            raise errors.OtherProgram(f"another program, not Blackbox, answers on port {transport.port}") from None
         raise errors.EngineTooOld(f"this SDK needs Blackbox {MIN_ENGINE_VERSION} or newer (API {API}); this "
                                   f"Blackbox serves no /api/{API}: it is older") from None
 

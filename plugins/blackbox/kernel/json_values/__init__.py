@@ -3,7 +3,7 @@ never trusted, so one malformed value drops the row it is in, never the whole an
 
 Usage::
 
-    json_list(value)                 # value when it is a JSON list, else []
+    json_list(value)                 # value when it is a JSON list (or a tuple, see there), else []
     json_map(value)                  # value when it is a JSON object, else {}
     whole(row.get("port"))           # a row's whole number; ValueError when it is not one
     moment(row.get("ts"))            # a row's time or real number; ValueError when it is not one
@@ -24,8 +24,9 @@ logger = logging.getLogger(__name__)
 
 
 def json_list(value: Any) -> list:
-    """*value* when it is a JSON list, else [] (what a shield or the helper sends is read, never trusted)."""
-    return value if isinstance(value, list) else []
+    """*value* when it is a JSON list, else [] (what a shield or the helper sends is read, never trusted). A tuple is
+    one too: a shield called in this process answers with its records' own tuples, which only become lists on the wire."""
+    return list(value) if isinstance(value, tuple) else value if isinstance(value, list) else []
 
 
 def json_map(value: Any) -> Mapping[str, Any]:   # *value* when it is a JSON object, else {}

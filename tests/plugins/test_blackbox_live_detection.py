@@ -103,7 +103,8 @@ def test_a_lookup_that_could_not_tell_still_reports_the_hits_it_found(live_rs):
     assert answer.outcome == live.COULD_NOT_TELL and answer.reason == "timeout"
     assert set(answer.rules) == {"npm:evil-pkg@1.2.3", "npm:community-pkg@*"}
     findings = detection.detect_dependency("bash", {"command": "npm install evil-pkg@1.2.3"}, rs)
-    assert [f.identifier for f in findings] == ["dep:npm:evil-pkg@1.2.3"]
+    # Said beside the hit: whether that rule blocks, and so lifts the hold, is the guard's to decide.
+    assert [f.identifier for f in findings] == ["dep:npm:evil-pkg@1.2.3", "blackbox:package-unchecked"]
 
 
 def test_osv_discovery_skips_installs_the_live_lookup_already_covers(live_rs):

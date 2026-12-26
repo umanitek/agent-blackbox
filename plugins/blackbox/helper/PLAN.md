@@ -107,6 +107,10 @@ The helper's agent guard (`platform/linux/agent_guard.rs`) keeps one nftables ta
 `inet blackbox_agents`, with a chain per running scope: ssh to this computer refused always, Docker's
 TCP ports while `docker_tcp`, every local TCP port but `allow` and DNS while `local_ports`; then it
 writes `/run/blackbox-netd/agents/<scope>.ready`, which the launcher waits for (at most 2 s: `sandbox/scope.rs` `READY_WAIT`, raised from 500 ms for BB-LINUX-011).
+A running agent keeps the rules it started with until its scope ends, whatever a later plan says: they are
+saved in `/var/lib/blackbox/netd/agent-rules.json` (root's, 0600, tied to the scope and the boot), so a
+restarted helper has them before any plan (`platform/linux/agent_guard/kept.rs`). A scope with no rules kept
+and none in the plan gets no internet, no local DNS and no proxy port.
 
 Report — `POST /api/shields/file-shield/api/file-report`, signed like every report, within about a
 second of a change (changes are gathered for 300 ms): `{"at": <unix s>, "events": [{"path": "/abs",
@@ -116,6 +120,17 @@ helper reads the sandbox's deny messages for the same paths from the system log
 (`observe/sandbox_denials.rs`), and only a denial carries `program` (≤ 64 characters, the name the
 log gives). The plugin keeps only changes inside its current items and folders (a denial only inside
 a protected item). FSEvents cannot say which program made a change, and the helper never reads a file.
+
+A refusal (`denied`, `sandbox_refusal`) carries the time it was READ and waits in a root-only file
+(`src/spool.rs`, `sandbox-refusals.jsonl` in the helper's folder, at most 2,000 events and 1 MiB) until the
+plugin answers 2xx, so it arrives, oldest first, after the dashboard or the helper was away
+(`platform/macos/refusals_kept.rs`). A file change does not wait: it is news only now. Two event kinds, sent
+only when the plan's `event_kinds` names them, say what could not be kept:
+`{"kind": "sandbox_refusals_dropped", "ts", "refused": "<label>", "count": n}` — the file was full; the label
+that filled it most lost its oldest — and
+`{"kind": "sandbox_refusals_gap", "since", "ts", "agents": "running|none|unknown"}` — no refusal was read from
+`since` to `ts`, because the helper was stopped or the system log's reader ended, and whether a sandboxed agent
+ran then (`platform/macos/refusal_reading.rs`).
 
 ## SSH access and the freeze — plan `ssh_access` / `freeze`, report `ssh_access`
 
@@ -142,6 +157,12 @@ record and its release check, the judgements) and `src/daemon/access.rs` (the cy
   the helper reports no other (LES-226: one unknown kind refuses the whole part). A plugin that
   names none is sent only the first eight (`FIRST_EVENT_KINDS` in `src/daemon/access.rs`). An event
   held back is logged (`a <kind> event was not reported`) and counted per kind; nothing else changes.
+- **Short logins.** On Linux every login sshd logs as accepted is judged too (the journal, root's
+  sshd only), so one that is over between two looks is still told, once, with when it came in
+  (BB-230). It is told only: never ended, never a freeze trigger. How far the log was read is saved
+  with each delivered report, so a restart loses none and repeats none. When the log can not be read
+  (the journal not kept, sshd's `LogLevel` below INFO, an open session it does not show) the helper
+  says so: `ssh_log_unreadable`, once per reason, after a second look.
 - **Sessions.** Live unapproved sessions are flagged once; at `strict`, `maximum` and while frozen
   they are ENDED (a freeze also ends every session it can not prove approved). The plugin refuses
   to raise the level while the asking person's OWN SSH session is unapproved, naming its key.

@@ -35,7 +35,9 @@
 //! and refuses the rest (TCP with a reset, so the connect fails at once: LES-156).
 //!
 //! The rules come from File Shield's watch plan (`agents`, keyed by the policy digest a scope's
-//! name carries); a scope whose digest the plan does not name gets the never-list rule only.
+//! name carries) and are KEPT for each running scope until it ends ([`kept`]): a later plan never
+//! loosens a running agent. A scope with no rules kept and none in the plan is UNKNOWN, and closed:
+//! nothing off this computer, no local DNS, no proxy port, no Docker ([`AgentRule::unknown`]).
 //! Refusals are rejects in the output hook (`reject with icmpx admin-prohibited`): the agent's
 //! `connect` fails AT ONCE — "No route to host" over IPv4, "Permission denied" over IPv6 (the
 //! sandbox's refusal wording reads both). WHY not a drop: a TCP connect whose SYN the output hook
@@ -62,9 +64,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::sandbox::scope;
+
+pub mod kept;
+#[cfg(test)]
+mod kept_tests;
 
 /// The cgroup v2 tree.
 pub const CGROUP_ROOT: &str = "/sys/fs/cgroup";
@@ -104,7 +110,7 @@ const SSH_PORT: u16 = 22;
 const DNS_PORT: u16 = 53;
 
 /// One policy's network rules, as the plan carries them.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AgentRule {
     pub digest: String,
@@ -124,6 +130,12 @@ impl AgentRule {
     /// Whether this policy confines the agent's internet (to its proxy, or to nothing).
     pub fn confined(&self) -> bool {
         self.egress_port > 0 || self.internet_closed
+    }
+
+    /// The rules of a scope whose own are not known: no internet by any way (Docker is one). WHY not
+    /// the local ports too: its hooks report to the dashboard on one, and which one is not known here.
+    fn unknown() -> Self {
+        AgentRule { internet_closed: true, docker_tcp: true, ..Default::default() }
     }
 }
 
@@ -148,12 +160,15 @@ impl Plan {
     }
 }
 
+/// The rules by policy digest, as one plan names them.
+pub type Rules = BTreeMap<String, AgentRule>;
+
 /// The store ports every scope is refused: those any of *rules* names, at most [`MAX_STORE_PORTS`]
 /// (port 0 is no port). WHY the union, not each policy's own: they are the machine's node, the same
 /// for every policy, and a scope whose policy the plan does not name yet must not reach the store
 /// meanwhile.
-pub fn store_ports(rules: &BTreeMap<String, AgentRule>) -> Vec<u16> {
-    let all: BTreeSet<u16> = rules.values().flat_map(|rule| rule.store_ports.iter().copied()).filter(|port| *port > 0).collect();
+pub fn store_ports<'a>(rules: impl Iterator<Item = &'a AgentRule>) -> Vec<u16> {
+    let all: BTreeSet<u16> = rules.flat_map(|rule| rule.store_ports.iter().copied()).filter(|port| *port > 0).collect();
     all.into_iter().take(MAX_STORE_PORTS).collect()
 }
 
@@ -232,19 +247,70 @@ fn ports(list: &[u16]) -> String {
     format!("{{ {} }}", set.iter().map(u16::to_string).collect::<Vec<_>>().join(", "))
 }
 
-/// The whole table for *scopes* under *rules*, as one `nft -f` script (see the module doc);
-/// *dashboard*: the dashboard's port, always reachable.
-pub fn ruleset(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>, dashboard: u16) -> String {
-    ruleset_held(scopes, rules, dashboard, &[])
+/// Everything one table says (see the module doc): what the loop compares to know a reload is due.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Table {
+    /// Each running scope with the rules in force for it; None: unknown, closed.
+    pub agents: Vec<(Scope, Option<AgentRule>)>,
+    /// The store's ports, refused to every scope.
+    pub store: Vec<u16>,
+    /// Every agent's proxy port, planned or kept: an agent may use only its own.
+    pub proxies: BTreeSet<u16>,
+    /// The proxy ports the helper does not hold (`egress_ports::unheld`), refused to EVERY agent, its
+    /// own included: whatever holds such a port is not Blackbox's proxy and would relay the agent
+    /// everywhere.
+    pub unheld: Vec<u16>,
 }
 
-/// [`ruleset`], with *unheld*: the proxy ports the helper does not hold (`egress_ports::unheld`),
-/// refused to EVERY agent, its own included: whatever holds such a port is not Blackbox's proxy and
-/// would relay the agent everywhere.
-pub fn ruleset_held(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>, dashboard: u16, unheld: &[u16]) -> String {
+impl Table {
+    /// The scopes whose own rules are in this table: only these are marked ready. WHY (review
+    /// finding 2026-11-26): a scope whose digest the plan did not name yet was marked ready without
+    /// its rules. It waits for them (the launcher says they are not applied when they never come).
+    pub fn ready(&self) -> Vec<Scope> {
+        self.agents.iter().filter(|(_, rule)| rule.is_some()).map(|(scope, _)| scope.clone()).collect()
+    }
+}
+
+/// What the loop knows between two looks: the last plan (None before the first) and the rules each
+/// running agent started with.
+pub struct Guard {
+    kept: kept::Kept,
+    plan: Option<Rules>,
+}
+
+impl Guard {
+    pub fn new(kept: kept::Kept) -> Self {
+        Guard { kept, plan: None }
+    }
+
+    pub fn planned(&mut self, plan: Rules) {
+        self.plan = Some(plan);
+    }
+
+    /// The table for the scopes running *now*.
+    pub fn table(&mut self, now: &[Scope], unheld: Vec<u16>) -> Table {
+        let agents = self.kept.settle(now, self.plan.as_ref());
+        let running = || agents.iter().filter_map(|(_, rule)| rule.as_ref());
+        // The plan's store ports once it names any policy (it also says when they reopen); with none
+        // (no plan yet, or no agent sandboxed any more) the ones the running agents were refused.
+        let store = match self.plan.as_ref().filter(|plan| !plan.is_empty()) {
+            Some(plan) => store_ports(plan.values()),
+            None => store_ports(running()),
+        };
+        let proxies = self.plan.iter().flat_map(|plan| plan.values()).chain(running())
+            .map(|rule| rule.egress_port).filter(|port| *port > 0).collect();
+        Table { store, proxies, unheld, agents }
+    }
+}
+
+/// The whole table *table* as one `nft -f` script (see the module doc); *dashboard*: the dashboard's
+/// port, always reachable (0: none beyond each policy's own list).
+pub fn ruleset(table: &Table, dashboard: u16) -> String {
     let mut text = format!("table {TABLE}\ndelete table {TABLE}\n");
     // Belt and braces: a path that could close the quote never reaches the script, wherever it came from.
-    let scopes: Vec<&Scope> = scopes.iter().filter(|scope| scope.path.split('/').all(safe_name)).collect();
+    let agents: Vec<(&Scope, Option<&AgentRule>)> = table.agents.iter().filter(|(scope, _)| scope.path.split('/').all(safe_name))
+        .map(|(scope, rule)| (scope, rule.as_ref())).collect();
+    let scopes: Vec<&Scope> = agents.iter().map(|(scope, _)| *scope).collect();
     if scopes.is_empty() {
         return text;
     }
@@ -255,23 +321,23 @@ pub fn ruleset_held(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>, dashb
         text.push_str(&format!("\t\tsocket cgroupv2 level {level} \"{}\" jump agent_{index}\n", scope.path));
     }
     text.push_str("\t}\n");
-    let store = store_ports(rules);
-    // Every agent's proxy port: an agent may use only its own (another's allow-list is not its policy).
-    let proxies: BTreeSet<u16> = rules.values().map(|rule| rule.egress_port).filter(|port| *port > 0).take(MAX_SCOPES).collect();
-    let rule_of = |scope: &Scope| scope::digest_of_unit(&scope.unit).and_then(|digest| rules.get(digest)).cloned().unwrap_or_default();
-    text.push_str(&input_chains(&scopes, &rule_of, &store, dashboard, unheld));
-    for (index, scope) in scopes.iter().enumerate() {
-        let rule = rule_of(scope);
+    let (store, unheld) = (&table.store, &table.unheld);
+    let ruled: Vec<(&Scope, AgentRule)> = agents.iter().map(|(scope, rule)| (*scope, rule.cloned().unwrap_or_else(AgentRule::unknown))).collect();
+    text.push_str(&input_chains(&scopes, &ruled, store, dashboard, unheld));
+    for (index, (_, rule)) in ruled.iter().enumerate() {
         text.push_str(&format!("\tchain agent_{index} {{\n"));
         text.push_str(&format!("\t\tfib daddr type local tcp dport {SSH_PORT} {REFUSE}\n"));
         if !store.is_empty() {
-            text.push_str(&format!("\t\tfib daddr type local tcp dport {} {REFUSE}\n", ports(&store)));
+            text.push_str(&format!("\t\tfib daddr type local tcp dport {} {REFUSE}\n", ports(store)));
         }
         if rule.docker_tcp {
             text.push_str(&format!("\t\tfib daddr type local tcp dport {} {REFUSE}\n", ports(&DOCKER_PORTS)));
         }
-        let others: Vec<u16> = proxies.iter().copied().filter(|port| *port != rule.egress_port)
-            .chain(unheld.iter().copied().filter(|port| *port > 0)).take(MAX_SCOPES).collect();
+        // Another agent's allow-list is not this one's policy. An unknown scope: the whole range, since
+        // without a plan nothing says which of its ports are assigned.
+        let range = agents[index].1.is_none().then(super::egress_ports::range).into_iter().flatten();
+        let others: Vec<u16> = table.proxies.iter().copied().filter(|port| *port != rule.egress_port).take(MAX_SCOPES)
+            .chain(unheld.iter().copied().filter(|port| *port > 0)).chain(range).collect();
         if !others.is_empty() {
             text.push_str(&format!("\t\tfib daddr type local tcp dport {} {REFUSE}\n", ports(&others)));
         }
@@ -319,9 +385,9 @@ fn open_ports(rule: &AgentRule, store: &[u16], dashboard: u16, unheld: &[u16]) -
 /// tagged connections reach only its own scope's sockets and the open ports, over TCP and UDP;
 /// and nothing from another computer reaches a socket in its scope (L-S-72). Empty when no scope
 /// blocks local ports.
-fn input_chains(scopes: &[&Scope], rule_of: &dyn Fn(&Scope) -> AgentRule, store: &[u16], dashboard: u16, unheld: &[u16]) -> String {
-    let blocked: Vec<(usize, &Scope, AgentRule)> = scopes.iter().enumerate()
-        .map(|(index, scope)| (index, *scope, rule_of(scope))).filter(|(_, _, rule)| rule.local_ports).collect();
+fn input_chains(scopes: &[&Scope], ruled: &[(&Scope, AgentRule)], store: &[u16], dashboard: u16, unheld: &[u16]) -> String {
+    let blocked: Vec<(usize, &Scope, &AgentRule)> = ruled.iter().enumerate()
+        .map(|(index, (scope, rule))| (index, *scope, rule)).filter(|(_, _, rule)| rule.local_ports).collect();
     if blocked.is_empty() {
         return String::new();
     }
@@ -371,15 +437,6 @@ fn same_agent<'a>(scopes: &[&'a Scope], scope: &'a Scope) -> Vec<&'a Scope> {
     found
 }
 
-/// The scopes whose OWN policy's rules are in *rules*: only these are marked ready. WHY (review
-/// finding 2026-11-26): a scope whose digest the plan did not name yet (the dashboard slow, the
-/// plan not fetched) was marked ready holding the never-list rule only, so a `local-ports: block`
-/// agent started and reached every local port but 22. It now waits for its rules (the launcher
-/// says they are not applied when they never come).
-pub fn ready_scopes(scopes: &[Scope], rules: &BTreeMap<String, AgentRule>) -> Vec<Scope> {
-    scopes.iter().filter(|scope| scope::digest_of_unit(&scope.unit).is_some_and(|digest| rules.contains_key(digest))).cloned().collect()
-}
-
 /// Writes a readiness mark in *folder* for each of *scopes* and removes every other one.
 pub fn mark_ready(folder: &Path, scopes: &[Scope]) -> std::io::Result<()> {
     fs::create_dir_all(folder)?;
@@ -401,9 +458,9 @@ pub fn mark_ready(folder: &Path, scopes: &[Scope]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The loop (started beside the helper's watches; runs until the process ends). Fail-open: an
-/// unreadable plan keeps the last one; a table that does not load leaves no readiness mark, so
-/// the launcher says the rules are not applied. The dashboard's port comes in each policy's
+/// The loop (started beside the helper's watches; runs until the process ends). An unreadable plan
+/// keeps the last one, and before the first the rules kept from before a restart hold ([`kept`]); a table that
+/// does not load leaves no readiness mark, so the launcher says the rules are not applied. The dashboard's port comes in each policy's
 /// `allow` list (the plugin adds it), so the table needs no port of its own here.
 ///
 /// The plan is fetched on its OWN thread ([`spawn_plan_fetch`]). WHY (Linux round L7,
@@ -413,29 +470,28 @@ pub fn mark_ready(folder: &Path, scopes: &[Scope]) -> std::io::Result<()> {
 /// rules in time"). A new scope is now bound with the rules held, at the look's own pace.
 pub fn run() {
     let Ok(link) = crate::link::Link::new(Path::new(super::HOME)) else { return };
-    let latest: Arc<Mutex<Option<BTreeMap<String, AgentRule>>>> = Arc::new(Mutex::new(None));
+    let latest: Arc<Mutex<Option<Rules>>> = Arc::new(Mutex::new(None));
     let mut inline = spawn_plan_fetch(link, Arc::clone(&latest)).err();
-    let mut rules: BTreeMap<String, AgentRule> = BTreeMap::new();
+    let mut guard = Guard::new(kept::Kept::load(Path::new(kept::FILE), Path::new(CGROUP_ROOT), &kept::boot_id()));
     let mut last_plan: Option<Instant> = None;
-    let mut loaded: Option<(Vec<Scope>, BTreeMap<String, AgentRule>, Vec<u16>)> = None;
+    let mut loaded: Option<Table> = None;
     loop {
         if let Some(link) = inline.as_mut() {   // no thread could be made: fetched here, as before
             if last_plan.is_none_or(|at| at.elapsed() >= PLAN_EVERY) {
                 last_plan = Some(Instant::now());
                 if let crate::link::Fetched::Plan(plan) = link.plan::<Plan>(PLAN_PATH, "", TIMEOUT) {
-                    rules = plan.by_digest();
+                    guard.planned(plan.by_digest());
                 }
             }
         } else if let Some(fresh) = latest.lock().ok().and_then(|mut slot| slot.take()) {
-            rules = fresh;
+            guard.planned(fresh);
         }
-        let now = scopes(Path::new(CGROUP_ROOT));
-        let unheld = super::egress_ports::unheld();
-        if loaded.as_ref() != Some(&(now.clone(), rules.clone(), unheld.clone())) {
-            match super::enforce::nft::load(&ruleset_held(&now, &rules, 0, &unheld)) {
+        let table = guard.table(&scopes(Path::new(CGROUP_ROOT)), super::egress_ports::unheld());
+        if loaded.as_ref() != Some(&table) {
+            match super::enforce::nft::load(&ruleset(&table, 0)) {
                 Ok(()) => {
-                    let _ = mark_ready(Path::new(scope::READY_FOLDER), &ready_scopes(&now, &rules));
-                    loaded = Some((now, rules.clone(), unheld));
+                    let _ = mark_ready(Path::new(scope::READY_FOLDER), &table.ready());
+                    loaded = Some(table);
                 }
                 Err(_) => {
                     let _ = mark_ready(Path::new(scope::READY_FOLDER), &[]);
@@ -450,7 +506,7 @@ pub fn run() {
 /// Fetches the plan every [`PLAN_EVERY`] on its own thread and leaves each one in *latest* for the
 /// loop; the link back when no thread could be made (the loop then fetches it itself).
 fn spawn_plan_fetch(
-    link: crate::link::Link, latest: Arc<Mutex<Option<BTreeMap<String, AgentRule>>>>,
+    link: crate::link::Link, latest: Arc<Mutex<Option<Rules>>>,
 ) -> Result<(), crate::link::Link> {
     let (handoff, take) = std::sync::mpsc::channel::<crate::link::Link>();
     let spawned = std::thread::Builder::new().name("agent-guard-plan".into()).spawn(move || {
@@ -475,6 +531,21 @@ mod tests {
     use super::*;
 
     const UNIT: &str = "blackbox-agent-0123456789ab-5f3c.scope";
+
+    /// The table of *scopes* under a plan's *rules* alone (nothing kept).
+    fn table(scopes: &[Scope], rules: &Rules, unheld: &[u16]) -> Table {
+        let agents = scopes.iter().map(|scope| (scope.clone(), scope::digest_of_unit(&scope.unit).and_then(|digest| rules.get(digest)).cloned())).collect();
+        Table { agents, store: store_ports(rules.values()), unheld: unheld.to_vec(),
+                proxies: rules.values().map(|rule| rule.egress_port).filter(|port| *port > 0).collect() }
+    }
+
+    fn ruleset(scopes: &[Scope], rules: &Rules, dashboard: u16) -> String {
+        ruleset_held(scopes, rules, dashboard, &[])
+    }
+
+    fn ruleset_held(scopes: &[Scope], rules: &Rules, dashboard: u16, unheld: &[u16]) -> String {
+        super::ruleset(&table(scopes, rules, unheld), dashboard)
+    }
 
     /// The cgroup tree systemd really made (Linux round L2's VM, recorded: LES-153), plus *units*
     /// beside the recorded scope.
@@ -636,7 +707,8 @@ mod tests {
         assert!(judged.contains(&format!("tcp dport != {{ 53, 5432, 9700 }} {}", REFUSE_IN[0])), "listed ports, DNS and the dashboard stay open — never 22 or Docker's: {judged}");
         assert!(judged.contains(&format!("udp dport != {{ 53, 5432, 9700 }} {}", REFUSE_IN[1])), "UDP too: {judged}");
         let other = chain(1);
-        assert!(other.contains(&format!("tcp dport 22 {REFUSE}")) && !other.contains("!=") && !other.contains("ct mark"), "an unknown policy: the never-list only");
+        assert!(other.contains(&format!("tcp dport 22 {REFUSE}")) && !other.contains("ct mark") && other.contains(&format!("fib daddr type != local {REFUSE}")),
+                "an unknown policy: the never-list, and no internet: {other}");
         assert!(!text.contains("agent_in_1"), "a scope with local ports open is never judged in the input hook");
         assert_eq!(text.matches("accept").count(), 2, "only the two hook chains' policies say accept: no rule ever accepts");
     }
@@ -710,7 +782,7 @@ mod tests {
         assert!(!ruleset(&[mine, other], &none.by_digest(), 9700).contains("7879"));
         let many: Plan = serde_json::from_str(&format!(r#"{{"agents": [{{"digest": "0123456789ab", "store_ports": [{}]}}]}}"#,
                                                        (1..=40).map(|port: u16| port.to_string()).collect::<Vec<_>>().join(", "))).unwrap();
-        assert_eq!(store_ports(&many.by_digest()).len(), MAX_STORE_PORTS);
+        assert_eq!(store_ports(many.by_digest().values()).len(), MAX_STORE_PORTS);
     }
 
     /// LES-137 drift guard (BB-040 Linux): the plan the PLUGIN writes (its test checks the fixture is
@@ -752,8 +824,8 @@ mod tests {
         let rules = Plan { agents: vec![AgentRule { digest: "0123456789ab".into(), local_ports: true, ..Default::default() }] }.by_digest();
         let scope = |unit: &str| Scope { unit: unit.into(), path: String::new() };
         let (known, unknown) = (scope(UNIT), scope("blackbox-agent-ffffffffffff-1.scope"));
-        assert_eq!(ready_scopes(&[known.clone(), unknown.clone()], &rules), vec![known]);
-        assert!(ready_scopes(&[unknown], &BTreeMap::new()).is_empty(), "no plan yet: nobody is ready");
+        assert_eq!(table(&[known.clone(), unknown.clone()], &rules, &[]).ready(), vec![known]);
+        assert!(table(&[unknown], &BTreeMap::new(), &[]).ready().is_empty(), "no plan yet: nobody is ready");
     }
 
     #[test]
@@ -964,6 +1036,7 @@ mod tests {
         let root = Path::new(CGROUP_ROOT).join(path);
         let units = ["blackbox-agent-0123456789ab-1.scope", "blackbox-agent-0123456789ab-2.scope", "blackbox-agent-ffffffffffff-3.scope"];
         if units.iter().any(|unit| fs::create_dir(root.join(unit)).is_err() && !root.join(unit).is_dir()) {
+            assert!(std::env::var("BLACKBOX_REQUIRE_CGROUP").as_deref() != Ok("1"), "this test's cgroup must be writable here");
             eprintln!("this test's cgroup is not writable here: nothing to prove");
             return;
         }
@@ -979,8 +1052,8 @@ mod tests {
             return;
         };
         let into = |unit: &str| format!("echo $$ > {}/cgroup.procs", root.join(unit).display());
-        let serve = |port: u16| format!("{python} -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); \
-            s.bind((\"127.0.0.1\", {port})); s.listen(); time.sleep(20)'");
+        let serve = |port: u16| format!("{python} -c \"import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); \
+            s.bind((\\\"127.0.0.1\\\", {port})); s.listen(); time.sleep(20)\"");
         let check = format!("ip link set lo up; {nft} -f - || exit 3; \
              (sh -c '{a}; exec {sa}') & (sh -c '{c}; exec {sc}') & sleep 1; \
              sh -c '{b}; timeout 5 bash -c \"echo > /dev/tcp/127.0.0.1/7781\"' || exit 4; \
@@ -1006,6 +1079,7 @@ mod tests {
         let root = Path::new(CGROUP_ROOT).join(path);
         let (agent, helper) = ("blackbox-agent-0123456789ab-7.scope", "bb-test-helper");
         if [agent, helper].iter().any(|name| fs::create_dir(root.join(name)).is_err() && !root.join(name).is_dir()) {
+            assert!(std::env::var("BLACKBOX_REQUIRE_CGROUP").as_deref() != Ok("1"), "this test's cgroup must be writable here");
             eprintln!("this test's cgroup is not writable here: nothing to prove");
             return;
         }
@@ -1021,8 +1095,8 @@ mod tests {
             return;
         };
         let into = |name: &str| format!("echo $$ > {}/cgroup.procs", root.join(name).display());
-        let serve = |port: u16| format!("{python} -c 'import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); \
-            s.bind((\"127.0.0.1\", {port})); s.listen(); time.sleep(20)'");
+        let serve = |port: u16| format!("{python} -c \"import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); \
+            s.bind((\\\"127.0.0.1\\\", {port})); s.listen(); time.sleep(20)\"");
         let reach = |port: u16| format!("sh -c '{}; timeout 5 bash -c \"echo > /dev/tcp/127.0.0.1/{port}\"' 2>/dev/null", into(agent));
         let check = format!("ip link set lo up; {nft} -f - || exit 3; \
              (sh -c '{h}; exec {p}') & (sh -c '{h}; exec {u}') & (sh -c '{h}; exec {d}') & sleep 1; \

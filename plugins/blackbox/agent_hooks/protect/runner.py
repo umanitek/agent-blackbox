@@ -47,14 +47,16 @@ from typing import NamedTuple
 # The runner is run as a script from Blackbox's data folder (its sibling is beside it there) and
 # imported as a module by the plugin and its tests.
 if __package__:
-    from .answers import allow_output, deny_output, note_output, post_output, prompt_output
+    from .answers import allow_output, deny_output, note_output, post_output, prompt_output, say_begun
     from .judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, ask, keep, payload_limit_bytes
     from .identity import AGENT_TURN_MARKS, MODEL_EVENTS, identity, inside_sandbox, protection_stopped, transcript_model, workspace
     from .judge_apart import UNFRAMED, again, framed, possible, process_age
     from .tool_shapes import READ_MANY_NAMES, cline_tool, edit_shape, first as _first, many_read, parsed_json, patch_text, plain_body
 else:   # run with -I (isolated): its own folder is put first by hand, never PYTHONPATH or the user site
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from answers import allow_output, deny_output, note_output, post_output, prompt_output
+    # Inside the sandbox this folder is closed: every call would try to save the compiled copies again, a refusal each.
+    sys.dont_write_bytecode = not os.access(sys.path[0], os.W_OK)
+    from answers import allow_output, deny_output, note_output, post_output, prompt_output, say_begun
     from judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, ask, keep, payload_limit_bytes
     from identity import AGENT_TURN_MARKS, MODEL_EVENTS, identity, inside_sandbox, protection_stopped, transcript_model, workspace
     from judge_apart import UNFRAMED, again, framed, possible, process_age
@@ -383,6 +385,7 @@ def _answer(agent: str, event: str, payload: dict, answer: dict) -> tuple[int, s
 
 
 if __name__ == "__main__":
+    say_begun()
     if len(sys.argv) > 3 and sys.argv[2] == "pre_tool" and possible() and UNFRAMED not in sys.argv[4:]:
         framed(sys.argv, time.time() - process_age(), decide, keep, lambda reason: _answer(sys.argv[1], "pre_tool", {}, {"decision": "block", "message": reason}),
                lambda argv, raw, deadline: again(argv, raw, deadline, tell_broken))

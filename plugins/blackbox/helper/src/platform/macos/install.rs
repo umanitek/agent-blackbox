@@ -91,7 +91,8 @@ pub fn plist() -> String {
     plist_for(Path::new(HOME))
 }
 
-/// The LaunchDaemon for a helper in *home*.
+/// The LaunchDaemon for a helper in *home*. WHY ProcessType Interactive (BB-223): name lookups and the
+/// agents' connections wait on this helper, and without the key launchd runs it below ordinary programs.
 pub fn plist_for(home: &Path) -> String {
     let home = home.display();
     format!(r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -105,6 +106,7 @@ pub fn plist_for(home: &Path) -> String {
   <key>KeepAlive</key><true/>
   <key>ExitTimeOut</key><integer>{EXIT_TIMEOUT_SECONDS}</integer>
   <key>Umask</key><integer>63</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>{home}/netd.log</string>
   <key>StandardErrorPath</key><string>{home}/netd.log</string>
 </dict>
@@ -525,6 +527,18 @@ mod tests {
         install_into(&args_for(&dir, b"new helper"), &layout, &launchd, &no_put_back).unwrap();
         assert_eq!(fs::read(layout.home.join(BINARY)).unwrap(), b"new helper");
         assert_eq!(launchd.state.borrow().bootstraps, 1, "loaded once, after the old job was gone");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_upgrade_gives_the_helper_an_ordinary_programs_priority() {
+        let (dir, layout) = installed("priority", b"old helper");
+        let key = "  <key>ProcessType</key><string>Interactive</string>\n";
+        fs::write(&layout.plist, plist_for(&layout.home).replace(key, "")).unwrap();   // as 1.9 wrote it
+        let launchd = launchd::fake::FakeLaunchd::default();
+        install_into(&args_for(&dir, b"new helper"), &layout, &launchd, &no_put_back).unwrap();
+        let read = std::process::Command::new("/usr/bin/plutil").args(["-extract", "ProcessType", "raw"]).arg(&layout.plist).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&read.stdout).trim(), "Interactive");
         let _ = fs::remove_dir_all(&dir);
     }
 

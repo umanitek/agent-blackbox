@@ -25,7 +25,7 @@ description (already stripped of secrets).
 
 | Kind | Default | What |
 |---|---|---|
-| Security | on | An agent was stopped or flagged; an agent asked for root or a program it started runs as root; an agent runs without Blackbox; a setting switches Blackbox's hooks off; File Shield and Network Shield alerts. |
+| Security | on | An agent was stopped or flagged; an agent asked for root or a program it started runs as root; an agent runs without Blackbox; Blackbox was removed from Hermes's or OpenClaw's settings (it puts itself back), or can not read them; a setting switches Blackbox's hooks off; checks against the threat graph are paused because the disk is nearly full, and when that ends; File Shield and Network Shield alerts. |
 | Agents starting and ending | off | An agent or sub-agent started, ended, or waits for you. |
 | Session summary | off | One line when a session ends (and every N minutes if you set that): actions checked, refused, flagged. |
 

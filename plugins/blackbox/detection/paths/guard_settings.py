@@ -54,7 +54,7 @@ from ...kernel.bounded_files import read_small_text
 from ...kernel.config import BlackboxConfig, load_blackbox_config
 from ...kernel.linear_search import AnyOf, Chain
 from . import config_sections, firewall, guard_commands, guard_patch, guard_paths, guard_places, guard_secrets, guard_startup, protected, shell_files, shell_words
-from .shell_scripts import _LITERAL
+from .shell_scripts import _LITERAL, without_text_marks
 
 MATCHED = threat_ids.SELF_PROTECTION
 _TITLE = "Change to Blackbox's own settings"
@@ -193,14 +193,14 @@ def _patch_tampers(patch: guard_patch.Patch) -> bool:
 
 def _tampers_read(text: str, left: list[int]) -> bool:
     """True when command text *text* would change Blackbox, switch it off or go round it; asked as ``_text_tampers``, once a text, sharing *left*."""
-    text, patches = guard_patch.split(text)
+    text, patches = guard_patch.split(quoted.whole_shell(text, os.path.expanduser("~")) or text)
     if any(_patch_tampers(patch) for patch in patches):
         return True
     ports = _ports()
     folder = guard_paths.start_folder()
     code_written: list[tuple[str, str]] = []
     for line in _lines(text, code_written):
-        if not line.strip() or (guard_places.scope() == guard_places.OWN and guard_startup.plain_startup_append(line)):
+        if not (line := guard_startup.without_plain_appends(line) if guard_places.scope() == guard_places.OWN else line).strip():
             continue
         if _says_it(line, ports):
             return True
@@ -256,9 +256,9 @@ def _code_tampers(code: str, argv: tuple[str, ...] = ()) -> bool:
             guard_commands.uses_control_api(code, _ports()) and (
             guard_commands._WRITES_OVER_HTTP.search(code) or guard_commands._DESKTOP_ROUTE.search(code)))):
         return True
-    names = any(guard_places.code_names(arg.path, code, argv) for arg in shell_files.code_file_args(code)) or guard_places.names_in_pieces(code)
-    acts = _CODE_WRITES if guard_places.scope() == guard_places.PROGRAMS else _CODE_ACTS
-    return names and bool(acts.search(code))
+    seen = without_text_marks(code)   # url.split('/') names no folder (BB-265)
+    names = any(guard_places.code_names(arg.path, seen, argv) for arg in shell_files.code_file_args(seen)) or guard_places.names_in_pieces(code)
+    return names and bool((_CODE_WRITES if guard_places.scope() == guard_places.PROGRAMS else _CODE_ACTS).search(code))
 
 
 def _edit_reaches_blackbox(config_path: str, edits: list[str]) -> bool:

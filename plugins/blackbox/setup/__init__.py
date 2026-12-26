@@ -30,6 +30,8 @@ import sys
 from pathlib import Path
 
 from ..kernel import constants, engine_link
+from . import installed_node
+from .installed_node import InstalledNode
 
 #: The DKG node release a plugin-catalog setup installs, and the npm integrity hash it must have.
 DKG_PACKAGE = "@origintrail-official/dkg@10.1.2"
@@ -65,13 +67,15 @@ def _revision() -> str:
 PYCACHE_FOLDER = "pycache"
 
 
-def setup_environment(base: dict[str, str] | None = None, *,
-                      protect_new_agents: bool | None = None) -> dict[str, str]:
+def setup_environment(base: dict[str, str] | None = None, *, protect_new_agents: bool | None = None,
+                      node: InstalledNode | None = None) -> dict[str, str]:
     """The environment the installer runs with: setup-only mode in this Hermes, pinned DKG.
 
     *base* defaults to this process's environment; the keys set here always win.
     *protect_new_agents* (``--protect-new-agents`` / ``--no-…``, Hermes Desktop's switch) answers the
     installer's one question as ``BLACKBOX_AUTO_ATTACH`` — setup has no terminal to ask on.
+    *node* (:func:`.installed_node.find`): the node to keep, on its port unless *base* names one in
+    ``BLACKBOX_DKG_PORT``; None: the installer makes one in :func:`.installed_node.default_root`.
     """
     env = dict(os.environ if base is None else base)
     env.update({
@@ -79,7 +83,7 @@ def setup_environment(base: dict[str, str] | None = None, *,
         "HERMES_BIN": _hermes_bin(),
         "VENV_DIR": engine_link.stable(sys.prefix),   # paths the installer writes go through the stable link
         "HERMES_HOME": str(constants.hermes_home()),
-        "BLACKBOX_INSTALL_DIR": str(constants.blackbox_home() / "node"),
+        "BLACKBOX_INSTALL_DIR": str(node.root if node else installed_node.default_root()),
         "BLACKBOX_HELPER_DIR": engine_link.stable(str(HERE)),
         "BLACKBOX_PLUGIN_DIR": engine_link.stable(str(PLUGIN_DIR)),
         "BLACKBOX_REVISION": _revision(),
@@ -89,6 +93,8 @@ def setup_environment(base: dict[str, str] | None = None, *,
         # Hermes's shared ~/.cache/hermes-pycache (FIX-0592); the installer's services use the same.
         "PYTHONPYCACHEPREFIX": str(constants.blackbox_home() / PYCACHE_FOLDER),
     })
+    if node and node.port:
+        env.setdefault("BLACKBOX_DKG_PORT", str(node.port))
     if protect_new_agents is not None:
         env["BLACKBOX_AUTO_ATTACH"] = "1" if protect_new_agents else "0"
     return env
@@ -119,6 +125,11 @@ def cmd_setup(args: argparse.Namespace) -> int:
     """Run the installer in setup-only mode; its exit code is this command's."""
     from .agent_home import BEFORE_ENV, agent_home, person_entries
     before = person_entries(agent_home())   # before setup writes anything there (FIX-PENDING-8460a7)
+    try:
+        node = installed_node.find()   # before any change too: a second node is never the answer to "not sure"
+    except installed_node.NodeUnclear as exc:
+        print(f"error: {exc}")
+        return 1
     engine_link.remember()   # a caller's stable engine link, for every process after this one
     if not _hermes_bin():
         print("error: cannot find the hermes command this plugin runs in.")
@@ -132,9 +143,13 @@ def cmd_setup(args: argparse.Namespace) -> int:
     store = getattr(args, "store", None) or "auto"
     print(f"Blackbox setup: the DKG node ({DKG_PACKAGE}), the verified graph and its community reports, every local agent, "
           "the dashboard. This takes a few minutes.")
+    if node:
+        print(f"Found Blackbox's DKG node at {node.home}{f' (port {node.port})' if node.port else ''}: setup keeps it.")
+    else:
+        print(f"Blackbox has no DKG node on this machine yet: setup makes one at {installed_node.default_root() / installed_node.NODE_FOLDER}.")
     # The installer asks its questions on the terminal itself (/dev/tty), never on stdin.
     protect = getattr(args, "setup_protect_new_agents", None)
-    env = {**setup_environment(protect_new_agents=protect), BEFORE_ENV: "\n".join(before)}
+    env = {**setup_environment(protect_new_agents=protect, node=node), BEFORE_ENV: "\n".join(before)}
     completed = subprocess.run(   # health: allow HX006 -- the installer IS the setup: it ends by itself (rollback on failure, no sync wait)
         _installer_command(store), env=env, stdin=subprocess.DEVNULL, check=False, pass_fds=inherited_fds(env))
     return completed.returncode

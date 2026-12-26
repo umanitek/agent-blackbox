@@ -24,8 +24,8 @@ from ..kernel.config import load_blackbox_config, reads_graph_directly
 from ..kernel.store import StoreClient, current_store_url
 from ..kernel.dkg_client import DkgClient, DkgError
 from ..kernel.local_http import request
-from .. import ruleset
-from . import state
+from .. import community, ruleset
+from . import progress as node_log, state
 
 PATH = "/api/context-graph/snapshot-sync"
 POLL_SECONDS = 2.0
@@ -35,8 +35,7 @@ SNAPSHOT_JOB = "a DKG snapshot job"
 #: change), ending after this long without a change or at :data:`CEILING_SECONDS` (FIX-0603:
 #: a 4-CPU machine's first sync outlasted a fixed hour while still loading, and was cut off).
 STALL_SECONDS = 600.0
-#: While ``--wait`` watches a job, its state is printed when it changes and at least this often
-#: (BB-120: a 20-minute watch printed nothing).
+#: While ``--wait`` watches a job, its state is printed on a change and at least this often (BB-120).
 HEARTBEAT_SECONDS = 60.0
 #: While a job is watched, the local rules are re-read at most this often; the coverage barrier
 #: forces ONE fresh generation per job (BB-PENDING-9bce7b: a wait re-read the whole verified graph
@@ -119,15 +118,19 @@ class _RulesNotReady(Exception):
 
 
 def _why_not_start(cfg) -> str:
-    """Why no NEW job is started now ("" = start one): no reason for one, a busy store, or a back-off."""
+    """Why no NEW job is started now ("" = start one): no reason for one, a busy store, or a back-off. Before either,
+    a subscription the node lost is restored: a job on an inactive one is refused, and no job means nothing is fetched."""
     scope = getattr(ruleset.peek(cfg), "verified_scope", None)
+    if scope is not None and not scope.assertion_graphs:
+        ruleset.live.first_load.mark_begun(cfg.context_graph_id)
+    if community.restore_subscription(DkgClient.for_config(cfg), cfg.context_graph_id, held=getattr(scope, "ready", False)):
+        state.say_followed_again(cfg.context_graph_id)   # BB-200
     if not _reason_for_job(cfg, scope):
         return "the node holds every verified asset Blackbox knows of, and none changed"
     busy = _store_busy(cfg, scope)
     if busy:
         return f"the node's store is busy or recovering ({busy}); the next sync tries again"
-    # WHY a terminal goes ahead: the person asked for this sync now; the dashboard's automatic
-    # sync runs with no terminal (stdin closed), and it is the loop the back-off is for.
+    # WHY a terminal goes ahead: the person asked now; the automatic sync has none, and the back-off is for its loop.
     return "" if sys.stdin.isatty() else state.snapshot_backoff()
 
 
@@ -226,10 +229,9 @@ def _observe(job, payload, progress, args):
                 or not _registered_sources_valid(result, payload)):
             raise DkgError("SNAPSHOT_RESPONSE_INVALID")
         if not progress.coverage:
-            # Completion needs a fresh sample, not whichever trailing page the
-            # in-flight observer happened to reach, nor an earlier positive.
+            # Completion needs a fresh sample: not the in-flight observer's trailing page, nor an earlier positive.
             progress.cursor.clear()
-        progress.coverage = result
+            progress.coverage = node_log.checked_against_graph(progress.cfg.dkg_home, progress.cfg.context_graph_id, result)
     try:
         if _read_rules(progress, complete=bool(progress.coverage)) is not False:   # no re-read: keep the last
             progress.readiness_error = ""
@@ -244,16 +246,15 @@ def _observe(job, payload, progress, args):
                              f"{SLOW_REREAD_SECONDS:.0f} s ({progress.readiness_error or 'slow'})")
     if job["state"] != "complete":
         return None
-    result = progress.coverage
-    complete = result.get("current") is True
+    result, complete = progress.coverage, progress.coverage.get("current") is True
     if (complete and getattr(args, "require_rules", False) and getattr(args, "wait", False)
             and progress.readiness_state in {"unavailable", "pending"}):
-        # Retry only local reads within the original observation deadline. The
-        # owned network job remains complete; never start another transfer.
+        # Retry only local reads within the deadline: the owned job stays complete, never start another transfer.
         return None
-    progress.record("complete" if complete else "partial", "snapshot-coverage-checked", result=result)
-    if complete:
-        state.note_snapshot_job()
+    progress.record("done" if complete else "partial", "snapshot-coverage-checked", result=result,
+                    error=result.get("short", ""))   # "done": the word every reader takes for finished
+    if complete or result.get("short"):
+        state.note_snapshot_job(result.get("short", ""))   # a short job backs off like a failed one
     print(f"Snapshot coverage: {result['committed']}/{result['assets']} assets; "
           f"current={complete}; usable rule sample={progress.usable if progress.usable is not None else 'unavailable'}.")
     return 0 if complete and (progress.readiness_state == "ready" or not getattr(args, "require_rules", False)) else 2
@@ -357,8 +358,7 @@ def run(client, cfg, args):
     try:
         job = _start(client, payload, lambda: _why_not_start(cfg))
         progress.job_id = job["id"]
-        # Pin the validated descriptor, including any selected transport, for
-        # every subsequent poll. Never normalize away a mid-job change.
+        # Pin the validated descriptor (transport included) for every poll: never normalize away a mid-job change.
         payload = deepcopy(job["request"])
         while wait.goes_on(job, progress):
             outcome = _observe(job, payload, progress, args)
@@ -380,9 +380,11 @@ def run(client, cfg, args):
                                                           else "The owned DKG job may still be running"))
         return 2
     except _NotStarted as why:
-        # The record of the last job stays as it was: health keeps saying how that one ended.
-        print(f"No DKG snapshot job started: {why}.")
+        print(f"No DKG snapshot job started: {why}.")   # nothing recorded: the last job's record stays (state.settle)
         ruleset.refresh_if_due(cfg)   # BB-PENDING-6688ab: the dashboard waits for the rules' next refresh
+        if getattr(args, "wait", False) and ruleset.live.first_load.still_loading(cfg.context_graph_id):
+            print("The verified graph's first download is not complete yet.")
+            return 2   # never success to who waited (BB-190)
         return 0
     except _RulesNotReady as why:
         return _rules_not_ready(progress, args, why)

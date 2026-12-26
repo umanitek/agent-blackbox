@@ -511,6 +511,7 @@ mod tests {
         assert!(mounts.iter().all(|mount| mount.action == Action::Hide && mount.kind == Kind::Other));
     }
 
+    #[test]
     fn a_pty_slaves_index_is_read_from_its_device_numbers() {
         assert_eq!(pty_index(136, 3), Some(3));
         assert_eq!(pty_index(137, 2), Some(258));

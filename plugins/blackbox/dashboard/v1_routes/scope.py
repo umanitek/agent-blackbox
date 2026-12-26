@@ -44,6 +44,11 @@ TOKEN_HEADER = "x-blackbox-token"
 CLIENT_HEADER = "blackbox-client"
 CLIENT_FORM = re.compile(r"(python|ts)/[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:[-+][0-9A-Za-z.]{1,20})?")
 logger = logging.getLogger(__name__)
+#: The way round for the person's own program that could not be placed, said in the refusal and in its finding (BB-233).
+#: WHY this line: `ssh host 'python3 program.py'` can leave sshd as the program's direct parent, and Blackbox then
+#: can not read who started it; the `exit` after it keeps the login shell there as the parent.
+STARTED_OVER_SSH = ("if you started it directly over SSH, start it from a shell that stays open, for example: "
+                    "ssh host 'python3 program.py; exit $?'")
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,9 @@ class Caller:
     asker: Optional[agent_hooks.Asker] = None
     #: The SDK the request names (``python/0.1.0``; "" when it names none, or not in the exact form: never free text).
     client: str = ""
+    #: The request carried the owner's bearer, refused because its process could not be placed (:func:`record_unplaced`):
+    #: the refusal then says so, and never that a credential is missing (BB-233).
+    owner_unplaced: bool = False
 
 
 def record_high(*, agent: str, pid: int, client: str = "", sandboxed: bool = False) -> None:
@@ -81,8 +89,10 @@ def record_unplaced(*, pid: int, client: str = "") -> None:
     """S1's sibling HIGH finding: the owner bearer came from a process Blackbox could not place (none found, or its
     parents unread), so it could not tell it was not an agent's; the request was answered as UNIDENTIFIED."""
     if _record_escalation("sdk.owner_key_unplaced", "blackbox-owner-key-from-unplaced-process",
-                          "Blackbox's owner key was used from a process it could not tell apart from an agent's",
-                          pid=pid, client=client):
+                          "Blackbox's owner key was used, and Blackbox could not read which program started the one using it",
+                          pid=pid, client=client,
+                          evidence="It was refused: an agent holding the key could look the same. If the program is yours: "
+                                   + STARTED_OVER_SSH):
         logger.warning("blackbox: the owner key was used from a process that could not be placed (pid %s); unidentified",
                        pid)
 
@@ -96,7 +106,7 @@ _merging = threading.Lock()
 
 
 def _record_escalation(event: str, identifier: str, title: str, *, pid: int, client: str, agent: str = "",
-                       sandboxed: bool = False) -> bool:
+                       sandboxed: bool = False, evidence: str = "") -> bool:
     """One HIGH escalation finding on the audit trail, in the shape S1's findings share — merged per process per
     minute (the security review, a Low: a host where every lookup fails, or a stolen key sent in a loop, must not
     flood the trail). Answers whether a row was written (False: counted on the next one)."""
@@ -108,7 +118,7 @@ def _record_escalation(event: str, identifier: str, title: str, *, pid: int, cli
             return False
         _last_written[key] = (now, 0)
     finding = {"identifier": identifier, "category": "escalation", "severity": "high", "title": title,
-               "tool_name": "blackbox-api", "confirmed": True, "source": "custom"}
+               "tool_name": "blackbox-api", "confirmed": True, "source": "custom", **({"evidence": evidence} if evidence else {})}
     detail = {**({"agent": agent} if agent else {}), "pid": pid, **({"client": client} if client else {}),
               **({"repeats": repeats} if repeats else {})}
     # WHY named: a row with no framework is the Hermes agent's to every reader (BB-LINUX-PENDING-ab777a)
@@ -161,7 +171,8 @@ def _resolved(request: Any, change_token: str) -> Caller:
         return Caller(AGENT, agent, asker.pid, program=program, signer=asker.signer, asker=asker)
     if owner and not read:   # nobody could tell it is not an agent's: never the owner (the review's HIGH on S1)
         record_unplaced(pid=asker.pid, client=client_of(request))
-        return Caller(UNIDENTIFIED, "", asker.pid, verified=False, program=program, signer=asker.signer, asker=asker)
+        return Caller(UNIDENTIFIED, "", asker.pid, verified=False, program=program, signer=asker.signer, asker=asker,
+                      owner_unplaced=True)
     if owner:
         return Caller(OWNER, "", asker.pid, program=program, signer=asker.signer, asker=asker)
     if viewer and read:
@@ -176,6 +187,9 @@ def admit(route: engine.contract.Route, caller: Caller) -> Optional[tuple[int, s
     """None when *caller* may use *route*; else the refusal: (status, code, message)."""
     if caller.scope in route.scopes:
         return None
+    if caller.owner_unplaced:
+        return 401, "not_authorized", ("Blackbox could not read which program started this one, so it does not accept the "
+                                       "owner key from it; " + STARTED_OVER_SSH)
     if caller.scope == UNIDENTIFIED:
         return 401, "not_authorized", "this route needs a credential"
     if caller.scope == VIEWER:

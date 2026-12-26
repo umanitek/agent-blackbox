@@ -340,8 +340,8 @@ def declined_after(now: ShieldMode, sandboxed: list[str]) -> list[str]:
 
 
 #: The plain line the dashboard shows under the sandbox choice (founder wording, 2026-11-22).
-SANDBOX_HELP = ("Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings or your shell "
-                "startup files, or reach protected items. Turn off per agent if a tool you need doesn't work. "
+SANDBOX_HELP = ("Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings, or reach "
+                "protected items. Turn off per agent if a tool you need doesn't work. "
                 "Taking one off asks you first; a running agent keeps its protection until you restart it.")
 
 

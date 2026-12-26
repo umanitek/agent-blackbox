@@ -11,8 +11,9 @@
  */
 import { lookupInstalled, runLookup } from "./runner_lookup.js";
 export { lookupInstalled };
-export function listenerOf(port, home) {
-    const answer = runLookup(home, [String(port)]);
+/** *ask*: how the lookup is run (`listener.ts` hands in an answer it already waited for). */
+export function listenerOf(port, home, ask = runLookup) {
+    const answer = ask(home, [String(port)]);
     return Number.isInteger(answer?.pid) && Number.isInteger(answer?.start)
         ? { pid: answer.pid, start: answer.start } : null;
 }

@@ -18,6 +18,7 @@
  * runner's own Linux lookup (`dashboard_lookup.py --marks <port>`, its `agent_hooks/protect/platform/linux.py`), run as
  * `platform/runner_lookup.ts` runs it: one reader of the kernel's marks, not a second one in TypeScript.
  */
+import { type Ask } from "./runner_lookup.ts";
 export declare const PROC_ROOT = "/proc";
 /** The most processes looked through, and the most of a /proc/net table read (a busy machine's connections). */
 export declare const MAX_PROCESSES = 4096;
@@ -32,5 +33,5 @@ export declare function startTicks(pid: number, root?: string): number | null;
 export declare function startedAt(pid: number, root?: string, ticksPerSecond?: number): number | null;
 /** `[inode, cookie, uid]` of every LISTEN socket on TCP *port* bound to loopback or every address, from the hook
  * runner's lookup in *home* (module doc); null when it is not installed as `runner_lookup.ts` requires, or the kernel
- * could not be asked. */
-export declare function listeningMarks(port: number, home: string): Array<[number, number, number]> | null;
+ * could not be asked. *ask*: how the lookup is run (`listener.ts` hands in an answer it already waited for). */
+export declare function listeningMarks(port: number, home: string, ask?: Ask): Array<[number, number, number]> | null;

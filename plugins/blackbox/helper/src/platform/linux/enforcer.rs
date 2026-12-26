@@ -7,11 +7,12 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 
 use super::enforce::{dns, freeze, nft, ssh};
-use super::observe::{ssh_mark, ssh_sessions};
+use super::observe::{ssh_logins, ssh_mark, ssh_sessions};
 use super::{procfs, NOT_YET};
 use crate::platform::sshd_files::Written;
 use crate::platform::{AccessControl, Enforcer, Filter, InEffect, Pointed, SavedDns};
 use crate::ssh_access::judge::SessionSeen;
+use crate::ssh_access::logins::LoginLog;
 use crate::ssh_access::{Control, FreezeRecord, Inventory};
 
 /// The Linux enforcer (no state of its own; the saved state is the helper's).
@@ -29,6 +30,10 @@ impl Enforcer for LinuxEnforcer {
 
     fn restore_dns(&self, saved: &SavedDns) -> Vec<String> {
         dns::run(&dns::restore(saved))
+    }
+
+    fn forget_dns_answers(&self) -> Result<(), String> {
+        Err("clearing the system's DNS cache is not done on Linux yet".into())
     }
 
     fn current_upstreams(&self) -> Vec<SocketAddr> {
@@ -111,6 +116,9 @@ impl AccessControl for LinuxEnforcer {
     }
     fn ssh_end(&self, session: &SessionSeen) -> Result<(), String> {
         ssh_sessions::end(session)
+    }
+    fn ssh_logins(&self, after: &str) -> Option<LoginLog> {
+        Some(ssh_logins::read(after, ssh::effective))
     }
     fn ssh_mark(&self, files: &[String]) -> Option<u64> {
         Some(ssh_mark::mark(files))

@@ -41,7 +41,7 @@ from .hooks_off import hooks_switched_off
 from .launched import launched_by_blackbox
 from .sender import Sender, checked_chain
 
-__all__ = ["Proc", "Sender", "acting_event", "agent_of", "ancestry", "classify", "descendants", "hook_program", "hooks_switched_off", "host_pid", "launch_of", "reached_the_top", "read_table",
+__all__ = ["Origin", "Proc", "Sender", "acting_event", "agent_of", "ancestry", "classify", "descendants", "hook_program", "hooks_switched_off", "host_pid", "launch_of", "origin_of", "reached_the_top", "read_table",
            "read_users", "running", "sent_by_runner", "why_not_sent_by_runner"]
 
 _LINE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} +\w{3} +\d+ +[\d:]+ +\d{4})\s++(.*)$")
@@ -329,6 +329,16 @@ def agent_of(table: Mapping[int, Proc], pid: int, agent: str) -> int:
     return top
 
 
+@dataclass(frozen=True)
+class Origin:
+    """*why_not*: why an event was not sent by the agent's own runner, "" when it was. *unplaced_copy*: the runner is
+    Blackbox's and a process run as that agent started it, but its program is not the install Blackbox recorded (BB-057):
+    that process, as ``(pid, started)`` read from the system; None otherwise."""
+
+    why_not: str = ""
+    unplaced_copy: Optional[tuple[int, float]] = None
+
+
 def sent_by_runner(sender: Sender, runner_pid: int, parent_pid: int, agent: str) -> bool:
     """True when the hook event that came in on *sender*'s connection was sent by the installed
     hook runner, child of *parent_pid*, run by *agent* (DEC-144; :mod:`.sender`)."""
@@ -337,18 +347,23 @@ def sent_by_runner(sender: Sender, runner_pid: int, parent_pid: int, agent: str)
 
 def why_not_sent_by_runner(sender: Sender, runner_pid: int, parent_pid: int, agent: str) -> str:
     """Why :func:`sent_by_runner` does not hold, with the facts behind it; "" when it does (BB-074)."""
+    return origin_of(sender, runner_pid, parent_pid, agent).why_not
+
+
+def origin_of(sender: Sender, runner_pid: int, parent_pid: int, agent: str) -> Origin:
+    """Where a hook event came from (:class:`Origin`)."""
     chain, why = checked_chain(sender, runner_pid, parent_pid, MAX_ANCESTORS)
     if not chain:
-        return why
+        return Origin(why)
     table = {pid: Proc(pid, ppid, started, command) for pid, ppid, started, command, _exe in chain}
     found = agent_of(table, parent_pid, agent)
     if not found:
         # the programs only, never their arguments: a parent's command line can carry a token (review of 66eee235f7)
-        return f"no {agent} among the runner's parents ({'; '.join(PurePath((_words(proc.command) or ['?'])[0]).name for proc in list(table.values())[1:4])})"
+        return Origin(f"no {agent} among the runner's parents ({'; '.join(PurePath((_words(proc.command) or ['?'])[0]).name for proc in list(table.values())[1:4])})")
     executable = next(exe for pid, *_rest, exe in chain if pid == found)
     script, _args = _split(_words(table[found].command))
     program = script if _RUNTIME.match(PurePath(executable).name) else executable   # node cli.js: the script
-    return "" if is_agents_program(program, Path.home(), agent) else f"{agent}'s program {program} is not its own install"
+    return Origin() if is_agents_program(program, Path.home(), agent) else Origin(f"{agent}'s program {program} is not its own install", (found, table[found].started))
 
 
 MAX_DESCENDANTS = 2000

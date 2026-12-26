@@ -16,6 +16,7 @@ from ..kernel import constants
 from . import plugin_copy
 from .report import AttachReport
 from ..kernel import yaml_files
+from ..kernel.protection_stop import command_only
 
 logger = logging.getLogger(__name__)
 
@@ -122,10 +123,23 @@ def enabled_list_has(data: dict[str, Any], name: str) -> bool:
     return isinstance(enabled, list) and name in enabled
 
 
+def loads_blackbox(data: dict[str, Any]) -> bool:
+    """Whether Hermes, reading the config *data*, loads Blackbox: ``plugins.enabled`` names it and ``plugins.disabled``,
+    which wins in Hermes, does not."""
+    plugins = data.get("plugins")
+    disabled = plugins.get("disabled") if isinstance(plugins, dict) else None
+    return enabled_list_has(data, "blackbox") and not (isinstance(disabled, list) and "blackbox" in disabled)
+
+
 # ---------------------------------------------------------------------------
 # Hermes attach / detach
 # ---------------------------------------------------------------------------
 
+
+def is_on(home: Path, data: dict[str, Any]) -> bool:
+    """Whether Blackbox's hooks run in the Hermes *home* whose parsed config.yaml is *data*: loaded there, and not
+    detached (a detached home keeps the plugin enabled for the ``blackbox`` command alone, BB-244)."""
+    return loads_blackbox(data) and not command_only.holds(home)
 
 
 def _enable_in(data: dict[str, Any]) -> None:
@@ -144,6 +158,15 @@ def _enable_in(data: dict[str, Any]) -> None:
     disabled = plugins.get("disabled")
     if isinstance(disabled, list) and "blackbox" in disabled:   # an uninstall that kept a bundling Hermes (KI-610)
         plugins["disabled"] = [name for name in disabled if name != "blackbox"]
+
+
+@yaml_files.edits_config
+def _switch_on(home: Path, data: dict[str, Any]) -> None:
+    """:func:`attach_hermes`'s writes. *data*: the home's config.yaml."""
+    _enable_in(data)
+    yaml_files.dump_yaml(home / "config.yaml", data)
+    command_only.forget(home)
+
 
 @serial.serialized
 @declined.remembers("hermes", switched_off=False)
@@ -180,13 +203,12 @@ def attach_hermes(home: Path, *, dry_run: bool = False) -> AttachReport:
 
         config_path = home / "config.yaml"
         data = yaml_files.load_for_edit(config_path)   # unreadable: reported below, never rewritten
-        config_enabled = enabled_list_has(data, "blackbox")
+        config_enabled = is_on(home, data)
         if config_enabled and files_ready:
             report["already"] = True
         elif not config_enabled:
             if not dry_run:
-                _enable_in(data)
-                yaml_files.dump_yaml(config_path, data)
+                _switch_on(home, data)
             report["enabled"] = True
         # A dry-run reports the protection that exists now, not the state an attach *could* create
         # (dashboard cards stay honest when config says enabled but the files are missing or stale).
@@ -254,16 +276,37 @@ def forget_update_record(data: dict[str, Any]) -> bool:
     return True
 
 
+@yaml_files.edits_config
+def _switch_off(home: Path, data: dict[str, Any], dest: Path, *, recorded: bool, remove_command: bool) -> None:
+    """:func:`detach_hermes`'s writes. *data*: the home's config.yaml, *recorded*: an update's record was taken out of it."""
+    enabled = enabled_list_has(data, "blackbox")
+    if enabled and not remove_command:
+        if dest.exists() and dest.resolve() != plugin_copy._plugin_source_dir() and plugin_copy._needs_copy(dest):
+            plugin_copy.copy_plugin_tree(plugin_copy._plugin_source_dir(), dest)
+        command_only.keep(home)
+    elif enabled:
+        data["plugins"]["enabled"] = [name for name in data["plugins"]["enabled"] if name != "blackbox"]
+    if recorded or (enabled and remove_command):
+        yaml_files.dump_yaml(home / "config.yaml", data)
+    if remove_command:
+        command_only.forget(home)
+
+
 @serial.serialized
 @declined.remembers("hermes", switched_off=True)
 @yaml_files.edits_config
-def detach_hermes(home: Path, *, remove_files: bool = False, dry_run: bool = False) -> AttachReport:
-    """Disable Blackbox in a single Hermes *home*.
+def detach_hermes(home: Path, *, remove_files: bool = False, dry_run: bool = False,
+                  remove_command: bool = False) -> AttachReport:
+    """Switch Blackbox off in a single Hermes *home* (idempotent): none of its hooks run there any more.
 
-    Removes ``blackbox`` from ``plugins.enabled`` (idempotent) and, when
-    *remove_files* is set, deletes ``<home>/plugins/blackbox/``. Fails open.
+    The plugin stays enabled for its ``blackbox`` command alone (``command_only``; its copy there is brought up to date
+    first, as an older one would still hook). *remove_files* deletes ``<home>/plugins/blackbox/`` and the entry in
+    ``plugins.enabled`` too, except in the home this process runs in, whose command would go with them;
+    *remove_command* (uninstall) takes the entry out everywhere. Fails open.
     """
     home = home.expanduser()
+    remove_files = remove_files and (remove_command or declined.same_path(home) != declined.same_path(constants.hermes_home()))
+    remove_command = remove_command or remove_files
     report: AttachReport = {
         "target": str(home),
         "kind": "hermes",
@@ -277,15 +320,11 @@ def detach_hermes(home: Path, *, remove_files: bool = False, dry_run: bool = Fal
         config_path = home / "config.yaml"
         data = yaml_files.load_yaml(config_path)
         recorded = forget_update_record(data)
-        if enabled_list_has(data, "blackbox") or recorded:
-            if not dry_run:
-                data["plugins"]["enabled"] = [p for p in data["plugins"].get("enabled") or [] if p != "blackbox"]
-                yaml_files.dump_yaml(config_path, data)
-            report["disabled"] = True
-        else:
-            report["already"] = True
-
         dest = home / "plugins" / "blackbox"
+        report["disabled"] = is_on(home, data) or recorded
+        report["already"] = not report["disabled"]
+        if not dry_run:
+            _switch_off(home, data, dest, recorded=recorded, remove_command=remove_command)
         if remove_files and dest.exists():
             if not dry_run:
                 shutil.rmtree(dest)

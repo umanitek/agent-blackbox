@@ -94,7 +94,8 @@ def test_the_ssh_view_is_whole_but_carries_no_key_text(v1):
                               "started": 1.0, "fingerprint": "SHA256:k1"}]
     assert ssh["recent"] == [{"at": 3.0, "text": "A key logged in", "kind": "login"}]
     assert ssh["freeze"] == {"frozen": True, "since": 9.0, "reason": "frozen by the person", "level": "trusted",
-                             "organisation": "", "in_effect": True, "auto_release_at": None}
+                             "organisation": "", "in_effect": True, "auto_release_at": None,
+                             "agents_paused": False, "network": "", "detail": ""}
     assert ssh["refused"] == "" and ssh["control"] == {"supported": True, "error": "", "in_effect": True, "fresh": True}
     text = _send(v1, "GET", "ssh").text
     assert "AAAA" not in text   # never a key's public text (its file and a session's process: the owner's screens)
@@ -151,7 +152,8 @@ def test_the_owner_freezes_the_machine_at_once_and_only_at_the_trusted_level(v1)
     frozen = _send(v1, "POST", "freeze", {"reason": "I saw a login I do not know", "auto_release_seconds": 3600})
     assert frozen.status_code == 200, frozen.text
     assert frozen.json() == {"frozen": True, "since": 9.0, "reason": "frozen by the person", "level": "trusted",
-                             "organisation": "", "in_effect": True, "auto_release_at": None}
+                             "organisation": "", "in_effect": True, "auto_release_at": None,
+                             "agents_paused": False, "network": "", "detail": ""}
     assert v1.sent == [("freeze", {"level": "trusted", "reason": "I saw a login I do not know",
                                    "auto_release_seconds": 3600})]
     assert _send(v1, "POST", "freeze", {"level": "full"}).status_code == 400   # a full freeze is never a client's

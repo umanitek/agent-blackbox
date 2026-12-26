@@ -41,8 +41,9 @@ def status(tmp_path, monkeypatch, capsys):
     counts = dict.fromkeys(["injection", "escalation", "dependency", "fileaccess", "skill", "ioc"], 1)
     monkeypatch.setattr(cli.ruleset, "get", lambda cfg: SimpleNamespace(counts=lambda: counts, verified_scope=None))
     monkeypatch.setattr(cli.ruleset, "verified_progress", lambda graph: None)
-    for quiet in ("_print_health", "_print_attached_targets", "_print_coding_agents"):
+    for quiet in ("_print_health", "_print_coding_agents"):
         monkeypatch.setattr(cli, quiet, lambda *args: None)
+    monkeypatch.setattr(cli.attach, "print_attached_targets", lambda: None)
     monkeypatch.setattr(cli, "print_community_status", lambda cfg: None)
     monkeypatch.setattr(cli.system_helper, "status_text", lambda: "")
     monkeypatch.setattr(socket.socket, "connect", lambda self, address: _refuse())   # never a real port (LES-120)

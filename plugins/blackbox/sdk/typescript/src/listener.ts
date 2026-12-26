@@ -3,6 +3,7 @@
  * so it can not ask for the signed nonce an owner connection checks). Node only.
  *
  *   proveListener(9700, home)   // -> "proven" | "not-ours" | "could-not-tell" | "unchecked"
+ *   await proveListenerInTime(9700, 5000, home)   // the same without blocking, or "timed-out": ask again, or refuse
  *
  * "proven": the one process listening on the port is the one the engine recorded in its home (`engine.json`: its pid),
  * and it started no later than the record was written (a reused pid never passes). "not-ours": another process holds
@@ -19,6 +20,7 @@ import * as path from "node:path";
 import { debuglog } from "node:util";
 
 import * as discovery from "./discovery.ts";
+import { type Ask, TIMED_OUT, runLookup, runLookupInTime } from "./platform/runner_lookup.ts";
 
 type LinuxCode = typeof import("./platform/linux.ts");
 type MacCode = typeof import("./platform/macos.ts");
@@ -171,7 +173,7 @@ function startHolds(record: Recorded, unixStart: number | null, osStart: number 
   return osStart === record.dashboardStart ? "proven" : "not-ours";   // unreadable or another start: reused, as the runner
 }
 
-function proveOnMac(port: number, record: Recorded, now: () => number): ListenerProof {
+function proveOnMac(port: number, record: Recorded, now: () => number, ask: Ask): ListenerProof {
   const mac = osCode.darwin;
   if (mac === undefined) return "could-not-tell";   // its code is not loaded (loadPlatformCode): no proof
   if (!mac.lookupInstalled(record.home)) return "could-not-tell";   // the engine's own home has no lookup to ask
@@ -184,7 +186,7 @@ function proveOnMac(port: number, record: Recorded, now: () => number): Listener
     return "proven";
   }
   kept.delete(key);
-  const found = mac.listenerOf(port, record.home);
+  const found = mac.listenerOf(port, record.home, ask);
   if (found === null) return "could-not-tell";
   if (found.pid !== record.pid) return "not-ours";
   const proof = startHolds(record, found.start, found.start);   // macOS: the lookup's start is unix seconds, the OS's own unit
@@ -225,10 +227,10 @@ function byMarks(record: Recorded, seen: Array<[number, number, number]> | null,
   return same && seen.every(([, , owner]) => owner === uid) ? "proven" : "not-ours";
 }
 
-function proveOnLinux(port: number, record: Recorded, host: string, root?: string): ListenerProof {
+function proveOnLinux(port: number, record: Recorded, host: string, root: string | undefined, ask: Ask): ListenerProof {
   const linux = osCode.linux;
   if (linux === undefined) return "could-not-tell";   // its code is not loaded (loadPlatformCode): no proof
-  if (record.listeners !== null) return byMarks(record, linux.listeningMarks(port, record.home), host);
+  if (record.listeners !== null) return byMarks(record, linux.listeningMarks(port, record.home, ask), host);
   const owner = linux.listeningOwner(port, root);
   if (owner === null) return "could-not-tell";
   if (owner !== record.pid) return "not-ours";
@@ -245,8 +247,35 @@ function proveOnLinux(port: number, record: Recorded, host: string, root?: strin
 export function proveListener(port: number, home: string | null = null, platform: string = process.platform,
                               env: NodeJS.ProcessEnv = process.env, root?: string,
                               now: () => number = Date.now, host: string = LOOPBACK): ListenerProof {
+  return prove(runLookup, port, home, platform, env, root, now, host);
+}
+
+function prove(ask: Ask, port: number, home: string | null, platform: string, env: NodeJS.ProcessEnv,
+               root: string | undefined, now: () => number, host: string): ListenerProof {
   if (platform !== "linux" && platform !== "darwin") return "unchecked";
   const record = recordFor(port, home, env);
   if (record === null) return "could-not-tell";
-  return platform === "darwin" ? proveOnMac(port, record, now) : proveOnLinux(port, record, host, root);
+  return platform === "darwin" ? proveOnMac(port, record, now, ask) : proveOnLinux(port, record, host, root, ask);
+}
+
+/**
+ * `proveListener` for a caller that must not freeze and can wait up to *timeoutMs* (the OpenClaw plugin, inside the
+ * agents' own process): the OS lookup runs without blocking, and one that did not answer in time is "timed-out".
+ * "timed-out" says nothing about the listener. Never read it as "could-not-tell" and go on without Blackbox: ask again,
+ * or refuse what you were about to do. The OS code is loaded first, as `loadPlatformCode()` does.
+ */
+export async function proveListenerInTime(port: number, timeoutMs: number, home: string | null = null,
+                                          platform: string = process.platform, env: NodeJS.ProcessEnv = process.env,
+                                          host: string = LOOPBACK): Promise<ListenerProof | "timed-out"> {
+  await loadPlatformCode(platform);
+  // The one set of rules (`prove`) run twice: first to learn which lookup it asks for, if any (a kept proof asks for
+  // none), then with that lookup's answer, waited for in between.
+  const wanted: Array<{ home: string; args: string[] }> = [];
+  const without = prove((at, args) => { wanted.push({ home: at, args }); return null; }, port, home, platform, env, undefined, Date.now, host);
+  const lookup = wanted[0];
+  if (lookup === undefined) return without;
+  const answer = await runLookupInTime(lookup.home, lookup.args, timeoutMs);
+  if (answer === TIMED_OUT) return "timed-out";
+  // An answer counts only for the home it was asked in: the record may have moved while we waited.
+  return prove((at) => (at === lookup.home ? answer : null), port, home, platform, env, undefined, Date.now, host);
 }

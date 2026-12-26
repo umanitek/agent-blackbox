@@ -700,8 +700,11 @@ def test_redaction_runs_before_truncation(monkeypatch):
     cfg = config_mod.BlackboxConfig(llm_enabled=True, llm_provider="anthropic",
                                     llm_model="m", llm_api_key="k")
     captured = {}
-    monkeypatch.setattr(llm, "_post", lambda url, headers, body: captured.setdefault("text", body["messages"][0]["content"]) or
-                        {"content": [{"type": "text", "text": '{"is_injection": false}'}]})
+
+    def answer(url, headers, body):
+        captured["text"] = body["messages"][0]["content"]
+        return {"content": [{"type": "text", "text": '{"is_injection": false}'}]}
+    monkeypatch.setattr(llm, "_post", answer)
     # A secret straddling the 40-char cap must not survive as a partial.
     text = ("x" * 30) + "sk-ABCDEFGHIJKLMNOP0123456789"
     llm.review_injection(text, cfg)

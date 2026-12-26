@@ -112,6 +112,9 @@ BLACKBOX_HOME="$HERMES_HOME/blackbox"
 BLACKBOX_DKG_HOME="$BLACKBOX_INSTALL_ROOT/.dkg"
 BLACKBOX_DKG_CLI_DIR="$BLACKBOX_INSTALL_ROOT/dkg"
 BLACKBOX_DKG_BIN="$BLACKBOX_DKG_CLI_DIR/node_modules/.bin/dkg"
+BLACKBOX_DKG_DAEMON_URL=http://127.0.0.1:9320
+BLACKBOX_DKG_RUNTIME_WAIT_SECONDS=2
+{_assignment("BLACKBOX_DKG_LAUNCHD_LABEL")}
 BLACKBOX_SYSTEMD_DIR="$HOME/system-units"
 BLACKBOX_LINGER_DIR="$HOME/linger"
 BLACKBOX_HELPER_HOME="$HOME/helper"
@@ -129,6 +132,7 @@ blackbox_dkg_answers() {{ return 1; }}
 blackbox_has_dkg_state() {{ return 1; }}
 blackbox_dkg_control() {{ echo "dkg-control $*" >>"$HOME/calls"; }}
 blackbox_dkg() {{ echo "dkg $*" >>"$HOME/calls"; }}
+{_function("blackbox_answers_within")}
 {RECORD}
 {body}
 """

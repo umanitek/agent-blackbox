@@ -86,6 +86,7 @@ __all__ = [
     "collecting_shares",
     "git_config_before",
     "git_config_outside_change",
+    "host_process",
     "on_post_tool_call",
     "on_pre_api_request",
     "on_pre_tool_call",

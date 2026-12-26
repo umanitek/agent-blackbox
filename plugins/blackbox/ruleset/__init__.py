@@ -63,7 +63,7 @@ from .direct.view import ready_sample, page as graph_page, lookup as graph_looku
 
 from .direct.semantic import semantic_candidates, INDEX_SPEC as semantic_index_spec
 from .direct.client import local_url as local_graph_url
-from .value_lookup import ValueLookup, lookup_value
+from .value_lookup import UnreadableValue, ValueLookup, lookup_value
 from .one_rule import rule_detail, rule_for
 
 __all__ = [
@@ -81,6 +81,7 @@ __all__ = [
     "RulesetRefreshLockUnavailable",
     "RulesetRefreshUnavailable",
     "UnreadMap",
+    "UnreadableValue",
     "ValueLookup",
     "browse_page",
     "build_from_rows",

@@ -21,6 +21,9 @@ conversation read takes.
 from __future__ import annotations
 
 import json
+import os
+import time
+from pathlib import Path
 
 import pytest
 from _blackbox_loader import load_blackbox
@@ -40,8 +43,11 @@ def _record() -> None:
                          "context": {"turns": [{"role": "user", "text": TURN}], "input": INPUT}},
                  findings=[{"identifier": "ioc:domain:evil.example", "category": "ioc", "severity": "high",
                             "title": "a listed domain", "evidence": EVIDENCE}])
-    audit.record(event="post_tool_call", detail={"session_id": "s-gate", "tool_name": "terminal", "tool_call_id": "c-gate",
-                                                 "result": f"200 OK {OUTPUT}"})
+    # A row an older Blackbox wrote: it kept the tool's output, which this one never stores (BB-318).
+    row = {"ts": time.time(), "event": "post_tool_call", "detail": {"session_id": "s-gate", "tool_name": "terminal",
+                                                                    "tool_call_id": "c-gate", "result": f"200 OK {OUTPUT}"}}
+    with open(Path(os.environ["BLACKBOX_HOME"]) / "audit.jsonl", "a", encoding="utf-8") as log:
+        log.write(json.dumps(row) + "\n")
 
 
 @pytest.fixture
@@ -81,7 +87,7 @@ def test_with_the_switch_off_the_local_graph_sends_no_evidence_or_command_and_ke
 
 def test_this_dashboard_shows_blackboxs_own_page_the_conversation_and_no_other_program(page, monkeypatch):
     _switch(monkeypatch, "this-dashboard")
-    # the Local graph's tree holds no tool output (only whether it worked); the audit trail holds it
+    # the Local graph's tree holds no tool output (only whether it worked); an older audit row holds it
     assert all(marker in page("/api/local-activity") for marker in (TURN, INPUT, COMMAND, EVIDENCE))
     assert OUTPUT in page("/api/audit")
     _not_the_page(monkeypatch)

@@ -12,7 +12,7 @@
 
 Every check answers a :class:`DependencyCheck`: findings in the usual tiers (verified blocks,
 community flags) and notes — "dependencies not checked: <reason>" — the guard records on the
-session, so an unread file is never silent. Nothing here raises for a bad file or a bad command.
+session, so an unread file is never silent, nor one the verified graph could not be asked about. Nothing here raises for a bad file or a bad command.
 
 Usage::
 
@@ -35,7 +35,7 @@ from ..finding import Finding
 from . import patches, registry
 from .commands import InstallSite, install_sites
 from .model import DependencyGraph, package_key
-from .verdicts import findings_for, listed_packages
+from .verdicts import Hit, findings_for, listed_packages
 
 #: Tool-call arguments that name the folder a command runs in.
 FOLDER_KEYS = ("workdir", "cwd", "working_directory", "dir")
@@ -119,13 +119,21 @@ def _snapshot(site: InstallSite) -> None:
         SNAPSHOTS.remember(lockfile, registry.read(lockfile).graph if os.path.lexists(lockfile) else None)
 
 
+def _listed(ruleset: Any, graph: DependencyGraph, check: DependencyCheck, only: Optional[set[str]] = None) -> list[Hit]:
+    """The packages of *graph* a rule lists; a graph that gave no answer is said in *check*'s notes, never clean."""
+    hits, could_not_tell = listed_packages(ruleset, graph, only)
+    if could_not_tell:
+        check.notes.append(f"{PARTLY_CHECKED if hits else NOT_CHECKED}{graph.source}: {could_not_tell}")
+    return hits
+
+
 def _judge(tool_name: str, ruleset: Any, read: registry.FileRead, check: DependencyCheck) -> None:
     if read.graph is None:
         check.notes.append(NOT_CHECKED + read.note)
         return
     check.files_read += 1
     check.notes += [PARTLY_CHECKED + note for note in read.graph.notes]
-    check.findings += findings_for(tool_name, read.graph, listed_packages(ruleset, read.graph))
+    check.findings += findings_for(tool_name, read.graph, _listed(ruleset, read.graph, check))
 
 
 def check_install_files(tool_name: str, args: Any, ruleset: Any) -> DependencyCheck:
@@ -168,7 +176,7 @@ def check_landed(tool_name: str, args: Any, rules: Callable[[], Any]) -> Depende
         if not added:
             continue
         ruleset = ruleset if ruleset is not None else rules()
-        hits = listed_packages(ruleset, after.graph, only=added)
+        hits = _listed(ruleset, after.graph, check, added)
         check.findings += findings_for(tool_name, after.graph, hits, title_prefix="Installed — ",
                                        advice=_advice(site), landed=True)
     return check
@@ -233,10 +241,10 @@ def _writes(tool_name: str, args: Any) -> list[tuple[str, Optional[str]]]:
     return out
 
 
-def check_dependency_write(tool_name: str, args: Any, ruleset: Any) -> list[Finding]:
-    """Findings for listed packages a write, edit or patch ADDS to a manifest, lockfile or
-    requirements file — judged on what the file will hold (an edit applied to it)."""
-    out: list[Finding] = []
+def check_dependency_write(tool_name: str, args: Any, ruleset: Any) -> DependencyCheck:
+    """Judge the listed packages a write, edit or patch ADDS to a manifest, lockfile or
+    requirements file, on what the file will hold (an edit applied to it)."""
+    check = DependencyCheck()
     for path, text in _writes(tool_name, args):
         if text is None or not path:
             continue
@@ -247,9 +255,9 @@ def check_dependency_write(tool_name: str, args: Any, ruleset: Any) -> list[Find
             continue
         old = before.graph.package_keys() if before is not None and before.graph is not None else frozenset()
         added = {node for node, p in after.graph.nodes.items() if package_key(p) not in old}
-        hits = listed_packages(ruleset, after.graph, only=added) if added else []
-        out += findings_for(tool_name, after.graph, hits, title_prefix=f"Writing {name} adds — ")
-    return out
+        hits = _listed(ruleset, after.graph, check, added) if added else []
+        check.findings += findings_for(tool_name, after.graph, hits, title_prefix=f"Writing {name} adds — ")
+    return check
 
 
 def _current_text(path: str) -> Optional[str]:

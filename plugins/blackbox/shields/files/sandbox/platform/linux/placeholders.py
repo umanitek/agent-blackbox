@@ -93,6 +93,8 @@ NO_PLACEHOLDER: dict[str, str] = {**session_placeholders.NO_SAFE_FORM,
                                   **{place.removeprefix("{home}/"): BUILD_SETTINGS_REASON
                                      for place in persistence_places.package_settings.BUILD_SETTINGS}}
 MAX_MANIFEST_BYTES = 256 * 1024
+#: ``agent_placeholders.forms(home)``: each closed agent and Hermes file's placeholder, by path.
+Forms = dict[str, agent_placeholders.Placeholder]
 
 
 def _inside(path: str, home: str) -> bool:
@@ -142,9 +144,11 @@ def _canonical_twins(paths: tuple[str, ...]) -> set[str]:
     return twins
 
 
-def form(path: str, home: str) -> tuple[str, int]:
-    """``(contents, mode)`` of the placeholder file at *path*."""
-    return _content(path, home), _mode(path, home)
+def form(path: str, home: str, known: Forms | None = None) -> tuple[str, int]:
+    """``(contents, mode)`` of the placeholder file at *path*. A caller that asks for many files reads
+    ``agent_placeholders.forms(home)`` once and passes it as *known* (it reads the disk); None: read here."""
+    known = agent_placeholders.forms(home) if known is None else known
+    return _content(path, home, known), _mode(path, home, known)
 
 
 def _hermes_plugin_folders() -> list[str]:
@@ -210,9 +214,11 @@ def ensure(places: Places, home: str, manifest: Path) -> list[str]:
             if exc.errno in (errno.ELOOP, errno.ENOTDIR):
                 could_not_place.append(folder)
             continue
+    known = agent_placeholders.forms(home) if files else {}
     for path in files:
         try:
-            _write_new(path, home, _content(path, home), _mode(path, home), made)
+            text, mode = form(path, home, known)
+            _write_new(path, home, text, mode, made)
             made.append(path)
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.ENOTDIR):   # a folder on the way is a link: never followed
@@ -239,8 +245,8 @@ SSH_MODE = 0o600
 FILE_MODE = 0o644
 
 
-def _mode(path: str, home: str) -> int:
-    form = agent_placeholders.forms(home).get(path)
+def _mode(path: str, home: str, known: Forms) -> int:
+    form = known.get(path)
     if form and form.mode is not None:
         return form.mode
     session = next((mode for name, mode in session_placeholders.MODES.items() if path == os.path.join(home.rstrip("/"), name)), None)
@@ -317,10 +323,10 @@ def _exists_at(name: str, folder: int) -> bool:
     return True
 
 
-def _content(path: str, home: str) -> str:
+def _content(path: str, home: str, known: Forms) -> str:
     """What the placeholder at *path* holds: an agent's or Hermes' "no hooks" form, "" for a no-op
     one, else its :data:`EQUIVALENT_FILES` text."""
-    form = agent_placeholders.forms(home).get(path)
+    form = known.get(path)
     if form:
         return form.text
     return next((text for name, text in EQUIVALENT_FILES.items() if path == os.path.join(home.rstrip("/"), name)), "")

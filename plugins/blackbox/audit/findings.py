@@ -221,8 +221,9 @@ def blocked_counts_by_identifier(limit: int = _FIRED_SCAN_LIMIT) -> dict[str, in
     return counts
 
 
-def count_findings() -> int:
-    return len(_all_findings())
+def count_findings(severity: str = "") -> int:
+    """How many findings the logs hold, or only those of *severity* (``"critical"``): exact, from the one cached list."""
+    return sum(1 for row in _all_findings() if not severity or str(row.get("severity") or "").lower() == severity)
 
 
 def readable_findings_count() -> Optional[int]:
@@ -294,19 +295,19 @@ def record(
 
 
 def record_for(framework: str, *, event: str, workspace: str = "",
-               findings: Optional[list[dict[str, Any]]] = None, detail: Optional[dict[str, Any]] = None) -> None:
-    """:func:`record` for another local agent: written to ``audit.<framework>.jsonl`` and
+               findings: Optional[list[dict[str, Any]]] = None, detail: Optional[dict[str, Any]] = None, at: Optional[float] = None) -> None:
+    """:func:`record` for another local agent (*at*: when it happened, for one told later; now when None): written to ``audit.<framework>.jsonl`` and
     ``findings.<framework>.jsonl`` (the files every reader already merges), labelled with the
     *framework* and its *workspace*. *framework* must be a plain id without dots (``claude-code``)."""
     if not framework or "." in framework or "/" in framework:
         raise ValueError(f"not a framework id: {framework!r}")
     _record(event, [{**f, "framework": framework} for f in findings or []] or None, detail,
-            framework=framework, workspace=workspace)
+            framework=framework, workspace=workspace, at=at)
 
 
-def _row(event: str, detail: Optional[dict[str, Any]], *, framework: str, workspace: str) -> dict[str, Any]:
+def _row(event: str, detail: Optional[dict[str, Any]], *, framework: str, workspace: str, at: Optional[float] = None) -> dict[str, Any]:
     """The ONE audit row shape (``_record``'s and ``record_strict``'s): when, which event, whose, the detail redacted."""
-    now = time.time()
+    now = time.time() if at is None else at
     base: dict[str, Any] = {"ts": now, "iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "event": event,
                             "workspace": workspace}
     if framework:
@@ -315,7 +316,7 @@ def _row(event: str, detail: Optional[dict[str, Any]], *, framework: str, worksp
         # Redact the detail normally, but rebuild ``detail.context`` via ``_bounded_context``: a plain ``redact``
         # would re-clamp the conversation snapshot to the 1200-char ``input``/``prompt`` cap.
         raw_context = detail.get("context") if isinstance(detail, dict) else None
-        base["detail"] = redaction.redact(detail)
+        base["detail"] = redaction.redact_detail(detail, event)
         bounded = _bounded_context(raw_context) if isinstance(raw_context, dict) else None
         if bounded:
             base["detail"]["context"] = bounded
@@ -325,10 +326,10 @@ def _row(event: str, detail: Optional[dict[str, Any]], *, framework: str, worksp
 
 
 def _record(event: str, findings: Optional[list[dict[str, Any]]], detail: Optional[dict[str, Any]],
-            *, framework: str, workspace: str) -> bool:
+            *, framework: str, workspace: str, at: Optional[float] = None) -> bool:
     """The rows written; whether they were kept (the tamper count after them is bookkeeping: its failure is logged)."""
     try:
-        base = _row(event, detail, framework=framework, workspace=workspace)
+        base = _row(event, detail, framework=framework, workspace=workspace, at=at)
         summaries = [_finding_summary(f) for f in findings or []]   # one each: both logs carry its occurrence id
         if summaries:
             base["findingCount"], base["findings"] = len(summaries), summaries

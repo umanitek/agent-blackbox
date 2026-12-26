@@ -9,7 +9,7 @@ Contracts (one block per entry):
 - ``ruleset.lookup_value(value)``: what the threat graph says about one exact value — the IOC types it can be
   (a domain, an address, a URL…) or a package ``eco:name@version`` — through the compiled ruleset (the live
   lookup first, the compiled rules after); "could not tell" is said, never read as clean; a value that is
-  none of these is clean without a lookup;
+  none of these could not be told, without a lookup;
 - ``sync.start_background(load_config, ruleset)`` starts the verified-graph sync in a lowered-priority child
   process and never two at once (``busy``); ``/api/sync`` answers what it gives. ``sync.threat_status(cfg)``:
   the local graph's state from the sync's own record — only ``done`` is ``synced`` (LES-159), a running sync is
@@ -118,11 +118,11 @@ def test_could_not_tell_is_said_never_clean(monkeypatch):
     assert not answer.found and answer.outcome == live.COULD_NOT_TELL
 
 
-def test_a_value_that_is_no_indicator_is_clean_without_a_lookup(monkeypatch):
+def test_a_value_that_is_no_indicator_could_not_be_told_without_a_lookup(monkeypatch):
     rules = _Rules({})
     ruleset = _with_rules(monkeypatch, rules)
     answer = ruleset.lookup_value("   ")
-    assert not answer.found and answer.outcome == "clean" and rules.asked == []
+    assert not answer.found and answer.outcome == "could-not-tell" and rules.asked == []
 
 
 

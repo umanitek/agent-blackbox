@@ -1050,14 +1050,17 @@ Freeze this machine now, at the trusted level: only approved SSH keys and the or
 
 ## FreezeStatus
 
-Whether this machine is frozen, since when and why; at which ``level`` (``trusted``: only approved keys and the organisation's addresses), by which ``organisation`` ("" the person's own), whether it is ``in_effect`` now, and when it lifts by itself (``auto_release_at``, unix seconds; None when it does not). The owner freezes at the trusted level (``shields.network.freeze_machine``) and lifts a freeze (``shields.network.unfreeze``).
+Whether this machine is frozen, since when and why; at which ``level`` (``trusted``: only approved keys and the organisation's addresses), by which ``organisation`` ("" the person's own), and when it lifts by itself (``auto_release_at``, unix seconds; None when it does not). What it does now, part by part: ``agents_paused`` (every AI agent's action is refused); ``in_effect`` (the network is closed, as measured) and why in ``network``: ``in_effect``, ``not_supported`` (Blackbox can not close the network on this system yet), ``waiting`` (not closed yet), ``unconfirmed`` (nothing reports on it), ``failed``, or "" when not frozen. ``detail`` says the same in plain words. A change that was applied means it was asked: read these. The owner freezes at the trusted level (``shields.network.freeze_machine``) and lifts a freeze (``shields.network.unfreeze``).
 
 | Field | Type | Always there |
 |---|---|---|
+| `agents_paused` | true or false | no |
 | `auto_release_at` | number or null | no |
+| `detail` | text | no |
 | `frozen` | true or false | no |
 | `in_effect` | true or false | no |
 | `level` | text | no |
+| `network` | text | no |
 | `organisation` | text | no |
 | `reason` | text | no |
 | `since` | number or null | no |

@@ -346,9 +346,9 @@ def test_a_held_stop_is_confirmed_through_the_engine_sdk_by_default(monkeypatch)
     assert command.stop(Tty("n\n"), bb=FakeOwner(declined, approvals=FakeApprovals([("abc123", ["x"])]))) == 1
     assert not declined.waited
     started = []
-    monkeypatch.setattr(command.protection_stop, "start", lambda: started.append(True))
+    monkeypatch.setattr(command.protection_log, "start_protection", lambda by: started.append(by))
     down = type("Down", (), {"running": False, "why_not_running": "not running"})()
-    assert command.start(bb=down) == 0 and started == [True]   # protection never waits for a running engine
+    assert command.start(bb=down) == 0 and started == ["terminal"]   # protection never waits for a running engine
 
 
 def test_an_engine_older_than_the_sdk_is_said_plainly_never_a_crash(monkeypatch):

@@ -105,7 +105,17 @@ def render_signed(places: Places, allowed: Allowances = Allowances(), agent: str
         tokens = {canonical(os.path.expanduser(f"~/{name}")) for name in protected_defaults.DEV_CREDENTIALS}
         places = replace(places, denied_files=tuple(path for path in places.denied_files if path not in tokens))
     text = platform.render(places, allowances=allowed)
-    return platform.render(places, f"sha256:{digest(f'agent {agent}' + chr(10) + text if agent else text)}", allowed)
+    return _signed(text, digest(f"agent {agent}" + chr(10) + text if agent else text))
+
+
+def _signed(text: str, marker: str) -> str:
+    """*text* with its digest *marker* at the end of its second line, where :func:`verified_digest` takes it off again.
+    WHY not a second render: the helper's plan poll renders every profile every 2 s, and on a 2-CPU machine the
+    second one was part of what kept the agents' hook checks waiting (BB-324)."""
+    lines = text.split("\n", 2)
+    if len(lines) < 3:   # no sandbox on this system: an empty text carries no digest
+        return text
+    return f"{lines[0]}\n{lines[1]} sha256:{marker}\n{lines[2]}"
 
 
 def projects_dir(agent: str) -> Path:

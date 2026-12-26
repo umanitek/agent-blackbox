@@ -13,7 +13,7 @@ they are built in (the person cannot drop them from a list) and a finding refuse
 
 * :func:`builtin_patterns` — the helper's key folder (``kernel.system_helper.user_key_folder``),
   the key files in Blackbox's data folders (:data:`KEY_FILES`), each key file Blackbox keeps in its home by
-  its own path (``kernel.key_files.IN_HOME``), the Set up click's single-use ticket for setup's root step
+  its own path (``kernel.key_files.IN_HOME``), Hermes' old copies of its config (``key_files.CONFIG_BACKUPS``), the Set up click's single-use ticket for setup's root step
   (``kernel.root_ticket``, DEC-355), and the agent records folder: every agent's timeline with the prompt text the
   person kept, the event log, the findings and activity logs, the rule map and the notifications feed
   (``kernel.protected_defaults.CLOSED_RECORDS`` and ``CLOSED_RECORD_PATTERNS``: no agent reads another's; the
@@ -122,7 +122,7 @@ def _read_patterns() -> tuple[str, ...]:
                for parts in (*protected_defaults.CLOSED_RECORDS, *protected_defaults.CLOSED_RECORD_PATTERNS)]
     # Every node home, whole (re-check R2): its store is the whole rule map, which DEC-387 closes as ruleset.json; the
     # node runs from its login service, outside every sandbox. Listed whether or not it exists, as the records are.
-    return (*records, *config.node_homes(), str(ticket), str(ticket.with_name("root-ticket.taken-*.json")),
+    return (*records, *config.node_homes(), str(constants.hermes_root().joinpath(*key_files.CONFIG_BACKUPS)), str(ticket), str(ticket.with_name("root-ticket.taken-*.json")),
             *(os.path.join(folder, name) for folder in dict.fromkeys(folders) if os.path.isdir(folder) for name in KEY_FILES),
             *own_keys)
 

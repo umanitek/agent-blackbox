@@ -34,7 +34,7 @@ else:
             refresh_tools, render, run_script, shell_shim, spawn_brew, startup_places, stop_group, unavailable, unprepare)
 
 from .peer_process import connection_pid, peer_pid   # every OS: psutil reads the process table
-from . import sandbox_check
+from . import internet_limit, sandbox_check
 from .sandbox_check import SandboxCheck, process_started   # the one start-time definition (L1)
 
 # Whether an agent's process really runs in the sandbox (the session-start check, DEC-265): each OS module adds its own
@@ -45,6 +45,8 @@ elif sys.platform.startswith("linux"):
     from . import linux as _this_os
 else:
     from . import unsupported as _this_os
+# Which running agents started without their internet limit; None on an OS where none starts that way (LES-160).
+internet_limits = getattr(_this_os, "internet_limits", internet_limit.no_such_start)
 process_is_sandboxed = getattr(_this_os, "process_is_sandboxed", sandbox_check.not_told)
 
 if sys.platform != "darwin":
@@ -80,6 +82,7 @@ __all__ = [
     "find_app",
     "find_person_app",
     "hides_socket",
+    "internet_limits",
     "is_driver",
     "is_system",
     "launcher_script",

@@ -76,7 +76,7 @@ def _lookups() -> tuple[ReaderQuery, ...]:
                     2 * lookup.CHUNK, lookup.ROW_LIMIT),
         ReaderQuery("live lookup: indicators", lookup._ioc_sparql(["example.com"]), lookup.CHUNK, lookup.ROW_LIMIT),
         ReaderQuery("network lists: one asset", network_lists._query(_ASSETS[0]), 2),
-        ReaderQuery("network lists: probe", network_lists._PROBE_QUERY, 1),
+        ReaderQuery("network lists: probe", network_lists.PROBE_QUERY, 1),
     )
 
 

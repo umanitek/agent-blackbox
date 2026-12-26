@@ -256,7 +256,7 @@ def code_commands(code: str, interpreter: str = "", argv: tuple[str, ...] = ()) 
     for text in (code, resolved) if resolved != code else (code,):
         for literal in islice(quoted.code_literals(text, MAX_LITERAL_CHARS, interpreter), MAX_LITERALS):
             if literal.strip():
-                out.append(_unescape(literal) or literal)
+                out.append(quoted.as_command(_unescape(literal) or literal, text, interpreter))
     return out + _argv_commands(resolved)
 
 

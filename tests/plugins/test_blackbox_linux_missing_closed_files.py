@@ -170,6 +170,6 @@ def test_a_placeholder_past_the_launchers_bound_is_never_handed_to_it(home, ever
     """Review: the launcher refuses the whole policy for one placeholder over 4096 bytes."""
     from plugins.blackbox.shields.files.sandbox.platform.linux import probe as launcher_probe, profile
     monkeypatch.setattr(launcher_probe, "probe", lambda *args, **kwargs: {"placeholders": True})
-    monkeypatch.setattr(placeholders, "form", lambda path, home: ("x" * (profile.MAX_PLACEHOLDER_BYTES + 1), 0o644))
+    monkeypatch.setattr(placeholders, "form", lambda path, home, known=None: ("x" * (profile.MAX_PLACEHOLDER_BYTES + 1), 0o644))
     lines = profile.render(_policy(), home=str(home)).splitlines()
     assert not any(line.startswith("placeholder ") for line in lines)

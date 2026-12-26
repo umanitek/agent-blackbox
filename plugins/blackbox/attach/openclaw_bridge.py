@@ -138,10 +138,7 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
         cfg = load_blackbox_config_snapshot()
         load_path = _openclaw_load_paths_entry()
         if load_path is None:
-            report["note"] = (
-                "integrations/openclaw not found next to this Blackbox copy "
-                "(likely copied into a user home); recording intent without a load path."
-            )
+            report["note"] = "this Blackbox install does not include the OpenClaw plugin, so OpenClaw does not load Blackbox"
             logger.info("blackbox.attach: %s", report["note"])
 
         changed = _merge_openclaw(data, cfg, load_path)

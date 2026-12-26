@@ -11,6 +11,7 @@ Usage::
 
     check("claude-code", "s-1", pid)    # SandboxCheck, or None when the agent is not sandboxed by the person
     refusal("claude-code", "s-1")       # the finding that refuses its tool calls in Block mode, else None
+    refusal("claude-code", "s-2", (pid, started))   # the same for a copy Blackbox can not place, by its process
     records()                           # [{"ts", "agent", "session", "answer"}], newest first
 """
 
@@ -29,6 +30,7 @@ from .. import mode as mode_module
 from . import platform, profiles
 from .layout import chosen, home
 from .platform import SandboxCheck
+from .platform.sandbox_check import START_TOLERANCE_SECONDS
 
 FINDING = "agent-outside-sandbox"
 #: How many sessions are remembered, and records kept.
@@ -37,6 +39,10 @@ ADVICE = ("Blackbox could not confirm that this AI agent runs inside its sandbox
           "refused. Start it again from a new terminal window, so Blackbox's launcher starts it inside the sandbox.")
 _lock = threading.Lock()
 _outside: OrderedDict[tuple[str, str], SandboxCheck] = OrderedDict()
+#: The agent processes the OS showed inside the sandbox: (agent, pid) to when it started. WHY by process: a copy Blackbox can not
+#: place chooses its session id, so another copy outside the sandbox could name this one's (BB-057); a process can not
+#: choose its pid and start time, and can not leave the sandbox.
+_inside: OrderedDict[tuple[str, int], float] = OrderedDict()
 
 
 def check(agent: str, session: str, pid: int, started: Optional[float] = None) -> Optional[SandboxCheck]:
@@ -51,8 +57,12 @@ def check(agent: str, session: str, pid: int, started: Optional[float] = None) -
     answer = SandboxCheck.COULD_NOT_TELL if started is None else \
         platform.process_is_sandboxed(pid, digests=profiles.digests_for(agent), started=started)
     with _lock:
-        if answer.sandboxed:
+        _inside.pop((agent, pid), None)
+        if answer.sandboxed and started is not None:
             _outside.pop((agent, session), None)
+            _inside[(agent, pid)] = started
+            while len(_inside) > MAX_SESSIONS:
+                _inside.popitem(last=False)
             return answer
         _outside[(agent, session)] = answer
         while len(_outside) > MAX_SESSIONS:
@@ -61,11 +71,18 @@ def check(agent: str, session: str, pid: int, started: Optional[float] = None) -
     return answer
 
 
-def refusal(agent: str, session: str) -> Optional[dict[str, Any]]:
+def refusal(agent: str, session: str, unplaced_copy: Optional[tuple[int, float]] = None) -> Optional[dict[str, Any]]:
     """The finding that refuses a tool call of *agent*'s session *session* — only in Block mode, and only for a session
-    :func:`check` did not find SANDBOXED; None otherwise."""
+    :func:`check` did not find SANDBOXED; None otherwise. *unplaced_copy*: the process ``(pid, started)`` of a
+    program that is not the install Blackbox recorded: outside the sandbox, whatever its session's answer, unless the OS showed
+    that very process inside (an agent the person sandboxes)."""
     with _lock:
         answer = _outside.get((agent, session))
+        inside = _inside.get((agent, unplaced_copy[0])) if unplaced_copy else None
+    if unplaced_copy and inside is not None and abs(inside - unplaced_copy[1]) <= START_TOLERANCE_SECONDS:
+        return None
+    if unplaced_copy and agent in chosen(mode_module.current()) and platform.unavailable() is None:
+        answer = SandboxCheck.NOT_SANDBOXED
     if answer is None or not load_blackbox_config().block_enabled:
         return None
     severity = "high" if answer is SandboxCheck.NOT_SANDBOXED else "medium"
@@ -96,6 +113,7 @@ def reset() -> None:
     """Tests: forget the sessions."""
     with _lock:
         _outside.clear()
+        _inside.clear()
 
 
 __all__ = ["ADVICE", "FINDING", "check", "records", "refusal", "reset"]

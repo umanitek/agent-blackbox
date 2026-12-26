@@ -28,7 +28,7 @@ const fixture = JSON.parse(readFileSync(process.argv[2], "utf8"));
 
 class Element {
   constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attributes = {}; this.className = ""; this.hidden = false;
-                     this.listeners = {}; this.ownText = ""; this.style = {}; this.parentNode = null; }
+                     this.listeners = {}; this.ownText = ""; this.style = {}; this.dataset = {}; this.parentNode = null; }
   get childNodes() { return this.children; }
   get textContent() { return this.ownText + this.children.map((child) => child.textContent).join(""); }
   set textContent(value) { this.children = []; this.ownText = String(value); }

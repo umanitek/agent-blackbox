@@ -10,6 +10,7 @@ a profile created AFTER the yes is protected by the next rescan, with no further
 from __future__ import annotations
 
 import argparse
+import io
 
 import pytest
 
@@ -19,7 +20,9 @@ except ImportError:  # older Hermes
     import yaml
 
 from _blackbox_loader import load_blackbox
+from _fake_approvals import FakeApprovals, FakeChange, sdk
 
+approvals = load_blackbox("approvals")
 attach = load_blackbox("attach")
 cli = load_blackbox("cli")
 config_mod = load_blackbox("kernel.config")
@@ -59,12 +62,79 @@ def test_attach_all_auto_protects_every_agent_and_saves_the_yes(machine, capsys)
     assert config_mod.load_blackbox_config().auto_attach is True
 
 
-def test_no_auto_saves_the_no_and_leaves_protected_agents_protected(machine, capsys):
+class _Terminal:
+    """The person's terminal (what was shown on it), and the engine that holds the change until they confirm it."""
+
+    def __init__(self, monkeypatch, *, confirms: bool, running: bool = True):
+        self.shown, self.sent, self.opened = io.StringIO(), [], 0
+        self.shown.close = lambda: None
+        self.answers = False   # auto_attach in the settings the engine answers with
+        self.approvals, self.settings = FakeApprovals([("abc123", ["Stop protecting new agents automatically"])]), self
+        command = approvals.stop_command
+        monkeypatch.setattr(command, "_owner_client", lambda tty, words: self if running else print(words, file=tty))
+
+        def confirm(_bb, _tty):
+            if confirms:
+                self.approvals.asked.append(("confirm", "abc123"))
+            return 0
+        monkeypatch.setattr(cli, "stop_new_agents", lambda: command.stop_new_agents(self._open, confirm=confirm))
+
+    def _open(self):
+        self.opened += 1
+        return self.shown
+
+    def set(self, **change):   # the engine applies it only once the person confirmed it
+        self.sent.append(change)
+        engine, saved = self, sdk.models.Settings(mode="audit", block_severity="high", auto_attach=self.answers)
+
+        class Held(FakeChange):
+            def wait(self, timeout):
+                assert engine.approvals.get("abc123").state == "approved"
+                settings.write_settings(change)
+                return FakeChange(True, saved)
+        return Held(False, saved)
+
+
+def _auto() -> bool:
+    return config_mod.load_blackbox_config().auto_attach
+
+
+def test_no_auto_waits_for_the_persons_yes_and_leaves_protected_agents_protected(machine, capsys, monkeypatch):
+    """BB-288: it was saved at once, while the dashboard holds the same change for the person."""
     _attach(capsys, "--all", "--auto")
+    terminal = _Terminal(monkeypatch, confirms=True)
     code, out = _attach(capsys, "--no-auto")
-    assert code == 0 and "not protected automatically" in out
-    assert config_mod.load_blackbox_config().auto_attach is False
-    assert _protected(machine / "profiles" / "work")
+    assert code == 0 and "not protected automatically" in out and terminal.sent == [{"auto_attach": False}]
+    assert _auto() is False and _protected(machine / "profiles" / "work")
+    code, out = _attach(capsys, "--no-auto")   # off already: nothing to confirm
+    assert code == 0 and terminal.opened == 1
+
+
+@pytest.mark.parametrize("why", ["said no", "no engine", "no terminal"])
+def test_no_auto_without_the_persons_yes_changes_nothing_and_says_so(machine, capsys, monkeypatch, why):
+    _attach(capsys, "--all", "--auto")
+    terminal = _Terminal(monkeypatch, confirms=False, running=why != "no engine")
+    if why == "no terminal":
+        def none():
+            raise OSError("no terminal")
+        monkeypatch.setattr(cli, "stop_new_agents", lambda: approvals.stop_command.stop_new_agents(none))
+    code, out = _attach(capsys, "--no-auto")
+    assert code == 1 and _auto() is True and "Not changed" in terminal.shown.getvalue() + out
+    assert "not protected automatically" not in out
+
+
+def test_a_yes_the_environment_overrules_is_said_not_called_off(machine, capsys, monkeypatch):
+    monkeypatch.setenv("BLACKBOX_AUTO_ATTACH", "1")
+    terminal = _Terminal(monkeypatch, confirms=True)
+    terminal.answers = True   # what the engine then reads: the environment's value
+    code, out = _attach(capsys, "--no-auto")
+    assert code == 1 and "BLACKBOX_AUTO_ATTACH still turns it on" in terminal.shown.getvalue()
+    assert "not protected automatically" not in out
+
+
+def test_attach_itself_never_writes_the_no(machine, capsys, monkeypatch):
+    _attach(capsys, "--all", "--auto")
+    assert load_blackbox("attach.command")._save_new_agents(False, None) is False and _auto() is True
 
 
 def test_auto_and_no_auto_cannot_be_given_together(machine, capsys):

@@ -29,7 +29,7 @@ WHAT = {
     mode_module.DNS: ("Refuses the verified threat graph's malicious domains (and the lists you chose) "
                      "for every app that uses this machine's DNS settings."),
     mode_module.FIREWALL: ("Drops traffic to and from the verified threat graph's malicious IP addresses, and refuses "
-                           "the address-and-port pairs it lists on that port."),
+                           "the address-and-port pairs it lists on that port (Linux only)."),
     mode_module.CUT: "Ends connections already open to listed addresses.",
     mode_module.SSH_LOCKDOWN: "Only the addresses or networks you allow may SSH in.",
 }

@@ -93,7 +93,7 @@ def run_once(load_config: Any, ruleset_mod: Any, *, timeout: int = 3600) -> dict
                 output[-2000:] or "no output",
             )
         else:
-            logger.info("blackbox automatic graph sync completed")
+            logger.info("blackbox automatic graph sync completed: %s", output[-2000:] or "no output")
         cfg = load_config()
         counts = ruleset_sync_counts(ruleset_mod.peek(cfg))
         return {

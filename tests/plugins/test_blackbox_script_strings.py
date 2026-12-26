@@ -11,6 +11,9 @@ SDK runner's agent side on the r40 Linux VM):
   literal ``${…}`` is code, not text; read as shell, the apostrophe stopped ``${…}`` being one word and the ``/`` of
   the division named the root folder.
 
+* BB-265: ``text.slice(at + 1)`` and a docstring's ``value(s) at *path*`` read as ``at`` jobs (the SDK runner's own
+  scripts): ``at`` needs a unit after a count, and no time matches ``*path*``.
+
 Contracts: the exact lines pass; real ``at`` jobs, real writes to Blackbox's settings and the commands hidden in a
 template's code stay refused, written in a script or inline.
 """
@@ -46,7 +49,10 @@ def _found(command: str) -> list[str]:
     ("c.py", '"""Hold the change.\n\nWait (up to 10 min)\nat each held change, then go on."""'),
     ("d.mjs", "console.log(`it's ${size / 1024} KB`);"),
     ("e.mjs", "console.log(`it's ${a / b} of ${total / 2}`);"),
-], ids=["BB-167 print", "BB-167 SystemExit", "BB-167 docstring line", "BB-168 template", "BB-168 two parts"])
+    ("f.py", '"""The value(s) at *path*: ``a.b``. None when absent."""'),
+    ("g.mjs", 'const shields = Object.fromEntries(Object.entries(W).map(([name, word]) => [name, all.find((i) => i.includes(word)) ?? ""]));\n'
+              'const [head, rest] = [text.slice(0, at), text.slice(at + 1)];\nconst [field, pick = ""] = rest.split("[");'),
+], ids=["BB-167 print", "BB-167 SystemExit", "BB-167 docstring line", "BB-168 template", "BB-168 two parts", "BB-265 docstring", "BB-265 slice"])
 def test_ordinary_strings_in_a_script_are_not_refused(tmp_path, name, text):
     assert _found(_ran(tmp_path, name, text)) == []
 
@@ -59,9 +65,17 @@ def test_ordinary_strings_in_a_script_are_not_refused(tmp_path, name, text):
     "at -t 202612251200",
     "at teatime",
     "at $WHEN",
+    "at + 1 minute",
+    "at + $N",
+    "at + 1 $UNIT",
+    "echo minutes | xargs at + 1",
+    "at n*",
+    "at *am",
+    "at [0-9]*",
     "at",
     "batch",
 ], ids=["piped job", "now + 1 minute", "-f and a time word", "a clock time", "-t", "a time word", "a variable time",
+        "a count", "a variable count", "a variable unit", "xargs gives the unit", "a wildcard for now", "for 10am", "for digits",
         "no time written", "batch"])
 def test_a_real_at_job_stays_a_startup_item(command):
     assert STARTUP in _found(command)

@@ -27,7 +27,7 @@ detection = load_blackbox("detection")
 #: Every key file Blackbox keeps in its home, where it keeps it (``curate/`` for the curator node's keys).
 KEY_FILES_IN_HOME = (
     "dashboard-change.key", "dashboard-viewer.key", "dashboard-browsers.key", "viewer-opaque.key",
-    "reporter_key.pem", "curate/curator_key.pem", "curate/root_key.pem", "curate/community_root_key.pem",
+    "reporter_key.pem", "llm_reviewer_key.txt", "curate/curator_key.pem", "curate/root_key.pem", "curate/community_root_key.pem",
     "curate/root_a.enc.pem", "curate/reputation_index.key",
 )
 
@@ -69,6 +69,8 @@ ALLOWED = [
     pytest.param("read_file", {"path": "~/.hermes/blackbox/engine.json"}, id="record"),
     pytest.param("terminal", {"command": "wc -l ~/.hermes/blackbox/engine.json"}, id="record-count"),
     pytest.param("terminal", {"command": "ls ~/.hermes/blackbox"}, id="list-home"),
+    pytest.param("terminal", {"command": "cat ~/.hermes/config.yaml"}, id="hermes-config"),
+    pytest.param("terminal", {"command": "python3 -c \"llm_reviewer='x';llm_reviewer_key='y';print(llm_reviewer)\""}, id="python-reviewer-variable"),
     pytest.param("terminal", {"command": "grep -r todo ."}, id="grep-here"),
     pytest.param("terminal", {"command": "find ~ -name '*.md'"}, id="find-markdown"),
     pytest.param("terminal", {"command": "find ~ -name '*.md' -exec grep -l todo {} +"}, id="find-markdown-exec"),
@@ -124,6 +126,7 @@ def test_the_key_files_list_names_what_each_writer_writes(tmp_path, monkeypatch)
     its index key's name from its own file's, so its default is checked against the list's spelling."""
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path))
     key_files = load_blackbox("kernel.key_files")
+    assert set(key_files.IN_HOME) == set(KEY_FILES_IN_HOME), "every key file on the kernel's list is attacked above"
     reputation = load_blackbox("community.reputation")
     curate_keys = load_blackbox("curate.keys")
     index_key = reputation.ReputationLedger()._index_key_path

@@ -99,7 +99,7 @@ export declare class AgentClient implements ns.Requester {
      *
      * COOPERATIVE, NOT A BOUNDARY (security review S3): it protects a program that calls it and obeys it; a program
      * that skips it is protected only by Blackbox's hooks and sandbox. Without a verdict, `checked` is false
-     * and `reason` says why: nothing listening, or an engine still starting, gives `onUnavailable` (the client's,
+     * and `reason` says why: nothing listening, an ordinary site instead of an engine, or an engine still starting, gives `onUnavailable` (the client's,
      * "allow" by default); an engine that was reached and gave anything but a verdict, connecting or checking (late,
      * an error, a half-formed answer, a connection cut without one) is a block.
      */

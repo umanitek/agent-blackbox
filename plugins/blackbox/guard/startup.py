@@ -81,8 +81,8 @@ BROKEN_LINE = "Blackbox could not start in this Hermes"
 LOST_LINE = "Blackbox could not record this Hermes session"
 NOT_CHECKED_MESSAGE = ("Blackbox is still starting on this busy computer and has not checked this action yet, "
                        "so it was not run. Try it again in a moment.")
-NOT_JUDGED_MESSAGE = ("Blackbox could not check this action in time, so it was refused. The computer may be very busy, or "
-                      "the action takes long to read: try it again, or in smaller steps.")
+NOT_JUDGED_MESSAGE = ("Blackbox could not check this action in time, so it was refused. It takes too long to read, or the computer is "
+                      "very busy. Try it once more; if it is refused again, run it in smaller steps.")
 #: Judgements left running past their time; at this many, new calls are refused at once until one ends.
 MAX_OVERDUE = 3
 _GATED = ("pre_tool_call", "post_tool_call", "pre_api_request", "on_session_start", "on_session_end")

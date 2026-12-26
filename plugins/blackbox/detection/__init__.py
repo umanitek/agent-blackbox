@@ -35,7 +35,7 @@ from .action_parsing import (FETCH_TOOL_PREFIXES, HOST_FILE_AND_SKILL_TOOLS, SEN
 from .content_scanners import SKILL_DANGER_SHAPES
 from .osv import DEPENDENCY_ECOSYSTEMS, advisory_kind
 from .reviewer_setup import cmd_setup_llm
-from .finding import FIELD_WALLET_SECRET_SENT, KIND_FLAG_ONLY, MANAGER_ORDER, PERSON_PROTECTED
+from .finding import FIELD_WALLET_SECRET_SENT, KIND_FLAG_ONLY, MANAGER_ORDER, PERSON_PROTECTED, one_each, with_others
 from .elevation import ELEVATION_ID, detect_elevation
 from .hook_switches import detect_hook_switch_off
 from .paths.guard_settings import MATCHED as GUARD_TAMPER
@@ -171,6 +171,7 @@ __all__ = [
     'install_root_places',
     'ioc_candidates',
     'iter_ioc_candidates',
+    'one_each',
     'only_reads_sweep',
     'osv',
     'parse_dependency_installs',
@@ -186,4 +187,5 @@ __all__ = [
     'shell_file_args',
     'skill_install_arg',
     'unread_finding',
+    'with_others',
 ]

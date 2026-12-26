@@ -134,6 +134,57 @@ fn a_full_freeze_holds_against_the_person_and_lifts_for_its_code_once() {
     assert!(state.freeze.is_none(), "the same request is never acted on twice");
 }
 
+/// A system with no freeze firewall of its own (macOS): the contract's defaults.
+struct NoFirewall;
+impl AccessControl for NoFirewall {}
+
+/// A person's freeze that this helper has TAKEN (an unfreeze sent earlier never met the helper's own record).
+fn taken_without_a_firewall(auto_release_at: f64) -> (Access, State, FreezePlan) {
+    let (mut access, mut state) = (Access::default(), State::default());
+    let asked = FreezePlan { request: Some(FreezeRequest { freeze_id: ID.into(), level: "trusted".into(), by: "local".into(),
+                                                           auto_release_at, ..Default::default() }), ..Default::default() };
+    access.take_plan(AccessPlan::default(), asked.clone());
+    cycle(&NoFirewall, &mut access, &mut state, 1000);
+    let report = access.report(&NoFirewall, &state);
+    assert_eq!((report["freeze"]["frozen"].clone(), report["freeze"]["in_effect"].clone(), report["freeze"]["supported"].clone()),
+               (json!(true), json!(false), json!(false)), "the freeze is held, and its network part is said not to be there");
+    (access, state, asked)
+}
+
+fn lifted(access: &mut Access, state: &State) {
+    assert!(kinds(access).contains(&"freeze_ended".to_string()));   // before the report, which hands the events over
+    let report = access.report(&NoFirewall, state);
+    assert!(state.freeze.is_none(), "{:?}", access.freeze_error);
+    assert_eq!((report["freeze"]["frozen"].clone(), report["freeze"]["freeze_id"].clone(), report["freeze"]["error"].clone()),
+               (json!(false), json!(ID), json!(null)));
+}
+
+#[test]
+fn a_taken_freeze_lifts_where_the_network_part_is_not_supported() {
+    let (mut access, mut state, asked) = taken_without_a_firewall(0.0);
+    access.take_plan(AccessPlan::default(), FreezePlan { unfreeze: unfreeze("aaaaaaaaaaaaaaaa", "local", ""), ..asked });
+    cycle(&NoFirewall, &mut access, &mut state, 1001);
+    lifted(&mut access, &state);
+}
+
+#[test]
+fn a_freeze_s_timer_lifts_it_where_the_network_part_is_not_supported() {
+    let (mut access, mut state, _) = taken_without_a_firewall(1100.0);
+    cycle(&NoFirewall, &mut access, &mut state, 1101);
+    lifted(&mut access, &state);
+}
+
+#[test]
+fn a_firewall_that_can_not_be_removed_keeps_the_freeze_held_and_says_why() {
+    let (mut fake, mut access, mut state) = (Fake::default(), Access::default(), State::default());
+    access.take_plan(AccessPlan::default(), full_request());
+    cycle(&fake, &mut access, &mut state, 1000);
+    fake.firewall_fails = true;
+    access.take_plan(AccessPlan::default(), FreezePlan { unfreeze: unfreeze("bbbbbbbbbbbbbbbb", "code", "K7QX-2M9P-WD4R-8TZH"), ..full_request() });
+    cycle(&fake, &mut access, &mut state, 1001);
+    assert!(state.freeze.is_some(), "a supported firewall still in place is never reported as lifted");
+}
+
 #[test]
 fn a_removed_freeze_firewall_is_put_back_and_reported_and_an_unconfirmed_one_is_not_in_effect() {
     let (fake, mut access, mut state) = (Fake::default(), Access::default(), State::default());

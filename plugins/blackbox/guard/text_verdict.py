@@ -37,9 +37,10 @@ from .reporting import blackbox_block_message
 MAX_TEXT_CHARS = 256 * 1024
 
 
-def text_verdict(texts: Sequence[tuple[str, str]], before_tool: str = "") -> ToolCallVerdict:
+def text_verdict(texts: Sequence[tuple[str, str]], before_tool: str = "", held_back: bool = True) -> ToolCallVerdict:
     """What Blackbox makes of *texts* — ``(context, text)`` pairs, context one of
     ``constants.INJECTION_CONTEXTS`` (an unknown context is read as ``in-tool-output``).
+    *held_back* False: the agent sees the text whatever the answer, so ``message`` warns instead of saying blocked.
     Raises on failure (the caller fails open)."""
     limit = scan_windows.FULL_READ_CHARS + 1 if before_tool else MAX_TEXT_CHARS   # a file about to be read: whole, as far as read in full
     sources = [(context if context in constants.INJECTION_CONTEXTS else "in-tool-output", str(text or "")[:limit])
@@ -60,5 +61,5 @@ def text_verdict(texts: Sequence[tuple[str, str]], before_tool: str = "") -> Too
     decision = hooks._decision(cfg, findings, blocking, overridden) if findings else ""
     return ToolCallVerdict(findings=[finding.to_dict() for finding in findings],
                            blocked=[finding.identifier for finding in blocking], decision=decision,
-                           message=blackbox_block_message(blocking, sources[0][0] if len({c for c, _ in sources}) == 1 else "text")
+                           message=blackbox_block_message(blocking, sources[0][0] if len({c for c, _ in sources}) == 1 else "text", held_back)
                            if blocking else "", notes=notes)

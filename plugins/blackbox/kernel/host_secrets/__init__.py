@@ -14,6 +14,8 @@ Outside Hermes (the OpenClaw bridge's Python tests, a standalone script) there
 is no ``agent.secret_scope`` to ask, and the process environment is the only
 source there is.
 
+A key typed for the reviewer is no variable: :mod:`.reviewer_key` keeps it in a closed file of its own.
+
 Usage::
 
     key = read_host_secret("OPENAI_API_KEY")
@@ -26,10 +28,12 @@ from __future__ import annotations
 import logging
 import os
 
+from . import reviewer_key
+
 logger = logging.getLogger(__name__)
 
 
-__all__ = ["read_host_secret"]   # the surface other modules may import
+__all__ = ["read_host_secret", "reviewer_key"]   # the surface other modules may import
 
 
 def read_host_secret(name: str) -> str:

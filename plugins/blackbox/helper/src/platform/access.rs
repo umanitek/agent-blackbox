@@ -7,6 +7,7 @@
 //! `linux/observe/ssh_sessions.rs`). macOS and other systems take the defaults for now.
 
 use crate::ssh_access::judge::SessionSeen;
+use crate::ssh_access::logins::LoginLog;
 use crate::ssh_access::{Control, FreezeRecord, Inventory};
 
 use super::sshd_files::Written;
@@ -64,6 +65,11 @@ pub trait AccessControl {
     fn ssh_sessions(&self) -> Option<Vec<SessionSeen>> {
         None
     }
+    /// The logins sshd accepted since the place *after* in its log ("" the first time: from now on), each once and
+    /// however short, and why when they can not be read. None: not read on this system.
+    fn ssh_logins(&self, _after: &str) -> Option<LoginLog> {
+        None
+    }
     /// A cheap mark of what SSH access judges (the live sessions, the keys files and their folders,
     /// sshd's files; *files* = the keys files the last full look read). When it changes, the access
     /// cycle looks at once instead of at its own pace. None: no mark here (the pace alone).
@@ -78,9 +84,13 @@ pub trait AccessControl {
     fn freeze_supported(&self) -> bool {
         false
     }
-    /// Loads the freeze firewall for *freeze* (None: removes it).
-    fn freeze_apply(&self, _freeze: Option<&FreezeRecord>) -> Result<(), String> {
-        Err(FREEZE_NOT_SUPPORTED.into())
+    /// Loads the freeze firewall for *freeze* (None: removes it). Not supported here: nothing is loaded, so
+    /// removing it is done. WHY never an error: a freeze that could not end kept every AI agent paused for good.
+    fn freeze_apply(&self, freeze: Option<&FreezeRecord>) -> Result<(), String> {
+        match freeze {
+            Some(_) => Err(FREEZE_NOT_SUPPORTED.into()),
+            None => Ok(()),
+        }
     }
     /// Whether the freeze firewall still holds what *freeze* loaded (None when it cannot be read).
     fn freeze_intact(&self, _freeze: &FreezeRecord) -> Option<bool> {

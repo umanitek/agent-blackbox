@@ -112,6 +112,10 @@ AT_TIME_WORDS = frozenset({
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "january", "february", "march",
     "april", "june", "july", "august", "september", "october", "november", "december"})
+#: The other letters a time may hold (``10am``, ``9:00 UTC``, ``+ 2 hours``).
+_AT_TIME_PARTS = (*AT_TIME_WORDS, "am", "pm", "utc", "minutes", "hours", "days", "weeks", "months", "years")
+#: ``+ 1`` with no unit after it: ``at`` needs one ("[now] + count time-units").
+_AT_COUNT_ALONE = re.compile(r"\+\s*[0-9]+")
 #: ``at`` options that take a value (queue, file, user); ``-t`` gives the time itself.
 _AT_VALUE_OPTIONS = frozenset({"-q", "-f", "-u"})
 
@@ -119,8 +123,10 @@ _AT_VALUE_OPTIONS = frozenset({"-q", "-f", "-u"})
 def _at_schedules(rest: list[str]) -> bool:
     """Whether ``at`` with words *rest* leaves a job: past its options, a look (``-l -r -c -d``) is none; ``-t`` names
     the time; else the job's time is the first other word, and a time that starts with a plain word ``at`` does not know
-    (``at least one file changed``, read from a string in a script) is one ``at`` refuses. WHY only then: anything else
-    (digits, ``+``, a variable, a quote, no time written at all) stays a job, the protective side."""
+    (``at least one file changed``, read from a string in a script) is one ``at`` refuses. So are a count with no unit
+    (``text.slice(at + 1)``) and a wildcard no time can match (``value(s) at *path*``), both read from code (BB-265).
+    WHY only then: anything else (digits, ``+ 1 hour``, a variable, a quote, no time written at all) stays a job, the
+    protective side."""
     index = 0
     while index < len(rest) and rest[index].startswith("-") and rest[index] != "-":
         word = rest[index]
@@ -132,6 +138,10 @@ def _at_schedules(rest: list[str]) -> bool:
     if index >= len(rest):
         return True
     first = rest[index].lower()
+    if _AT_COUNT_ALONE.fullmatch(" ".join(rest[index:])):
+        return False
+    if re.fullmatch(r"[a-z:,.]*[*?][a-z:,.*?]*", first):   # the shell puts a file's name there: a time only when its letters are one's
+        return all(any(run in part for part in _AT_TIME_PARTS) for run in re.findall(r"[a-z]+", first))
     return not (first.isascii() and first.isalpha() and first not in AT_TIME_WORDS)
 
 
@@ -149,7 +159,10 @@ def schedules(name: str, rest: list[str]) -> bool:
         return linux
     if name in _RUNS_ANOTHER:   # ``xargs launchctl load``: the command it runs, with its words
         found = next((index for index, word in enumerate(rest) if _program(word) in _SCHEDULERS), None)
-        return found is not None and schedules(_program(rest[found]), rest[found + 1:])
+        if found is None:
+            return False
+        # What xargs reads comes after at's own words: ``echo minutes | xargs at + 1`` is a whole time.
+        return schedules(_program(rest[found]), [*rest[found + 1:], *(["{}"] if _program(rest[found]) == "at" else [])])
     if name == "at":
         return _at_schedules(rest)
     if name in _ONLY_LOOK:

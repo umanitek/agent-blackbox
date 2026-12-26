@@ -7,7 +7,8 @@ Reads (``GET``):
                   origin, the organisation's ``locked``), ``local`` (the person's own entries), the
                   ``inventory`` of keys, the live ``sessions`` in and out, the ``freeze``, what the
                   helper applied (``control``), the lockout refusal if any, and the latest events
-  ``freeze``      the FreezeState alone (small; polled by a companion app's frozen notice)
+  ``freeze``      the freeze alone (small; polled by a companion app's frozen notice): the FreezeState and what
+                  it does part by part (FreezeParts: ``agents_paused``, ``network``, ``detail``), as every answer here
 
 Writes (``POST``):
   ``ssh-settings``  ``{"level": "strict", "approved": [<entry>, ...]}`` — the person's level and own
@@ -38,7 +39,7 @@ from ...shield_api import ShieldApiError, ShieldContext
 from . import events, freezing, removals, report_part
 from .logins import caller_session, inventory, sessions
 from .keys import entry_json, normalise_fingerprint, read_entry
-from .model import LEVELS, rank
+from .model import LEVELS, FreezeState, rank
 from .organisation import effective
 from .settings import SettingsRefused, lockout_reason, save_settings, settings, unread_approved
 
@@ -61,7 +62,7 @@ def view(_context: Any = None, _params: Any = None) -> dict[str, Any]:
         "unreadable": [entry.as_json() for entry in unread_approved()],   # each out of force, with its Remove button
         "inventory": asdict(inventory(now, current)),
         "sessions": [asdict(session) for session in sessions(now, current)],
-        "freeze": asdict(freezing.freeze_state(now)),
+        "freeze": _shown(freezing.freeze_state(now)),
         "control": {**(reported.get("control") or {}), "level": reported.get("level"), "fresh": reported["fresh"]},
         "refused": lockout_reason(current.level, current.approved, now),
         "events": events.recent(MAX_EVENTS_SHOWN),
@@ -107,17 +108,22 @@ def _remove(body: Mapping[str, Any]) -> dict[str, Any]:
     return {"requested": True}
 
 
+def _shown(state: FreezeState) -> dict[str, Any]:
+    """A freeze as every answer gives it: the state, and what it does part by part."""
+    return {**asdict(state), **asdict(freezing.freeze_parts(state))}
+
+
 def _freeze(body: Mapping[str, Any]) -> dict[str, Any]:
     state = freezing.freeze(str(body.get("level") or "trusted"), "local", str(body.get("reason") or "frozen by the person"),
                             auto_release_seconds=body.get("auto_release_seconds", 0))
-    return asdict(state)
+    return _shown(state)
 
 
 def _unfreeze(body: Mapping[str, Any]) -> dict[str, Any]:
     # An organisation's release (signature, command, expiry, machine) is accepted here too, so a
     # responder can paste the one the organisation's server made (review round 3, E11).
     expires_at = body.get("expires_at", 0)
-    return asdict(freezing.unfreeze(by=str(body.get("by") or "local"), release_code=str(body.get("release_code") or ""),
+    return _shown(freezing.unfreeze(by=str(body.get("by") or "local"), release_code=str(body.get("release_code") or ""),
                                     signature_hex=str(body.get("signature_hex") or ""), command_id=str(body.get("command_id") or ""),
                                     expires_at=expires_at if type(expires_at) is int else -1, machine_id=str(body.get("machine_id") or "")))
 
@@ -153,7 +159,7 @@ def _write(action: Callable[[Mapping[str, Any]], Any]) -> Callable[[ShieldContex
 
 def freeze_view(_context: Any = None, _params: Any = None) -> dict[str, Any]:
     """The freeze alone (small: a companion app polls it to show or take down its notice)."""
-    return asdict(freezing.freeze_state())
+    return _shown(freezing.freeze_state())
 
 
 def _settings_endpoint(context: ShieldContext, body: Mapping[str, Any]) -> Any:

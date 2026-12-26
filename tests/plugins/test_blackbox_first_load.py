@@ -226,12 +226,13 @@ def test_the_syncs_own_finished_record_ends_a_first_load_and_an_unfinished_one_n
 
 def test_an_install_that_already_finished_a_sync_is_released_on_the_meters_next_beat(home, monkeypatch):
     """An install from before this rule: its loading note went stale and its sync finished since, before the sync
-    recorded completions. The meter's beat reads the sync's last finished record and records the completion."""
+    recorded completions. The meter's beat reads the sync's last finished record (the catch-up route's, which has no
+    asset counts and says "complete") and records the completion."""
     import json as _json
     from plugins.blackbox.sync import state as sync_state
     first_load.note(GRAPH, pending=40, held=10, now=1_000.0)
     (home / "authoritative-sync.json").write_text(_json.dumps(
-        {"status": "done", "context_graph_id": GRAPH, "updated_at": 5_000.0, "finished_at": 5_000.0, "pid": 1}),
+        {"status": "done", "phase": "complete", "context_graph_id": GRAPH, "updated_at": 5_000.0, "finished_at": 5_000.0, "pid": 1}),
         encoding="utf-8")
     assert sync_state.finished_at(sync_state.read_for_graph(GRAPH)) == 5_000.0
     assert first_load.still_loading(GRAPH, now=9_000.0)

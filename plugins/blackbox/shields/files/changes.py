@@ -156,17 +156,21 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
         raise ShieldApiError(400, f"a file report carries at most {MAX_PER_REPORT} events")
     events = _known(events, mode, now, owner_of_pid, self_protected)
     checked = [_checked(event, now) for event in events]
-    owners = {index: _owner(owner_of_pid, _pid_of(event)) for index, event in enumerate(events)
+    owners = {index: _owner(owner_of_pid, _pid_of(event), checked[index][2], now) for index, event in enumerate(events)
               if checked[index][1] == DENIED and _pid_of(event)}
     with _cond:
         _load()
         kept: list[FileChange] = []
-        self_denials = [(os.path.normpath(path), program, owners.get(index)) for index, (path, kind, _ts, program) in enumerate(checked)
+        # A refusal delivered twice (the answer to the first delivery was lost) is kept once.
+        told = {(row.ts, row.path, row.program) for row in _state["changes"] if row.kind == DENIED}
+        self_denials = [(os.path.normpath(path), program, owners.get(index), ts) for index, (path, kind, ts, program) in enumerate(checked)
                         if kind == DENIED and _inside_any(os.path.normpath(path), self_protected)]
         hit_owners: dict[int, Any] = {}
         for index, (path, kind, ts, program) in enumerate(checked):
             scope = _scope(path, mode)
             if scope is None or (kind == DENIED and scope[1] != PROTECTED):
+                continue
+            if kind == DENIED and _late(ts, now) and (ts, path, program) in told:
                 continue
             _state["seq"] += 1
             kept.append(FileChange(seq=_state["seq"], ts=ts, path=path, kind=kind, item=scope[0], scope=scope[1],
@@ -177,7 +181,7 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
             _save()
             _cond.notify_all()
     _record_hits([change for change in kept if change.kind == DENIED], hit_owners)
-    _record_self_hits(self_denials, _only_agent(sandboxed_agents) if any(owner is None for *_rest, owner in self_denials) else "")
+    _record_self_hits(self_denials, now, _only_agent(sandboxed_agents) if any(owner is None for _path, _program, owner, _ts in self_denials) else "")
     return kept
 
 
@@ -217,10 +221,25 @@ def _only_agent(sandboxed_agents: Optional[Callable[[], Iterable[str]]]) -> str:
     return agents.pop() if len(agents) == 1 else ""
 
 
-def _owner(owner_of_pid: Optional[Callable[[int], Any]], pid: int) -> Any:
-    """The instance *pid* belongs to by its ancestry now, None when not known (never guessed)."""
+#: A refusal told more than this many seconds after it happened is late: the helper kept it while the dashboard
+#: was away, and what runs NOW no longer says who made it.
+LATE_SECONDS = 10
+
+
+def _late(ts: float, now: float) -> bool:
+    return now - ts > LATE_SECONDS
+
+
+def _owner(owner_of_pid: Optional[Callable[[int], Any]], pid: int, ts: float, now: float) -> Any:
+    """The instance *pid* belongs to by its ancestry now, None when not known (never guessed). For a late refusal
+    only when the process running as *pid* already ran at *ts*: a number is used again after its process ends."""
     if owner_of_pid is None or not pid:
         return None
+    if _late(ts, now):
+        from .sandbox.platform.sandbox_check import process_started
+        started = process_started(pid)
+        if started is None or started > ts + 1:   # ts is in whole seconds
+            return None
     try:
         return owner_of_pid(pid)
     except Exception:   # health: allow BLE001 -- a refusal is still recorded; it then names no instance
@@ -237,18 +256,18 @@ def _inside_any(path: str, places: Sequence[str]) -> bool:
     return any(_under(path, place) for place in places)
 
 
-def _record_self_hits(denials: list[tuple[str, str, Any]], only_agent: str = "") -> None:
-    """Each sandbox refusal of a write to a file kept closed for Blackbox, as a self-protection hit
-    (named for its owner's agent, else *only_agent*: the one agent inside the sandbox then)."""
+def _record_self_hits(denials: list[tuple[str, str, Any, float]], now: float, only_agent: str = "") -> None:
+    """Each sandbox refusal of a write to a file kept closed for Blackbox, as a self-protection hit (named for
+    its owner's agent, else *only_agent*: the one agent inside the sandbox now — never for a late refusal)."""
     if not denials:
         return
     from ... import audit
     from .protect import SANDBOX_AGENT, sandbox_self_hit
-    for path, program, owner in denials:
-        named = _owned(owner) or ({"agent": only_agent} if only_agent else {})
+    for path, program, owner, ts in denials:
+        named = _owned(owner) or ({"agent": only_agent} if only_agent and not _late(ts, now) else {})
         audit.record_for(SANDBOX_AGENT, event="sandbox_deny", findings=[sandbox_self_hit(path, program).to_dict()],
                          detail={"decision": "block", "tool_name": program, "tool_call_id": f"sandbox-self:{time.time():.6f}:{path}",
-                                 **named})
+                                 **named}, at=ts)
 
 
 #: The refusal kinds an agent's hook reads from a tool's output (``agent_hooks``' sandbox words): a
@@ -300,7 +319,7 @@ def _record_hits(denials: list[FileChange], owners: Optional[dict[int, Any]] = N
     for change in denials:   # one record each: the decision travels in the record's detail
         audit.record_for(SANDBOX_AGENT, event="sandbox_deny", findings=[sandbox_hit(change.item, change.path, change.program).to_dict()],
                          detail={"decision": "block", "tool_name": change.program, "tool_call_id": f"sandbox:{change.seq}",
-                                 **_owned((owners or {}).get(change.seq))})
+                                 **_owned((owners or {}).get(change.seq))}, at=change.ts)
 
 
 def since(seq: int) -> tuple[int, list[FileChange]]:

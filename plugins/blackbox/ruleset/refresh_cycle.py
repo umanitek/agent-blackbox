@@ -19,6 +19,7 @@ from typing import Any, Optional
 from ..kernel import constants
 from ..kernel.config import BlackboxConfig, load_blackbox_config, reads_graph_directly
 from ..kernel.dkg_client import DkgClient
+from ..kernel.store import front_expected
 from . import compiler
 from . import disk_cache
 from . import errors
@@ -343,7 +344,8 @@ def _schedule_next_refresh(rs: compiler.Ruleset, config: BlackboxConfig, empty_s
     """
     if empty_success:
         retry_after = _EMPTY_RULESET_RETRY_S
-    elif partitions.catching_up(rs.context_graph_id) or getattr(rs.verified_scope, "listing_problem", ""):
+    elif (partitions.catching_up(rs.context_graph_id) or getattr(rs.verified_scope, "listing_problem", "")
+          or (front_expected() and not getattr(rs.verified_scope, "store_url", "-"))):   # BB-249: compiled while the front was away
         retry_after = _CATCHING_UP_RETRY_S
     else:
         rs.refresh_due_at = 0.0

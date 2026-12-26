@@ -35,6 +35,7 @@ pub mod last_plan;
 pub mod plan;
 pub mod private_files;
 pub mod safe_read;
+pub mod spool;
 pub mod ssh_access;
 pub mod inspect;
 pub mod install_steps;

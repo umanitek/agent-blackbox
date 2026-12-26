@@ -2,7 +2,11 @@
 //! [`apply`] (applying a plan), [`look`] (watching) and [`reporting`] (reports and stopping).
 
 mod access;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "logins_live_tests.rs"]
+mod logins_live_tests;
 mod freezing;
+mod logins;
 mod incident;
 mod apply;
 mod filter_keeper;

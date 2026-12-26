@@ -8,11 +8,15 @@ A secret can also be ASSEMBLED from pieces that are each harmless — a seed phr
 passed as a list of words (``{"words": ["abandon", …]}``), one word per dict value, the
 words as dict KEYS, or a Solana key as a list of 64 numbers. :func:`redact` reads the
 pieces of a structure together first and blanks every piece that belongs to such a
-secret (KI-377), then scrubs each string as before.
+secret (KI-377), then scrubs each string as before. :func:`redact_detail` is the same for an
+audit row's detail, whose own words (the decision, the tool's name) are no piece of the agent's text.
+
+:func:`outcome_of` is all a row keeps of what a tool answered (BB-318).
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any, Callable, Optional
 
 from ..kernel.redaction import SECRET_NAME_RE, redact_secret_values
@@ -36,6 +40,10 @@ TRUNCATED = "...[truncated]"
 _MAX_DEPTH = 5
 _MAX_ITEMS = 50
 _SOLANA_KEY_BYTES = 64
+
+#: The fields of an audit row's detail that hold Blackbox's own words. WHY they are read apart (BB-243): "flag", "ask",
+#: "allow", "write", "edit" and "error" are seed-list words, so a phrase in the call's arguments ran on into them.
+_OWN_FIELDS = ("decision", "tool_name", "result_status")
 
 #: A key whose NAME says it holds a secret: the kernel's one list of such names.
 _SECRET_KEY_RE = SECRET_NAME_RE
@@ -151,3 +159,57 @@ def redact(value: Any, depth: int = 0) -> Any:
                 out[key_str] = redact(child, depth + 1)
         return out
     return sanitize_text(str(value))
+
+
+def redact_detail(detail: dict[str, Any], event: str = "") -> dict[str, Any]:
+    """An audit row's *detail*, redacted. The :data:`_OWN_FIELDS` at its top are scrubbed each on its
+    own, never read together with the agent's text; a field of that name inside the arguments is the agent's.
+    Of a tool call that ended (*event* ``post_tool_call``) its outcome is kept in place of its result and error (BB-318)."""
+    if event == "post_tool_call" and ("result" in detail or "error" in detail):
+        detail = {**{key: value for key, value in detail.items() if key not in ("result", "error")},
+                  **outcome_of(detail.get("result"), detail.get("error"))}
+    own = {key: redact(value) for key, value in detail.items() if key in _OWN_FIELDS}
+    return {**own, **redact({key: value for key, value in detail.items() if key not in _OWN_FIELDS})}
+
+
+#: A longer answer is not parsed for its exit code (cost on the agent's path): only its length and first words tell.
+_MAX_PARSED = 1024 * 1024
+_ERROR_STARTS = ("error", "traceback (most recent call last)")
+_BLOCKED_STARTS = ("blocked", "blackbox blocked")
+
+
+def outcome_of(result: Any, error: Any = None) -> dict[str, Any]:
+    """What a row keeps of a tool's answer, never its text (a file it read, what a command printed): ``result_status``
+    (``ok`` | ``error`` | ``blocked``, "" when the tool answered nothing), ``result_chars`` (how long its texts were)
+    and ``exit_code`` when it gave one. *error*: the host's own word that the call failed. OpenClaw's writer has the
+    same rule (``integrations/openclaw/src/audit.ts``); one test runs both on the same answers.
+
+    ``outcome_of('{"output": "a b", "exit_code": 1}')`` → ``{"result_status": "error", "result_chars": 33, "exit_code": 1}``"""
+    answer = result
+    if isinstance(result, str) and result.lstrip()[:1] == "{" and len(result) <= _MAX_PARSED:
+        try:
+            answer = json.loads(result)
+        except (ValueError, RecursionError):   # not JSON after all: judged as plain text
+            answer = result
+    parts = [answer, answer.get("details")] if isinstance(answer, dict) else []
+    parts = [part for part in parts if isinstance(part, dict)]
+    codes = [part[key] for part in parts for key in ("exit_code", "exitCode") if type(part.get(key)) is int]
+    failure = error or next((part["error"] for part in parts if part.get("error")), None)
+    words = (failure if isinstance(failure, str) else result if isinstance(answer, str) else "").lstrip()[:64].lower()
+    if words.startswith(_BLOCKED_STARTS):
+        status = "blocked"
+    elif failure or any(codes[:1]) or words.startswith(_ERROR_STARTS) or any(
+            part.get("isError") is True or part.get("success") is False or part.get("status") in ("error", "failed") for part in parts):
+        status = "error"
+    else:
+        status = "" if result is None else "ok"
+    return {"result_status": status, "result_chars": _text_chars(result), **({"exit_code": codes[0]} if codes else {})}
+
+
+def _text_chars(value: Any, depth: int = 0) -> int:
+    """How many characters of text *value* holds, at any depth a row is read to."""
+    if isinstance(value, str):
+        return len(value)
+    if depth > _MAX_DEPTH or not isinstance(value, (dict, list, tuple)):
+        return 0
+    return sum(_text_chars(item, depth + 1) for item in (value.values() if isinstance(value, dict) else value))

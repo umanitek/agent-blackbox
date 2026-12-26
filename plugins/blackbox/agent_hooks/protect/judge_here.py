@@ -46,9 +46,9 @@ def judge_here(body: dict) -> tuple:
     (None: nothing). ``({}, None)`` when it cannot be loaded."""
     if __package__:   # imported as the plugin's module (tests, the plugin itself)
         from . import events
-        return _judged(events, body)
+        return judged_with(events, body)
     events = load_events()
-    return ({}, None) if events is None else _judged(events, body)
+    return ({}, None) if events is None else judged_with(events, body)
 
 
 def load_events():
@@ -115,10 +115,9 @@ def _where() -> dict:
     return where if isinstance(where, dict) else {}
 
 
-def _judged(events, body: dict) -> tuple:
+def judged_with(events, body: dict) -> tuple:
     answer, judged = getattr(events, "judge_here", events.judge)(body)   # judged here: nobody asked (an older plugin: judge)
     return answer, (None if judged is None else lambda: events.bookkeep(judged))
-
 
 
 #: Events whose answer can stop the action.
@@ -138,8 +137,8 @@ TIMEOUT_SECONDS = 4.0
 BUDGET_SECONDS = 6.5
 #: What the agent is told when a call could not be judged inside :data:`BUDGET_SECONDS`: refused,
 #: never passed unjudged (the same rule Hermes keeps for its own timed-out ``pre_tool_call``).
-NOT_CHECKED_IN_TIME = ("Blackbox could not check this action in time, so it was refused. The computer may be very busy, "
-                       "or the action takes long to read: try it again, or in smaller steps.")
+NOT_CHECKED_IN_TIME = ("Blackbox could not check this action in time, so it was refused. It takes too long to read, or the computer is "
+                       "very busy. Try it once more; if it is refused again, run it in smaller steps.")
 #: What an agent is told when its pre-tool payload could not be read whole (too large, nested too
 #: deep, not a JSON object). WHY refused (review 2026-11-26): read as "no call", it was ALLOWED
 #: unjudged on every agent — now the same rule as :data:`NOT_CHECKED_IN_TIME`.
@@ -270,7 +269,7 @@ def keep(verdict: Verdict, body: dict, detach: bool = False) -> None:
         (record_detached if detach else _now)(verdict.record)
         return
     decided = str(verdict.answer.get("decision") or "allow")
-    name = _spooled(spool, body, decided, verdict.late) if spool else ""
+    name = _spooled(spool, body, decided, verdict.late, str(verdict.answer.get("mode") or "")) if spool else ""
     if decided == "block":
         _journal_mark(name, body, verdict.late)
 
@@ -298,11 +297,12 @@ def _homes() -> tuple:
     return str(where.get("blackbox_home") or ""), str(where.get(SPOOL_KEY) or "")
 
 
-def _spooled(folder: str, body: dict, decided: str, late: bool) -> str:
-    """Write one event into the spool *folder* (whole or not at all); its name, "" when not written."""
+def _spooled(folder: str, body: dict, decided: str, late: bool, mode: str) -> str:
+    """Write one event into the spool *folder* (whole or not at all), with the *mode* it was decided in ("": it was never
+    judged); its name, "" when not written."""
     import secrets
     body = {**body, "text": ""} if body.get("event") in _PERSONS_WORDS else body
-    entry = {"body": body, "decided": decided, "late": late, "at": time.time()}
+    entry = {"body": body, "decided": decided, "late": late, "mode": mode, "at": time.time()}
     raw = json.dumps(entry, default=str)
     if len(raw) > MAX_SPOOLED_BYTES:
         entry["body"] = {**body, "text": "", "args": {"dropped": "too long to keep"}}
@@ -391,7 +391,7 @@ __all__ = [
     "Verdict",
     "answer_in_time",
     "ask",
-    "judge_here",
+    "judge_here", "judged_with",
     "keep",
     "load_events",
     "payload_limit_bytes",

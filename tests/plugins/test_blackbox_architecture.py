@@ -35,7 +35,9 @@ BASELINE = Path(__file__).resolve().parent / "architecture_baseline.json"
 MAX_FILE_LINES = 400
 MAX_FOLDER_FILES = 15
 MAX_FUNCTION_LINES = 50
-ROOT_ENTRIES = {"__init__": {"cli", "guard", "kernel"}, "cli": None}  # None = composition root, any module
+# None = composition root, any module. ``__init__`` hands the guard ``agent_hooks``' reader of sandbox refusals (BB-318):
+# the guard may not import agent_hooks (a cycle), and the CLI would load every module inside Hermes.
+ROOT_ENTRIES = {"__init__": {"agent_hooks", "cli", "guard", "kernel"}, "cli": None}
 
 
 def _python_files() -> list[Path]:

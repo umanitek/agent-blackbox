@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from ..kernel import threat_ids
+
 #: ``Finding.kind`` of a finding that may flag but must never block, whatever its
 #: ``source`` and severity and whatever ``block_severity`` the operator chose — e.g.
 #: a token approval to an address only community reports list, or an unlimited
@@ -76,6 +78,9 @@ class Finding:
     #: What the agent can do instead, shown under the finding in a refusal (``""``: nothing to add).
     #: Written by Blackbox for its own built-in rules; never holds a path, prompt or secret.
     advice: str = ""
+    #: The other rules that cover the same install, as findings of their own, the strongest first: the guard keeps the
+    #: one that blocks under the person's settings (:func:`with_others`, :func:`one_each`). Never recorded or shared.
+    others: list[Finding] = field(default_factory=list, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -96,6 +101,30 @@ class Finding:
         }
 
 
+Findings = list[Finding]
+
+
+def with_others(raw: Findings) -> Findings:
+    """*raw* with the other rules of each finding (``Finding.others``) right after it, for the guard to judge them all:
+    which one blocks depends on the person's settings (the ``vulnerable-packages`` permission, the block severity, the
+    detection policy, the rules they switched off), and the detectors know none of these."""
+    return [each for finding in raw for each in (finding, *finding.others)]
+
+
+def one_each(raw: Findings, worthy: Findings, blocking: Findings, overridden: Findings) -> tuple[Findings, Findings, Findings]:
+    """``(worthy, blocking, overridden)`` with one finding for each of *raw*'s: a rule that blocks, else one a local
+    override stopped from blocking, else the first worth flagging. One of *worthy* that is not in *raw* stands for
+    itself. ``findings, blocking, overridden = one_each(raw, worthy, *_split(cfg, worthy))``"""
+    first = {id(other): id(finding) for finding in raw for other in finding.others}
+    kept: dict[int, Finding] = {}
+    for finding in (*blocking, *overridden, *worthy):
+        kept.setdefault(first.get(id(finding), id(finding)), finding)
+
+    def only_kept(findings: Findings) -> Findings:
+        return [finding for finding in findings if kept[first.get(id(finding), id(finding))] is finding]
+    return only_kept(worthy), only_kept(blocking), only_kept(overridden)
+
+
 def rule_subject(rule: Optional[dict[str, Any]]) -> str:
     """The matched graph rule's subject IRI (``""`` when there is no rule)."""
     return str((rule or {}).get("subject") or "")
@@ -106,8 +135,7 @@ def _rule_source(rule: dict[str, Any]) -> str:
     An UNTAGGED rule is ``public`` — rules built before tier tagging (and rules handed in directly
     by tests) were always verified. A tag this build does not know is ``community``: an unknown
     tier never gains the power to block (fail closed on trust, LES-011)."""
-    src = str(rule.get("source") or "public").strip().lower()
-    return "public" if src == "public" else "community"
+    return "public" if threat_ids.package_rules.is_verified(rule) else "community"
 
 
 #: What a lookup answer says about itself when the graph store could not answer and

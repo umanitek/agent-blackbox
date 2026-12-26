@@ -418,7 +418,7 @@ def test_the_dashboard_status_says_syncing_until_the_graph_has_arrived(monkeypat
 
     monkeypatch.setattr(config, "load_blackbox_config", lambda: cfg)
     monkeypatch.setattr(ruleset, "peek", lambda _cfg=None: Rules())
-    monkeypatch.setattr(audit, "count_findings", lambda: 0)
+    monkeypatch.setattr(audit, "count_findings", lambda severity="": 0)
     monkeypatch.setattr(dkg_client.DkgClient, "reachable", lambda self, timeout=None: True)
     monkeypatch.setattr(graph_status, "node_sync_probe",
                         lambda _cfg, reachable: {"node_reachable": True, "catchup": {}, "subscribed": True})

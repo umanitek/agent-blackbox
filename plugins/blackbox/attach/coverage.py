@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Iterable, TypedDict
 
 from ..kernel.config import load_blackbox_config, settings_known
-from . import declined, hermes_homes, openclaw_discovery, serial
+from . import declined, hermes_homes, openclaw_bridge, openclaw_discovery, plugin_copy, serial
 from .sweep import Target, attach_all, is_attached, set_protection
 
 logger = logging.getLogger(__name__)
@@ -122,13 +122,40 @@ def _discovered() -> list[Target]:
     return found + [("openclaw", str(ws)) for ws in openclaw_discovery.discover_openclaw_workspaces()]
 
 
+def _openclaw_finds_blackbox(workspace: Path) -> bool:
+    """Whether there is a whole Blackbox plugin where this OpenClaw looks: a load path in its config, or the copy
+    ``openclaw plugins install`` keeps under ``extensions/`` (it writes no load path)."""
+    config = openclaw_discovery._openclaw_config_path(workspace)
+    plugins = openclaw_discovery._load_openclaw_config(config).get("plugins")
+    load = plugins.get("load") if isinstance(plugins, dict) else None
+    paths = load.get("paths") if isinstance(load, dict) else None
+    named = [path for path in paths if openclaw_bridge._is_blackbox_openclaw_load_path(path)] if isinstance(paths, list) else []
+    places = [*named, config.parent / "extensions" / "blackbox"]
+    return any(plugin_copy._is_openclaw_plugin_dir(Path(place).expanduser()) for place in places)
+
+
+def is_loaded(kind: str, target: str | Path) -> bool:
+    """Whether Blackbox is switched on in this agent AND there is a plugin for it to load: what a person is told.
+
+    WHY apart from :func:`~.sweep.is_attached` (BB-215): a catalog install holds no OpenClaw plugin, so its OpenClaw
+    is switched on with nothing to load, and was shown as attached. The sweep keeps asking ``is_attached``: refreshing
+    an agent that is switched on is what writes a load path again after the folder it named has moved."""
+    if not is_attached(kind, target):
+        return False
+    try:
+        return kind != "openclaw" or _openclaw_finds_blackbox(Path(str(target)).expanduser())
+    except (OSError, ValueError) as exc:   # the config changed since is_attached read it
+        logger.debug("blackbox.attach: could not read what %s loads: %s", target, exc)
+        return False
+
+
 def coverage() -> dict[str, Any]:
     """``{"auto_attach", "unprotected", "recent"}`` — the switch, every discovered agent Blackbox
     does not protect that the operator did NOT switch off, and the recent automatic protections.
     ``auto_attach`` is None while the saved settings are not read yet (L8, BB-LINUX-PENDING-525349:
     right after an upgrade it read false for a moment — the default, not the person's choice)."""
     unprotected = [_agent(kind, target) for kind, target in _discovered()
-                   if not is_attached(kind, target) and not declined.is_declined(kind, target)]
+                   if not is_loaded(kind, target) and not declined.is_declined(kind, target)]
     auto_attach = load_blackbox_config().auto_attach if settings_known() else None
     return {"auto_attach": auto_attach, "unprotected": unprotected, "recent": RECENT.recent()}
 
@@ -144,7 +171,19 @@ def protect_all() -> dict[str, Any]:
     if not saved.get("ok"):
         return {"saved": False, "protected": 0, "errors": [str(error) for error in saved.get("errors") or ["could not save"]]}
     report = attach_all(auto_attach=True)   # automatic: an agent switched off stays off
-    failed = [f"{agent_label(kind, str(row.get('target') or ''))}: {row['error']}"
-              for kind in ("hermes", "openclaw") for row in report.get(kind, []) if row.get("error")]
+    failed = [f"{agent_label(kind, str(row.get('target') or ''))}: {row.get('error') or row.get('note') or 'not protected'}"
+              for kind in ("hermes", "openclaw") for row in report.get(kind, []) if row.get("error") or row.get("ok") is False]
     return {"saved": True, "protected": int(report.get("count") or 0), "errors": failed}
 
+
+def attached_lines(found: Iterable[tuple[str, Iterable[Path]]]) -> list[str]:
+    """What ``blackbox status`` says of the agents *found* (each kind with its folders): the ones that load Blackbox, by
+    attach's own check (:func:`is_loaded`); one switched on with no plugin to load is said NOT protected (BB-215)."""
+    lines = []
+    for kind, targets in found:
+        switched_on = [target for target in targets if is_attached(kind, target)]
+        loaded = [target for target in switched_on if is_loaded(kind, target)]
+        lines += [f"  attached ({kind}): {len(loaded)}", *(f"      - {path}" for path in loaded)]
+        lines += [f"  !! NOT protected:  {path} (switched on, but there is no Blackbox plugin for it to load)"
+                  for path in switched_on if path not in loaded]
+    return lines

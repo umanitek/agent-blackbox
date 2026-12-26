@@ -101,6 +101,8 @@ class Permission:
     hook_findings: tuple[str, ...] = ()
     #: A rule may name ONE target of this permission (:data:`TARGET_KINDS`: "host", "item"); "" = it takes none.
     targets: str = ""
+    #: The question that asks the person to allow it says its ``cost`` too: their yes counts only once told (BB-216).
+    cost_told: bool = False
 
 
 @dataclass(frozen=True)

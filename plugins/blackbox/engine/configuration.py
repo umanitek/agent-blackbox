@@ -124,7 +124,7 @@ def protect_all() -> models.AgentProtectAll:
 
 
 def update_settings(change: models.SettingsChange, wiring: Optional[Wiring] = None) -> Outcome:
-    from .. import notify, shields
+    from .. import audit, notify, shields
     from ..kernel import settings as saved
     payload = _settings_payload(change)
     problems = notify.policy_problems(payload["notifications"]) if "notifications" in payload else []
@@ -134,7 +134,8 @@ def update_settings(change: models.SettingsChange, wiring: Optional[Wiring] = No
     def apply() -> models.Settings:
         from . import conversation
         was = conversation.serving()
-        result = saved.write_settings(payload, validators=shields.settings_validators())
+        with audit.protection_log.mode_switch("engine"), audit.protection_log.noting_new_agents():
+            result = saved.write_settings(payload, validators=shields.settings_validators())
         if not result.get("ok"):
             raise NotApplied("; ".join(result.get("errors") or ["the settings could not be saved"]))
         if change.conversation_text is not None and not conversation.stamp(was):
@@ -258,14 +259,14 @@ def protection_state() -> models.ProtectionState:
 def set_protection(change: models.ProtectionChange) -> Outcome:
     """The person's Stop (``kernel.protection_stop``, FIX-0617), judged as the dashboard's: a Stop is held for the
     person, a Start applies at once."""
-    from ..kernel import protection_stop
+    from .. import audit
     payload = {"stopped": bool(change.stopped)}
 
     def apply() -> models.ProtectionState:
         if change.stopped:
-            protection_stop.stop()
+            audit.protection_log.stop_protection()
         else:
-            protection_stop.start()
+            audit.protection_log.start_protection("engine")
         return protection_state()
     return through_approvals(judged_as("protection.set"), payload, apply)
 

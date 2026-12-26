@@ -85,6 +85,29 @@ def test_the_auto_attach_switch_turns_on_at_once_and_off_only_with_the_person(ma
     assert v1.client.get("/api/v1/settings", headers=_owner(v1)).json()["auto_attach"] is True
 
 
+@pytest.mark.parametrize("path", ["/api/v1/settings", "/api/settings"])
+def test_a_confirmed_off_is_written_on_the_protection_log_and_nothing_else_is(machine, path):
+    """BB-288: the engine's change (``blackbox attach --no-auto``'s too) and the dashboard's own both leave an entry."""
+    v1, _main = machine
+    log = load_blackbox("audit.protection_log")
+    approvals = load_blackbox("approvals")
+    entries = lambda: [(row["kind"], row["what"], row["agent"]) for row in log._entries()]
+    headers = _owner(v1)
+    assert v1.client.post("/api/v1/settings", headers=headers, json={"auto_attach": True}).status_code == 200
+    if path == "/api/settings":   # the page's own route takes the page's session
+        headers = {"X-Blackbox-Token": v1.client.get("/api/session").json()["token"]}
+    assert v1.client.post(path, headers=headers, json={"auto_attach": False}).status_code == 428
+    assert entries() == []   # held is not off
+    [held] = approvals.STORE.waiting()
+    approvals.STORE.challenge(held.id)
+    assert approvals.STORE.confirm_from_terminal(held.id, lambda *_proof: True)   # the person's yes
+    off = v1.client.post(path, headers=headers, json={"auto_attach": False})
+    assert off.status_code == 200, off.text
+    assert entries() == [("setting", "new-agents-off", "person")] and log.verify().state == "ok"
+    v1.client.post(path, headers=headers, json={"auto_attach": False})   # off already
+    assert len(entries()) == 1
+
+
 def test_protect_all_tries_every_agent_and_names_the_one_that_failed(machine, monkeypatch):
     """Review of d590ccfbdf: one agent whose attach raised made a plain-text 500 and the rest were skipped."""
     v1, _main = machine

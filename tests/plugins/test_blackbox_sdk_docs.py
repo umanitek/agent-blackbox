@@ -239,9 +239,10 @@ ERRORS = DOCS / "errors"
 
 
 def _client_classes() -> dict[str, type]:
-    """Each code the client knows, with the class it raises: the engine's codes by its table, the rest by default."""
+    """Each code the client knows, with the class it raises: the engine's codes by its table, the rest by default.
+    A subclass that keeps its parent's code (``OtherProgram``) is on the parent's page: the class that gives it counts."""
     classes = {cls.default_code: cls for cls in vars(client_errors).values()
-               if isinstance(cls, type) and issubclass(cls, client_errors.BlackboxError)}
+               if isinstance(cls, type) and issubclass(cls, client_errors.BlackboxError) and "default_code" in vars(cls)}
     return {**classes, **client_errors.BY_CODE}
 
 

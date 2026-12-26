@@ -14,6 +14,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
+from . import entry_reports
 from .ruleset_loop import ruleset_sync_loop
 from .runtime import BlackboxRuntime
 
@@ -35,7 +36,7 @@ def install(app: Any, manage_blackbox: bool) -> Background:
 
     wiring = engine.Wiring.of(app)
     stopping = {"stop": False}   # the background loops' "shutting down" flag
-    rescan = attach.AgentRescan(stopped=lambda: stopping["stop"])
+    rescan = attach.AgentRescan(stopped=lambda: stopping["stop"], report=entry_reports.record)
     runtime = BlackboxRuntime(managed=manage_blackbox)
 
     @lifecycle.on_startup(app)

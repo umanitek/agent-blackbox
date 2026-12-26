@@ -40,6 +40,9 @@ MAX_PROFILE_CHARS = 600
 #: question reaches the person: a refusal there never says the person was asked.
 _HERE: contextvars.ContextVar[bool] = contextvars.ContextVar("blackbox_judged_here", default=False)
 
+#: The mode an action was DECIDED in, while it is judged again later (the hook spool's replay); "" otherwise.
+_DECIDED_MODE: contextvars.ContextVar[str] = contextvars.ContextVar("blackbox_decided_mode", default="")
+
 
 @contextlib.contextmanager
 def working_in(folder: str, agent: str = "") -> Iterator[None]:
@@ -82,6 +85,22 @@ def judged_here() -> bool:
     return _HERE.get()
 
 
+@contextlib.contextmanager
+def decided_in(mode: str) -> Iterator[None]:
+    """The checks inside this block judge an action decided earlier, in *mode* (``audit`` or ``block``; "" = not known):
+    the settings read there say that mode, not the one saved now (``kernel.config.load_blackbox_config``; BB-289, BB-356)."""
+    token = _DECIDED_MODE.set(mode)
+    try:
+        yield
+    finally:
+        _DECIDED_MODE.reset(token)
+
+
+def decided_mode() -> str:
+    """The mode the action being judged was decided in (:func:`decided_in`); "" when the saved one counts."""
+    return _DECIDED_MODE.get()
+
+
 def sandbox_profile() -> str:
     """The proven sandbox profile of the action being judged; "" when not proven."""
     return _SANDBOX.get()
@@ -97,4 +116,4 @@ def acting_agent() -> str:
     return _AGENT.get()
 
 
-__all__ = ["acting_agent", "judged_here", "judging_here", "sandbox_profile", "sandboxed_in", "working_folder", "working_in"]
+__all__ = ["acting_agent", "decided_in", "decided_mode", "judged_here", "judging_here", "sandbox_profile", "sandboxed_in", "working_folder", "working_in"]

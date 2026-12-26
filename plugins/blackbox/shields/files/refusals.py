@@ -14,7 +14,8 @@ HELPER leaves out every refusal its protected-paths stream reads (it alone knows
 is: watching on, the path existing, within its first 64), so one that arrives here is reported by
 nothing else: inside a protected item it is recorded as File Shield's hit, of a file kept closed
 for Blackbox as self-protection tamper, otherwise by its kind. The same refusal again within a
-minute is a repeat, counted.
+minute is a repeat, counted — by when each happened: the helper keeps what the dashboard could not take and
+delivers it later, together. What it could not keep it says too (:mod:`.refusal_gaps`).
 
 Usage::
 
@@ -31,12 +32,13 @@ import time
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from ..contract import ShieldMode
+from . import refusal_gaps
 
 #: The event kinds the helper sends, and the plan announces: a refusal, and how many refusals of one
 #: label it held back over its per-label budget (``{"refused": label, "count": n}``).
 SANDBOX_REFUSAL = "sandbox_refusal"
 SANDBOX_REFUSAL_HELD = "sandbox_refusal_held"
-KINDS = (SANDBOX_REFUSAL, SANDBOX_REFUSAL_HELD)
+KINDS = (SANDBOX_REFUSAL, SANDBOX_REFUSAL_HELD, *refusal_gaps.KINDS)
 #: The same refusal (pid, kind, target) again within this many seconds is a repeat: counted, not
 #: recorded again (cycle 39 review: each refusal was an audit and protection-log entry).
 REPEAT_SECONDS = 60
@@ -88,13 +90,19 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
     protected-paths stream does not read that path."""
     global dropped, repeats
     from ... import audit
-    from .changes import PROTECTED, _inside_any, _owned, _owner, _scope
+    from .changes import PROTECTED, _inside_any, _late, _owned, _owner, _scope
     from .protect import SANDBOX_AGENT, sandbox_hit, sandbox_refusal_hit, sandbox_self_hit
     now = time.time() if now is None else now
     recorded = 0
     for event in events:
         if isinstance(event, dict) and event.get("kind") == SANDBOX_REFUSAL_HELD:
             _take_held(event, now)
+            continue
+        if isinstance(event, dict) and event.get("kind") in refusal_gaps.KINDS:
+            if not refusal_gaps.record(event, now):
+                with _lock:
+                    dropped += 1
+                logger.warning("a report of missing sandbox refusals was malformed and dropped (%d so far)", dropped)
             continue
         checked = _checked(event, now)
         with _lock:
@@ -104,10 +112,12 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
                 continue
             refused, path, host, program, pid, ts = checked
             key = (pid, refused, path or host)
-            if now - _seen.get(key, -REPEAT_SECONDS) < REPEAT_SECONDS:
+            # A late one older than the last recorded was delivered before (its answer was lost); a live one is
+            # older only when the clock was set back, and is news.
+            if key in _seen and (abs(ts - _seen[key]) < REPEAT_SECONDS or (ts < _seen[key] and _late(ts, now))):
                 repeats += 1
                 continue
-            _seen[key] = now
+            _seen[key] = ts
             while len(_seen) > MAX_REMEMBERED:
                 _seen.pop(next(iter(_seen)))
         scope = _scope(path, mode) if path else None
@@ -119,7 +129,7 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
             finding = sandbox_refusal_hit(refused, path or host, program)
         audit.record_for(SANDBOX_AGENT, event="sandbox_deny", findings=[finding.to_dict()],
                          detail={"decision": "block", "tool_name": program or "program",
-                                 "tool_call_id": f"sandbox-refusal:{ts:.0f}:{pid}:{refused}", **_owned(_owner(owner_of_pid, pid))})
+                                 "tool_call_id": f"sandbox-refusal:{ts:.0f}:{pid}:{refused}", **_owned(_owner(owner_of_pid, pid, ts, now))}, at=ts)
         recorded += 1
     return recorded
 

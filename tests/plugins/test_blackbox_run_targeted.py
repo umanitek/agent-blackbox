@@ -1,5 +1,5 @@
 """The targeted-test wrapper refuses lists that would run the whole suite, pins its interpreter
-shows skip reasons and keeps to three workers on a Mac people work on (``plugins/blackbox/devtools/run_targeted.py``).
+shows skip reasons, carries the live switch and keeps to three workers on a Mac people work on (``plugins/blackbox/devtools/run_targeted.py``).
 
 Why: three times on 2026-12-12 an empty zsh glob handed ``scripts/run_tests.sh`` an empty
 ``--files`` list, and it ran the WHOLE repository suite (LES-146, LES-152). The runner also
@@ -11,6 +11,7 @@ runs the real suite.
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -75,6 +76,7 @@ def repo(tmp_path, monkeypatch):
     runner.write_text(textwrap.dedent(FAKE_RUNNER), encoding="utf-8")
     runner.chmod(0o755)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("BLACKBOX_LIVE_PROBES", raising=False)   # set when this file is itself part of a live run
     # The interpreter check is covered on its own below. Here it accepts anything.
     monkeypatch.setattr(run_targeted, "check_python", lambda python: None)
     return tmp_path
@@ -180,3 +182,90 @@ def test_a_worker_count_that_is_no_count_is_refused(repo, monkeypatch, asked):
     monkeypatch.setenv("HERMES_TEST_WORKERS", asked)
     assert _main(repo, "tests/plugins/test_blackbox_alpha.py") == run_targeted.REFUSED
     assert not (repo / "runner-args.txt").exists(), "the runner must not start"
+
+
+# ---------------------------------------------------------------- the live switch (LES-302)
+
+CANARY = "tests/plugins/test_blackbox_live_probes_reach.py"
+LIVE_SKIP = "real devices: runs only with BLACKBOX_LIVE_PROBES=1 (test VMs)"
+
+
+@pytest.fixture
+def live(repo, monkeypatch):
+    """The stand-in repository on a test VM, with the switch set."""
+    monkeypatch.setenv("FAKE_NAMES", "1")
+    monkeypatch.setenv("BLACKBOX_LIVE_PROBES", "1")
+    monkeypatch.setattr(run_targeted.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(run_targeted, "_vm_flag", lambda: "1")
+    return repo
+
+
+def test_a_live_test_that_skips_in_a_live_run_is_not_green(live, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_SKIP_REASON", LIVE_SKIP)
+    assert _main(live, "tests/plugins/test_blackbox_alpha.py") == 1
+    assert "live test skipped in a live run: tests/plugins/test_blackbox_alpha.py::test_skip" in capsys.readouterr().err
+
+
+def test_a_live_run_with_an_unrelated_skip_is_green(live):
+    assert _main(live, "tests/plugins/test_blackbox_alpha.py") == 0
+
+
+@pytest.mark.parametrize("asked", [None, "", "0"])
+def test_without_the_switch_a_live_test_may_skip_and_nothing_is_handed_over(live, monkeypatch, asked):
+    monkeypatch.setenv("FAKE_SKIP_REASON", LIVE_SKIP)
+    monkeypatch.delenv("BLACKBOX_LIVE_PROBES")
+    if asked is not None:
+        monkeypatch.setenv("BLACKBOX_LIVE_PROBES", asked)
+    assert _main(live, "tests/plugins/test_blackbox_alpha.py") == 0
+    assert "_blackbox_live_probes" not in (live / "runner-args.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("asked, guest", [
+    pytest.param("1", "0", id="a Mac people work on"),
+    pytest.param("1", "", id="a Mac that does not say"),
+    pytest.param("true", "1", id="a value the tests do not read"),
+])
+def test_a_live_run_that_must_not_or_can_not_work_is_refused(live, capsys, monkeypatch, asked, guest):
+    monkeypatch.setenv("BLACKBOX_LIVE_PROBES", asked)
+    monkeypatch.setattr(run_targeted, "_vm_flag", lambda: guest)
+    assert _main(live, "tests/plugins/test_blackbox_alpha.py") == run_targeted.REFUSED
+    assert "BLACKBOX_LIVE_PROBES" in capsys.readouterr().err
+    assert not (live / "runner-args.txt").exists(), "the runner must not start"
+
+
+def test_the_arguments_handed_over_switch_a_real_live_test_on_in_a_wiped_environment(live):
+    """Real pytest, started as the runner starts it: no variable of ours, only the arguments the wrapper gave."""
+    _main(live, "tests/plugins/test_blackbox_alpha.py")
+    handed = (live / "runner-args.txt").read_text(encoding="utf-8").split(" -- ", 1)[1].split()
+    arguments = [a for a in handed if not a.startswith("--junitxml")]
+    wiped = {"PATH": "/usr/bin:/bin", "HOME": str(live), "TMPDIR": str(live)}
+    ran = subprocess.run([sys.executable, "-m", "pytest", CANARY, "-q", *arguments], cwd=SCRIPT.parents[3], env=wiped,
+                         capture_output=True, text=True, encoding="utf-8", timeout=120, check=False)
+    assert "1 passed" in ran.stdout and "skipped" not in ran.stdout, ran.stdout + ran.stderr
+
+
+def test_a_live_test_skipped_for_another_reason_still_names_the_switch(tmp_path):
+    """Two skipif marks: pytest reports the first alone, which would hide the live test from the wrapper."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(textwrap.dedent("""
+        import os
+        import pytest
+        COMPILER = pytest.mark.skipif(True, reason="needs a compiler")
+        LIVE = pytest.mark.skipif(os.environ.get("BLACKBOX_LIVE_PROBES") != "1", reason="only with BLACKBOX_LIVE_PROBES=1")
+
+        @COMPILER
+        @LIVE
+        def test_live():
+            pass
+
+        @COMPILER
+        def test_not_live():
+            pass
+        """), encoding="utf-8")
+    report = tmp_path / "report.xml"
+    subprocess.run([sys.executable, "-m", "pytest", str(probe), "-q", "-p", "no:cacheprovider", *run_targeted.LIVE_ARGUMENTS,
+                    "-o", "junit_family=xunit1", f"--junitxml={report}"], cwd=SCRIPT.parents[3],
+                   env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)},
+                   capture_output=True, text=True, encoding="utf-8", timeout=120, check=False)
+    _files, skips = run_targeted.read_reports(tmp_path)
+    assert {skip.test: skip.not_live for skip in skips} == {"test_live": True, "test_not_live": False}

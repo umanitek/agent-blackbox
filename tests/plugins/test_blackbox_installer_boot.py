@@ -8,6 +8,7 @@ permissions, and registration runs in the install sequence.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -449,19 +450,17 @@ def test_on_a_small_machine_the_node_unit_caps_the_node_and_its_store_together(t
     """BB-PENDING-980c58 (live round 6): on 4 GB the store was killed by the machine's out-of-memory
     killer with 40 MB left. The unit carries the cap prepare_blackbox_dkg_process_environment chose
     (sync/process_limits.memory_cap); Oxigraph is the node's child, so one cgroup holds both."""
-    _register_boot_service(tmp_path, "Linux", extra=("BLACKBOX_DKG_MEMORY_HIGH_MB=2337", "BLACKBOX_DKG_MEMORY_MAX_MB=2922",
-                                                     _top_level_function("blackbox_dkg_memory_cap_lines")))
+    _register_boot_service(tmp_path, "Linux", extra=("BLACKBOX_DKG_MEMORY_MAX_MB=2922", _top_level_function("blackbox_dkg_memory_cap_lines")))
     lines = _unit_lines(tmp_path)
     service = lines[lines.index("[Service]"):lines.index("[Install]")]
-    assert "MemoryHigh=2337M" in service and "MemoryMax=2922M" in service
+    assert "MemoryMax=2922M" in service
 
 
 def test_a_capped_unit_keeps_the_node_alive_when_its_store_is_killed_and_bounds_its_arenas(tmp_path):
     """BB-028 (live round 6): systemd's default OOMPolicy=stop ends the whole unit when the kernel
     kills inside it, so a store killed at the cap took the node and its sync down. continue lets the
     node respawn its store and resume; glibc's arena limit keeps the store's anonymous memory small."""
-    _register_boot_service(tmp_path, "Linux", extra=("BLACKBOX_DKG_MEMORY_HIGH_MB=2142", "BLACKBOX_DKG_MEMORY_MAX_MB=2532",
-                                                     _top_level_function("blackbox_dkg_memory_cap_lines")))
+    _register_boot_service(tmp_path, "Linux", extra=("BLACKBOX_DKG_MEMORY_MAX_MB=2532", _top_level_function("blackbox_dkg_memory_cap_lines")))
     lines = _unit_lines(tmp_path)
     service = lines[lines.index("[Service]"):lines.index("[Install]")]
     assert "OOMPolicy=continue" in service
@@ -469,8 +468,52 @@ def test_a_capped_unit_keeps_the_node_alive_when_its_store_is_killed_and_bounds_
     assert "Restart=on-failure" in service, "a killed node itself still comes back"
 
 
+def test_a_4_gb_machine_without_swap_gets_a_hard_cap_and_nothing_that_stalls_the_node(tmp_path):
+    """BB-LINUX-158 (live, 4 GB, no swap): MemoryHigh stalled the node and its store together in the first sync,
+    with 870 MB free on the machine, until the node's supervisor killed the node. The real sizing helper on a
+    3,896 MB machine, through the installer's real sizing and unit functions."""
+    import os
+    import subprocess
+    import sys
+
+    from tests.plugins._blackbox_installer_shell import functions_with_callees
+
+    root = INSTALLER.parents[1]
+    helpers, venv = tmp_path / "helpers", tmp_path / "venv" / "bin"
+    helpers.mkdir()
+    venv.mkdir(parents=True)
+    (helpers / "blackbox-dkg-runtime-fingerprint.py").write_text(
+        "import importlib.util, sys\n"
+        f"spec = importlib.util.spec_from_file_location('real', {str(root / 'scripts' / 'blackbox-dkg-runtime-fingerprint.py')!r})\n"
+        "real = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(real)\n"
+        "real.process_limits.effective_memory_mb = lambda: 3896\nsys.exit(real.main())\n", encoding="utf-8")
+    (venv / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    (venv / "python").chmod(0o755)
+    stubs = {"ok", "warn"}
+    program = "\n".join([
+        "ok() { :; }", 'warn() { echo "$*" >&2; }',
+        functions_with_callees(_src(), ["prepare_blackbox_dkg_process_environment", "blackbox_dkg_memory_cap_lines"], provided=stubs),
+        "prepare_blackbox_dkg_process_environment || exit 1", "blackbox_dkg_memory_cap_lines"])
+    env = {**os.environ, "BLACKBOX_HELPER_DIR": str(helpers), "BLACKBOX_PLUGIN_DIR": str(root / "plugins" / "blackbox"),
+           "VENV_DIR": str(venv.parent), "BLACKBOX_DKG_HOME": str(tmp_path / "dkg"), "BLACKBOX_DKG_STORE_QUEUE_LIMIT": "512"}
+    env.pop("NODE_OPTIONS", None)
+    ran = subprocess.run(["bash", "-c", program], env=env, capture_output=True, text=True, timeout=60, check=False)
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.splitlines() == ["MemoryMax=2532M", "OOMPolicy=continue", "Environment=MALLOC_ARENA_MAX=2",
+                                       "Environment=DKG_CATCHUP_MAX_CONCURRENT_PEERS=1"], ran.stderr
+
+
+def test_a_capped_unit_reads_shared_memory_from_as_few_peers_as_the_installers_own_node(tmp_path):
+    """BB-LINUX-158 (live, 4 GB): the limit reached only the node the installer runs; the service ran on DKG's
+    default of 4, and shared-memory reads kept the verified download waiting for hours."""
+    chosen = re.search(r'^BLACKBOX_DKG_CATCHUP_MAX_CONCURRENT_PEERS="(\d+)"$', _src(), re.MULTILINE)[0]
+    _register_boot_service(tmp_path, "Linux", extra=("BLACKBOX_DKG_MEMORY_MAX_MB=2532", chosen, _top_level_function("blackbox_dkg_memory_cap_lines")))
+    lines = _unit_lines(tmp_path)
+    assert "Environment=DKG_CATCHUP_MAX_CONCURRENT_PEERS=1" in lines[lines.index("[Service]"):lines.index("[Install]")]
+
+
 def test_without_a_cap_the_node_unit_has_no_memory_lines(tmp_path):
     _register_boot_service(tmp_path, "Linux", extra=(_top_level_function("blackbox_dkg_memory_cap_lines"),))
     assert not [line for line in _unit_lines(tmp_path)
-                if line.startswith(("MemoryHigh=", "MemoryMax=", "OOMPolicy=", "Environment=MALLOC_ARENA_MAX="))]
+                if line.startswith(("MemoryHigh=", "MemoryMax=", "OOMPolicy=", "Environment=MALLOC_ARENA_MAX=", "Environment=DKG_CATCHUP_"))]
 

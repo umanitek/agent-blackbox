@@ -68,6 +68,25 @@ def test_status_unprotected_names_claude_code_found_without_blackboxs_hooks(tmp_
     assert HEADLINE in done.stdout and COMMAND in done.stdout, done.stdout + done.stderr
 
 
+def test_status_unprotected_names_codex_whose_hooks_wait_for_the_persons_trust(tmp_path):
+    """Seen on a fresh Linux install of 1.10.0: Codex was hooked but its hooks not yet trusted, so none ran. The full
+    status said NOT protected; ``--unprotected`` (and so an install's last lines) printed nothing."""
+    machine = _machine(tmp_path, claude=False)
+    (machine["home"] / ".codex").mkdir()
+
+    def blackbox(*words: str) -> str:
+        done = subprocess.run([str(machine["hermes"]), "blackbox", *words], capture_output=True, text=True, timeout=240,
+                              env=_env(machine), cwd="/", check=False, stdin=subprocess.DEVNULL)
+        assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+
+    blackbox("attach", "--all")
+    assert "!! Codex: trust-required" in blackbox("status")   # the control: hooked, and the full list says it
+    said = blackbox("status", "--unprotected")
+    assert "NOT protected" in said and "Codex: trust-required" in said and "/hooks" in said, said
+    assert "coding agents:" not in said and COMMAND not in said, said   # only that; attaching again would not help
+
+
 def test_with_no_unprotected_agent_status_unprotected_says_nothing(tmp_path):
     machine = _machine(tmp_path, claude=False)
     done = subprocess.run([str(machine["hermes"]), "blackbox", "status", "--unprotected"], capture_output=True, text=True,

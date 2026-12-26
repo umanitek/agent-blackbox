@@ -165,9 +165,8 @@ def _owner_client(tty: TextIO, not_running: str = NOT_RUNNING) -> Any:
     sdk = bundled_sdk.client()
     try:
         bb = bundled_sdk.connect()
-    except sdk.errors.EngineTooOld as old:   # a running engine older than this command (restart it after an upgrade)
-        print(f"Blackbox's running engine is older than this command: {old.message}. Restart it (blackbox dashboard) "
-              "and try again.", file=tty)
+    except sdk.errors.BlackboxError as unusable:   # too old, or another program on its port (BB-201)
+        print(f"Blackbox's engine: {bundled_sdk.why_unusable(unusable)}.", file=tty)
         return None
     if not bb.running:
         # WHY the reason connect() recorded, not health(): a second request to an engine that timed out waits again

@@ -148,6 +148,7 @@ def register(app: Any) -> None:
     agent_hooks.on_sandbox_refusal(_ask_on_refusal)
     # A refusal's note says how the agent goes on once the person allows it (DEC-257): asked now, or at the next start.
     agent_hooks.answer_retry_with(shields.permission_retry_route)
+    agent_hooks.name_folder_rules_with(shields.folder_rule_on)   # and names the person's folder rule when that is why
     _keep_path_block(app)
     # A sandboxed run's refused Docker connect is judged by the profile it started with: this
     # process runs OUTSIDE the sandbox and sees the live socket, never the mask (KI-685).

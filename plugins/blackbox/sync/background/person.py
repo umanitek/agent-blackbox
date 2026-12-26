@@ -7,7 +7,9 @@ Usage (the CLI's ``sync`` handler)::
 
 When an engine answers (the bundled SDK client's owner connection), the command asks ``threats.sync`` and follows the
 job: one sync at a time (R2), shown by the dashboard as the job it is. It returns 0 when the job is done; when it
-failed, 2 with ``--require-rules`` (as installers read it) else 1.
+failed, or the first download is still arriving (said as "not finished"), 2 with ``--require-rules`` (as installers
+read it) else 1. ``--timeout`` is how long the person waits: at its end the command returns, saying the sync still runs
+in the engine, which carries it on.
 
 The WORKER always syncs in this process: the engine's child is told by the ``--worker`` flag the engine passes
 (``argv.network_sync_argv``), and — so an engine still running older code during an upgrade, whose child has no flag,
@@ -22,8 +24,8 @@ import threading
 import time
 from typing import Any, Optional
 
-#: How often the job is asked again, and how long past ``--timeout`` it is followed.
-POLL_SECONDS, FOLLOW_MARGIN_SECONDS = 2.0, 120.0
+#: How often the job is asked again.
+POLL_SECONDS = 2.0
 
 
 def person_sync(args: argparse.Namespace) -> int:
@@ -61,29 +63,53 @@ def _through_engine(args: argparse.Namespace) -> Optional[int]:
         bb = bundled_sdk.connect()
     except sdk.errors.EngineTooOld:   # an engine older than this command: sync here, as with no engine
         return None
+    except sdk.errors.BlackboxError as stranger:   # another program on the engine's port (BB-201): the same, and said
+        print(f"Blackbox's engine: {bundled_sdk.why_unusable(stranger)}. Syncing here instead.")
+        return None
     if not bb.running or bb.scope != "owner":
         return None
+    started = time.time()
     try:
         job = bb.threats.sync()
         print(f"Syncing through the running Blackbox engine (job {job.id})…", flush=True)
-        job = _followed(bb, job, deadline=time.monotonic() + int(getattr(args, "timeout", 3600)) + FOLLOW_MARGIN_SECONDS)
+        job = _followed(bb, job, deadline=time.monotonic() + int(getattr(args, "timeout", 3600)))
     except sdk.errors.BlackboxError as refused:
         print(f"Blackbox sync: the engine refused it ({refused.message}).")
         return 2 if getattr(args, "require_rules", False) else 1
+    _say_if_followed_again(since=started)
     if job.state == "done":
         print("Blackbox sync: done.")
         return 0
+    if job.state == "failed" and _first_download_arriving():
+        print("Blackbox sync: not finished. The verified graph's first download is still arriving; "
+              "`blackbox status` shows how it goes.")
+        return 2 if getattr(args, "require_rules", False) else 1
     print(f"Blackbox sync: {'still running in the engine' if job.state == 'running' else 'failed'}"
           f"{f' ({job.error_code})' if job.error_code else ''}; `blackbox status` shows how it goes.")
     return 2 if getattr(args, "require_rules", False) else 1
 
 
+def _say_if_followed_again(*, since: float) -> None:
+    """Tell the person the engine's sync subscribed the node again: its own words went to the engine's log."""
+    from ...kernel.config import load_blackbox_config
+    from .. import state
+    if state.followed_again_since(load_blackbox_config().context_graph_id, since):
+        print(state.FOLLOWED_AGAIN)
+
+
+def _first_download_arriving() -> bool:
+    """Whether this machine's verified graph is still on its first download (the engine shares this home)."""
+    from ... import ruleset
+    from ...kernel.config import load_blackbox_config
+    return ruleset.live.first_load.still_loading(load_blackbox_config().context_graph_id)
+
+
 def _followed(bb: Any, job: Any, *, deadline: float) -> Any:
     pause = threading.Event()
     while job.state == "running" and time.monotonic() < deadline:
-        pause.wait(POLL_SECONDS)
+        pause.wait(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
         job = bb.jobs.get(job.id)
     return job
 
 
-__all__ = ["FOLLOW_MARGIN_SECONDS", "POLL_SECONDS", "person_sync"]
+__all__ = ["POLL_SECONDS", "person_sync"]

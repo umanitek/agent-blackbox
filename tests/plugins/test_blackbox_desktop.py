@@ -79,9 +79,11 @@ def test_the_alert_says_blocked_only_when_the_hook_blocked(sent):
 
 
 def test_a_hermes_without_plugin_events_is_a_quiet_no_op(monkeypatch):
-    monkeypatch.setitem(sys.modules, "hermes_cli.plugin_events", None)   # import fails as on an old Hermes
-    assert desktop._broadcast() is None
-    desktop.announce_findings("pre_tool_call", [_finding_dict()], {"decision": "block"})   # no raise
+    with monkeypatch.context() as old_hermes:   # undone before the shared teardown looks for a real window server
+        old_hermes.setitem(sys.modules, "tui_gateway.server", sys)   # loaded, so the import below is what decides
+        old_hermes.setitem(sys.modules, "hermes_cli.plugin_events", None)   # import fails as on an old Hermes
+        assert desktop._broadcast() is None
+        desktop.announce_findings("pre_tool_call", [_finding_dict()], {"decision": "block"})   # no raise
 
 
 def test_a_failing_broadcast_never_reaches_the_tool_call(monkeypatch, caplog):

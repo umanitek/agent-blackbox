@@ -16,7 +16,10 @@ why:
 - process fork/exec/info, signals and pseudo-terminals: an agent runs and stops its own programs;
 - sysctl-read: node, cargo, python and clang abort without it;
 - POSIX semaphores: Python's multiprocessing;
-- the three Mach services in :data:`STRICT_MACH`.
+- the five Mach services in :data:`STRICT_MACH`;
+- Blackbox's own made-up names (:func:`_own_names`), which no service answers. WHY: the launcher marks each launch by
+  refusing it ONE of them, and Blackbox knows an agent by the one it is refused. With every name refused, any older
+  launch's record answered for the agent, so Block mode refused all it did, and its smart-ports id was wrong (BB-338).
 
 Opt-in for now: the permission ``unlisted-system-services`` is allowed by default (the profile stays
 allow-default). Refused, the profile is strict. DEC-198: it becomes the default after the VM round
@@ -38,6 +41,11 @@ PERMISSION = "unlisted-system-services"
 STRICT_MACH = (
     "com.apple.system.opendirectoryd.libinfo",   # user and group lookups: ssh says "No user exists for uid" without it
     "com.apple.TrustEvaluationAgent",            # some https chains: curl (60) "unable to get local issuer certificate"
+    "com.apple.trustd.agent",                     # macOS's certificate check: Codex reaches no server without it (BB-338)
+    # Codex asks it before it trusts any server: without it every connection to its model failed (BB-352). It is the
+    # keychain's door too: the "keychain" permission's own refusal comes later in the profile and wins, so it opens the
+    # keychain only where that permission does, as in the allow-default profile.
+    "com.apple.SecurityServer",
     "com.apple.bsd.dirhelper",                   # the xcrun shims (git, python3, cc, make) find their cache folders
 )
 #: Looked up by nearly every program and harmless when refused (measured): refused WITHOUT a report,
@@ -46,6 +54,13 @@ QUIET_MACH = ("com.apple.logd", "com.apple.system.notification_center", "com.app
 #: What the strict profile allows beyond Mach (see the module doc).
 STRICT_OPERATIONS = ("file*", "process-fork", "process-exec*", "process-info*", "signal", "network*", "sysctl-read",
                      "pseudo-tty", "ipc-posix-sem*")
+
+
+def _own_names() -> str:
+    """The filters for the names Blackbox marks a launch with. The launcher adds its refusals after them: last match wins."""
+    from .launch.smart_ports import AGENT_MARK   # lazy, both: they import the profile, which imports this module
+    from .launchers import LAUNCH_PROBE_PREFIX
+    return " ".join(f'(global-name-prefix "{name}")' for name in (LAUNCH_PROBE_PREFIX, AGENT_MARK))
 
 
 def strict_lines(allowances: Allowances) -> list[str]:
@@ -58,6 +73,7 @@ def strict_lines(allowances: Allowances) -> list[str]:
     return [f'(deny default (with message "{REFUSAL_TAG}{PERMISSION}"))',
             f"(allow {' '.join(STRICT_OPERATIONS)})",
             f"(allow mach-lookup (global-name {names}))",
+            f"(allow mach-lookup {_own_names()})",
             f"(deny mach-lookup (global-name {quiet}) (with no-report))",
             "(deny system-info (with no-report))"]
 

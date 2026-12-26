@@ -45,12 +45,15 @@ export class NetworkSsh extends Namespace {
 export class NetworkFreeze extends Namespace {
   get(): Promise<m.FreezeStatus> { return this.fetchOne(op("shields.network.freeze")); }
   /** Freeze this machine now (at once): only approved SSH keys and the organisation's addresses stay reachable.
-   * `reason` is shown with the freeze; `autoReleaseSeconds` lifts it by itself after that long (0 never). */
+   * `reason` is shown with the freeze; `autoReleaseSeconds` lifts it by itself after that long (0 never).
+   * `applied` means the freeze was asked: the answer's `agents_paused` and `network` say what it does now (a Mac can
+   * not close its network yet: `not_supported`). */
   start(options: { reason?: string; autoReleaseSeconds?: number } = {}): Promise<Change<m.FreezeStatus>> {
     return this.change(op("shields.network.freeze_machine"), { reason: options.reason ?? "",
                                                                auto_release_seconds: options.autoReleaseSeconds ?? 0 });
   }
-  /** Lift the freeze: with the organisation's release code, or the person's own yes (that waits for them). */
+  /** Lift the freeze: with the organisation's release code, or the person's own yes (that waits for them). While the
+   * system protection helper holds the freeze the answer is still `frozen`: read `get()` until it is not. */
   lift(options: { releaseCode?: string } = {}): Promise<Change<m.FreezeStatus>> {
     return this.change(op("shields.network.unfreeze"),
                        options.releaseCode ? { by: "code", release_code: options.releaseCode } : { by: "local" });

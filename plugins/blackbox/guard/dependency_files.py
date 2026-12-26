@@ -48,12 +48,12 @@ def record_notes(notes: list[str], tool_name: str, session_id: Optional[str]) ->
 def before_call(cfg: BlackboxConfig, rules: Any, tool_name: str, args: Any, notes: list[str]) -> list[detection.Finding]:
     """The dependency-file findings for one call before it runs; what could not be checked is
     added to *notes* (the caller says it on its session)."""
-    findings = detection.check_dependency_write(tool_name, args, rules)
+    written = detection.check_dependency_write(tool_name, args, rules)
     check = detection.check_install_files(tool_name, args, rules)
     if reads_graph_directly(cfg) and check.files_read:
         check.notes.append(DIRECT_BACKEND_NOTE)
-    notes += check.notes
-    return findings + check.findings
+    notes += written.notes + check.notes
+    return written.findings + check.findings
 
 
 def after_check(cfg: BlackboxConfig, tool_name: str, args: Any, cwd: str) -> detection.DependencyCheck:
@@ -62,7 +62,9 @@ def after_check(cfg: BlackboxConfig, tool_name: str, args: Any, cwd: str) -> det
     command) and what could not be read. Ordinary calls cost a parse of the command."""
     with action_context.working_in(cwd):
         check = detection.check_landed(tool_name, args, lambda: graph_rules.detection_rules(cfg, tool_name, args)[0])
-    check.findings = reporting._flag_worthy(cfg, check.findings, shields.snapshot()) if check.findings else []
+    if check.findings:
+        worthy = reporting._flag_worthy(cfg, detection.with_others(check.findings), shields.snapshot())
+        check.findings = detection.one_each(check.findings, worthy, [], [])[0]
     return check
 
 

@@ -178,8 +178,10 @@ def decide(label: Optional[str], *, scope: str, program: str, signer: str, pid: 
         return Label(PREFIX + name)
     if row is not None:
         _record_high(name, program)
-        return Label(refusal=(403, "agent_not_trusted", f"custom:{name} is bound to another program"))
-    return Label(refusal=(403, "agent_not_trusted", f"custom:{name} is not registered (the owner's programs register a name)"))
+        return Label(refusal=(403, "agent_not_trusted", f"custom:{name} is bound to another program. Use another "
+                              f"name, or free this one with `blackbox forget-agent {name}`"))
+    return Label(refusal=(403, "agent_not_trusted", f"custom:{name} is not registered. Register it first: "
+                          "one check under the name by the same program with the owner's client (connect() without as_agent)"))
 
 
 def bound() -> dict[str, dict]:

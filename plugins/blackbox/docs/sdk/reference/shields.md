@@ -702,10 +702,13 @@ Example answer:
   "effective_level": "",
   "enabled": false,
   "freeze": {
+    "agents_paused": false,
     "auto_release_at": 0,
+    "detail": "",
     "frozen": false,
     "in_effect": false,
     "level": "",
+    "network": "",
     "organisation": "",
     "reason": "",
     "since": 0
@@ -957,10 +960,13 @@ Example answer:
 
 ```json
 {
+  "agents_paused": false,
   "auto_release_at": 0,
+  "detail": "",
   "frozen": false,
   "in_effect": false,
   "level": "",
+  "network": "",
   "organisation": "",
   "reason": "",
   "since": 0
@@ -986,10 +992,13 @@ Example answer:
 
 ```json
 {
+  "agents_paused": false,
   "auto_release_at": 0,
+  "detail": "",
   "frozen": false,
   "in_effect": false,
   "level": "",
+  "network": "",
   "organisation": "",
   "reason": "",
   "since": 0
@@ -1393,10 +1402,13 @@ Example answer:
   "effective_level": "",
   "enabled": false,
   "freeze": {
+    "agents_paused": false,
     "auto_release_at": 0,
+    "detail": "",
     "frozen": false,
     "in_effect": false,
     "level": "",
+    "network": "",
     "organisation": "",
     "reason": "",
     "since": 0
@@ -1501,10 +1513,13 @@ Example answer:
   "effective_level": "",
   "enabled": false,
   "freeze": {
+    "agents_paused": false,
     "auto_release_at": 0,
+    "detail": "",
     "frozen": false,
     "in_effect": false,
     "level": "",
+    "network": "",
     "organisation": "",
     "reason": "",
     "since": 0
@@ -1761,10 +1776,13 @@ Example answer:
   "effective_level": "",
   "enabled": false,
   "freeze": {
+    "agents_paused": false,
     "auto_release_at": 0,
+    "detail": "",
     "frozen": false,
     "in_effect": false,
     "level": "",
+    "network": "",
     "organisation": "",
     "reason": "",
     "since": 0
@@ -1885,10 +1903,13 @@ Example answer:
 
 ```json
 {
+  "agents_paused": false,
   "auto_release_at": 0,
+  "detail": "",
   "frozen": false,
   "in_effect": false,
   "level": "",
+  "network": "",
   "organisation": "",
   "reason": "",
   "since": 0

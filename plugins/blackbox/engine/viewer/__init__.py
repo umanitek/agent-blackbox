@@ -190,8 +190,9 @@ def _fact_value(label: str, value: str, mono: bool) -> str:
 
 
 def freeze(status: models.FreezeStatus) -> models.FreezeStatus:
-    """No reason (the words whoever froze the machine wrote) and no organisation (whose fleet this machine is in)."""
-    return dataclasses.replace(status, reason="", organisation="")
+    """No reason (the words whoever froze the machine wrote), no organisation (whose fleet this machine is in) and no
+    detail (it can carry the helper's own error text)."""
+    return dataclasses.replace(status, reason="", organisation="", detail="")
 
 
 def public_list(row: models.PublicList) -> models.PublicList:

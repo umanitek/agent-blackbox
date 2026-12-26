@@ -202,7 +202,7 @@
     var host = document.getElementById("ssh-freeze"); host.textContent = "";
     if (!f || !f.frozen) { host.appendChild(button("Freeze this machine", function () { change(function (bb) { return bb.shields.network.freeze.start(); }); })); return; }
     host.appendChild(el("div", "alert", "Frozen since " + when(f.since) + " — " + String(f.reason || "") + (f.organisation ? " · by " + String(f.organisation) : "")));
-    if (!f.in_effect) host.appendChild(el("div", "alert", "The freeze is not confirmed in effect on this machine."));
+    if (!f.in_effect) host.appendChild(el("div", "alert", String(f.detail || "The freeze is not confirmed in effect on this machine.")));
     if (f.level === "trusted") { host.appendChild(button("Unfreeze", function () { change(function (bb) { return bb.shields.network.freeze.lift(); }); })); return; }
     host.appendChild(el("div", "muted", "Only your organisation can lift this freeze, or its release code:"));
     var code = el("input"); code.placeholder = "Release code";

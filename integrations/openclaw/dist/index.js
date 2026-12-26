@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:a4c9836cdcae4aea1c7790582147ce1d49800b7d920288a15b42dc84fc768813 */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:719f0698f8f54b9e839b39f6f3f4d34336d7b65f233711b068c6dca29a727679 */
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -95,7 +95,7 @@ var init_owner_group = __esm({
 });
 
 // ../../plugins/blackbox/sdk/typescript/dist/platform/runner_lookup.js
-import { execFileSync as execFileSync2 } from "node:child_process";
+import { execFile, execFileSync as execFileSync2 } from "node:child_process";
 import { createHash as createHash5 } from "node:crypto";
 import * as fs4 from "node:fs";
 import * as path3 from "node:path";
@@ -191,25 +191,66 @@ function runLookup(home, args) {
   if (!lookupInstalled(home))
     return null;
   try {
-    const out = execFileSync2(recordedInterpreter(folder), ["-I", "-S", path3.join(folder, LOOKUP_FILE), ...args], {
-      encoding: "utf8",
-      timeout: LOOKUP_TIMEOUT_MS,
-      stdio: ["ignore", "pipe", "ignore"],
-      env: { PATH: "/usr/bin:/bin" }
-    });
+    return parsed(execFileSync2(recordedInterpreter(folder), commandLine(folder, args), { encoding: "utf8", timeout: LOOKUP_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"], env: ENV }));
+  } catch {
+    return null;
+  }
+}
+function commandLine(folder, args) {
+  return ["-I", "-S", path3.join(folder, LOOKUP_FILE), ...args];
+}
+function parsed(out) {
+  try {
     return JSON.parse(out.trim().split("\n").pop() || "null");
   } catch {
     return null;
   }
 }
-var LOOKUP_TIMEOUT_MS, RECORD_FILE3, LOOKUP_FILE, HASHES_KEY, MAX_HASH_BYTES, hashed;
+function runLookupInTime(home, args, timeoutMs) {
+  const folder = path3.join(home, "agent-hooks");
+  if (!lookupInstalled(home))
+    return Promise.resolve(null);
+  return new Promise((resolve3) => {
+    const running = [];
+    const timers = [];
+    const finish = (answer) => {
+      resolve3(answer);
+      timers.forEach(clearTimeout);
+      for (const child of running)
+        child.kill("SIGKILL");
+    };
+    let waiting = 0;
+    const ended = (answer) => {
+      waiting -= 1;
+      if (answer !== null || waiting === 0)
+        finish(answer);
+    };
+    const start = () => {
+      waiting += 1;
+      try {
+        const child = execFile(recordedInterpreter(folder), commandLine(folder, args), { encoding: "utf8", env: ENV }, (error, out) => ended(error ? null : parsed(out)));
+        child.stdin?.end();
+        running.push(child);
+      } catch {
+        ended(null);
+      }
+    };
+    timers.push(setTimeout(() => finish(TIMED_OUT), timeoutMs));
+    if (timeoutMs > LOOKUP_TIMEOUT_MS)
+      timers.push(setTimeout(start, LOOKUP_TIMEOUT_MS));
+    start();
+  });
+}
+var LOOKUP_TIMEOUT_MS, TIMED_OUT, RECORD_FILE3, LOOKUP_FILE, ENV, HASHES_KEY, MAX_HASH_BYTES, hashed;
 var init_runner_lookup = __esm({
   "../../plugins/blackbox/sdk/typescript/dist/platform/runner_lookup.js"() {
     "use strict";
     init_owner_group();
     LOOKUP_TIMEOUT_MS = 2e3;
+    TIMED_OUT = /* @__PURE__ */ Symbol("timed out");
     RECORD_FILE3 = "judge-here.json";
     LOOKUP_FILE = "dashboard_lookup.py";
+    ENV = { PATH: "/usr/bin:/bin" };
     HASHES_KEY = "interpreter_hashes";
     MAX_HASH_BYTES = 256 * 1024 * 1024;
     hashed = /* @__PURE__ */ new Map();
@@ -307,8 +348,8 @@ function startedAt(pid, root = PROC_ROOT, ticksPerSecond = 100) {
     return null;
   }
 }
-function listeningMarks(port, home) {
-  const answer = runLookup(home, ["--marks", String(port)]);
+function listeningMarks(port, home, ask = runLookup) {
+  const answer = ask(home, ["--marks", String(port)]);
   const marks = answer?.marks;
   if (!Array.isArray(marks))
     return null;
@@ -341,8 +382,8 @@ __export(macos_exports, {
   listenerOf: () => listenerOf,
   lookupInstalled: () => lookupInstalled
 });
-function listenerOf(port, home) {
-  const answer = runLookup(home, [String(port)]);
+function listenerOf(port, home, ask = runLookup) {
+  const answer = ask(home, [String(port)]);
   return Number.isInteger(answer?.pid) && Number.isInteger(answer?.start) ? { pid: answer.pid, start: answer.start } : null;
 }
 var init_macos = __esm({
@@ -1458,13 +1499,13 @@ function programIndex(words2) {
     }
     const name = baseName2(words2[index]);
     if (!Object.hasOwn(WRAPPERS, name)) return index;
-    const takesValue = WRAPPERS[name];
+    const takesValue2 = WRAPPERS[name];
     let valueFirst = TAKES_VALUE_FIRST.has(name);
     index += 1;
     while (index < words2.length && (words2[index].startsWith("-") || valueFirst || name === "env" && words2[index].includes("="))) {
       const word = words2[index];
       if (!word.startsWith("-") && !(name === "env" && word.includes("="))) valueFirst = false;
-      index += takesValue.includes(word) ? 2 : 1;
+      index += takesValue2.includes(word) ? 2 : 1;
     }
   }
   return index;
@@ -1604,107 +1645,164 @@ function shapesOf(command) {
   return SHAPE_ORDER.filter((shape) => found.has(shape));
 }
 
+// src/managerSpellings.ts
+var VERSIONED = /^(pip|gem)\d+(?:\.\d+)*$/;
+var NPM_WORDS = {
+  "install": "ad add i in ins inst insta instal isnt isnta isntal isntall",
+  "install-test": "install-t install-te install-tes it",
+  "install-ci-test": "cit sit si install-ci install-ci- install-ci-t install-ci-te install-ci-tes clean-install- clean-install-t clean-install-te clean-install-tes clean-install-test",
+  "ci": "clean-install install-cl install-cle install-clea install-clean isntall- isntall-c isntall-cl isntall-cle isntall-clea isntall-clean ic",
+  "update": "u ud udp udpa udpat udpate up upd upda updat upg upgr upgra upgrad upgrade",
+  "exec": "exe x",
+  "init": "cr cre crea creat create ini inn inni innit",
+  "link": "lin ln"
+};
+var NPM_VERBS = new Map(Object.entries(NPM_WORDS).flatMap(([name, words2]) => words2.split(" ").map((word) => [word, name])));
+var GEM_VERBS = [["install", "ins"], ["update", "up"], ["exec", "ex"]];
+var wordSet = (words2) => new Set(words2.trim().split(/\s+/));
+var NPM_VALUES = wordSet(
+  "_auth access also audit-level auth-type before browser ca cache cache-max cache-min cafile call cert cidr cpu depth diff diff-dst-prefix diff-src-prefix diff-unified editor expect-result-count fetch-retries fetch-retry-factor fetch-retry-maxtimeout fetch-retry-mintimeout fetch-timeout git globalconfig heading https-proxy include init-author-email init-author-name init-author-url init-license init-module init-type init-version init.author.email init.author.name init.author.url init.license init.module init.version install-strategy key libc local-address location lockfile-version loglevel logs-dir logs-max maxsockets message node-gyp node-options noproxy omit only os otp pack-destination package prefix preid provenance-file proxy registry replace-registry-host save-prefix sbom-format sbom-type scope script-shell searchexclude searchlimit searchopts searchstaleness shell tag tag-version-prefix umask user-agent userconfig viewer which workspace "
+);
+var NPM_SHORT_VALUES = wordSet("C L c m w reg enjoy-by");
+var FLAG_VALUES = wordSet("true false always");
+var VALUE_OPTIONS = new Map(Object.entries({
+  pnpm: "-C --dir --filter -F --filter-prod --reporter --loglevel --registry --store-dir --virtual-store-dir --global-dir --global-bin-dir --config-dir --modules-dir --lockfile-dir --cache-dir --state-dir --userconfig --prefix --package --allow-build --network-concurrency --child-concurrency --workspace-concurrency --node-linker --hoist-pattern --public-hoist-pattern --resolution-mode --package-import-method --use-node-version --tag --otp --cpu --os --libc --fetch-retries --fetch-timeout --minimum-release-age --save-catalog-name --proxy --https-proxy",
+  yarn: "--cwd --cache-folder --modules-folder --global-folder --preferred-cache-folder --link-folder --mutex --registry --prefix --use-yarnrc --network-concurrency --network-timeout --proxy --https-proxy --otp --tag --access --mode --package",
+  bun: "--cwd --registry --cache-dir --backend --concurrent-scripts --network-concurrency --omit --filter --ca --cafile --cpu --os --linker --minimum-release-age --package",
+  deno: "-c --config --import-map --lock --root -n --name --cert -L --log-level --seed --location",
+  pip: "-r --requirement -c --constraint -e --editable -t --target --platform --python-version --implementation --abi --root --prefix --src --upgrade-strategy --install-option --global-option --build-option -C --config-settings --config-setting --no-binary --only-binary --progress-bar -i --index-url --extra-index-url -f --find-links --log --proxy --retries --timeout --exists-action --trusted-host --cert --client-cert --cache-dir --use-feature --use-deprecated --python --report --group --keyring-provider --root-user-action --resume-retries --uploaded-prior-to",
+  uv: "-r --requirements --requirement -c --constraints --constraint -e --editable -m --marker --optional --group --only-group --no-group --bounds --rev --tag --branch --extra --no-extra --package --script --no-install-package --index --default-index -i --index-url --extra-index-url -f --find-links --index-strategy --keyring-provider -P --upgrade-package --upgrade-group --resolution --prerelease --prerelease-package --fork-strategy --exclude-newer --exclude-newer-package --no-sources-package --reinstall-package --link-mode -C --config-setting --config-settings --config-settings-package --no-build-isolation-package --no-build-package --no-binary-package --cache-dir --refresh-package -p --python --color --allow-insecure-host --directory --project --config-file --env-file --python-platform --python-version -t --target --prefix -b --build-constraints --overrides --override --excludes --torch-backend --no-binary --only-binary --with-requirements --with-editable --from",
+  pipx: "--python -i --index-url --pip-args --suffix --preinstall --spec --backend --fetch-python",
+  pipenv: "--python -i --index --extra-pip-args --pypi-mirror --categories -r --requirements -e --editable",
+  poetry: "-C --directory -P --project -G --group -E --extras --python --platform --source --markers --with --without --only -e --editable",
+  pdm: "-p --project -c --config -G --group -L --lockfile --venv -e --editable --override",
+  rye: "--features --git --path --url --tag --branch --rev --pyproject -p --python --include-dep --extra-requirement --pin",
+  cargo: "-Z -C --config --color --index --registry --git --branch --tag --rev --path --root --message-format --bin --example -F --features -j --jobs --profile --target --target-dir --rename -m --manifest-path -p --package --base --lockfile-path",
+  go: "-C -mod -modfile -overlay -p -ldflags -gcflags -asmflags -tags -toolexec -exec -compiler -installsuffix -pkgdir -buildmode -pgo -covermode -coverpkg -gccgoflags -o",
+  gem: "--platform -v --version -i --install-dir -n --bindir --build-root -P --trust-policy --without -B --bulk-threshold -s --source --config-file --target-rbconfig -C --system --gem",
+  brew: "--cc --env --appdir --fontdir --language --bottle-arch --only-json",
+  bundle: "--gemfile --path --with --without -j --jobs --retry -g --group -s --source -v --version --git --branch --ref --glob"
+}).map(([manager, options2]) => [manager, wordSet(options2)]));
+var VALUE_ONLY_UNDER = /* @__PURE__ */ new Map([["uv", /* @__PURE__ */ new Map([
+  ["--no-binary", wordSet("pip")],
+  ["--only-binary", wordSet("pip")],
+  ["-m", wordSet("add")],
+  ["--script", wordSet("add remove sync lock export tree")]
+])]]);
+var COMMON_FLAGS = wordSet("-q --quiet -s --silent -v -vv --verbose -V --version -h --help -g --global -y --yes -n --offline --locked --frozen --debug");
+var RUNNERS = /* @__PURE__ */ new Map([["npx", "npm"], ["pnpx", "pnpm"], ["bunx", "bun"], ["uvx", "uv"]]);
+var PACKAGE_OPTIONS = new Map(Object.entries({
+  npm: "-p --package",
+  pnpm: "--package",
+  yarn: "-p --package",
+  bun: "-p --package",
+  uv: "--from",
+  pipx: "--spec",
+  gem: "-g --gem"
+}).map(([manager, options2]) => [manager, wordSet(options2)]));
+function program2(word) {
+  const name = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
+  return VERSIONED.exec(name)?.[1] ?? name;
+}
+function verb(manager, word) {
+  const said = word.toLowerCase();
+  if (manager === "npm") return NPM_VERBS.get(said) ?? said;
+  if (manager !== "gem") return said;
+  if (said === "i") return "install";
+  return GEM_VERBS.find(([name, shortest]) => said.startsWith(shortest) && name.startsWith(said))?.[0] ?? said;
+}
+function npmTakesValue(word) {
+  const name = word.replace(/^-+/, "");
+  if (NPM_SHORT_VALUES.has(name) || NPM_VALUES.has(name)) return true;
+  if (word.startsWith("--") || !new RegExp("^\\p{L}+$", "u").test(name) || name === "desc") return false;
+  let pending = false;
+  for (const letter of name) pending = !pending && NPM_SHORT_VALUES.has(letter);
+  return pending;
+}
+function takesValue(manager, word, command = "") {
+  const owner = RUNNERS.get(manager) ?? manager;
+  if (word.includes("=") || !word.startsWith("-")) return false;
+  if (owner === "npm") return npmTakesValue(word);
+  const only = VALUE_ONLY_UNDER.get(owner);
+  const options2 = new Set([...VALUE_OPTIONS.get(owner) ?? []].filter((option) => only?.get(option)?.has(command) ?? true));
+  if (owner === "go") return options2.has(word) || options2.has(word.replace("--", "-"));
+  return options2.has(word) || new RegExp("^-\\p{L}{2,}$", "u").test(word) && options2.has(`-${word.at(-1)}`) && ![...word.slice(1, -1)].some((letter) => options2.has(`-${letter}`));
+}
+function namesPackage(manager, option) {
+  return PACKAGE_OPTIONS.get(RUNNERS.get(manager) ?? manager)?.has(option) ?? false;
+}
+function verbAt(manager, words2, start, verbs) {
+  let at = start;
+  if (manager === "cargo" && /^\+./s.test(words2[at] ?? "")) at += 1;
+  const isVerb = (index) => index < words2.length && verbs.has(verb(manager, words2[index]));
+  while (at < words2.length && words2[at].startsWith("-")) {
+    const word = words2[at];
+    const valued = takesValue(manager, word) || (manager === "npm" || manager === "pnpm") && FLAG_VALUES.has(words2[at + 1] ?? "");
+    const unknown = !word.includes("=") && !COMMON_FLAGS.has(word);
+    at += valued || unknown && !isVerb(at + 1) && isVerb(at + 2) ? 2 : 1;
+  }
+  return Math.min(at, words2.length);
+}
+
 // src/dependencyInstalls.ts
 var MANAGER_WORD = /(?<![\p{L}\p{N}_])(?:pip|uv|uvx|pipx|npm|pnpm|yarn|bun|bunx|npx|cargo|gem|brew)/iu;
-var PIP = /^pip(?:\d+(?:\.\d+)*)?(?=\n?$)/;
 var PYTHON = /^python(?:\d+(?:\.\d+)*)?(?=\n?$)/;
 var MANAGERS = {
   pip: { install: "pypi" },
   uv: { add: "pypi" },
   uvx: { "": "pypi" },
   pipx: { install: "pypi", run: "pypi" },
-  npm: { install: "npm", i: "npm", add: "npm" },
-  pnpm: { add: "npm", dlx: "npm" },
+  // npm and gem by their full names: every shortening and misspelling they take is `verb`'s.
+  npm: { install: "npm", "install-test": "npm", "install-ci-test": "npm", update: "npm", link: "npm", exec: "npm" },
+  pnpm: { add: "npm", install: "npm", i: "npm", update: "npm", up: "npm", upgrade: "npm", dlx: "npm" },
   yarn: { add: "npm", dlx: "npm" },
   bun: { add: "npm", install: "npm", i: "npm" },
   npx: { "": "npm" },
   bunx: { "": "npm" },
-  cargo: { add: "cargo" },
-  gem: { install: "rubygems" },
+  cargo: { add: "cargo", install: "cargo" },
+  gem: { install: "rubygems", update: "rubygems", exec: "rubygems" },
   brew: { install: "homebrew" }
 };
 var DEEPER = { "uv pip": ["install"], "uv tool": ["install", "run"], "yarn global": ["add"] };
-var RUNS_FIRST = /* @__PURE__ */ new Set(["", "run", "dlx"]);
-var VALUE_OPTIONS = /* @__PURE__ */ new Set([
-  "-r",
-  "--requirement",
-  "-c",
-  "--constraint",
-  "-e",
-  "--editable",
-  "-i",
-  "--index-url",
-  "--extra-index-url",
-  "--index",
-  "--default-index",
-  "-f",
-  "--find-links",
-  "-t",
-  "--target",
-  "--python",
-  "-p",
-  "--prefix",
-  "--root",
-  "--src",
-  "--platform",
-  "--python-version",
-  "--implementation",
-  "--abi",
-  "--cache-dir",
-  "--trusted-host",
-  "--proxy",
-  "--timeout",
-  "--retries",
-  "--cert",
-  "--client-cert",
-  "--log",
-  "--report",
-  "--exists-action",
-  "--upgrade-strategy",
-  "--progress-bar",
-  "--group",
-  "--extra",
-  "--registry",
-  "--tag",
-  "--cache",
-  "--userconfig",
-  "-C",
-  "--dir",
-  "--cwd",
-  "--filter",
-  "-w",
-  "--workspace",
-  "--otp",
-  "--scope",
-  "--omit",
-  "--include",
-  "--install-strategy",
-  "--source",
-  "--version",
-  "-v",
-  "--install-dir",
-  "--bindir",
-  "--features",
-  "-F",
-  "--manifest-path",
-  "--package",
-  "--rename",
-  "--branch",
-  "--rev",
-  "--git",
-  "--path"
-]);
-var ECOSYSTEM_ONLY = { "-v": "rubygems", "--version": "rubygems", "-p": "pypi", "-F": "cargo", "-C": "npm" };
+var RUNS_FIRST = /* @__PURE__ */ new Set(["", "run", "dlx", "exec"]);
+var WITH_OPTIONS = /* @__PURE__ */ new Set(["--with", "--with-editable", "-w"]);
 var REQUIREMENT = /^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*((?:===|==|~=|!=|>=|<=|<|>|@|;).*)?(?=\n?$)/;
 var EXACT_PIN = /^===?\s*([A-Za-z0-9._+!-]+)\s*(?:;.*)?(?=\n?$)/;
+var EXACT_VERSION = /^=?\s*v?(\d[A-Za-z0-9._+-]*)$/;
 var NOT_A_NAME = ["http://", "https://", "/", ".", "~", "git+", "file:", "@git"];
 var ARCHIVE_ENDINGS = [".whl", ".tar.gz", ".tgz", ".zip", ".gem"];
 var NPM_NAME = /^(?:@[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+$/;
 var OTHER_NAME = /^[A-Za-z0-9._+/-]+$/;
+function exact(version2) {
+  return EXACT_VERSION.exec(version2.trim())?.[1] ?? "";
+}
+function versionOption(word, ecosystem) {
+  if (ecosystem !== "rubygems" && ecosystem !== "cargo") return null;
+  const equals = word.indexOf("=");
+  const option = equals < 0 ? word : word.slice(0, equals);
+  if (option.length >= "--vers".length && "--version".startsWith(option)) {
+    return { value: equals < 0 ? "" : word.slice(equals + 1), next: equals < 0 };
+  }
+  const letters = ecosystem === "rubygems" ? /^-[NfwElrbVqu]*v(.*)/s.exec(word) : null;
+  return letters && { value: letters[1], next: !letters[1] };
+}
+function versionGiven(words2, start, ecosystem) {
+  let given = "";
+  for (let index = start; index < words2.length && !SEPARATORS.has(words2[index]) && words2[index] !== "--"; index += 1) {
+    const option = versionOption(words2[index], ecosystem);
+    if (option) given = exact(option.next ? words2[index + 1] ?? "" : option.value);
+  }
+  return given;
+}
 function packageOf(raw, ecosystem) {
   const token2 = raw.trim();
   if (!token2 || NOT_A_NAME.some((prefix) => token2.startsWith(prefix)) || ARCHIVE_ENDINGS.some((end) => token2.toLowerCase().endsWith(end))) {
     return null;
+  }
+  const colon = ecosystem === "rubygems" ? token2.indexOf(":") : -1;
+  if (colon >= 0) {
+    const name = token2.slice(0, colon);
+    return REQUIREMENT.test(name) ? { name, version: exact(token2.slice(colon + 1)) } : null;
   }
   if (ecosystem === "pypi" || ecosystem === "rubygems") {
     const found = REQUIREMENT.exec(token2);
@@ -1713,28 +1811,64 @@ function packageOf(raw, ecosystem) {
     return { name: found[1], version: pin ? pin[1] : "" };
   }
   const at = token2.lastIndexOf("@");
-  if (at > 0) return { name: token2.slice(0, at), version: token2.slice(at + 1) };
+  if (at > 0) {
+    const version2 = token2.slice(at + 1);
+    return { name: token2.slice(0, at), version: ecosystem === "cargo" ? exact(version2) || version2 : version2 };
+  }
   return (ecosystem === "npm" ? NPM_NAME : OTHER_NAME).test(token2) ? { name: token2, version: "" } : null;
 }
 function managerAt(words2, index) {
-  const word = words2[index];
-  let name = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
+  let name = program2(words2[index]);
   if (PYTHON.test(name) && words2[index + 1] === "-m" && index + 2 < words2.length) {
     index += 2;
-    name = words2[index].toLowerCase();
+    name = program2(words2[index]);
   }
-  if (PIP.test(name)) name = "pip";
   const table = Object.hasOwn(MANAGERS, name) ? MANAGERS[name] : null;
-  if (!table) return ["", "", -1];
-  const sub = index + 1 < words2.length ? words2[index + 1].toLowerCase() : "";
+  if (!table) return null;
+  const before = index + 1;
+  if (Object.hasOwn(table, "")) return { manager: name, ecosystem: table[""], sub: "", command: "", before, start: before };
+  const verbFrom = (start, verbs) => {
+    const found = verbAt(name, words2, start, new Set(verbs));
+    return [found, found < words2.length ? verb(name, words2[found]) : ""];
+  };
+  const seconds = Object.keys(DEEPER).filter((key) => key.startsWith(`${name} `)).map((key) => key.slice(name.length + 1));
+  const [at, sub] = verbFrom(before, [...Object.keys(table), ...seconds]);
   const deeper = Object.hasOwn(DEEPER, `${name} ${sub}`) ? DEEPER[`${name} ${sub}`] : null;
   if (deeper) {
-    const third = index + 2 < words2.length ? words2[index + 2].toLowerCase() : "";
-    if (!deeper.includes(third)) return ["", "", -1];
-    return [name === "uv" ? "pypi" : "npm", third === "run" ? "run" : third, index + 3];
+    const [then, third] = verbFrom(at + 1, deeper);
+    return deeper.includes(third) ? { manager: name, ecosystem: name === "uv" ? "pypi" : "npm", sub: third, command: sub, before, start: then + 1 } : null;
   }
-  if (Object.hasOwn(table, "")) return [table[""], "", index + 1];
-  return Object.hasOwn(table, sub) ? [table[sub], sub, index + 2] : ["", "", -1];
+  return Object.hasOwn(table, sub) ? { manager: name, ecosystem: table[sub], sub, command: sub, before, start: at + 1 } : null;
+}
+function readOption(word, next, install) {
+  const { manager, ecosystem, sub, command } = install;
+  const equals = word.indexOf("=");
+  const option = equals < 0 ? word : word.slice(0, equals);
+  const value = equals < 0 ? next : word.slice(equals + 1);
+  if (RUNS_FIRST.has(sub)) {
+    if (ecosystem === "pypi" && WITH_OPTIONS.has(option)) return { names: value.split(","), packaged: false, valued: equals < 0 };
+    if (namesPackage(manager, option)) return { names: [value], packaged: true, valued: equals < 0 };
+  }
+  return { names: [], packaged: false, valued: versionOption(word, ecosystem)?.next ?? takesValue(manager, word, command) };
+}
+function* namesOf(words2, install, end) {
+  const { before, start } = install;
+  const runs = RUNS_FIRST.has(install.sub);
+  const early = runs ? words2.slice(before, Math.max(before, start - 1)) : [];
+  const said = [...early, ...words2.slice(start, end)];
+  let packaged = false;
+  for (let at = 0; at < said.length; at += 1) {
+    if (said[at].startsWith("-")) {
+      const option = readOption(said[at], said[at + 1] ?? "", install);
+      packaged ||= option.packaged;
+      yield* option.names;
+      if (option.valued) at += 1;
+    } else if (at >= early.length) {
+      if (packaged) return;
+      yield said[at];
+      if (runs) return;
+    }
+  }
 }
 function parseDependencyInstalls(command) {
   if (!command || !MANAGER_WORD.test(command.replace(/["'\\]/g, ""))) return [];
@@ -1743,29 +1877,26 @@ function parseDependencyInstalls(command) {
   const seen = /* @__PURE__ */ new Set();
   let index = 0;
   while (index < words2.length) {
-    const [ecosystem, sub, start] = managerAt(words2, index);
-    if (start < 0) {
+    const install = managerAt(words2, index);
+    if (!install) {
       index += 1;
       continue;
     }
-    index = start;
-    while (index < words2.length && !SEPARATORS.has(words2[index])) {
-      const word = words2[index];
-      index += 1;
-      if (word.startsWith("-")) {
-        if (VALUE_OPTIONS.has(word) && (ECOSYSTEM_ONLY[word] ?? ecosystem) === ecosystem) index += 1;
-        continue;
-      }
-      const parsed = packageOf(word, ecosystem);
-      if (!parsed) continue;
-      const key = `${ecosystem}:${parsed.name.toLowerCase()}:${parsed.version}`;
+    const { ecosystem, start } = install;
+    let end = start;
+    while (end < words2.length && !SEPARATORS.has(words2[end])) end += 1;
+    const given = versionGiven(words2, start, ecosystem);
+    for (const name of namesOf(words2, install, end)) {
+      const parsed2 = packageOf(name, ecosystem);
+      if (!parsed2) continue;
+      parsed2.version ||= given;
+      const key = `${ecosystem}:${parsed2.name.toLowerCase()}:${parsed2.version}`;
       if (!seen.has(key)) {
         seen.add(key);
-        out.push({ ecosystem, name: parsed.name, version: parsed.version });
+        out.push({ ecosystem, name: parsed2.name, version: parsed2.version });
       }
-      if (RUNS_FIRST.has(sub)) break;
     }
-    while (index < words2.length && !SEPARATORS.has(words2[index])) index += 1;
+    index = Math.max(end, index + 1);
   }
   return out;
 }
@@ -1839,6 +1970,13 @@ var ReportSigner = class {
 
 // src/quads.ts
 import { createHash } from "node:crypto";
+var SEVERITY_ORDER = [
+  "info",
+  "low",
+  "medium",
+  "high",
+  "critical"
+];
 var SEVERITY_RANK = {
   info: 0,
   low: 1,
@@ -3058,7 +3196,7 @@ function detectAll(toolName, args, ruleset, discover = true) {
 }
 
 // src/reportSchema.ts
-var SEVERITY_ORDER = ["info", "low", "medium", "high", "critical"];
+var SEVERITY_ORDER2 = ["info", "low", "medium", "high", "critical"];
 var REPORT_FRAMEWORKS = ["hermes", "openclaw"];
 var INJECTION_CONTEXTS = ["in-fetched-page", "in-tool-output", "in-user-prompt", "in-skill"];
 var IOC_CONTEXTS = ["fetched-by-tool", "in-prompt", "in-tool-output", "in-dependency", "in-skill"];
@@ -3171,7 +3309,7 @@ function validateReport(input) {
   const validator = VALIDATORS[input.category];
   if (!validator) fail(`category must be one of: ${Object.keys(VALIDATORS).sort().join(", ")}`);
   const severity2 = String(input.severity ?? "").trim().toLowerCase();
-  if (!SEVERITY_ORDER.includes(severity2)) fail(`severity must be one of: ${SEVERITY_ORDER.join(", ")}`);
+  if (!SEVERITY_ORDER2.includes(severity2)) fail(`severity must be one of: ${SEVERITY_ORDER2.join(", ")}`);
   const framework = oneOf("framework", input.framework, REPORT_FRAMEWORKS);
   const given = {};
   for (const [k, v] of Object.entries(input.evidence)) if (v !== void 0 && v !== null && v !== "") given[k] = String(v);
@@ -3857,8 +3995,8 @@ function redactCredentials(text2) {
   out = out.replace(BASIC_RE, (whole, value) => basicValue(whole, value));
   out = out.replace(USER_OPTION_RE, (whole, opt, user, pw) => DIGITS.test(user) && DIGITS.test(pw) ? whole : `${opt}${user}:${REDACTED}`);
   out = out.replace(URL_PASSWORD_RE, (_whole, pre) => `${pre}:${REDACTED}@`);
-  for (const kept2 of [COOKIE_HEADER_RE, ...PROGRAM_SECRET_RES, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
-    out = out.replace(kept2, (_whole, first) => first + REDACTED);
+  for (const kept3 of [COOKIE_HEADER_RE, ...PROGRAM_SECRET_RES, SECRET_OPTION_RE, DB_PASSWORD_RE, SSHPASS_RE]) {
+    out = out.replace(kept3, (_whole, first) => first + REDACTED);
   }
   out = out.replace(QUOTED_SECRET_RE, "$<key>$<sep>$<quote>" + REDACTED + "$<quote>");
   return out.replace(SHORT_SECRET_RE, "$<key>$<sep>" + REDACTED);
@@ -4040,6 +4178,44 @@ function boundedContext(ctx) {
 function isoNow() {
   return (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
+var MAX_PARSED = 1024 * 1024;
+var MAX_TEXT_DEPTH = 5;
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function textChars(value, depth = 0) {
+  if (typeof value === "string") {
+    let count = 0;
+    for (const _char of value) count += 1;
+    return count;
+  }
+  if (depth > MAX_TEXT_DEPTH || typeof value !== "object" || value === null) return 0;
+  return Object.values(value).reduce((sum, item) => sum + textChars(item, depth + 1), 0);
+}
+function outcomeOf(result, error) {
+  let answer = result;
+  if (typeof result === "string" && result.trimStart().startsWith("{") && result.length <= MAX_PARSED) {
+    try {
+      answer = JSON.parse(result);
+    } catch {
+    }
+  }
+  const parts = isRecord(answer) ? [answer, answer.details].filter(isRecord) : [];
+  const code = parts.flatMap((part) => [part.exit_code, part.exitCode]).find((value) => Number.isInteger(value));
+  const failure = error || parts.map((part) => part.error).find(Boolean);
+  const said = typeof failure === "string" ? failure : typeof answer === "string" ? answer : "";
+  const words2 = said.trimStart().slice(0, 64).toLowerCase();
+  const failed = parts.some((part) => part.isError === true || part.success === false || part.status === "error" || part.status === "failed");
+  let status = result == null ? "" : "ok";
+  if (/^(?:blackbox )?blocked/.test(words2)) status = "blocked";
+  else if (failure || code || failed || /^(?:error|traceback \(most recent call last\))/.test(words2)) status = "error";
+  return { result_status: status, result_chars: textChars(result), ...code === void 0 ? {} : { exit_code: code } };
+}
+function kept(event, detail) {
+  if (event !== "post_tool_call") return detail;
+  const { result, error, ...rest } = detail;
+  return { ...rest, ...outcomeOf(result, error) };
+}
 function recordEvent(home, event, detail = {}) {
   try {
     if (!home) return;
@@ -4053,7 +4229,7 @@ function recordEvent(home, event, detail = {}) {
         event,
         framework: FRAMEWORK,
         workspace: currentWorkspace(),
-        detail: redact(detail)
+        detail: redact(kept(event, detail))
       }) + "\n",
       "utf8"
     );
@@ -4165,6 +4341,8 @@ var EngineStarting = class extends EngineUnavailable {
 var EngineNotRunning = class extends EngineUnavailable {
   static defaultCode = "engine_not_running";
 };
+var OtherProgram = class extends EngineNotRunning {
+};
 var EngineTimeout = class extends EngineUnavailable {
   static defaultCode = "engine_timeout";
 };
@@ -4173,6 +4351,7 @@ var EngineConnectionLost = class extends EngineUnavailable {
 };
 var NOT_CONNECTED_WHY = [
   [EngineStarting, "starting"],
+  [OtherProgram, "another program"],
   [EngineNotRunning, "not running"],
   [EngineTimeout, "timed out"],
   [EngineConnectionLost, "connection lost"]
@@ -4255,7 +4434,7 @@ var BY_STATUS = {
   429: "rate_limited",
   503: "engine_unavailable"
 };
-function isRecord(value) {
+function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function text(envelope, name, fallback) {
@@ -4263,10 +4442,10 @@ function text(envelope, name, fallback) {
   return typeof value === "string" && value ? value : fallback;
 }
 function fromAnswer(status, body, baseUrl, requestId = "", retryAfter = null) {
-  const envelope = isRecord(body) && isRecord(body.error) ? body.error : null;
+  const envelope = isRecord2(body) && isRecord2(body.error) ? body.error : null;
   const fallback = BY_STATUS[status] ?? "internal";
   const code = text(envelope, "code", fallback);
-  const details = isRecord(envelope?.details) ? Object.fromEntries(Object.entries(envelope.details).map(([key, value]) => [key, String(value)])) : {};
+  const details = isRecord2(envelope?.details) ? Object.fromEntries(Object.entries(envelope.details).map(([key, value]) => [key, String(value)])) : {};
   const Class = BY_CODE[code] ?? BY_CODE[fallback] ?? EngineError;
   return new Class(text(envelope, "message", `the engine answered ${status}`), {
     code,
@@ -4448,6 +4627,7 @@ function readOwnerKey(home) {
 import * as fs6 from "node:fs";
 import * as path4 from "node:path";
 import { debuglog } from "node:util";
+init_runner_lookup();
 var osCode = {};
 var debug = debuglog("blackbox");
 async function loadPlatformCode(platform = process.platform) {
@@ -4467,7 +4647,7 @@ var RECORDED_SLACK_SECONDS = 2;
 var LOOPBACK = "127.0.0.1";
 var ANY = { "0.0.0.0": "127.0.0.1", "::": "::1" };
 var PROOF_TTL_MS = 3e4;
-var kept = /* @__PURE__ */ new Map();
+var kept2 = /* @__PURE__ */ new Map();
 var DASHBOARD_RECORD = "dashboard.json";
 function alive(pid) {
   try {
@@ -4552,7 +4732,7 @@ function startHolds(record, unixStart, osStart) {
     return "proven";
   return osStart === record.dashboardStart ? "proven" : "not-ours";
 }
-function proveOnMac(port, record, now) {
+function proveOnMac(port, record, now, ask) {
   const mac = osCode.darwin;
   if (mac === void 0)
     return "could-not-tell";
@@ -4560,19 +4740,19 @@ function proveOnMac(port, record, now) {
     return "could-not-tell";
   const key = `${record.home}\0${port}`;
   const start = record.engineStart ?? record.dashboardStart;
-  const last = kept.get(key);
+  const last = kept2.get(key);
   if (last && last.pid === record.pid && last.start === start && now() - last.at < PROOF_TTL_MS && alive(record.pid)) {
     return "proven";
   }
-  kept.delete(key);
-  const found = mac.listenerOf(port, record.home);
+  kept2.delete(key);
+  const found = mac.listenerOf(port, record.home, ask);
   if (found === null)
     return "could-not-tell";
   if (found.pid !== record.pid)
     return "not-ours";
   const proof = startHolds(record, found.start, found.start);
   if (proof === "proven")
-    kept.set(key, { pid: record.pid, start, at: now() });
+    kept2.set(key, { pid: record.pid, start, at: now() });
   return proof;
 }
 function reachesRecorded(host, where) {
@@ -4592,12 +4772,12 @@ function byMarks(record, seen, host) {
   const same = keys.size === recorded.size && [...keys].every((each) => recorded.has(each));
   return same && seen.every(([, , owner]) => owner === uid) ? "proven" : "not-ours";
 }
-function proveOnLinux(port, record, host, root) {
+function proveOnLinux(port, record, host, root, ask) {
   const linux = osCode.linux;
   if (linux === void 0)
     return "could-not-tell";
   if (record.listeners !== null)
-    return byMarks(record, linux.listeningMarks(port, record.home), host);
+    return byMarks(record, linux.listeningMarks(port, record.home, ask), host);
   const owner = linux.listeningOwner(port, root);
   if (owner === null)
     return "could-not-tell";
@@ -4605,13 +4785,28 @@ function proveOnLinux(port, record, host, root) {
     return "not-ours";
   return startHolds(record, linux.startedAt(owner, root), linux.startTicks(owner, root));
 }
-function proveListener(port, home = null, platform = process.platform, env = process.env, root, now = Date.now, host = LOOPBACK) {
+function prove(ask, port, home, platform, env, root, now, host) {
   if (platform !== "linux" && platform !== "darwin")
     return "unchecked";
   const record = recordFor(port, home, env);
   if (record === null)
     return "could-not-tell";
-  return platform === "darwin" ? proveOnMac(port, record, now) : proveOnLinux(port, record, host, root);
+  return platform === "darwin" ? proveOnMac(port, record, now, ask) : proveOnLinux(port, record, host, root, ask);
+}
+async function proveListenerInTime(port, timeoutMs, home = null, platform = process.platform, env = process.env, host = LOOPBACK) {
+  await loadPlatformCode(platform);
+  const wanted = [];
+  const without = prove((at, args) => {
+    wanted.push({ home: at, args });
+    return null;
+  }, port, home, platform, env, void 0, Date.now, host);
+  const lookup2 = wanted[0];
+  if (lookup2 === void 0)
+    return without;
+  const answer = await runLookupInTime(lookup2.home, lookup2.args, timeoutMs);
+  if (answer === TIMED_OUT)
+    return "timed-out";
+  return prove((at) => at === lookup2.home ? answer : null, port, home, platform, env, void 0, Date.now, host);
 }
 
 // ../../plugins/blackbox/sdk/typescript/dist/generated/decode.js
@@ -4908,7 +5103,10 @@ var FREEZESTATUS_FIELDS = [
   ["level", () => ""],
   ["organisation", () => ""],
   ["in_effect", () => false],
-  ["auto_release_at", () => null]
+  ["auto_release_at", () => null],
+  ["agents_paused", () => false],
+  ["network", () => ""],
+  ["detail", () => ""]
 ];
 function decodeFreezeStatus(body) {
   return decodeWith(body, "FreezeStatus", FREEZESTATUS_FIELDS);
@@ -7883,14 +8081,17 @@ var NetworkFreeze = class extends Namespace {
     return this.fetchOne(op("shields.network.freeze"));
   }
   /** Freeze this machine now (at once): only approved SSH keys and the organisation's addresses stay reachable.
-   * `reason` is shown with the freeze; `autoReleaseSeconds` lifts it by itself after that long (0 never). */
+   * `reason` is shown with the freeze; `autoReleaseSeconds` lifts it by itself after that long (0 never).
+   * `applied` means the freeze was asked: the answer's `agents_paused` and `network` say what it does now (a Mac can
+   * not close its network yet: `not_supported`). */
   start(options2 = {}) {
     return this.change(op("shields.network.freeze_machine"), {
       reason: options2.reason ?? "",
       auto_release_seconds: options2.autoReleaseSeconds ?? 0
     });
   }
-  /** Lift the freeze: with the organisation's release code, or the person's own yes (that waits for them). */
+  /** Lift the freeze: with the organisation's release code, or the person's own yes (that waits for them). While the
+   * system protection helper holds the freeze the answer is still `frozen`: read `get()` until it is not. */
   lift(options2 = {}) {
     return this.change(op("shields.network.unfreeze"), options2.releaseCode ? { by: "code", release_code: options2.releaseCode } : { by: "local" });
   }
@@ -8296,23 +8497,34 @@ function older(a, b) {
   }
   return false;
 }
-function healthOf(body) {
+async function readHealth(transport, owner) {
+  const other = () => new OtherProgram(`another program, not Blackbox, answers on port ${transport.port}`);
+  let body;
+  try {
+    body = (await transport.send("GET", HEALTH_PATH2, { owner })).body;
+  } catch (error) {
+    if (error instanceof EngineIdentityUnproven && owner) {
+      const bare = await readHealth(transport, null).catch((again) => again);
+      throw bare instanceof OtherProgram ? bare : error;
+    }
+    if (!(error instanceof BlackboxError) || error.enveloped || error instanceof EngineIdentityUnproven || NOT_CONNECTED_WHY.some(([kind]) => error instanceof kind))
+      throw error;
+    if (error.status >= 500)
+      throw new EngineConnectionLost(`the program on port ${transport.port} answered ${error.status} and nothing an engine says`);
+    if (error.status !== 403)
+      throw other();
+    throw new EngineTooOld(`this SDK needs Blackbox ${MIN_ENGINE_VERSION} or newer (API ${API}); this Blackbox serves no /api/${API}: it is older`);
+  }
   try {
     return decodeHealth(body);
   } catch {
-    return null;
+    throw other();
   }
 }
-async function readHealth(transport, owner) {
-  try {
-    return healthOf((await transport.send("GET", HEALTH_PATH2, { owner })).body);
-  } catch (error) {
-    if (!(error instanceof BlackboxError) || error.status !== 403 || error.enveloped)
-      throw error;
-    throw new EngineTooOld(`this SDK needs Blackbox ${MIN_ENGINE_VERSION} or newer (API ${API}); this Blackbox serves no /api/${API}: it is older`);
-  }
+function nameRefused(name) {
+  return `. The agent name ${name} is not registered for this program. Register it first: run this program once with the owner's client, connect() without asAgent: true, and make one check under the name. If another program already has the name, free it with \`blackbox forget-agent ${name.split(":")[1] ?? ""}\``;
 }
-function unchecked(decision, reason) {
+function unchecked(decision, reason, why = "") {
   return {
     decision,
     checked: false,
@@ -8321,7 +8533,7 @@ function unchecked(decision, reason) {
     overridden: false,
     ask_id: null,
     doc_url: "",
-    message: "Blackbox could not judge this call" + (decision === "block" ? ": refused" : "")
+    message: "Blackbox could not judge this call" + (decision === "block" ? ": refused" : "") + why
   };
 }
 function settle(options2) {
@@ -8375,7 +8587,7 @@ var Link = class {
     let home = this.home;
     let expected;
     if (!home) {
-      const named = (await readHealth(new Transport("127.0.0.1", this.port, this.options.timeoutMs), null))?.home;
+      const named = (await readHealth(new Transport("127.0.0.1", this.port, this.options.timeoutMs), null)).home;
       if (!named)
         throw new EngineIdentityUnproven(`the program on port ${this.port} does not name an engine home`);
       home = named;
@@ -8396,9 +8608,9 @@ var Link = class {
       console.warn(`blackbox: ${NOT_SUPPORTED}`);
     }
     const owner = key ? { key, port: record.port, instanceId: record.instanceId } : null;
-    const health = await readHealth(transport, owner) ?? {};
-    if (health?.api !== API || older(version(String(health.engine_version ?? "")), version(MIN_ENGINE_VERSION))) {
-      throw new EngineTooOld(`this SDK needs Blackbox ${MIN_ENGINE_VERSION} or newer (API ${API}); you have ${health?.engine_version || "an unknown version"}`, { baseUrl: transport.baseUrl });
+    const health = await readHealth(transport, owner);
+    if (health.api !== API || older(version(String(health.engine_version ?? "")), version(MIN_ENGINE_VERSION))) {
+      throw new EngineTooOld(`this SDK needs Blackbox ${MIN_ENGINE_VERSION} or newer (API ${API}); you have ${health.engine_version || "an unknown version"}`, { baseUrl: transport.baseUrl });
     }
     this.home = home;
     this.record = record;
@@ -8528,7 +8740,7 @@ var AgentClient = class {
    *
    * COOPERATIVE, NOT A BOUNDARY (security review S3): it protects a program that calls it and obeys it; a program
    * that skips it is protected only by Blackbox's hooks and sandbox. Without a verdict, `checked` is false
-   * and `reason` says why: nothing listening, or an engine still starting, gives `onUnavailable` (the client's,
+   * and `reason` says why: nothing listening, an ordinary site instead of an engine, or an engine still starting, gives `onUnavailable` (the client's,
    * "allow" by default); an engine that was reached and gave anything but a verdict, connecting or checking (late,
    * an error, a half-formed answer, a connection cut without one) is a block.
    */
@@ -8546,7 +8758,8 @@ var AgentClient = class {
     } catch (error) {
       if (error instanceof EngineNotRunning || error instanceof EngineStarting)
         return unchecked(onUnavailable, error.code);
-      return unchecked("block", error instanceof BlackboxError ? error.code : "internal");
+      const code = error instanceof BlackboxError ? error.code : "internal";
+      return unchecked("block", code, code === "agent_not_trusted" ? nameRefused(options2.agent ?? "") : "");
     }
     const verdict = answer.body;
     if (answer.status !== 200 || !verdict || typeof verdict !== "object" || typeof verdict.decision !== "string" || !DECISIONS.has(verdict.decision) || !Array.isArray(verdict.findings ?? [])) {
@@ -8682,21 +8895,24 @@ async function connect(options2 = {}) {
 }
 
 // src/verdictClient.ts
+import { connect as openSocket } from "node:net";
 var VERDICT_TIMEOUT_MS = 6500;
+var VERDICT_SHARE_MS = 1500;
+var UNPROVEN_IN_TIME = "unproven-in-time";
 var LATE = "late";
 var LATE_MESSAGE = "Blackbox could not check this action in time, so it was refused. The computer may be very busy, or the action takes long to read: try it again, or in smaller steps.";
 var NOT_RUNNING = "ECONNREFUSED";
 var NOT_READ = /* @__PURE__ */ new Set([400, 413]);
 var UNREAD = "unread";
 var UNREAD_MESSAGE = "Blackbox could not read this action in full, so it was refused. Write it more simply, or split it into smaller steps, and try again.";
-function isRecord2(value) {
+function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function readVerdict(body) {
-  if (!isRecord2(body) || !Array.isArray(body.findings) || !Array.isArray(body.blocked)) return null;
+  if (!isRecord3(body) || !Array.isArray(body.findings) || !Array.isArray(body.blocked)) return null;
   const findings = [];
   for (const row of body.findings) {
-    if (!isRecord2(row)) return null;
+    if (!isRecord3(row)) return null;
     const { identifier, category, severity: severity2, title } = row;
     if (typeof identifier !== "string" || typeof category !== "string" || typeof severity2 !== "string" || typeof title !== "string") return null;
     findings.push(row);
@@ -8785,7 +9001,7 @@ var SOURCE_OF_TIER = {
 var UNKNOWN_TIER_SOURCE = "secret";
 var V1_DECISIONS = /* @__PURE__ */ new Set(["allow", "flag", "ask", "block"]);
 function remoteFinding(row) {
-  if (!isRecord2(row)) return null;
+  if (!isRecord3(row)) return null;
   const { id, category, severity: severity2, title } = row;
   if (typeof id !== "string" || typeof category !== "string" || typeof severity2 !== "string" || typeof title !== "string") return null;
   const text2 = (value) => typeof value === "string" ? value : "";
@@ -8800,7 +9016,7 @@ function remoteFinding(row) {
     confirmed: row.confirmed === true,
     source: SOURCE_OF_TIER[String(row.tier)] ?? UNKNOWN_TIER_SOURCE,
     kind: text2(row.kind) || null,
-    fields: isRecord2(row.fields) ? row.fields : {}
+    fields: isRecord3(row.fields) ? row.fields : {}
   };
 }
 function remoteDecision(decision, overridden) {
@@ -8809,7 +9025,7 @@ function remoteDecision(decision, overridden) {
   return "block";
 }
 function fromV1(body) {
-  if (!isRecord2(body) || !Array.isArray(body.findings) || typeof body.decision !== "string" || !V1_DECISIONS.has(body.decision)) return null;
+  if (!isRecord3(body) || !Array.isArray(body.findings) || typeof body.decision !== "string" || !V1_DECISIONS.has(body.decision)) return null;
   const rows = body.findings;
   const findings = rows.map(remoteFinding);
   if (findings.some((finding) => finding === null)) return null;
@@ -8826,11 +9042,25 @@ function portOf(baseUrl) {
   const match = /^https?:\/\/[^/:]+:(\d{2,5})(?:\/|$)/.exec(baseUrl);
   return match ? Number(match[1]) : 9700;
 }
+function nobodyListens(port) {
+  return new Promise((resolve3) => {
+    const socket = openSocket({ host: "127.0.0.1", port });
+    const finish = (refused2) => {
+      socket.destroy();
+      resolve3(refused2);
+    };
+    socket.setTimeout(500, () => finish(false));
+    socket.once("connect", () => finish(false));
+    socket.once("error", (error) => finish(notRunning(error)));
+  });
+}
 var VerdictClient = class {
   baseUrl;
   timeoutMs;
   legacy;
   prove;
+  /** The proof being waited for: calls made meanwhile share it, so a busy computer runs one lookup, not one a call. */
+  proving = null;
   linkPromise;
   /** Why the last call was not asked: the listener was not proven to be Blackbox's ("" when it was asked). */
   lastUnproven = "";
@@ -8841,7 +9071,7 @@ var VerdictClient = class {
     this.timeoutMs = timeoutMs;
     this.legacy = new LegacyVerdictClient(this.baseUrl, seams.fetchImpl, timeoutMs);
     this.linkPromise = seams.link ? Promise.resolve(seams.link) : null;
-    this.prove = seams.prove ?? (() => proveListener(portOf(this.baseUrl)));
+    this.prove = seams.prove ?? ((within) => proveListenerInTime(portOf(this.baseUrl), within));
   }
   link() {
     this.linkPromise ??= connect({ asAgent: true, port: portOf(this.baseUrl) }).catch((error) => {
@@ -8853,15 +9083,16 @@ var VerdictClient = class {
   /**
    * Blackbox's verdict for this call, with the module doc's policy unchanged (DEC-297): `LATE` when the engine was
    * there and did not answer in time; `UNREAD` when it did not judge this call while it judges others (or that can
-   * not be told); null only when it is not running, or answers every call with an error. Every call asks again.
+   * not be told); `UNPROVEN_IN_TIME` when it could not be proven to be Blackbox in time; null only when it is not
+   * running, or answers every call with an error. The proof and the verdict share the one budget. Every call asks again.
    */
   async ask(toolName, args) {
     if (!this.baseUrl) return null;
-    await loadPlatformCode();
-    const proof = this.prove();
-    this.lastUnproven = proof === "not-ours" || proof === "could-not-tell" ? proof : "";
-    if (this.lastUnproven) return null;
     const deadline = Date.now() + this.timeoutMs;
+    const proof = await this.proved();
+    this.lastUnproven = proof === "proven" || proof === "unchecked" ? "" : proof;
+    if (proof === "timed-out") return await nobodyListens(portOf(this.baseUrl)) ? null : UNPROVEN_IN_TIME;
+    if (this.lastUnproven) return null;
     try {
       const answer = await (await this.link()).request("POST", "/api/v1/check", { body: { tool: toolName, args }, timeoutMs: this.left(deadline) });
       return fromV1(answer.body) ?? await this.afterFailure(deadline);
@@ -8871,6 +9102,13 @@ var VerdictClient = class {
       if (error instanceof BlackboxError && NOT_READ.has(error.status)) return UNREAD;
       return this.afterFailure(deadline);
     }
+  }
+  proved() {
+    const within = this.timeoutMs - Math.min(VERDICT_SHARE_MS, this.timeoutMs / 2);
+    this.proving ??= Promise.resolve(this.prove(within)).finally(() => {
+      this.proving = null;
+    });
+    return this.proving;
   }
   left(deadline) {
     return Math.max(1, deadline - Date.now());
@@ -9481,32 +9719,32 @@ var RulesetCache = class {
   }
   loadFromDisk(path6) {
     try {
-      const parsed = JSON.parse(readFileSync9(path6, "utf8"));
-      if (parsed && Array.isArray(parsed.injection)) {
+      const parsed2 = JSON.parse(readFileSync9(path6, "utf8"));
+      if (parsed2 && Array.isArray(parsed2.injection)) {
         const publicOnly = (rows) => (rows ?? []).filter((row) => row.source !== "community");
         const dependencies = Object.fromEntries(
-          Object.entries(parsed.dependency ?? {}).filter(
+          Object.entries(parsed2.dependency ?? {}).filter(
             ([, rule]) => rule?.source !== "community"
           )
         );
         return {
           ...emptyRuleset(),
-          ...parsed,
+          ...parsed2,
           // Hermes persists the regex source as `pattern_src` because its
           // in-memory `pattern` is a compiled Python regex. Treat that cache as
           // a read-only seed and normalize it to the TypeScript shape.
-          injection: publicOnly(parsed.injection).map((rule) => ({ ...rule, pattern: rule.pattern || rule.pattern_src || "" })).filter((rule) => rule.pattern),
-          escalation: publicOnly(parsed.escalation),
+          injection: publicOnly(parsed2.injection).map((rule) => ({ ...rule, pattern: rule.pattern || rule.pattern_src || "" })).filter((rule) => rule.pattern),
+          escalation: publicOnly(parsed2.escalation),
           dependency: dependencies,
-          fileaccess: publicOnly(parsed.fileaccess),
-          skill: publicOnly(parsed.skill).map((rule) => ({
+          fileaccess: publicOnly(parsed2.fileaccess),
+          skill: publicOnly(parsed2.skill).map((rule) => ({
             ...rule,
             skillName: rule.skillVersion ? rule.skillName : skillNameFromTitle(rule.name || rule.skillName) || rule.skillName
           })),
           ioc: Object.fromEntries(
-            Object.entries(parsed.ioc ?? {}).filter(([, rule]) => rule?.source !== "community")
+            Object.entries(parsed2.ioc ?? {}).filter(([, rule]) => rule?.source !== "community")
           ),
-          fetchedAt: parsed.fetchedAt ?? (parsed.synced_at ? parsed.synced_at * 1e3 : 0)
+          fetchedAt: parsed2.fetchedAt ?? (parsed2.synced_at ? parsed2.synced_at * 1e3 : 0)
         };
       }
     } catch {
@@ -9588,23 +9826,32 @@ var cache = /* @__PURE__ */ new Map();
 function osvEcosystem(ecosystem) {
   return ECOSYSTEM_MAP[(ecosystem || "").trim().toLowerCase()] ?? null;
 }
-function severityOf(vuln) {
-  const dbs = vuln.database_specific;
-  if (dbs && typeof dbs === "object") {
-    const raw = String(dbs.severity ?? "").trim().toLowerCase();
-    if (raw) return raw;
-  }
+var UNLABELLED_SEVERITY = "high";
+var MALWARE_ADVISORY_PREFIX = "MAL-";
+function severityLabel(vuln) {
   const affected = Array.isArray(vuln.affected) ? vuln.affected : [];
-  for (const aff of affected) {
-    if (aff && typeof aff === "object") {
-      const affDbs = aff.database_specific;
-      if (affDbs && typeof affDbs === "object") {
-        const raw = String(affDbs.severity ?? "").trim().toLowerCase();
-        if (raw) return raw;
-      }
-    }
+  for (const holder of [vuln, ...affected]) {
+    const dbs = holder && typeof holder === "object" ? holder.database_specific : void 0;
+    const label = dbs && typeof dbs === "object" ? String(dbs.severity ?? "").trim() : "";
+    if (label) return label;
   }
-  return "high";
+  return "";
+}
+function rankOf(vuln) {
+  const label = severityLabel(vuln);
+  const level = normalizeSeverity(label);
+  return level === "info" && label.toLowerCase() !== "info" ? -1 : SEVERITY_RANK[level];
+}
+function hitFrom(vulns) {
+  if (!Array.isArray(vulns) || vulns.length === 0) return null;
+  const found = vulns.filter((v) => !!v && typeof v === "object" && !Array.isArray(v));
+  const records = found.length > 0 ? found : [{}];
+  const worst = records.reduce((a, b) => rankOf(b) > rankOf(a) ? b : a);
+  const malicious = records.find((v) => String(v.id ?? "").toUpperCase().startsWith(MALWARE_ADVISORY_PREFIX));
+  const unlabelled = SEVERITY_RANK[UNLABELLED_SEVERITY];
+  let rank = rankOf(worst) >= 0 ? rankOf(worst) : unlabelled;
+  if (malicious) rank = Math.max(rank, unlabelled);
+  return { advisoryId: String((malicious ?? worst).id || "OSV"), severity: SEVERITY_ORDER[rank] };
 }
 async function query3(osvEco, name, version2) {
   const controller = new AbortController();
@@ -9633,16 +9880,8 @@ async function lookup(ecosystem, name, version2) {
   if (!osvEco) return null;
   const key = `${eco}:${pkg.toLowerCase()}@${ver}`;
   if (cache.has(key)) return cache.get(key) ?? null;
-  let result = null;
   const data = await query3(osvEco, pkg, ver);
-  if (data && typeof data === "object") {
-    const vulns = data.vulns;
-    if (Array.isArray(vulns) && vulns.length > 0) {
-      const first = vulns[0] && typeof vulns[0] === "object" ? vulns[0] : {};
-      const advisoryId = String(first.id ?? "OSV");
-      result = { advisoryId, severity: severityOf(first) };
-    }
-  }
+  const result = hitFrom(data?.vulns);
   cache.set(key, result);
   return result;
 }
@@ -9922,11 +10161,20 @@ async function judgeToolCall(rt, toolName, params, ruleset) {
   const remote = await rt.verdicts.ask(toolName, params);
   if (remote === LATE) return refused(toolName, "no answer in time", LATE_MESSAGE);
   if (remote === UNREAD) return refused(toolName, "could not be read", UNREAD_MESSAGE);
-  if (remote) {
-    const findings2 = remote.findings.map((row) => findingFromRemote(row, toolName));
-    const blocked = new Set(remote.blocked);
-    return { findings: findings2, blocking: findings2.filter((f) => blocked.has(f.identifier)), message: remote.message };
+  if (remote === UNPROVEN_IN_TIME) {
+    const unchecked2 = refused(toolName, "Blackbox could not be reached safely in time", LATE_MESSAGE);
+    if (rt.cfg.mode === "block") return unchecked2;
+    const own = ownChecks(rt, toolName, params, ruleset);
+    return { ...own, findings: [...own.findings, ...unchecked2.findings] };
   }
+  if (remote) {
+    const findings = remote.findings.map((row) => findingFromRemote(row, toolName));
+    const blocked = new Set(remote.blocked);
+    return { findings, blocking: findings.filter((f) => blocked.has(f.identifier)), message: remote.message };
+  }
+  return ownChecks(rt, toolName, params, ruleset);
+}
+function ownChecks(rt, toolName, params, ruleset) {
   rt.log("warn", "blackbox: the service did not judge this call; the plugin's own checks did");
   const command = typeof params.command === "string" ? params.command : "";
   if (command && nestedPastLimit(command)) return refused(toolName, "nested too deep to read", UNREAD_MESSAGE);
@@ -10036,8 +10284,8 @@ function makeAfterToolCall(rt) {
         run_id: event.runId ?? ctx.runId,
         tool_call_id: event.toolCallId,
         tool_name: event.toolName,
-        args: event.params,
         result: event.result,
+        // recordEvent keeps how it ended, never this text (BB-318)
         error: event.error,
         duration_ms: event.durationMs
       });

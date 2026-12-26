@@ -8,15 +8,20 @@ restart it meanwhile.
 
 from __future__ import annotations
 
+import os
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from plugins.blackbox.kernel import node_pause
+from plugins.blackbox import cli
+from plugins.blackbox.kernel import bundled_sdk, node_pause
 from plugins.blackbox.kernel.dkg_client import DkgError
 from plugins.blackbox.kernel.health import operator_health
 from plugins.blackbox.kernel.health.inputs import HealthInputs
+from plugins.blackbox.notify import feed
+from plugins.blackbox.notify.sources import Collector
 from plugins.blackbox.sync import managed_node
 from plugins.blackbox.sync.platform import linux
 from plugins.blackbox.sync.platform.model import NodeService
@@ -80,6 +85,77 @@ def test_while_paused_a_sync_does_not_restart_the_node_and_health_says_why(cfg):
     items = operator_health(HealthInputs(node_reachable=False, ruleset_age_s=0, sync_interval_s=3600, rule_count=10,
                                          node_paused=node_pause.reason()))
     assert any("paused to protect the disk" in item.message and item.klass.value == "action" for item in items)
+
+
+def _collector() -> Collector:
+    return Collector(read_alerts=list, read_findings=list, read_live=dict, read_asks=list)
+
+
+@pytest.fixture
+def disk(cfg):
+    """``disk(free)``: the real disk check with *free* bytes left, on a service that stops and starts."""
+    Path(os.environ["BLACKBOX_HOME"]).mkdir()
+    feed.reset()
+    yield lambda free: disk_floor.check(cfg, usage=lambda path: SimpleNamespace(free=int(free), total=TOTAL),
+                                        service_for=lambda c: FakeService([]))
+    feed.reset()
+
+
+def test_the_person_is_told_when_the_pause_turns_graph_checks_off_and_when_it_ends(disk):
+    """BB-312: a rebuild filled the disk, the node was paused for four minutes and no notice said so."""
+    collector = _collector()
+    assert collector.collect() == []
+    disk(1.8 * GIB)
+    [paused] = collector.collect()
+    assert (paused.kind, paused.level, paused.category) == ("graph-checks-paused", "warning", "security")
+    assert "1.8 GB free" in paused.body and "not checked against" in paused.body and "by itself" in paused.body
+    assert collector.collect() == [], "told once, not every look"
+    disk(4 * GIB)
+    [resumed] = collector.collect()
+    assert (resumed.kind, resumed.level) == ("graph-checks-resumed", "info") and collector.collect() == []
+    disk(GIB)
+    assert [notice.kind for notice in collector.collect()] == ["graph-checks-paused"], "a second pause is news again"
+
+
+def test_a_pause_from_before_the_dashboard_started_is_told_once(disk):
+    disk(GIB)
+    [paused] = _collector().collect()
+    assert feed.publish(paused) is not None
+    feed.reset()   # the dashboard starts again: the feed on disk knows it
+    assert [feed.publish(notice) for notice in _collector().collect()] == [None]
+
+
+def test_a_mark_that_can_not_be_read_is_still_a_pause_the_person_is_told_of(disk):
+    disk(GIB)
+    node_pause.mark_path().write_text("{", encoding="utf-8")
+    assert [notice.kind for notice in _collector().collect()] == ["graph-checks-paused"]
+
+
+def test_while_paused_nothing_says_to_sync_or_that_the_node_is_starting(cfg):
+    """The advice was `blackbox sync --wait`, which a paused node refuses."""
+    node_pause.write(GIB, TOTAL)
+    for starting in (True, False):
+        items = operator_health(HealthInputs(node_reachable=False, node_starting=starting, ruleset_age_s=0, sync_interval_s=3600,
+                                             rule_count=10, verified_lookup_problem="the store did not answer",
+                                             node_paused=node_pause.reason()))
+        said = " ".join(f"{item.message} {item.what_to_do}" for item in items)
+        assert "sync --wait" not in said and "starting" not in said and "unreachable" not in said
+        assert "DEGRADED" in said and "checks against the graph are off" in said
+
+
+def test_status_says_paused_where_it_says_protection_is_on(cfg, monkeypatch, capsys):
+    engine = SimpleNamespace(running=True, scope="owner", health=lambda: SimpleNamespace(engine_version="1", state="ok"),
+                             protection=SimpleNamespace(get=lambda: SimpleNamespace(stopped=False)),
+                             approvals=SimpleNamespace(list=lambda: SimpleNamespace(items=[])))
+    monkeypatch.setattr(bundled_sdk, "connect", lambda *a, **k: engine)
+    rules = SimpleNamespace(verified_scope=SimpleNamespace(ready=True, store_url="http://127.0.0.1:1", assertion_graphs=()))
+    cli._print_engine()
+    assert "paused" not in capsys.readouterr().out
+    node_pause.write(GIB, TOTAL)
+    cli._print_engine()
+    assert "protection:        on, but checks against the threat graph are paused" in capsys.readouterr().out
+    line = cli._verified_lookups_text(rules)
+    assert line.startswith("PAUSED") and "1.0 GB free" in line and "not being checked" in line
 
 
 def test_each_service_manager_stops_without_restarting_by_itself():

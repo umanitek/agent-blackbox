@@ -13,6 +13,7 @@ import os
 from ......kernel import store
 from ...permissions import Allowances
 from ...places import Places
+from ..codex_start import own_sandbox_lines
 from .egress_profile import (EGRESS_BEGIN, EGRESS_END, EGRESS_FETCHERS, EGRESS_PORT_MARK, EGRESS_SOCKETS, egress_bind_lines, egress_lines, internet_closed_lines)
 from .credentials import KEYCHAIN_FOLDER, KEYCHAIN_SERVICES, credential_lines, keychain_lines
 from .git_hooks import git_hooks_lines
@@ -198,7 +199,7 @@ def render(places: Places, digest_line: str = "", allowances: Allowances = Allow
     only the ports local-ports keeps reachable follow it (:data:`PORTS_MARK`), never one it closes."""
     from .launch import disclaim_lines, smart_lines   # lazy: the launch add-ons read PORTS_MARK from here
     lines = ["(version 1)", f"; Blackbox agent sandbox — generated, do not edit. {digest_line}".rstrip(), *strict_lines(allowances)]
-    lines += smart_lines(allowances) + disclaim_lines(allowances) + home_lines(allowances)   # launch/ reads the comments
+    lines += smart_lines(allowances) + disclaim_lines(allowances) + own_sandbox_lines(allowances, ";") + home_lines(allowances)   # launch/ reads the comments
     lines += permission_lines(allowances)
     lines.append(NEVER_MARK)
     ends = store.store_endpoints()

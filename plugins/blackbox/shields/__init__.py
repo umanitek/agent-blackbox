@@ -84,7 +84,7 @@ __all__ = ["AGENT_PERMISSIONS", "AGENT_SANDBOX", "ALWAYS_ON", "API_MAX_WRITE_BYT
     "RunningAgent", "SelfTest", "Shield", "ShieldAlert", "ShieldApi", "ShieldApiError", "ShieldContext", "ShieldEvent", "ShieldExtension",
     "ShieldMode", "ShieldStatus", "ShieldsSnapshot", "V1Addition", "addon_routes", "agent_sandbox_weakening", "alerts", "all_shields", "allow_lists", "allows", "answer_permission",
     "apply_sandbox_default", "ask_once", "attack_table", "browser_roots", "call_api", "card_view", "card_write", "check", "check_agent_session", "describe_change",
-    "enter_hermes_process", "event_id", "events", "file_changes", "file_refusals", "freeze_status", "front", "get", "guard_path_block", "held_back_asks", "helper_link", "hook_permissions", "hosts_in", "judge_git_config_with", "loaded_packs",
+    "enter_hermes_process", "event_id", "events", "file_changes", "file_refusals", "folder_rule_on", "freeze_status", "front", "get", "guard_path_block", "held_back_asks", "helper_link", "hook_permissions", "hosts_in", "judge_git_config_with", "loaded_packs",
     "one_resolution", "open_in_sandbox", "pack_logo", "package_installs_weakening", "permission_refused", "permission_requests", "permission_retry_route", "permissions_view", "prompt_findings", "protect_item", "protected_items",
     "protection_name", "reload_registry", "removals", "remove_sandbox_placeholders", "request_permission", "run_hides_socket", "sandbox_view", "sandboxed_agents", "self_tests",
     "session_refusal", "set_permission", "settings_validators", "settings_view", "shield_name", "snapshot", "ssh_status", "statuses", "sync_sandbox", "unlocked", "unprotect_item", "v1_additions", "write_weakening"]
@@ -122,6 +122,7 @@ ALWAYS_ON = files.sandbox.permissions.catalogue.ALWAYS_ON
 #: refusals (Linux), a refused write to Blackbox's or a startup place is counted as tamper (KI-693).
 permission_refused = files.on_refusal
 permission_retry_route = files.retry_route
+folder_rule_on = files.folder_rules.rule_on   # which folder rule a sandbox refusal is, for its words
 guard_path_block, check_agent_session, session_refusal = files.sandbox.guard_path_block, files.sandbox.session_check.check, files.sandbox.session_check.refusal   # DEC-265's guard
 #: Whether the profile a sandboxed run started with hides an engine's socket (``<file>#<digest>``,
 #: the socket path): how a refused Docker connect is recognised from outside the sandbox (KI-685).

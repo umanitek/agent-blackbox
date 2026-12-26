@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import copy
 import logging
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
-from .. import constants, yaml_files
-from . import entry_snapshot
+from .. import action_context, constants, yaml_files
+from ..host_command.hermes_root import home_deleted
+from . import entry_snapshot, schema
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,12 @@ def _hermes_config() -> Any:
     read-only form (Linux round L7, BB-LINUX-PENDING-88f30f): ``load_config`` deep-copies the WHOLE
     config on every call and this read runs on most dashboard requests and every hook judgement —
     profiled on the busy VM it was about a tenth of the dashboard's CPU. Hermes older than
-    ``load_config_readonly`` falls back to ``load_config``."""
+    ``load_config_readonly`` falls back to ``load_config``. WHY not asked for a home that is not there: Hermes's reader makes
+    the home and its folders, so reading Blackbox's settings brought back a ~/.hermes the person had deleted."""
+    if home_deleted(constants.hermes_home()):
+        from hermes_cli import managed_scope
+
+        return managed_scope.apply_managed_overlay({})   # what the machine's administrator set still holds
     from hermes_cli import config as hermes_config
 
     reader = getattr(hermes_config, "load_config_readonly", None) or hermes_config.load_config
@@ -141,6 +147,13 @@ def problem() -> str:
 def known(entry: dict[str, Any]) -> bool:
     """True when *entry* (what :func:`read` answered) holds the person's settings."""
     return not isinstance(entry, UnreadEntry)
+
+
+def mode_when_unset(entry: Mapping[str, Any]) -> str:
+    """The mode when *entry* names none: Audit; Block for a hook that judges alone where the settings file is closed to it (an
+    agent's sandbox) and no copy of them was kept: it can not know the person's mode, so it takes the protective one (LES-159)."""
+    closed = isinstance(entry, UnreadEntry) and entry.reason == UNREADABLE_PERMISSION
+    return (schema.Mode.BLOCK if closed and action_context.judged_here() else schema.Mode.AUDIT).value
 
 
 def forget() -> None:

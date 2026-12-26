@@ -21,6 +21,8 @@
     drift: "Replaced with a different log of the same length.",
   };
 
+  const CARDS = { "pr-tamper": "the counts", "pr-log": "the log", "pr-rules": "the watch rules" };
+
   async function token() {
     try { return (await (await fetch("/api/session")).json()).token || ""; } catch (_) { return ""; }
   }
@@ -113,14 +115,30 @@
     });
   }
 
+  // Every card says *words*(what it would show): nothing was read, so nothing is claimed about any of them (BB-240).
+  function drawUnread(words) {
+    Object.entries(CARDS).forEach(([id, what]) => {
+      const card = $(id);
+      delete card.dataset.state;
+      card.replaceChildren(el(id === "pr-rules" ? "li" : "span", words(what), "pr-muted"));
+    });
+  }
+
   async function load() {
     try {
-      const answer = await (await fetch("/api/protection")).json();
+      const response = await fetch("/api/protection");
+      const answer = await response.json().catch(() => ({}));
+      if (!response.ok || !answer.log) {
+        const refused = response.status === 401 || response.status === 403;
+        if (answer.error === "read_only_view") drawUnread((what) => `This read-only view does not show ${what}.`);
+        else drawUnread((what) => (refused ? `Sign in to see ${what}: pair this browser with Blackbox.` : `Blackbox could not read ${what}.`));
+        return;
+      }
       drawTamper(answer.tamper || {});
-      drawLog(answer.log || { state: "broken", seq: 0 });
+      drawLog(answer.log);
       drawRules(answer.rules || []);
     } catch (_) {
-      $("pr-log").textContent = "The dashboard did not answer.";
+      drawUnread((what) => `The dashboard did not answer, so ${what} can not be shown.`);
     }
   }
 

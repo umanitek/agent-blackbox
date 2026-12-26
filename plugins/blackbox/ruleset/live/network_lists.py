@@ -308,7 +308,7 @@ REACHABLE_CACHE_SECONDS = 10.0
 #: How long the probe waits for the local store: it is on this Mac, so a slow answer is a down one.
 REACHABLE_TIMEOUT_SECONDS = 1.0
 #: The cheapest question a SPARQL store can answer: no graph pattern, one constant row.
-_PROBE_QUERY = "SELECT (1 AS ?ok) WHERE {}"
+PROBE_QUERY = "SELECT (1 AS ?ok) WHERE {}"
 _reachable: dict[str, Any] = {"url": None, "at": 0.0, "value": None}
 
 
@@ -327,7 +327,7 @@ def graph_reachable(scope: Optional[VerifiedScope], store_factory: Optional[Call
         if _reachable["url"] == scope.store_url and moment - _reachable["at"] < REACHABLE_CACHE_SECONDS:
             return _reachable["value"]
     factory = store_factory or (lambda url: StoreClient(url, timeout=REACHABLE_TIMEOUT_SECONDS))
-    value = factory(scope.store_url).select(_PROBE_QUERY).known
+    value = factory(scope.store_url).select(PROBE_QUERY).known
     with _lock:
         _reachable.update(url=scope.store_url, at=moment, value=value)
     return value

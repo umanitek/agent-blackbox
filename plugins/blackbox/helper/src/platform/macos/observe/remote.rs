@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::listener::Listener;
 use super::logstream::{LogEvent, LogKind};
 use super::remote_procs::{descendants, Procs};
 
@@ -83,7 +84,7 @@ pub struct Session {
 pub struct Remote {
     started: bool,
     sessions: BTreeMap<String, Session>,
-    services: BTreeMap<&'static str, bool>,
+    services: BTreeMap<&'static str, Listener>,
     logins: Vec<(u64, LogEvent)>,
     pending: Vec<Value>,
     /// The sessions whose "new" event was queued (only those get an "ended" one).
@@ -117,13 +118,12 @@ impl Remote {
         self.logins.extend(logins.into_iter().filter(|l| l.kind == LogKind::Accepted).map(|l| (now, l)));
         self.logins.retain(|(at, _)| now.saturating_sub(*at) <= MATCH_SECONDS);
 
-        let services: BTreeMap<&'static str, bool> = SERVICES.iter()
-            .map(|(port, name)| (*name, sockets.iter().any(|s| s.listening && s.local_port == *port))).collect();
-        if self.started {
-            for (name, on) in &services {
-                if self.services.get(name) != Some(on) {
-                    self.push(json!({"kind": "remote-service-changed", "ts": now, "service": name, "on": on}));
-                }
+        for (port, name) in SERVICES {
+            let listens = sockets.iter().any(|s| s.listening && s.local_port == port);
+            let changed = self.services.get_mut(name).and_then(|listener| listener.see(listens));
+            self.services.entry(name).or_insert(Listener::first(listens));   // the first look: the baseline
+            if let Some(on) = changed {
+                self.push(json!({"kind": "remote-service-changed", "ts": now, "service": name, "on": on}));
             }
         }
 
@@ -146,7 +146,6 @@ impl Remote {
         }
         self.announced.retain(|id| current.contains_key(id));
         self.sessions = current;
-        self.services = services;
         self.started = true;
         self.pending.len() > before
     }
@@ -239,7 +238,8 @@ impl Remote {
             "pid": s.pid, "started": s.started,
             "processes": s.processes.iter().map(|(pid, name, path)| json!({"pid": pid, "name": name, "path": path})).collect::<Vec<_>>(),
         })).collect();
-        Some(json!({"sessions": sessions, "services": self.services}))
+        let services: BTreeMap<&str, bool> = self.services.iter().map(|(name, listener)| (*name, listener.on())).collect();
+        Some(json!({"sessions": sessions, "services": services}))
     }
 }
 
@@ -292,6 +292,19 @@ mod tests {
         assert_eq!(events[0]["kind"], "remote-session-new");
         assert!(remote.tick(&[listening(22)], &procs(), vec![], 105));
         assert_eq!(remote.drain()[0]["kind"], "remote-session-ended");
+    }
+
+    #[test]
+    fn one_look_without_a_listener_is_not_a_service_switched_off() {
+        let mut remote = Remote::default();
+        remote.tick(&[listening(22)], &procs(), vec![], 100);
+        assert!(!remote.tick(&[], &procs(), vec![], 101) && !remote.tick(&[listening(22)], &procs(), vec![], 102), "BB-256: nobody switched it");
+        assert!(!remote.tick(&[], &procs(), vec![], 103));
+        assert_eq!(remote.snapshot().unwrap()["services"]["remote_login"], true, "not known to be off yet");
+        assert!(remote.tick(&[], &procs(), vec![], 104), "really off is still said");
+        assert_eq!(remote.drain(), vec![json!({"kind": "remote-service-changed", "ts": 104, "service": "remote_login", "on": false})]);
+        assert!(remote.tick(&[listening(22)], &procs(), vec![], 105), "on is said at the first look that sees it");
+        assert_eq!(remote.drain()[0]["on"], true);
     }
 
     #[test]

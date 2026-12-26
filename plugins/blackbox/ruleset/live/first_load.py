@@ -88,15 +88,29 @@ LOW_READINGS_KEY = "low_readings"
 #: When the last low reading counted was read from the node (the reading's own ``read_at``).
 LOW_READ_AT_KEY = "low_read_at"
 LOADING, LOADED = "loading", "loaded"
+#: Who recorded ``loaded`` when it was a sync (:func:`mark_completed`), kept under this key.
+COMPLETED_BY_KEY = "completed_by"
+PROVEN_SYNC = "proven-sync"
+#: What 1.10.0's test builds wrote there, also for a sync that had fetched nothing (BB-190): proves no download.
+UNPROVEN_SYNC = "sync"
 #: What the lookup says when it found no row while the first download is unfinished.
 STILL_LOADING = "the verified threat graph is still downloading for the first time"
 #: What a status surface says instead of "live" meanwhile (LES-166: never protection it is not).
-STATUS_TEXT = "first download not complete — a package it has no record for yet is not checked (Block mode holds it)"
+STATUS_TEXT = ("first download not complete — a package it has no record for yet is not checked (Block mode holds it); "
+               "after a restart it can take up to an hour to go on: `blackbox sync` starts it sooner")
 
 
 def _read(context_graph_id: str) -> dict:
+    """The note on *context_graph_id*, or {}. A ``loaded`` an :data:`UNPROVEN_SYNC` wrote reads as ``loading``, so a
+    machine that carries one asks its node again after the upgrade. WHY whatever count it holds: the meter filled in
+    what the node held then, 881 of 2,815 on one machine. ``since`` 0: any proven completion ends it, the sync's own
+    record from before the upgrade too."""
     record = read_json_object(constants.blackbox_home() / NOTE_NAME) or {}
-    return record if record.get("graph") == str(context_graph_id or "") else {}
+    if record.get("graph") != str(context_graph_id or ""):
+        return {}
+    if record.get("state") == LOADED and record.get(COMPLETED_BY_KEY) == UNPROVEN_SYNC:
+        return {"graph": record["graph"], "state": LOADING, "since": 0.0, "at": _number(record.get("at")) or 0.0}
+    return record
 
 
 def mark_fresh(context_graph_id: str, *, node: str = "", now: Optional[float] = None) -> str:
@@ -107,6 +121,14 @@ def mark_fresh(context_graph_id: str, *, node: str = "", now: Optional[float] = 
         return str(record.get("state") or "")
     now = time.time() if now is None else now
     return _write(record, {"graph": context_graph_id, "state": LOADING, "since": now, "at": now})
+
+
+def mark_begun(context_graph_id: str) -> None:
+    """A sync found a node that holds none of *context_graph_id*: its first load starts now, unless a note says
+    where it stands. For a machine whose installer could not write the mark (:func:`mark_fresh`): without one, a
+    lookup read an empty graph as "nothing listed" (BB-200)."""
+    if context_graph_id and not _read(context_graph_id):
+        mark_fresh(context_graph_id)
 
 
 def note(context_graph_id: str, *, pending: Optional[int], held: int, node: str = "",
@@ -226,11 +248,12 @@ def mark_completed(context_graph_id: str, *, finished_at: float, held: int = 0, 
     ``loading`` note begun before then is ``loaded``. A note begun after it (a reinstall, a wiped store) stays
     loading; no note and ``loaded`` are left as they are. Returns the state now on record."""
     record = _read(context_graph_id)
-    since = _number(record.get("since")) or _number(record.get("at"))
+    since = _number(record.get("since"))
+    since = _number(record.get("at")) if since is None else since
     if record.get("state") != LOADING or since is None or finished_at < since:
         return str(record.get("state") or "")
     now = time.time() if now is None else now
-    return _write(record, {"graph": context_graph_id, "state": LOADED, "at": now, "held": int(held), "completed_by": "sync",
+    return _write(record, {"graph": context_graph_id, "state": LOADED, "at": now, "held": int(held), COMPLETED_BY_KEY: PROVEN_SYNC,
                            **({"node": node} if node else {})})
 
 

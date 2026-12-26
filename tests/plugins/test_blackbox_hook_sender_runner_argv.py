@@ -160,10 +160,10 @@ def test_the_launcher_runs_only_recorded_base_interpreters_isolated(tmp_path, mo
     import os
     from plugins.blackbox import agent_hooks
     _homes(tmp_path, monkeypatch)
-    launcher = agent_hooks._python().read_text(encoding="utf-8")
+    launcher = agent_hooks.launcher.write().read_text(encoding="utf-8")
     agent_hooks.install_runner()
     believed = sender.believed_interpreters()
-    assert 'exec "$py" -I -S "$@"' in launcher and believed
+    assert '"$py" -I -S "$@"' in launcher and believed
     for python in believed:
         folder = os.path.dirname(python)
         assert python == os.path.realpath(python) and python in launcher
@@ -301,7 +301,7 @@ def swappable(tmp_path, monkeypatch):
     binary = tmp_path / ".hermes" / "tools" / "python-3.14.7" / "bin" / "python3.14"
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b"\x7fELF the interpreter the person installed")
-    monkeypatch.setattr(agent_hooks, "_believed_pythons", lambda: [str(binary)])
+    monkeypatch.setattr(agent_hooks.launcher, "believed_pythons", lambda: [str(binary)])
     agent_hooks.install_runner()                                    # the launcher's record, as an install writes it
     runner = constants.blackbox_home() / "agent-hooks" / "runner.py"
     return binary, [str(binary), "-I", "-S", str(runner), "claude-code", "pre_tool"]

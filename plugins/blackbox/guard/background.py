@@ -8,6 +8,8 @@ on a daemon thread, each fail-open, each reporting through :mod:`.reporting`.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from typing import Any
 from .. import audit, detection, shields
 from ..kernel import threat_ids
@@ -39,14 +41,34 @@ def _spawn_osv_discovery(cfg: BlackboxConfig, rs: Any, tool_name: str, args: Any
         pass
 
 
+#: The event a text the reviewer gave no verdict on is recorded as, and the least time between two rows of one cause.
+REVIEW_NOT_JUDGED = "reviewer_could_not_judge"
+REVIEW_NOTE_SECONDS = 3600.0
+_not_judged: dict[tuple[str, str, str], tuple[float, int]] = {}   # cause -> when its last row was written, texts since
+_not_judged_lock = threading.Lock()
+
+
+def _note_not_judged(cfg: BlackboxConfig, why: str, session_id: str) -> None:
+    """Record that the reviewer could not judge a text (BB-304). A model it can not read fails on every request, so each
+    cause has at most one row an hour in a process, with how many ``texts`` it stands for."""
+    cause, now = (cfg.llm_provider, cfg.llm_model, why), time.monotonic()
+    with _not_judged_lock:
+        last, waiting = _not_judged.get(cause, (now - REVIEW_NOTE_SECONDS, 0))
+        due = now - last >= REVIEW_NOTE_SECONDS
+        _not_judged[cause] = (now, 0) if due else (last, waiting + 1)
+    if due:
+        logger.warning("blackbox: the AI reviewer (%s) could not judge a text: %s", cfg.llm_model, why)
+        audit.record(event=REVIEW_NOT_JUDGED, detail={
+            "session_id": session_id, "provider": cfg.llm_provider, "reviewer_model": cfg.llm_model, "texts": waiting + 1,
+            "notes": [f"the AI reviewer could not judge this: {why}"]})
+
+
 def _spawn_llm_review(cfg: BlackboxConfig, text: str, detail: dict[str, Any]) -> None:
     """Ask the configured LLM for an injection second opinion on a daemon thread.
 
     A positive verdict becomes a local ``source="llm"`` finding: audited and
     shown, never blocks, never shared to the graph.
     """
-    import threading
-
     from ..detection import reviewer as llm
 
     def _run() -> None:
@@ -75,6 +97,8 @@ def _spawn_llm_review(cfg: BlackboxConfig, text: str, detail: dict[str, Any]) ->
                     if turns:
                         review_detail["context"] = {"turns": turns}
                 reporting._report_and_audit(cfg, "pre_api_request", worthy, review_detail)
+        except llm.CouldNotJudge as why:
+            _note_not_judged(cfg, str(why), str(detail.get("session_id") or ""))
         except Exception as exc:  # pragma: no cover - fail open
             logger.debug("blackbox: LLM review failed: %s", exc)
 

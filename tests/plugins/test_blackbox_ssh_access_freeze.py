@@ -7,7 +7,8 @@ replaces one already held; a full freeze needs something that can lift it and is
 "locally"; a release code is hashed the organisation's way (letters and digits kept, upper-cased,
 ``blackbox-release:`` prefix) and a wrong code or signature is refused and recorded; while the root
 helper holds a freeze only the helper decides its release (this side forwards a one-shot request);
-a freeze the helper reports is read back, never in effect once its report is stale (LES-166); a
+what a freeze does is answered part by part (agents paused; the network closed, not supported here, or not
+confirmed), never one yes for both, and ``blackbox status`` says a freeze in force; a freeze the helper reports is read back, never in effect once its report is stale (LES-166); a
 bad report part refuses the whole report.
 """
 
@@ -247,3 +248,94 @@ def test_a_stored_release_code_hash_that_is_not_ascii_refuses_the_code_never_an_
     with pytest.raises(ShieldApiError) as refused:
         ssh_access.unfreeze(by="code", release_code=CODE)
     assert refused.value.status == 403
+
+
+# ------------------------------------------------------------------ what a freeze really does, part by part
+
+front = load_blackbox("shields.front")
+#: The Mac helper's word before and while it holds a freeze: it takes it, and can not close the network.
+NO_NETWORK = {"supported": False, "applied": False, "in_effect": False, "error": "freezing this machine is not supported on this system yet"}
+
+
+def _asked(name: str, body: dict) -> dict:
+    return front.network_write(name, body)
+
+
+def _taken(freeze_id: str, **said) -> dict:
+    return {"frozen": True, "freeze_id": freeze_id, "level": "trusted", "by": "local", "reason": "away", **said}
+
+
+def test_on_a_system_that_can_not_close_its_network_each_answer_says_so_and_the_freeze_lifts():
+    now = time.time()
+    _helper_report({**NO_NETWORK, "frozen": False, "error": None}, now)
+    asked = _asked("freeze", {"reason": "away"})
+    assert (asked["frozen"], asked["in_effect"], asked["agents_paused"], asked["network"]) == (True, False, True, "not_supported")
+    assert "AI agents are paused" in asked["detail"] and "network stays open" in asked["detail"]
+    _helper_report(_taken(asked["freeze_id"], **NO_NETWORK), now)   # the helper has TAKEN the freeze
+    lifting = _asked("unfreeze", {"by": "local"})
+    assert lifting["frozen"] and lifting["agents_paused"] and "until the helper confirms" in lifting["detail"], "asked, not lifted"
+    _helper_report({**NO_NETWORK, "frozen": False, "freeze_id": asked["freeze_id"], "error": None}, now)
+    lifted = front.freeze_status()
+    assert (lifted["frozen"], lifted["agents_paused"], lifted["network"], lifted["detail"]) == (False, False, "", "")
+    assert ssh_access.guard_findings("terminal") == []
+
+
+@pytest.mark.parametrize("said, network", [
+    ({"supported": True, "applied": True, "in_effect": True, "error": None}, "in_effect"),
+    ({"supported": True, "applied": False, "in_effect": False, "error": "nft refused"}, "failed"),
+])
+def test_a_network_part_the_helper_measured_is_answered_as_measured(said, network):
+    asked = _asked("freeze", {})
+    assert asked["network"] == "unconfirmed", "no helper reports: nothing says the network is closed"
+    _helper_report(_taken(asked["freeze_id"], **said), time.time())
+    assert front.freeze_status()["network"] == network
+    assert ("nft refused" in front.freeze_status()["detail"]) is (network == "failed")
+
+
+def test_a_freeze_the_helper_has_not_taken_yet_waits():
+    _helper_report({"supported": True, "frozen": False}, time.time())
+    assert _asked("freeze", {})["network"] == "waiting"
+
+
+def test_status_says_a_freeze_in_force_and_nothing_when_there_is_none(capsys):
+    cli = load_blackbox("cli")
+    cli._print_freeze()
+    assert capsys.readouterr().out == ""
+    _helper_report({**NO_NETWORK, "frozen": False, "error": None}, time.time())
+    _asked("freeze", {"reason": "away"})
+    cli._print_freeze()
+    said = capsys.readouterr().out
+    assert "!! FROZEN" in said and "AI agents are paused" in said and "network stays open" in said and "Network Shield page" in said
+
+
+# ------------------------------------------------------------------ a helper gone silent or removed while it held a freeze
+
+@pytest.fixture
+def helper_gone():
+    """The helper took a freeze, then reported nothing for longer than a report is believed; answers the freeze's id."""
+    asked = _asked("freeze", {"reason": "away"})
+    _helper_report(_taken(asked["freeze_id"], **NO_NETWORK), time.time() - 600)
+    assert ssh_access.guard_findings("terminal") and front.freeze_status()["frozen"]
+    return asked["freeze_id"]
+
+
+def test_a_freeze_lifted_without_its_helper_reads_lifted_and_the_next_one_pauses_the_agents(helper_gone):
+    lifted = _asked("unfreeze", {"by": "local"})
+    assert (lifted["frozen"], lifted["agents_paused"]) == (False, False)
+    assert front.freeze_status()["frozen"] is False, "the helper's last report must not keep it frozen"
+    assert ssh_access.guard_findings("terminal") == []
+    again = _asked("freeze", {"reason": "again"})
+    assert again["frozen"] and again["freeze_id"] != helper_gone and again["agents_paused"]
+    assert ssh_access.guard_findings("terminal"), "the next freeze pauses every agent"
+
+
+def test_asking_for_a_freeze_always_pauses_the_agents_even_when_one_is_held(helper_gone):
+    ssh_access.frozen_mark.remove()   # the pause was lost while the freeze is still held
+    assert _asked("freeze", {})["freeze_id"] == helper_gone
+    assert ssh_access.guard_findings("terminal")
+
+
+def test_a_helper_that_comes_back_still_holding_the_freeze_is_believed(helper_gone):
+    _asked("unfreeze", {"by": "local"})
+    _helper_report(_taken(helper_gone, **NO_NETWORK), time.time())
+    assert front.freeze_status()["frozen"] and ssh_access.guard_findings("terminal"), "the root helper decides"

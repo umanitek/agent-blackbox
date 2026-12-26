@@ -275,7 +275,7 @@ def read_sync_meter(cfg: Any, *, node_reachable: bool, verified_rules: int,
                                      node=store.node_identity(cfg.dkg_home), read_at=count.read_at,
                                      pass_id=backlog.logged_at if backlog else "",
                                      from_head=backlog is not None and backlog.head is not None)
-    sync_state.note_completion(sync_state.read_for_graph(graph_id))   # a sync that finished before completions were noted
+    sync_state.note_completion(sync_state.read_for_graph(graph_id), dkg_home=cfg.dkg_home)   # finished before completions were noted
     meter = build_sync_meter(
         downloaded=downloaded,
         pending=pending,

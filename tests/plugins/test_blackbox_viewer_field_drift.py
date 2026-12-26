@@ -195,6 +195,8 @@ TABLES: dict[str, dict[str, Treatment | ReducedBy]] = {
     "FreezeStatus": {
         "frozen": KEPT, "since": KEPT, "reason": EMPTIED, "level": KEPT, "organisation": EMPTIED, "in_effect": KEPT,
         "auto_release_at": KEPT,   # when the freeze lifts by itself: a time, naming nobody
+        "agents_paused": KEPT, "network": KEPT,   # a yes or no, and one of the engine's own words
+        "detail": EMPTIED,   # can hold the root helper's own error text, so nothing vouches for its words
     },
     "PublicList": {
         "id": LIST_ID, "name": LIST_NAME, "names": KEPT, "problem": PLACE_FREE, "refused": KEPT, "copy_date": KEPT,

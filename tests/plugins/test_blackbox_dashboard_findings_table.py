@@ -45,7 +45,7 @@ BLOCKS = ["function $(", "function esc(", "function num(", "function asList(", "
           "function findingDisplayKey(", "function findingRepresentativeRank(", "function dedupeFindings(",
           "function findingNotificationKey(", "function processThreatNotifications(", "function sortedFindings(",
           "function agentTag(", "function typeTag(", "function reasonCell(", "function findingRowHTML(",
-          "function fmtTime(", "function emptyRow(", "function renderFindings(", "function loadSandboxLocal(",
+          "function fmtTime(", "function emptyRow(", "function criticalsIn(", "function criticalText(", "var lastStatus", "function renderFindings(", "function loadSandboxLocal(",
           "function findingRow(", "function readFindings(", "function loadFindings("]
 PRELUDE = "\n".join([
     "function fwIcon() { return ''; }", "function fwColor() { return ''; }", "function catIconSVG() { return ''; }",

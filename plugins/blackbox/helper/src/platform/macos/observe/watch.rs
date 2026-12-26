@@ -21,6 +21,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use super::listener::Listener;
+
 pub const WATCH_EVERY: Duration = Duration::from_secs(2);
 const NETSTAT: &str = "/usr/sbin/netstat";
 const SSH_PORT: &str = "22";
@@ -46,7 +48,8 @@ pub struct Mark {
 #[derive(Debug, Default)]
 pub struct Watch {
     started: bool,
-    remote_login: bool,
+    /// None before the first readable look.
+    remote_login: Option<Listener>,
     sessions: BTreeMap<(String, u16), u64>,
     files: BTreeMap<String, Option<Mark>>,
     changed_at: BTreeMap<String, u64>,
@@ -54,24 +57,12 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// Compares one look (*netstat* text, *files* fingerprints) with the last; queues events.
-    /// Answers true when it queued any.
-    pub fn tick(&mut self, netstat: &str, files: Vec<(String, Option<Mark>)>, now: u64) -> bool {
-        let (listening, open) = parse_netstat(netstat);
+    /// Compares one look (*netstat* text, None when it could not be read; *files* fingerprints)
+    /// with the last; queues events. Answers true when it queued any.
+    pub fn tick(&mut self, netstat: Option<&str>, files: Vec<(String, Option<Mark>)>, now: u64) -> bool {
         let before = self.pending.len();
-        let current: BTreeMap<(String, u16), u64> =
-            open.into_iter().map(|key| { let since = self.sessions.get(&key).copied().unwrap_or(now); (key, since) }).collect();
-        if self.started {
-            if listening != self.remote_login {
-                self.push(json!({"kind": "remote-login-changed", "ts": now, "on": listening}));
-            }
-            let opened: Vec<(String, u16)> = current.keys().filter(|key| !self.sessions.contains_key(*key)).cloned().collect();
-            for (ip, port) in opened {
-                self.push(json!({"kind": "ssh-session-new", "ts": now, "remote_ip": ip, "remote_port": port}));
-            }
-            for (ip, port) in self.sessions.keys().filter(|key| !current.contains_key(*key)).cloned().collect::<Vec<_>>() {
-                self.push(json!({"kind": "ssh-session-ended", "ts": now, "remote_ip": ip, "remote_port": port}));
-            }
+        if let Some(text) = netstat {   // could not tell: the last look stands, never "off" or "ended"
+            self.see_connections(text, now);
         }
         for (path, mark) in files {
             let old = self.files.get(&path).cloned();
@@ -83,10 +74,30 @@ impl Watch {
             }
             self.files.insert(path, mark);
         }
-        self.remote_login = listening;
-        self.sessions = current;
         self.started = true;
         self.pending.len() > before
+    }
+
+    /// Remote Login and the SSH sessions of one readable look; the first is their baseline.
+    fn see_connections(&mut self, netstat: &str, now: u64) {
+        let (listening, open) = parse_netstat(netstat);
+        let current: BTreeMap<(String, u16), u64> =
+            open.into_iter().map(|key| { let since = self.sessions.get(&key).copied().unwrap_or(now); (key, since) }).collect();
+        if let Some(listener) = self.remote_login.as_mut() {
+            if let Some(on) = listener.see(listening) {
+                self.push(json!({"kind": "remote-login-changed", "ts": now, "on": on}));
+            }
+            let opened: Vec<(String, u16)> = current.keys().filter(|key| !self.sessions.contains_key(*key)).cloned().collect();
+            for (ip, port) in opened {
+                self.push(json!({"kind": "ssh-session-new", "ts": now, "remote_ip": ip, "remote_port": port}));
+            }
+            for (ip, port) in self.sessions.keys().filter(|key| !current.contains_key(*key)).cloned().collect::<Vec<_>>() {
+                self.push(json!({"kind": "ssh-session-ended", "ts": now, "remote_ip": ip, "remote_port": port}));
+            }
+        } else {
+            self.remote_login = Some(Listener::first(listening));
+        }
+        self.sessions = current;
     }
 
     /// Queues an event (the oldest are dropped past [`MAX_PENDING`]).
@@ -127,7 +138,7 @@ impl Watch {
             "path": path, "exists": mark.is_some(), "changed_at": self.changed_at.get(path),
             "sha_prefix": mark.as_ref().map(|m| m.sha[..8].to_string()).unwrap_or_default(),
         })).collect();
-        Some(json!({"remote_login": self.remote_login, "sessions": sessions, "files": files}))
+        Some(json!({"remote_login": self.remote_login.is_some_and(|listener| listener.on()), "sessions": sessions, "files": files}))
     }
 }
 
@@ -214,10 +225,10 @@ pub fn fingerprint(path: &Path) -> Option<Mark> {
     Some(Mark { sha: hex::encode(hasher.finalize()), size: meta.len(), mtime, lines })
 }
 
-/// One look: `netstat`'s text and every watched file's fingerprint.
-pub fn look() -> (String, Vec<(String, Option<Mark>)>) {
+/// One look: `netstat`'s text (None when it failed or timed out) and every watched file's fingerprint.
+pub fn look() -> (Option<String>, Vec<(String, Option<Mark>)>) {
     let netstat = crate::command::output(Command::new(NETSTAT).args(["-an", "-p", "tcp"]), crate::command::TIMEOUT)
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default();
+        .ok().filter(|output| output.status.success()).map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
     let files = watched_paths().into_iter().map(|path| { let mark = fingerprint(Path::new(&path)); (path, mark) }).collect();
     (netstat, files)
 }
@@ -249,18 +260,51 @@ mod tests {
     fn the_first_look_is_the_baseline_then_each_change_is_one_event() {
         let mut watch = Watch::default();
         let keys = "/Users/me/.ssh/authorized_keys".to_string();
-        assert!(!watch.tick("", vec![(keys.clone(), mark("a", 2))], 100), "no alerts on the first look");
+        assert!(!watch.tick(Some(""), vec![(keys.clone(), mark("a", 2))], 100), "no alerts on the first look");
         assert!(watch.snapshot().is_some());
-        assert!(watch.tick(NETSTAT_TEXT, vec![(keys.clone(), mark("b", 3))], 110));
+        assert!(watch.tick(Some(NETSTAT_TEXT), vec![(keys.clone(), mark("b", 3))], 110));
         let events = watch.drain();
         let kinds: Vec<&str> = events.iter().map(|e| e["kind"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["remote-login-changed", "ssh-session-new", "ssh-session-new", "file-changed"]);
         assert_eq!(events[3]["lines_delta"], 1);
         assert_eq!(events[3]["sha_prefix"], "bbbbbbbb");
-        assert!(!watch.tick(NETSTAT_TEXT, vec![(keys.clone(), mark("b", 3))], 120), "nothing changed");
-        assert!(watch.tick("", vec![(keys, None)], 130));
+        assert!(!watch.tick(Some(NETSTAT_TEXT), vec![(keys.clone(), mark("b", 3))], 120), "nothing changed");
+        assert!(watch.tick(Some(""), vec![(keys, None)], 130));
         let ended: Vec<String> = watch.drain().iter().map(|e| format!("{}:{}", e["kind"], e.get("change").map(|c| c.to_string()).unwrap_or_default())).collect();
         assert!(ended.contains(&"\"ssh-session-ended\":".to_string()) && ended.contains(&"\"file-changed\":\"removed\"".to_string()));
+    }
+
+    #[test]
+    fn one_reading_without_the_listener_is_not_remote_login_switched_off() {
+        // BB-256: the netstat of one look missed the listener, and two false findings followed.
+        let without = "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n";
+        let mut watch = Watch::default();
+        watch.tick(Some(NETSTAT_TEXT), vec![], 100);
+        watch.tick(Some(without), vec![], 102);
+        assert_eq!(watch.snapshot().unwrap()["remote_login"], true, "not known to be off yet");
+        watch.tick(Some(NETSTAT_TEXT), vec![], 104);
+        let kinds: Vec<String> = watch.drain().iter().map(|e| e["kind"].to_string()).filter(|kind| kind.contains("remote-login")).collect();
+        assert!(kinds.is_empty(), "nobody switched Remote Login: {kinds:?}");
+
+        watch.tick(Some(without), vec![], 106);
+        watch.tick(Some(without), vec![], 108);
+        let off: Vec<Value> = watch.drain().into_iter().filter(|e| e["kind"] == "remote-login-changed").collect();
+        assert_eq!(off, vec![json!({"kind": "remote-login-changed", "ts": 108, "on": false})], "really off is still said, once");
+        watch.tick(Some(NETSTAT_TEXT), vec![], 110);
+        assert!(watch.drain().iter().any(|e| e["kind"] == "remote-login-changed" && e["on"] == true), "on is said at the first look that sees it");
+    }
+
+    #[test]
+    fn a_look_that_could_not_read_the_connections_changes_nothing() {
+        let mut watch = Watch::default();
+        watch.tick(Some(NETSTAT_TEXT), vec![], 100);
+        for now in [102, 104, 106] {
+            assert!(!watch.tick(None, vec![], now), "could not tell is never off, nor a session that ended");
+        }
+        assert_eq!(watch.snapshot().unwrap()["sessions"].as_array().unwrap().len(), 2);
+        assert!(!watch.tick(Some(NETSTAT_TEXT), vec![], 108));
+        let mut late = Watch::default();
+        assert!(!late.tick(None, vec![], 100) && !late.tick(Some(NETSTAT_TEXT), vec![], 102), "the first readable look is the baseline");
     }
 
     #[test]

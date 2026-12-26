@@ -37,12 +37,14 @@ from typing import TYPE_CHECKING, Any, Mapping, Optional
 from ... import audit, guard
 from ...kernel import action_context, constants
 from ...kernel.persistence_places import one_snapshot
-from ...kernel.config import one_entry_read
+from ...kernel.config import load_blackbox_config, one_entry_read
 from ...kernel.bounded_files import read_json_object, write_json_object
 from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, session_key   # session_key: moved to the kernel, still named here
-from ..observe import Sender, acting_event, why_not_sent_by_runner
+from ..observe import Sender, acting_event, origin_of
 from ..observe import session_start
 from . import recorder, sandbox_errors, unverified
+from .answers import REPLACES_OUTPUT
+from .unverified import unplaced
 from .event_fields import validate
 from .tool_shapes import patch_sections
 
@@ -148,7 +150,7 @@ def _verdict(event: Mapping[str, Any]) -> dict[str, Any]:
             verdicts = _tool_verdicts(event["tool_name"], event["args"], event["cwd"], event["agent"])
         if text:   # a file a pre-read hook is about to let the agent read
             verdicts.append(guard.text_verdict([("in-tool-output", text)], before_tool=event["tool_name"] or "read_file"))
-        if (outside := session_start.refusal(event["agent"], event["session"])):
+        if (outside := session_start.refusal(event["agent"], event["session"], event.get(unplaced.FIELD))):
             # A session the OS did not show inside the sandbox, in Block mode (DEC-265's session-start check)
             verdicts.append({"findings": [outside], "blocked": [outside["identifier"]], "decision": "block",
                              "message": str(outside.get("advice") or "")})
@@ -157,7 +159,8 @@ def _verdict(event: Mapping[str, Any]) -> dict[str, Any]:
         return _merge([guard.text_verdict([("in-user-prompt", text)])])
     if kind == "post_tool" and text:
         fetched = event["tool_name"].lower().startswith(_FETCH_TOOLS)
-        return _merge([guard.text_verdict([("in-fetched-page" if fetched else "in-tool-output", text)])])
+        return _merge([guard.text_verdict([("in-fetched-page" if fetched else "in-tool-output", text)],
+                                          held_back=event["agent"] in REPLACES_OUTPUT)])
     return dict(_EMPTY)
 
 
@@ -174,8 +177,11 @@ def _remember(event: Mapping[str, Any], session: str, decision: str) -> None:
     with _lock:
         state = read_state()
         agent = state["agents"].setdefault(event["agent"], {})
-        agent["last_event"] = now
-        agent["events"] = int(agent.get("events", 0)) + 1
+        if unplaced.FIELD in event:
+            unplaced.remember(agent, now)
+        else:
+            agent["last_event"] = now
+            agent["events"] = int(agent.get("events", 0)) + 1
         sessions = agent.setdefault("sessions", {})
         row = sessions.setdefault(session, {"first": now, "events": 0, "tools": 0, "blocked": 0, "too_late": 0, "folder": ""})
         row["last"] = now
@@ -220,9 +226,10 @@ class Judged:
 
 def judge_here(body: Any) -> tuple[dict[str, Any], Optional[Judged]]:
     """:func:`judge` made in the agent's hook runner itself (``judge_here``: the engine's verdict could not be had),
-    where no question reaches the person (``kernel.action_context.judging_here``)."""
-    with action_context.judging_here():
-        return judge(body)
+    where no question reaches the person (``kernel.action_context.judging_here``); the answer names the ``mode`` it was judged in."""
+    with action_context.judging_here(), one_entry_read():   # one read: the mode named is the mode judged in
+        answer, judged = judge(body)
+        return {**answer, "mode": load_blackbox_config().mode}, judged
 
 
 def judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], Optional[Judged]]:
@@ -241,6 +248,24 @@ def judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], O
         return {**unverified.told(refused), "recorded": False}, None
 
 
+def _from_sender(event: dict[str, Any], sender: Optional[Sender]) -> tuple[dict[str, Any], str]:
+    """*event* as its *sender* lets it count, and why it was not sent by that agent's runner ("": it may be recorded). One from
+    a copy of the agent Blackbox can not place is recorded in a session of its own, never dropped (BB-057, :mod:`.unverified.unplaced`)."""
+    if sender is None:
+        return event, ""
+    origin = origin_of(sender, event["runner_pid"], event["pid"], event["agent"])
+    return (unplaced.apart(event, origin.unplaced_copy), "") if origin.unplaced_copy else (event, origin.why_not)
+
+
+def _recorded_decision(event: dict[str, Any], verdict: dict[str, Any], blocked: bool) -> str:
+    """What is recorded for *event* (``Judged.decision``): the verdict's decision, or what became of a stop that stopped nothing."""
+    if blocked and event["event"] == "post_tool" and event["agent"] not in REPLACES_OUTPUT:
+        return "flag"   # the agent was shown the output, with the warning beside it (BB-184)
+    if blocked and event["answer_by"] and time.time() > event["answer_by"] - LATE_MARGIN_SECONDS:
+        return DECISION_TOO_LATE   # the hook had stopped waiting: the action ran
+    return str(verdict.get("decision") or "")
+
+
 def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], Optional[Judged]]:
     """The answer to one hook event — and what is left to record (None: nothing); a ValueError for a
     malformed one. Only what the answer needs runs here: the checks, the verdict, the hook's ancestry
@@ -250,7 +275,8 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
     state = read_state()["agents"].get(event["agent"], {})
     if state.get("disabled"):
         return {"decision": "allow", "message": "", "recorded": False}, None   # a stale hook after "Stop protecting"
-    if sender is not None and (unproven := why_not_sent_by_runner(sender, event["runner_pid"], event["pid"], event["agent"])):
+    event, unproven = _from_sender(event, sender)
+    if unproven:
         return unverified.answer(event["agent"], _verdict(event), unproven), None
     if event["broken"]:   # the agent's own hook let a call pass: Blackbox's check crashes there (judge_apart.again)
         guard.check_broken("the agent's hook", event["broken"])
@@ -283,9 +309,7 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
         _note_answer(session, call_key, answer)
     from .. import tracking   # late: tracking imports this package's editors
     process = tracking.capture(event, session)
-    decision = str(verdict.get("decision") or "")
-    if blocked and event["answer_by"] and time.time() > event["answer_by"] - LATE_MARGIN_SECONDS:
-        decision = DECISION_TOO_LATE   # the hook had stopped waiting: the action ran
+    decision = _recorded_decision(event, verdict, blocked)
     notes = tuple(dict.fromkeys([*(verdict.get("notes") or []), *(landed.get("notes") or [])]))
     landed_findings = tuple({**finding, "tool_name": event["tool_name"]} for finding in landed.get("findings") or [])
     return answer, Judged(event, session, verdict, findings, blocked, process, decision, landed_findings, notes)
@@ -294,7 +318,7 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
 def bookkeep(judged: Judged) -> None:
     """Record a judged event: the agent's audit log, its per-agent state and its instance."""
     event, session, verdict, decision = judged.event, judged.session, judged.verdict, judged.decision
-    detail: dict[str, Any] = {"session_id": session}
+    detail: dict[str, Any] = {"session_id": session, **({unplaced.FIELD: True} if unplaced.FIELD in event else {})}
     if event["event"] in ("pre_tool", "post_tool"):
         detail.update(tool_name=event["tool_name"], tool_call_id=event["tool_call_id"] or f"{session}:{time.time()}")
     if event["event"] == "pre_tool":

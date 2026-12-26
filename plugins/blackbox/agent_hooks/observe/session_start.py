@@ -12,9 +12,9 @@ Pattern: **Observer**.
 Usage::
 
     on_session_start(lambda begun: ...)              # begun: SessionStart(agent, session, pid, started)
-    refuse_sessions_with(lambda agent, session: finding_or_None)
+    refuse_sessions_with(lambda agent, session, unplaced_copy: finding_or_None)
     started(agent, session, sender)                  # events.answer_event, on a session start
-    refusal(agent, session)                          # events._verdict, on each pre-tool call
+    refusal(agent, session, unplaced_copy)           # events._verdict, on each pre-tool call
 """
 
 from __future__ import annotations
@@ -40,8 +40,10 @@ class SessionStart:
 #: Called with a :class:`SessionStart` after an agent session starts, on the recorder thread: off the answer.
 SessionStartListener = Callable[[SessionStart], None]
 _listeners: list[SessionStartListener] = []
-#: The finding that refuses a session's tool calls ((agent, session) -> finding dict or None), set by the composer.
-_refusal: Optional[Callable[[str, str], Optional[dict[str, Any]]]] = None
+#: ``(agent, session, an unplaced copy's process)`` → the finding that refuses the session's tool calls, or None.
+SessionRefusal = Callable[[str, str, Optional[tuple[int, float]]], Optional[dict[str, Any]]]
+#: What gives it, set by the composer.
+_refusal: Optional[SessionRefusal] = None
 
 
 def on_session_start(listener: SessionStartListener) -> None:
@@ -50,7 +52,7 @@ def on_session_start(listener: SessionStartListener) -> None:
         _listeners.append(listener)
 
 
-def refuse_sessions_with(refusal: Callable[[str, str], Optional[dict[str, Any]]]) -> None:
+def refuse_sessions_with(refusal: SessionRefusal) -> None:
     """Sets what refuses a session's tool calls (the session-start sandbox check)."""
     global _refusal
     _refusal = refusal
@@ -68,9 +70,11 @@ def started(agent: str, session: str, sender: Any) -> None:
         recorder.submit(lambda each=listener: each(begun))
 
 
-def refusal(agent: str, session: str) -> Optional[dict[str, Any]]:
-    """The finding that refuses *agent*'s session *session*'s tool calls now, or None."""
-    return _refusal(agent, session) if _refusal is not None else None
+def refusal(agent: str, session: str, unplaced_copy: Optional[tuple[int, float]] = None) -> Optional[dict[str, Any]]:
+    """The finding that refuses *agent*'s session *session*'s tool calls now, or None. *unplaced_copy*: its
+    process ``(pid, started)`` when its program is not the install Blackbox recorded: refused unless the OS showed THAT
+    process inside the sandbox (BB-057)."""
+    return _refusal(agent, session, unplaced_copy) if _refusal is not None else None
 
 
 __all__ = ["SessionStart", "SessionStartListener", "on_session_start", "refusal", "refuse_sessions_with", "started"]

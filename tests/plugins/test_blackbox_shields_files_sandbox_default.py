@@ -17,15 +17,19 @@ from __future__ import annotations
 
 import argparse
 
+from pathlib import Path
+
 import pytest
 
 from plugins.blackbox import cli, shields
+from plugins.blackbox.dashboard import docs_routes
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.shields.files import mode as files_mode, protect
 from plugins.blackbox.shields.files.sandbox import defaults
+from plugins.blackbox.shields.files.sandbox.permissions import catalogue
 
-LINE = ("Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings or your shell "
-        "startup files, or reach protected items. Turn off per agent if a tool you need doesn't work.")
+LINE = ("Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings, or reach "
+        "protected items. Turn off per agent if a tool you need doesn't work.")
 
 
 @pytest.fixture
@@ -55,6 +59,17 @@ def test_the_sandbox_is_on_by_default(entry):
     assert defaults.SANDBOX_DEFAULT == "on"
     assert shields.apply_sandbox_default() == ["claude-code", "gemini-cli", "hermes"] and written
     assert state["shields"]["file-shield"]["sandboxed"] == ["claude-code", "gemini-cli", "hermes"]
+
+
+def test_no_text_calls_the_shell_startup_files_closed_while_they_are_open_by_default():
+    """BB-182: DEC-261 opened them (installers write them); the help line, the never-list and the Docs page still said closed."""
+    assert catalogue.BY_ID["shell-startup"].default is catalogue.Mode.ALLOW
+    page = (Path(docs_routes.__file__).parent / "docs.html").read_text(encoding="utf-8")
+    said = [files_mode.SANDBOX_HELP, *(f"{each.name} {each.why}" for each in catalogue.NEVER),
+            *(line for line in page.splitlines() if "shell startup files" in line)]
+    claims = [text for text in said if "shell startup files" in text and "ask or block" not in text]
+    assert not claims, claims
+    assert "shell startup files" in page   # the page still tells the person about them
 
 
 def test_off_the_default_changes_nothing(entry):

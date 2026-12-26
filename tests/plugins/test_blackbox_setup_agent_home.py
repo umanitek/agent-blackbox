@@ -59,7 +59,7 @@ def test_a_home_holding_only_the_start_up_skeleton_is_handed_over_as_holding_not
 def test_a_home_with_anything_of_the_persons_keeps_every_entry(run_setup, persons):
     home, run = run_setup
     _skeleton(home)
-    (home / persons).write_text("mine\n", encoding="utf-8")
+    (home / persons).write_text("mine: true\n", encoding="utf-8")
     assert run().split("\n") == sorted(p.name for p in home.iterdir() if p.name != "blackbox")
 
 

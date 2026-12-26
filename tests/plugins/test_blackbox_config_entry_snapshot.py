@@ -66,6 +66,18 @@ def test_any_change_to_the_config_is_read_through_hermes_again(machine):
     assert fresh == {"entry": {"mode": "audt"}, "hermes_config": True}
 
 
+@pytest.mark.parametrize("in_managed", [False, True])
+def test_a_reference_outside_blackboxs_own_entry_does_not_lose_the_copy(machine, in_managed):
+    """BB-PENDING-4bbbae: Hermes expands it elsewhere in the file; Blackbox's entry reads the same in every process."""
+    home, env = machine
+    where = home / ("managed" if in_managed else ".hermes") / "config.yaml"
+    where.parent.mkdir(exist_ok=True)
+    where.write_text("note: ${SOME_KEY}\n" + ("" if in_managed else BLOCK), encoding="utf-8")
+    env = {**env, "SOME_KEY": "x", **({"HERMES_MANAGED_DIR": str(home / "managed")} if in_managed else {})}
+    assert _through_hermes(env)["entry"] == {"mode": "block"}
+    assert _read(env) == {"entry": {"mode": "block"}, "hermes_config": False}
+
+
 def test_a_config_whose_values_hermes_expands_is_never_kept(machine):
     home, env = machine
     (home / ".hermes" / "config.yaml").write_text(BLOCK.replace("mode: block", "mode: ${BB_MODE}"), encoding="utf-8")

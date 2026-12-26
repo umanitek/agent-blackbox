@@ -78,6 +78,7 @@ pub fn parse_refusal(message: &str) -> Option<Change> {
         refused: label.to_string(),
         host: if named_host { clean(target) } else { String::new() },
         count: 0,
+        at: 0,
     })
 }
 
@@ -211,6 +212,11 @@ impl Denials {
         Self::stream(every_refusal_predicate(), parse_refusal, started, sender, Some((MAX_REFUSALS_PER_MINUTE, covered)))
     }
 
+    /// Whether the log is still being read (its `log stream` runs).
+    pub fn reading(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
     fn stream(predicate: String, parse: fn(&str) -> Option<Change>, started: PathBuf, sender: Sender<Change>,
               every: Option<(u32, Vec<String>)>) -> Option<Denials> {
         let mut child = Command::new(LOG)
@@ -231,7 +237,7 @@ impl Denials {
                     }
                     continue;
                 }
-                if let Some(change) = parse(message) {
+                if let Some(change) = parse(message).map(|change| Change { at: crate::state::now(), ..change }) {
                     if let Some((limit, covered)) = &every {
                         if !change.path.is_empty() && covered.iter().any(|place| under(&change.path, place)) {
                             continue;   // the protected-paths stream reports it, as denied
