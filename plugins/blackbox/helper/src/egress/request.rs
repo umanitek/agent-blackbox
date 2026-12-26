@@ -7,8 +7,11 @@
 //! forever), so a tool that never finishes a head can not hold a connection or memory.
 
 use std::io::{self, Read};
-use std::net::TcpStream;
 use std::time::{Duration, Instant};
+
+use crate::waiting::Stream;
+
+use super::check;
 
 /// The longest request head read (request line and headers together).
 pub const MAX_HEAD: usize = 16 * 1024;
@@ -22,6 +25,8 @@ pub enum Kind {
     Connect,
     /// `GET http://host[:port]/…`: plain HTTP, forwarded as sent (servers accept the absolute form).
     Forward,
+    /// The helper's own question whether this port carries data ([`super::check`]): answered, never sent on.
+    Check,
 }
 
 /// One request head, read and parsed.
@@ -43,9 +48,10 @@ pub trait HeadSource: Read {
     fn time_left(&mut self, left: Duration) -> io::Result<()>;
 }
 
-impl HeadSource for TcpStream {
+impl HeadSource for Stream {
     fn time_left(&mut self, left: Duration) -> io::Result<()> {
-        self.set_read_timeout(Some(left))
+        self.read_wait(Some(left));
+        Ok(())
     }
 }
 
@@ -90,6 +96,9 @@ fn find_end(buffer: &[u8]) -> Option<usize> {
 /// The kind, host and port a head's request line names.
 pub fn parse(head: &[u8]) -> Option<(Kind, String, u16)> {
     let line = std::str::from_utf8(head.split(|byte| *byte == b'\r').next()?).ok()?;
+    if line == check::REQUEST {
+        return Some((Kind::Check, String::new(), 0));
+    }
     let mut words = line.split(' ');
     let (method, target, version) = (words.next()?, words.next()?, words.next()?);
     if words.next().is_some() || !version.starts_with("HTTP/1.") {

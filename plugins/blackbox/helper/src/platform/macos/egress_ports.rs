@@ -18,7 +18,8 @@
 //!   readable by everyone: the agent's launcher (run as the person) reads it, and starts an agent
 //!   whose port failed with its internet closed (fail closed);
 //! * every [`PLAN_EVERY`]: the watch plan's `egress` list sets each port's rules, and a failed port is
-//!   tried again (it is served from the moment it binds).
+//!   tried again (it is served from the moment it binds); one agent's port is asked whether it carries data
+//!   ([`crate::egress::check`]): held is not yet working.
 //!
 //! Pattern: **Observer** of the plan (the rules follow it; the listeners never move).
 
@@ -31,6 +32,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::egress::check::{carries_data, Checks};
 use crate::egress::serve::{serve_on, KnownBad, Proxy};
 use crate::egress::AgentRules;
 
@@ -207,6 +209,7 @@ pub fn run(known_bad: KnownBad) {
     let mut written = String::new();
     let Ok(mut link) = crate::link::Link::new(Path::new(super::HOME)) else { return };
     let mut plan = EgressPlan::default();
+    let mut checks = Checks::default();
     let mut reader = super::sockets::Reader::default();
     let mut listening = String::new();
     let mut refreshed = std::time::Instant::now();
@@ -235,6 +238,10 @@ pub fn run(known_bad: KnownBad) {
         }
         for (port, proxy) in &proxies {
             proxy.set_rules(rules_for(&plan, *port));
+        }
+        let agents: Vec<u16> = plan.egress.iter().map(|rules| rules.port).filter(|port| proxies.contains_key(port)).collect();
+        if let Some(news) = checks.pass(&agents, carries_data) {
+            eprintln!("blackbox-netd: {news}");
         }
         std::thread::sleep(PLAN_EVERY);
     }

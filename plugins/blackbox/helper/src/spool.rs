@@ -6,8 +6,8 @@
 //! loses one, and hands them out oldest first.
 //!
 //! It is bounded ([`MAX_EVENTS`], [`MAX_BYTES`]). Past a bound the label that fills it most (`refused`) loses
-//! its oldest events, so a flood of one kind never pushes out another kind's; what is dropped is counted per
-//! label in an event of its own ([`DROPPED`]) that is delivered like the rest, and logged.
+//! events, the oldest of the program that has the most of them, so a flood pushes out neither another kind's nor
+//! another program's; what is dropped is counted per label in an event of its own ([`DROPPED`]) that is delivered like the rest, and logged.
 //!
 //! Usage:
 //! ```text
@@ -17,7 +17,8 @@
 //! spool.taken(batch.len());                 // … and only when it was taken, forget it
 //! ```
 
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,22 @@ fn label(event: &Value) -> &str {
 /// of what is missing, and there are few of them.
 fn is_refusal(event: &Value) -> bool {
     event["count"].is_null() && event["since"].is_null()
+}
+
+/// The refusals of one label a full spool may drop: their bytes, and where each program's are, oldest first.
+#[derive(Default)]
+struct OfLabel<'a> {
+    bytes: usize,
+    programs: BTreeMap<&'a str, VecDeque<usize>>,
+}
+
+impl OfLabel<'_> {
+    /// Where the oldest refusal of the program with the most is, no longer counted here; among programs with as
+    /// many each, the oldest of them all. WHY by program (BB-404): a few `lsof` runs fill the spool alone, and the
+    /// one refused key read before them, of the same label, was the oldest and dropped first.
+    fn take_oldest_of_the_fullest(&mut self) -> Option<usize> {
+        self.programs.values_mut().max_by_key(|places| (places.len(), Reverse(places.front().copied())))?.pop_front()
+    }
 }
 
 /// The undelivered events, oldest first, in memory and in the file.
@@ -188,26 +205,21 @@ impl Spool {
             return false;
         }
         let (most_events, most_bytes) = (MAX_EVENTS * CUT_TO_TENTHS / 10, MAX_BYTES * CUT_TO_TENTHS / 10);
-        let mut filled: BTreeMap<String, usize> = BTreeMap::new();
-        for event in self.events.iter().filter(|event| is_refusal(event)) {
-            *filled.entry(label(event).to_string()).or_insert(0) += size(event);
+        let mut waiting: BTreeMap<&str, OfLabel> = BTreeMap::new();
+        for (at, event) in self.events.iter().enumerate().filter(|(_, event)| is_refusal(event)) {
+            let of_label = waiting.entry(label(event)).or_default();
+            of_label.bytes += size(event);
+            of_label.programs.entry(event["program"].as_str().unwrap_or_default()).or_default().push_back(at);
         }
-        // How much each label must lose: always taken from the one that fills the spool most at that moment.
         let mut gone: Vec<usize> = Vec::new();
-        let mut next: BTreeMap<String, std::vec::IntoIter<usize>> = filled.keys().map(|name| {
-            let of_label: Vec<usize> = (0..self.events.len()).filter(|&at| is_refusal(&self.events[at]) && label(&self.events[at]) == name).collect();
-            (name.clone(), of_label.into_iter())
-        }).collect();
         let mut bytes = self.bytes;
         while self.events.len() - gone.len() > most_events || bytes > most_bytes {
-            let Some(name) = filled.iter().max_by_key(|(_, bytes)| **bytes).map(|(name, _)| name.clone()) else { break };
-            let Some(at) = next.get_mut(&name).and_then(Iterator::next) else {
-                filled.remove(&name);
-                continue;
-            };
+            // Always from the label that fills the spool most at that moment, and in it from the program that does.
+            let Some(of_label) = waiting.values_mut().max_by_key(|of_label| of_label.bytes) else { break };
+            let Some(at) = of_label.take_oldest_of_the_fullest() else { break };
             let freed = size(&self.events[at]);
             bytes -= freed;
-            *filled.entry(name).or_insert(freed) -= freed;
+            of_label.bytes -= freed;
             gone.push(at);
         }
         gone.sort_unstable();

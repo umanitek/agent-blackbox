@@ -70,6 +70,36 @@ fn a_flood_of_one_kind_drops_only_that_kind_and_says_how_many() {
     assert_eq!((dropped(&spool, "keychain"), dropped(&spool, PROTECTED)), (0, 0));
 }
 
+/// BB-404: several `lsof` runs in a minute (about 300 refusals each) filled the store, and the key read before
+/// them, of the same kind, was the oldest and dropped first.
+#[test]
+fn a_program_that_floods_loses_its_own_refusals_not_another_programs() {
+    let place = Place::new("programs");
+    let by = |program: &str, ts: usize| json!({"kind": "sandbox_refusal", "refused": "protected", "program": program, "ts": ts});
+    let mut spool = Spool::open(&place.file());
+    let mut at = 0;
+    for _ in 0..12 {
+        spool.add((0..300).map(|n| by("lsof", at + n)).collect());
+        at += 300;
+        spool.add(vec![by("cat", at), by("head", at + 1)]);
+        at += 2;
+    }
+    let count = |program: &str| spool.events.iter().filter(|e| e["program"] == program).count();
+    assert_eq!((count("cat"), count("head")), (12, 12), "a lone refusal is never pushed out by the flood around it");
+    assert_eq!(count("lsof") as u64 + dropped(&spool, "protected"), 12 * 300, "each one is kept or counted");
+    assert!(spool.len() <= MAX_EVENTS);
+}
+
+/// When no program fills it more than another, the oldest goes first, as before.
+#[test]
+fn among_programs_with_as_many_each_the_oldest_goes() {
+    let place = Place::new("equal");
+    let mut spool = Spool::open(&place.file());
+    spool.add((0..MAX_EVENTS + 1).map(|n| json!({"kind": "sandbox_refusal", "refused": "internet", "program": format!("p{n}"), "ts": n})).collect());
+    let kept = times(&spool.events, "internet");
+    assert_eq!((kept.len(), kept[0], *kept.last().unwrap()), (1800, 201, MAX_EVENTS as u64));
+}
+
 #[test]
 fn long_paths_are_bounded_by_size() {
     let place = Place::new("size");

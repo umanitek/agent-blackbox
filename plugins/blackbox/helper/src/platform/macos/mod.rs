@@ -5,6 +5,8 @@
 //! Shield's real-time watch loop.
 //! Compiled only for macOS (`super`'s `#[cfg(target_os)]`).
 
+#[cfg(test)]
+mod drained_sockets;
 pub mod egress_ports;
 pub mod enforce;
 mod enforcer;

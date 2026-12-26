@@ -988,13 +988,13 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,154 Python files, 172,936 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
+1,155 Python files, 173,102 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 219 | 31,288 | `████████████████████` |
+| `shields/` | 220 | 31,400 | `████████████████████` |
 | `kernel/` | 155 | 20,924 | `█████████████` |
-| `detection/` | 90 | 15,687 | `██████████` |
+| `detection/` | 90 | 15,726 | `██████████` |
 | `curate/` | 88 | 14,848 | `█████████` |
 | `agent_hooks/` | 72 | 13,730 | `█████████` |
 | `community/` | 73 | 11,032 | `███████` |
@@ -1008,7 +1008,7 @@ plugins/blackbox/
 | `guard/` | 20 | 2,883 | `██` |
 | `audit/` | 15 | 2,582 | `██` |
 | `approvals/` | 15 | 2,027 | `█` |
-| `notify/` | 12 | 1,890 | `█` |
+| `notify/` | 12 | 1,905 | `█` |
 | `devtools/` | 4 | 933 | `█` |
 | `desktop/` | 4 | 923 | `█` |
 | `playground/` | 5 | 608 | `█` |
@@ -1053,7 +1053,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>detection/</code></b> · 90 files · 15,687 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
+<summary><b><code>detection/</code></b> · 90 files · 15,726 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
 
 | File | What it does |
 |---|---|
@@ -1208,7 +1208,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 219 files · 31,288 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 220 files · 31,400 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1244,6 +1244,7 @@ Click a module to open its file list.
 | `files/sandbox/hermes.py` | The Hermes agent inside the agent sandbox: its terminal tool's shells and its ``execute_code`` |
 | `files/sandbox/layout.py` | Where the agent sandbox's files live, which agents it can start, and how its files are written |
 | `files/sandbox/own_places.py` | Blackbox's own files the agent sandbox keeps closed to writes, worked out from the agent catalogue |
+| `files/sandbox/own_start.py` | What an agent program looks for by itself each time it starts, refused by the sandbox: nobody asked for it |
 | `files/sandbox/packages/__init__.py` | Homebrew for sandboxed agents: Blackbox installs for them |
 | `files/sandbox/packages/client.py` | The ``brew`` a sandboxed agent runs: it asks Blackbox to install, and prints what Homebrew says |
 | `files/sandbox/packages/jobs.py` | The brew runs Blackbox makes for sandboxed agents: a fixed argv, a clean environment, bounded output |
@@ -2228,7 +2229,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>notify/</code></b> · 12 files · 1,890 lines</summary>
+<summary><b><code>notify/</code></b> · 12 files · 1,905 lines</summary>
 
 | File | What it does |
 |---|---|

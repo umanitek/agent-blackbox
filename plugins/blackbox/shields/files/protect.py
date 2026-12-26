@@ -284,17 +284,19 @@ def sandbox_hit(item: str, path: str, program: str) -> Finding:
         fields={"path": path[:400], "item": item, "route": "sandbox", "kind": what, "program": program[:64]})
 
 
-def sandbox_refusal_hit(refused: str, target: str, program: str) -> Finding:
+def sandbox_refusal_hit(refused: str, target: str, program: str, own_start: str = "") -> Finding:
     """The finding for any other refusal a Blackbox profile made (G21.1, reported live by the helper):
     *refused* is the profile's kind label (``internet``, ``keychain``, ``session-server`` …), *target*
-    the path or address it named ("" for a Mach service). The kernel already refused: recorded, not judged."""
+    the path or address it named ("" for a Mach service). The kernel already refused: recorded, not judged.
+    *own_start*: the agent that looks for it by itself as it starts (``sandbox.own_start``): recorded, not told."""
     what = f" {target}" if target else ""
     return Finding(
         identifier=f"files:sandbox-{refused}", category=CATEGORY, severity="medium",
         title=f"Blackbox's sandbox stopped {program or 'a program'} ({refused}){what}"[:300],
         tool_name=(program or "program")[:64], matched=refused,
         evidence=f"sandbox {refused}{what}"[:400], confirmed=False, source="custom",
-        fields={"path": target[:400], "route": "sandbox", "refused": refused, "program": program[:64]})
+        fields={"path": target[:400], "route": "sandbox", "refused": refused, "program": program[:64],
+                **({"own_start": own_start} if own_start else {})})
 
 
 def sandbox_held_hit(refused: str, count: int) -> Finding:

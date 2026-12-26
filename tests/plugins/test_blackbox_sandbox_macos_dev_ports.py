@@ -18,9 +18,11 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
+from plugins import blackbox as plugin
 from plugins.blackbox.shields.files.sandbox.permissions import Allowances, dev_ports
 from plugins.blackbox.shields.files.sandbox.permissions.catalogue import BY_ID
 from plugins.blackbox.shields.files.sandbox.places import build
@@ -174,5 +176,8 @@ def test_the_list_is_the_reviewed_one_and_the_page_names_it():
     """Drift (LES-137): one list, and what the person reads is made from it."""
     assert dev_ports.DEV_PORTS == (*range(3000, 3011), 4200, 4321, *range(5173, 5200), 8000, 8080, 8081)
     assert dev_ports.words() == "3000 to 3010, 4200, 4321, 5173 to 5199, 8000, 8080 and 8081"
+    folder = Path(plugin.__file__).parent
+    for page in ("README.md", "docs/file-shield.md"):
+        assert dev_ports.words() in (folder / page).read_text(encoding="utf-8"), page
     if sys.platform == "darwin":
         assert dev_ports.words() in BY_ID["local-ports"].cost

@@ -27,6 +27,7 @@ use serde::Serialize;
 
 use super::request::{read_head, Kind};
 use super::{address_verdict, decide, AgentRules, Refusal};
+use crate::waiting::{self, Stream};
 
 /// Refusals kept for the next report (older ones are dropped, and counted).
 pub const MAX_EVENTS: usize = 500;
@@ -109,7 +110,7 @@ impl Proxy {
 
     /// A proxy for the module's tests: their own names, bounds, and destinations on loopback.
     #[cfg(test)]
-    pub(super) fn for_tests(rules: AgentRules, known_bad: KnownBad, resolve: Resolve, limits: Limits, reach_this_machine: bool) -> Arc<Proxy> {
+    pub(crate) fn for_tests(rules: AgentRules, known_bad: KnownBad, resolve: Resolve, limits: Limits, reach_this_machine: bool) -> Arc<Proxy> {
         Proxy::build(rules, known_bad, resolve, limits, reach_this_machine)
     }
 
@@ -136,7 +137,7 @@ impl Proxy {
         self.pending.lock().map(|mut pending| std::mem::take(&mut *pending)).unwrap_or_default()
     }
 
-    fn refuse(&self, client: &mut TcpStream, host: &str, port: u16, refusal: Refusal) {
+    fn refuse(&self, client: &mut Stream, host: &str, port: u16, refusal: Refusal) {
         self.refused.fetch_add(1, Relaxed);
         let digest = self.rules.read().map(|rules| rules.digest.clone()).unwrap_or_default();
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_secs()).unwrap_or(0);
@@ -150,7 +151,6 @@ impl Proxy {
         let body = format!("Blackbox refused {host}:{port}: {}.\n", refusal.words());
         let answer = format!("HTTP/1.1 {}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\
                               X-Blackbox-Refusal: {}\r\n\r\n{body}", refusal.status(), body.len(), refusal.words());
-        let _ = client.set_write_timeout(Some(self.limits.write));
         let _ = client.write_all(answer.as_bytes());   // the tool may already be gone: nothing to tell it then
     }
 }
@@ -170,8 +170,9 @@ impl Drop for Slot {
 /// Accepts on *listener* until it fails. A connection over the agent's limit, or one no thread can
 /// be started for, is refused right here — the listener never waits on a client and never panics.
 pub fn serve_on(proxy: Arc<Proxy>, listener: TcpListener) -> io::Result<()> {
-    for client in listener.incoming() {
-        let Ok(mut client) = client else {
+    listener.set_nonblocking(true)?;
+    loop {
+        let Ok((client, _)) = waiting::accept(&listener) else {
             // a client that hung up while queued, or no descriptor left: pause, never spin
             thread::sleep(ACCEPT_PAUSE);
             continue;
@@ -179,37 +180,38 @@ pub fn serve_on(proxy: Arc<Proxy>, listener: TcpListener) -> io::Result<()> {
         if !is_this_machine(&client) {
             continue;   // a listener held on every address (BB-047) answers no other machine: dropped unanswered
         }
+        let Ok(mut client) = Stream::new(client) else { continue };
+        client.write_wait(Some(Duration::ZERO));   // a busy answer fits the socket buffer: never block the listener
         if proxy.open.fetch_add(1, Relaxed) >= proxy.limits.max_open {
             proxy.open.fetch_sub(1, Relaxed);
-            let _ = client.set_nonblocking(true);   // the busy answer fits the socket buffer: never block the listener
             proxy.refuse(&mut client, "-", 0, Refusal::Busy);
             continue;
         }
         let slot = Slot(Arc::clone(&proxy));
-        let mut spare = client.try_clone().ok();
+        let mut spare = client.clone();
         if thread::Builder::new().name("egress".into()).spawn(move || handle(slot, client)).is_err() {
-            if let Some(spare) = spare.as_mut() {   // the slot went back with the closure
-                let _ = spare.set_nonblocking(true);
-                proxy.refuse(spare, "-", 0, Refusal::Busy);
-            }
+            proxy.refuse(&mut spare, "-", 0, Refusal::Busy);   // the slot went back with the closure
         }
     }
-    Ok(())
 }
 
-fn handle(slot: Slot, mut client: TcpStream) {
+fn handle(slot: Slot, mut client: Stream) {
     let place = Arc::new(slot);
     let proxy = &*place.0;
-    let _ = client.set_write_timeout(Some(proxy.limits.write));
+    client.write_wait(Some(proxy.limits.write));
     let head = match read_head(&mut client, Instant::now() + proxy.limits.head) {
         Ok(Some(head)) => head,
         _ => return proxy.refuse(&mut client, "-", 0, Refusal::BadRequest),
     };
+    if head.kind == Kind::Check {
+        let _ = client.write_all(super::check::ANSWER);
+        return;
+    }
     let rules = match proxy.rules.read() { Ok(rules) => rules.clone(), Err(_) => return };
     if let Err(refusal) = decide(&rules, proxy.known_bad.as_ref(), &head.host, head.port) {
         return proxy.refuse(&mut client, &head.host, head.port, refusal);
     }
-    let upstream = match connect(&place, &rules, &head.host, head.port) {
+    let upstream = match connect(&place, &rules, &head.host, head.port).and_then(|upstream| Stream::new(upstream).map_err(|_| Refusal::Unreachable)) {
         Ok(upstream) => upstream,
         Err(refusal) => return proxy.refuse(&mut client, &head.host, head.port, refusal),
     };
@@ -281,24 +283,22 @@ fn since(start: Instant) -> u64 {
 /// Copies both ways until either side closes, a write stalls past [`Limits::write`], or the
 /// connection carries no byte either way for [`Limits::idle`]; *first* (bytes the tool already
 /// sent) goes to the destination first.
-fn relay(client: TcpStream, upstream: TcpStream, first: Vec<u8>, limits: Limits) {
-    let (Ok(client_back), Ok(upstream_back)) = (client.try_clone(), upstream.try_clone()) else { return };
+fn relay(mut client: Stream, mut upstream: Stream, first: Vec<u8>, limits: Limits) {
     let tick = IDLE_TICK.min(limits.idle);
-    for stream in [&client, &upstream] {
-        let _ = stream.set_read_timeout(Some(tick));
-        let _ = stream.set_write_timeout(Some(limits.write));
+    for stream in [&mut client, &mut upstream] {
+        stream.read_wait(Some(tick));
+        stream.write_wait(Some(limits.write));
     }
+    let (client_back, upstream_back) = (client.clone(), upstream.clone());
     let start = Instant::now();
     let last = Arc::new(AtomicU64::new(0));
     let last_up = Arc::clone(&last);
     let up = thread::Builder::new().name("egress-up".into()).spawn(move || {
-        let mut upstream = upstream;
         if upstream.write_all(&first).is_ok() {
             copy(client_back, &mut upstream, start, &last_up, limits.idle);
         }
         let _ = upstream.shutdown(Shutdown::Write);
     });
-    let mut client = client;
     copy(upstream_back, &mut client, start, &last, limits.idle);
     let _ = client.shutdown(Shutdown::Both);
     if let Ok(up) = up {
@@ -309,12 +309,12 @@ fn relay(client: TcpStream, upstream: TcpStream, first: Vec<u8>, limits: Limits)
 /// [`relay`] for the module's tests.
 #[cfg(test)]
 pub(super) fn relay_for_tests(client: TcpStream, upstream: TcpStream, first: &[u8], limits: Limits) {
-    relay(client, upstream, first.to_vec(), limits);
+    relay(Stream::new(client).unwrap(), Stream::new(upstream).unwrap(), first.to_vec(), limits);
 }
 
 /// One direction. A read that times out is a tick: the copy ends only when the CONNECTION (both
 /// directions, *last*) has been quiet for *idle*.
-fn copy(mut from: TcpStream, to: &mut TcpStream, start: Instant, last: &AtomicU64, idle: Duration) {
+fn copy(mut from: Stream, to: &mut Stream, start: Instant, last: &AtomicU64, idle: Duration) {
     let mut buffer = [0u8; 16 * 1024];
     loop {
         match from.read(&mut buffer) {

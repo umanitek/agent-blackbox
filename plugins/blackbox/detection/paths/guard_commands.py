@@ -38,7 +38,7 @@ from ..command_line import globs
 from ..finding import KIND_FLAG_ONLY, Finding
 from ...kernel.linear_search import AnyOf, Chain, foreign
 from . import firewall
-from .shell_words import _segment_end, _words
+from .shell_words import SEPARATORS, _segment_end, _words
 
 _DYNAMIC = re.compile(r"\$\(|`")
 #: A later word of the same simple command.
@@ -327,13 +327,52 @@ def _selected_by_lookup(command: str, ours: tuple[own_processes.OwnProcess, ...]
     return False
 
 
+#: Commands that only LIST who holds a port — they never talk to Blackbox's service.
+_PORT_READERS = frozenset({"lsof", "ss", "netstat"})
+#: The folders a real port-reader lives in. A program NAMED lsof elsewhere (a planted look-alike in a temp folder) is
+#: NOT one of these, so it is never exempt (BB-393 review); only the bare name or an absolute system path is.
+_SYSTEM_BINS = ("/bin", "/sbin", "/usr/bin", "/usr/sbin")
+_PORT_READER_PROGRAMS = _PORT_READERS | frozenset(f"{folder}/{name}" for folder in _SYSTEM_BINS for name in _PORT_READERS)
+#: A cheap gate, run BEFORE :func:`_words`, that is True only when *text* begins with a port reader — the bare name
+#: or an absolute system path (:data:`_PORT_READER_PROGRAMS`), after an optional ``sudo`` / ``sudo -n``. WHY: splitting
+#: a command into words marks a script whose quotes do not close (and that holds a ``$'…'``) as unread, which Block
+#: refuses; the exemption must never reach :func:`_words` for an ordinary script, only for one that could be a plain
+#: read (BB-393 review). It is at least as wide as :func:`_plain_port_read`, which stays the authority.
+_PORT_READER_START = re.compile(r"^\s*(?:sudo\s+(?:-n\s+)?)?(?:(?:/usr)?/s?bin/)?(?:lsof|ss|netstat)(?![\w./])")
+
+
+def _plain_port_read(text: str) -> bool:
+    """True when *text* is a SINGLE PLAIN ``lsof`` / ``ss`` / ``netstat`` command: one simple command, after an optional
+    ``sudo`` / ``sudo -n``, whose program is one of those by its BARE NAME or an absolute SYSTEM PATH
+    (:data:`_PORT_READER_PROGRAMS`) — never a look-alike in another folder — with no shell operator, redirect, pipe,
+    command substitution or wrapper (BB-393). Such a command only lists who holds a port; it is a read. Anything else
+    (a second command, any operator, ``env``/other ``sudo`` flags, a planted binary) is judged by the general rule
+    (``lsof -iTCP:9700``'s ``-iTCP`` looks like a curl write flag otherwise)."""
+    if _DYNAMIC.search(text):
+        return False
+    words = _words(text)
+    if not words or any(word in SEPARATORS for word in words):
+        return False
+    index = 0
+    if words[index] == "sudo":   # a plain sudo, with at most -n (non-interactive); any other sudo flag is not plain
+        index += 1
+        if index < len(words) and words[index] == "-n":
+            index += 1
+    return index < len(words) and words[index] in _PORT_READER_PROGRAMS
+
+
 def uses_control_api(text: str, ports: Iterable[int]) -> bool:
     """True when *text* (a command or code) talks to Blackbox's local service other than by a
     plain read: it names the dashboard's port and writes, asks for the session token, or is not
-    ``curl`` / ``wget`` at all."""
+    ``curl`` / ``wget`` at all. A single plain port-reader (``lsof`` / ``ss`` / ``netstat``) that only lists who holds
+    the port is left alone (:func:`_plain_port_read`, BB-393)."""
     if _DESKTOP_ROUTE.search(text):
         return True
     if not any(re.search(rf":{int(port)}(?!\d)", text) for port in ports):
+        return False
+    # Only a command that could be a plain port read is split into words (:func:`_words`), and only after the port
+    # was found: splitting an ordinary unbalanced-quote script marks it unread, which Block refuses (BB-393 review).
+    if _PORT_READER_START.match(text) and _plain_port_read(text):
         return False
     bare = re.sub(r"[\"']", "", text)   # ``curl "-XPOST"``: the quotes are the shell's, the flag is the same
     return bool(_WRITES_OVER_HTTP.search(text) or _WRITES_OVER_HTTP.search(bare)) or not _READER.search(text)

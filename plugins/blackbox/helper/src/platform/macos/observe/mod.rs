@@ -21,6 +21,7 @@ pub mod posture;
 pub mod remote;
 pub mod remote_procs;
 pub mod run_later;
+pub mod refusal_budget;
 pub mod sandbox_denials;
 pub mod tamper;
 pub mod watch;

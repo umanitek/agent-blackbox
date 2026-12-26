@@ -16,6 +16,7 @@ use std::sync::mpsc::Sender;
 use serde_json::Value;
 
 use super::file_watch::Change;
+use super::refusal_budget::{Budgets, Held};
 
 const LOG: &str = "/usr/bin/log";
 /// The longest program name passed on (the plugin's own limit).
@@ -33,7 +34,7 @@ const NONCE_LEN: usize = 16;
 /// Most paths one predicate names (the plan's own limit is larger; the rest are the plugin's to drop).
 const MAX_PREDICATE_PATHS: usize = 64;
 /// Longest path or host a refusal event carries.
-const MAX_TARGET_CHARS: usize = 1024;
+pub const MAX_TARGET_CHARS: usize = 1024;
 
 /// The predicate: the sandbox kext's deny messages naming one of *paths*.
 pub fn predicate(paths: &[String]) -> Option<String> {
@@ -135,63 +136,9 @@ pub fn from_blackbox_launch(message: &str, started: &Path) -> bool {
 
 /// Refusal lines dropped because no Blackbox launch is named (counted; the first and every 100th logged).
 static NOT_OURS: AtomicU64 = AtomicU64::new(0);
-/// How many `sandbox_refusal` events of ONE kind label the live stream sends a minute. WHY a bound per
-/// label (cycle 39 reviews): an agent retrying a refused action in a loop would otherwise stream every
-/// refusal into the report, and one budget shared by every kind let a flood of a harmless kind
-/// (internet, a session server) hide the keychain, protected and self-protection refusals for that
-/// minute. Past it a label's refusals are held back and COUNTED per label ([`Held`]); the counts are
-/// sent with the report as `sandbox_refusal_held` events, so a flood reads "312 internet refusals held
-/// back", never silence.
-pub const MAX_REFUSALS_PER_MINUTE: u32 = 60;
-/// Most distinct labels budgeted (the profile's kinds are a dozen; a label past this shares "other").
-const MAX_LABELS: usize = 32;
-
-/// The held-back counts per kind label, shared by the stream (which adds) and the report loop
-/// (which takes them, [`Held::take`]).
-#[derive(Clone, Debug, Default)]
-pub struct Held(std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, u64>>>);
-
-impl Held {
-    fn add(&self, label: &str) {
-        if let Ok(mut counts) = self.0.lock() {
-            let key = if counts.len() >= MAX_LABELS && !counts.contains_key(label) { "other" } else { label };
-            *counts.entry(key.to_string()).or_insert(0) += 1;
-        }
-    }
-
-    /// The counts held back since the last take, and zero again.
-    pub fn take(&self) -> Vec<(String, u64)> {
-        self.0.lock().map(|mut counts| std::mem::take(&mut *counts).into_iter().collect()).unwrap_or_default()
-    }
-}
-
-/// A per-minute budget: [`Budget::allow`] says whether one more event fits the current minute.
-#[derive(Debug)]
-pub struct Budget {
-    per_minute: u32,
-    window: Option<std::time::Instant>,
-    used: u32,
-}
-
-impl Budget {
-    pub fn new(per_minute: u32) -> Budget {
-        Budget { per_minute, window: None, used: 0 }
-    }
-
-    /// Whether an event at *now* fits: at most `per_minute` in each minute counted from the first.
-    pub fn allow(&mut self, now: std::time::Instant) -> bool {
-        if self.window.is_none_or(|start| now.duration_since(start) >= std::time::Duration::from_secs(60)) {
-            self.window = Some(now);
-            self.used = 0;
-        }
-        self.used += 1;
-        self.used <= self.per_minute
-    }
-}
-
 /// A running `log stream` over the sandbox's denials; ends (killed and waited for) when dropped.
 pub struct Denials {
-    /// What the live stream held back over its per-label budget (empty for the protected-paths stream).
+    /// What the live stream held back over its budgets, per label ([`super::refusal_budget`]; empty for the protected-paths stream).
     pub held: Held,
     child: Child,
 }
@@ -209,7 +156,7 @@ impl Denials {
     /// refusal under one is left to it (reported once, as `denied`), every other one is sent here.
     pub fn start_every(started: PathBuf, covered: Vec<String>, sender: Sender<Change>) -> Option<Denials> {
         let covered: Vec<String> = covered.into_iter().take(MAX_PREDICATE_PATHS).collect();
-        Self::stream(every_refusal_predicate(), parse_refusal, started, sender, Some((MAX_REFUSALS_PER_MINUTE, covered)))
+        Self::stream(every_refusal_predicate(), parse_refusal, started, sender, Some(covered))
     }
 
     /// Whether the log is still being read (its `log stream` runs).
@@ -218,7 +165,7 @@ impl Denials {
     }
 
     fn stream(predicate: String, parse: fn(&str) -> Option<Change>, started: PathBuf, sender: Sender<Change>,
-              every: Option<(u32, Vec<String>)>) -> Option<Denials> {
+              every: Option<Vec<String>>) -> Option<Denials> {
         let mut child = Command::new(LOG)
             .args(["stream", "--style", "ndjson", "--predicate", &predicate])
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
@@ -226,7 +173,7 @@ impl Denials {
         let held = Held::default();
         let held_by_stream = held.clone();
         std::thread::Builder::new().name("blackbox-sandbox-denials".into()).spawn(move || {
-            let mut budgets: std::collections::HashMap<String, Budget> = std::collections::HashMap::new();
+            let mut budgets = Budgets::default();
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
                 let Some(message) = value.get("eventMessage").and_then(Value::as_str) else { continue };
@@ -238,13 +185,11 @@ impl Denials {
                     continue;
                 }
                 if let Some(change) = parse(message).map(|change| Change { at: crate::state::now(), ..change }) {
-                    if let Some((limit, covered)) = &every {
+                    if let Some(covered) = &every {
                         if !change.path.is_empty() && covered.iter().any(|place| under(&change.path, place)) {
                             continue;   // the protected-paths stream reports it, as denied
                         }
-                        let limit = *limit;
-                        let label = if budgets.len() >= MAX_LABELS && !budgets.contains_key(&change.refused) { "other".to_string() } else { change.refused.clone() };
-                        if !budgets.entry(label).or_insert_with(|| Budget::new(limit)).allow(std::time::Instant::now()) {
+                        if !budgets.allow(message, std::time::Instant::now()) {
                             held_by_stream.add(&change.refused);
                             continue;
                         }
@@ -443,39 +388,57 @@ mod tests {
         assert_eq!((change.kind, change.refused.as_str(), change.program.as_str()), ("sandbox_refusal", "clipboard", "pbpaste"));
     }
 
-    /// Cycle 39 review (Medium): the live stream is bounded; past the minute's budget events are
-    /// held back (counted), and a new minute starts afresh.
+    /// BB-381 on the real kernel: more refusals than the 60 a minute they once shared, then another program refused.
     #[test]
-    fn the_live_refusal_stream_keeps_to_its_budget_a_minute() {
+    fn a_real_refusal_right_after_a_flood_is_read_from_the_log() {
+        use std::sync::mpsc::channel;
         use std::time::{Duration, Instant};
-        let mut budget = Budget::new(3);
-        let start = Instant::now();
-        let sent: Vec<bool> = (0..5).map(|n| budget.allow(start + Duration::from_millis(n))).collect();
-        assert_eq!(sent, [true, true, true, false, false]);
-        assert!(budget.allow(start + Duration::from_secs(61)), "the next minute starts afresh");
+        const PLACES: usize = 100;
+        let folder = std::env::temp_dir().join(format!("bb-flood-{}", std::process::id()));
+        let closed = folder.join("closed");
+        std::fs::create_dir_all(&closed).unwrap();
+        let (folder, closed) = (folder.canonicalize().unwrap(), closed.canonicalize().unwrap());
+        let places: Vec<PathBuf> = (0..PLACES).map(|n| closed.join(format!("place-{n}"))).collect();
+        let started = folder.join("started");
+        std::fs::create_dir_all(&started).unwrap();
+        std::fs::write(started.join("0022446688aaccee"), b"1\n").unwrap();
+        let secret = closed.join("secret");
+        for place in places.iter().chain([&secret]) {
+            std::fs::write(place, b"s").unwrap();
+        }
+        let rule = format!("(version 1)\n(allow default)\n(deny file-read* (subpath \"{}\") \
+(with message \"blackbox:protected:0022446688aaccee\"))\n", closed.display());
+        let run = |program: &str, over: &[PathBuf]| {
+            let _ = Command::new("/usr/bin/sandbox-exec").arg("-p").arg(&rule).arg(program).args(over)
+                .stdout(Stdio::null()).stderr(Stdio::null()).status();
+        };
+        let (sender, receiver) = channel();
+        let every = Denials::start_every(started, vec![], sender).expect("log stream");
+        std::thread::sleep(Duration::from_millis(1500));   // the stream reports from its start onwards
+        for few in places.chunks(5) {
+            run("/bin/ls", few);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        run("/bin/cat", std::slice::from_ref(&secret));
+        let begun = Instant::now();
+        let (mut flooded, mut after) = (std::collections::HashSet::new(), false);
+        while begun.elapsed() < Duration::from_secs(15) && !(after && flooded.len() == PLACES) {
+            let Ok(change) = receiver.recv_timeout(Duration::from_millis(500)) else { continue };
+            after |= change.program == "cat" && change.path == secret.to_string_lossy();
+            if change.program == "ls" {
+                flooded.insert(change.path);
+            }
+        }
+        drop(every);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(after, "the refusal after the flood was not read ({} of the flood were)", flooded.len());
+        assert!(flooded.len() > 60, "only {} places: no flood", flooded.len());
     }
 
     #[test]
     fn a_refusal_target_carries_no_control_characters() {
         let line = "Sandbox: cat(4) deny(1) file-read-data /tmp/a\u{1b}[31mb\nblackbox:protected:0123456789abcdef";   // no-tmp: ok — a parsed string
         assert_eq!(parse_refusal(line).unwrap().path, "/tmp/a[31mb");   // no-tmp: ok — a parsed string
-    }
-
-    /// The review: one kind's flood never hides another kind, and what was held back is counted
-    /// per label (taken by the report loop, then zero).
-    #[test]
-    fn each_kind_has_its_own_budget_and_its_held_back_count() {
-        let held = Held::default();
-        held.add("internet");
-        held.add("internet");
-        held.add("keychain");
-        assert_eq!(held.take(), vec![("internet".to_string(), 2), ("keychain".to_string(), 1)]);
-        assert!(held.take().is_empty(), "taken: zero again");
-        for n in 0..40 {
-            held.add(&format!("kind-{n}"));
-        }
-        let labels = held.take();
-        assert!(labels.len() <= MAX_LABELS + 1 && labels.iter().any(|(label, _)| label == "other"), "bounded labels");
     }
 
     /// Review of 6993d0b426 (Medium): only the helper knows which paths its protected-paths stream

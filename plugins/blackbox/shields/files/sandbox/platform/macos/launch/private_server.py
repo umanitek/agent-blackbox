@@ -11,10 +11,11 @@ How, once the profile carries :data:`SERVER_MARK` (OpenCode's own profile only):
 - Inside the sandbox :data:`INSIDE` draws a new password, starts the server, waits until it answers with it and refuses a
   request without it, then BECOMES the client: the launcher's process stays the agent's, with its terminal, signals and
   exit code. A watcher ends the server once that process is gone, however it ended.
-- OpenCode's own ``--help`` decides whether a command takes ``--server``. One that does not, a server that does not come up
+- Every command that asks a server gets it (:data:`ASKS`, :data:`ASKS_UNDER`). OpenCode's own ``--help`` decides whether a command takes ``--server``. One that does not, a server that does not come up
   (said), a command that needs none, and a server the person chose start as they were.
 
-Limits: the password is in the environment, never in arguments or a file, so other programs of the person's own account
+Limits: ``reload``, ``pair``, ``machine``, ``debug heap-dump`` and ``service`` still ask for the shared server, which the
+sandbox refuses. The password is in the environment, never in arguments or a file, so other programs of the person's own account
 could still read it, as they can OpenCode's own; and the agent's tools have it, inside the same sandbox.
 
 Usage::
@@ -36,6 +37,13 @@ SERVER_MARK = "; opencode-private-server"
 FIRST_PORT, PORT_COUNT = 20000, 20000
 #: How many ports are tried, and how long the server may take to answer, in tenths of a second.
 PORT_TRIES, WAIT_TENTHS = 20, 150
+#: OpenCode's commands that ask a server (shell patterns, from its own command table, 2.6.7): one word, and two. BB-400:
+#: without one of their own they wait for the shared server for good.
+ASKS = "run|mini|api|login|models|stats"
+ASKS_UNDER = '"session "*|"auth "*|"mcp list"|"mcp auth"|"mcp logout"|"plugin list"|"plugin check"|"plugin update"|"debug agents"|"debug config"'
+#: Its other commands: never a folder of that name to open. `reload`, `pair` and `service` are about the shared server itself,
+#: so one of their own would only answer for the wrong server.
+ASKS_NONE = "acp|auth|debug|machine|mcp|pair|plugin|reload|serve|service|session|uninstall|update|upgrade"
 #: What the terminal is told when the server did not come up.
 NOT_STARTED = "could not start OpenCode's own server inside the sandbox; OpenCode may not start either"
 
@@ -43,14 +51,18 @@ NOT_STARTED = "could not start OpenCode's own server inside the sandbox; OpenCod
 #: (0: it comes first). The watcher and the server hold none of the client's output, or ``$(opencode run …)`` would wait for
 #: them. WHY its children too: an npm install's ``opencode`` is a small program that starts the real one.
 INSIDE = f"""port=$1; at=$2; real=$3; shift 3
-word=""; i=0; for each in "$@"; do i=$((i+1)); [ "$i" = "$at" ] && word=$each; done
+usage() {{   # what OpenCode says of the command: its words up to AT, then --help
+  i=0
+  for each in "$@"; do [ "$i" = 0 ] && set --; [ "$i" -lt "$at" ] && set -- "$@" "$each"; i=$((i+1)); done
+  "$real" "$@" --help </dev/null 2>&1
+}}
 end() {{ for each in $(/usr/bin/pgrep -P "$server") "$server"; do kill "$1" "$each"; done; }} 2>/dev/null
 password=$(/usr/bin/od -An -N16 -tx1 /dev/urandom | /usr/bin/tr -d ' \\n')
 OPENCODE_PASSWORD=$password "$real" serve --hostname 127.0.0.1 --port "$port" </dev/null >/dev/null 2>&1 & server=$!
 ( trap '' HUP INT
   while kill -0 $$; do /bin/sleep 0.5; done
   end -TERM; /bin/sleep 3; end -KILL ) </dev/null >/dev/null 2>&1 &
-case $("$real" ${{word:+"$word"}} --help </dev/null 2>&1) in *--server*) ;; *) end -TERM; exec "$real" "$@";; esac
+case $(usage "$@") in *--server*) ;; *) end -TERM; exec "$real" "$@";; esac
 code() {{ /usr/bin/curl -s -m 2 --noproxy '*' -o /dev/null -w '%{{http_code}}' "$@" "http://127.0.0.1:$port/api/info"; }}
 i=0
 until [ "$(printf 'user = "opencode:%s"\\n' "$password" | code -K -)" = 200 ]; do
@@ -74,14 +86,22 @@ exec "$real" "$@"
 
 #: POSIX shell, run by the launcher once the profile text ``$t`` is final but for the internet limit's own cuts. For a start
 #: that needs the server it opens one port in ``$t`` and puts :data:`INSIDE` before the program in ``"$@"``.
-#: ``bb_client`` answers the argument ``--server`` follows, or "" when this start needs none.
+#: ``bb_client`` answers the argument ``--server`` follows, or "" when this start needs none: the command's last word
+#: (``session list``), 0 for the screen. *bb_c* is the command's first word, or the word before when options with values came
+#: first (*bb_f*): then any word may be a value, and only a command of :data:`ASKS` or :data:`ASKS_UNDER` is taken for one.
 PRIVATE_SERVER = f"""bb_client() {{
-  shift; bb_i=0; bb_w=""
+  shift; bb_i=0; bb_c=""; bb_r=""; bb_f=""
   for bb_a in "$@"; do
     case $bb_a in --) break;; --server|--server=*|--standalone|--standalone=*|-h|--help|-v|--version) return;; esac
-    bb_i=$((bb_i+1)); case $bb_a in run|mini) [ -n "$bb_w" ] || bb_w=$bb_i;; esac
+    bb_i=$((bb_i+1))
+    case $bb_a in --print-logs) continue;; -*) [ -n "$bb_c" ] || bb_f=1; continue;; esac
+    [ -z "$bb_r" ] || continue
+    case "$bb_c $bb_a" in {ASKS_UNDER}) bb_r=$bb_i; continue;; esac
+    if [ -z "$bb_c" ] || [ -n "$bb_f" ]; then bb_c=$bb_a; case $bb_a in {ASKS}) bb_r=$bb_i;; esac; fi
   done
-  case ${{1:-}} in run|mini) echo 1;; ""|-*) echo "${{bb_w:-0}}";; *) [ -d "$1" ] && echo 0;; esac
+  if [ -n "$bb_r" ]; then echo "$bb_r"; elif [ -n "$bb_f" ] || [ -z "$bb_c" ]; then echo 0; else
+    case $bb_c in {ASKS_NONE}) ;; *) [ -d "$bb_c" ] && echo 0;; esac
+  fi
 }}
 if printf '%s\\n' "$t" | /usr/bin/grep -qx '{SERVER_MARK}'; then
   bb_at=$(bb_client "$@"); bb_sp=""; bb_i=0

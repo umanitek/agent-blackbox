@@ -168,6 +168,8 @@ SWITCH_KINDS = ("protection-stopped", "protection-started")
 PAUSE_KINDS = ("graph-checks-paused", "graph-checks-resumed")
 #: What a dashboard that starts tells although it began before: each can happen while none runs.
 TOLD_AT_START = SWITCH_KINDS + PAUSE_KINDS
+#: The findings Blackbox makes about itself as it starts, before the notifier's first look (BB-398): told when recent.
+FOUND_AT_START = ("agent-entry", "own-hook")
 #: Where a start came from (``audit.protection_log.start_protection``), in the person's words.
 _STARTED_FROM = {"dashboard": "from the dashboard", "engine": "through Blackbox's engine", "terminal": "from a terminal"}
 
@@ -214,10 +216,10 @@ def _about_the_agent(identifier: str, key: str, name: str, subject: str, project
     does not see, a request for root, Blackbox's own entry gone from its settings, the owner key from a program no one
     could place."""
     if identifier in AGENT_ENTRY_IDS:   # not something the agent is known to have done: Blackbox's own words, no "tried to"
-        return Notice(id=key, kind="agent-entry", level="critical", title=str(row.get("title") or "")[:200],
+        return Notice(id=key, kind=FOUND_AT_START[0], level="critical", title=str(row.get("title") or "")[:200],
                       body=str(row.get("advice") or "")[:400], **common)
     if identifier in OWN_HOOK_IDS:
-        return Notice(id=key, kind="own-hook", level="warning", title=str(row.get("title") or "")[:200],
+        return Notice(id=key, kind=FOUND_AT_START[1], level="warning", title=str(row.get("title") or "")[:200],
                       body=OWN_HOOK_IDS[identifier], **common)
     if identifier == ROOT_ID:
         return Notice(id=key, kind="running-as-root", level="critical", title=f"{name} is running a program as root",
@@ -242,6 +244,12 @@ def _is_refused_access(identifier: str, row: Mapping[str, Any]) -> bool:
     of a place an agent had open (review of BB-226)."""
     fields = row.get("fields") or {}
     return identifier.startswith(SANDBOX_ACCESS) and fields.get("route") == "sandbox" and bool(fields.get("refused"))
+
+
+def _is_own_start(identifier: str, row: Mapping[str, Any]) -> bool:
+    """Whether the refusal is of what an agent program looks for by itself at every start (``shields.files.sandbox.own_start``):
+    on record only, for told each time they hid the real ones (BB-401)."""
+    return _is_refused_access(identifier, row) and bool((row.get("fields") or {}).get("own_start"))
 
 
 def _refused_access(identifier: str, key: str, row: Mapping[str, Any], common: dict[str, Any]) -> Notice:
@@ -273,9 +281,9 @@ def _by_the_sandbox(identifier: str, key: str, row: Mapping[str, Any], common: d
 
 
 def finding(row: Mapping[str, Any]) -> Optional[Notice]:
-    """The notice for one audit finding row (``audit.read_findings``); None for a row with no identifier."""
+    """The notice for one audit finding row (``audit.read_findings``); None for a row with no identifier or an agent's own start."""
     identifier = str(row.get("identifier") or "")
-    if not identifier:
+    if not identifier or _is_own_start(identifier, row):
         return None
     agent = str(row.get("framework") or "hermes")
     # A Hermes row's workspace is its Hermes home: the folder the agent works in names the project (KI-603).

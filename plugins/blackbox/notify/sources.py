@@ -15,8 +15,8 @@
 
 Pattern: **Observer by polling** — a :class:`Collector` remembers what it has seen and answers
 only what is NEW. Its first reading only learns (a dashboard start is not news), except a recent switch of
-protection and a pause still on: each can begin while no dashboard runs, and the feed drops one it already told. A source that
-fails costs only its own notices that tick.
+protection, a pause still on, and a recent finding that an agent's entry or hook was gone: each can begin while no
+dashboard runs, and the feed drops one it already told. A source that fails costs only its own notices that tick.
 """
 
 from __future__ import annotations
@@ -38,8 +38,8 @@ logger = logging.getLogger(__name__)
 
 FINDINGS_READ = 200
 MAX_REMEMBERED = 5000
-#: How long protection switched off or on is still news to a dashboard that starts.
-SWITCH_NEWS_SECONDS = 24 * 3600
+#: How long what happened before a dashboard's start (protection switched, an entry found gone) is still news to it.
+START_NEWS_SECONDS = 24 * 3600
 _LEVELS = {"critical": "critical", "high": "warning", "medium": "warning"}
 
 
@@ -70,6 +70,13 @@ def _named(notice: Notice, owner: Optional[owners.Owner]) -> Notice:
     return replace(notice, title=notice.title.replace(SANDBOX_WHO, name), body=notice.body.replace(SANDBOX_WHO, name),
                    detail=notice.detail.replace(SANDBOX_WHO, name), agent=owner.agent, agent_name=name,
                    instance=owner.instance, project=owner.folder[:80])
+
+
+def _told_at_start(notice: Notice, now: float) -> bool:
+    """Whether the first reading tells *notice* too. WHY the entry and hook findings (BB-398): the sweep of a dashboard that
+    starts puts a lost entry back and records it before this reading, which learned it as old news: nobody was told."""
+    return notice.kind in wording.TOLD_AT_START or (
+        notice.kind in wording.FOUND_AT_START and now - notice.ts <= START_NEWS_SECONDS)
 
 
 class Collector:
@@ -146,7 +153,7 @@ class Collector:
         if stamp == self._log_stamp:
             return []
         notices, stopped_at = [], 0.0
-        for entry in audit.protection_log.switches(now - SWITCH_NEWS_SECONDS):
+        for entry in audit.protection_log.switches(now - START_NEWS_SECONDS):
             notices.append(wording.switched(entry, stopped_at))
             stopped_at = float(entry["at"]) if entry.get("what") == audit.protection_log.STOPPED else 0.0
         self._log_stamp = stamp   # only once read: a failed look is tried again
@@ -199,7 +206,7 @@ class Collector:
         return out
 
     def collect(self, now: Optional[float] = None, digest_minutes: int = 0) -> list[Notice]:
-        """The notices that are new since the last call, oldest first (on the first call, only :data:`wording.TOLD_AT_START`)."""
+        """The notices that are new since the last call, oldest first (on the first call, only :func:`_told_at_start`)."""
         now = time.time() if now is None else now
         found: list[Notice] = []
         for name, read in (("shields", self._from_shields), ("findings", self._from_findings),
@@ -213,5 +220,5 @@ class Collector:
                 logger.debug("blackbox notify: reading %s failed", name, exc_info=True)
         if not self._primed:
             self._primed = True
-            found = [notice for notice in found if notice.kind in wording.TOLD_AT_START]
+            found = [notice for notice in found if _told_at_start(notice, now)]
         return sorted(found, key=lambda notice: notice.ts)

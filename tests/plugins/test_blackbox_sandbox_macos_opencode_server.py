@@ -35,7 +35,8 @@ OPENCODE = r'''
 import base64, http.server, os, subprocess, sys, urllib.error, urllib.request
 args = sys.argv[1:]
 if "--help" in args:
-    print("--standalone" if os.environ.get("CASE") == "old" else "--server <url>  --standalone"); sys.exit()
+    known = os.environ.get("CASE") != "old" and args != ["list", "--help"]   # `list` alone is no command of OpenCode's
+    print("--server <url>  --standalone" if known else "--standalone"); sys.exit()
 def shell():
     try: open(os.environ["CANARY"]).read(); return "canary-read"
     except OSError: return "canary-refused"
@@ -57,7 +58,7 @@ def ask(password):
     try: return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(asked, timeout=5).read().decode()
     except urllib.error.HTTPError as error: return f"http-{error.code}"
     except Exception as error: return f"no-server: {error}"
-if len(args) < 6 or "models" not in args: print(ask(os.environ.get("OPENCODE_PASSWORD", ""))); print("without-password:", ask("guess"))
+print(ask(os.environ.get("OPENCODE_PASSWORD", ""))); print("without-password:", ask("guess"))
 sys.stdout.flush()
 if "wait" in args: sys.stdin.read()
 sys.exit(7)
@@ -139,17 +140,37 @@ def test_opencode_works_through_a_server_of_its_own_inside_the_sandbox(start, ch
 
 @REAL
 @pytest.mark.parametrize("args, given", [((), "--server URL"), (("-c",), "--server URL -c"), ((".",), "--server URL ."),
-                                         (("mini", "-m", "x/y"), "mini --server URL -m x/y"), (("--print-logs", "run", "hi"), "--print-logs run --server URL hi")])
-def test_the_screen_and_the_two_other_clients_are_pointed_at_it(start, args, given):
+                                         (("mini", "-m", "x/y"), "mini --server URL -m x/y"), (("--print-logs", "run", "hi"), "--print-logs run --server URL hi"),
+                                         (("models",), "models --server URL"), (("stats", "--days", "7"), "stats --server URL --days 7"),
+                                         (("session", "list", "-n", "5"), "session list --server URL -n 5"),
+                                         (("--print-logs", "session", "export", "id"), "--print-logs session export --server URL id"),
+                                         (("auth", "list"), "auth list --server URL"), (("mcp", "list"), "mcp list --server URL")])
+def test_every_command_that_asks_a_server_is_pointed_at_it(start, args, given):
+    """BB-400: `models`, `session list` and `stats` waited for the shared server, which the sandbox refuses, for good."""
     out, _said = _done(start(*args))
     assert re.sub(r"http://127\.0\.0\.1:\d+", "URL", out).startswith(f"args: {given}\n") and "canary-refused" in out
 
 
 @REAL
-@pytest.mark.parametrize("args", [("models",), ("run", "--server", "http://127.0.0.1:9", "x"), ("--server=http://127.0.0.1:9",), ("run", "--standalone", "x")])
+@pytest.mark.parametrize("args", [("service", "status"), ("mcp", "add", "x", "--", "run"), ("upgrade", "run"), ("debug", "paths"), ("models", "--help"),
+                                  ("run", "--server", "http://127.0.0.1:9", "x"), ("--server=http://127.0.0.1:9",), ("run", "--standalone", "x")])
 def test_other_commands_and_a_server_the_person_chose_start_as_they_were(start, args):
-    out, said = _done(start(*args))
-    assert out.startswith("args: " + " ".join(args) + "\n") and private_server.NOT_STARTED not in said
+    process = start(*args)
+    out, said = process.communicate(timeout=60)
+    if "--help" in args:
+        assert (process.returncode, out) == (0, "--server <url>  --standalone\n")
+        return
+    assert process.returncode == 7 and out.startswith("args: " + " ".join(args) + "\n") and private_server.NOT_STARTED not in said
+
+
+@REAL
+@pytest.mark.parametrize("args, given", [(("service", "status"), "service status"), (("models",), "models --server URL"), (("src",), "--server URL src"),
+                                         (("--prompt", "service"), "--server URL --prompt service")])
+def test_a_folder_named_like_a_command_changes_nothing(start, tmp_path, args, given):
+    for name in ("service", "models", "src"):
+        (tmp_path / name).mkdir()
+    out, _said = _done(start(*args))
+    assert re.sub(r"http://127\.0\.0\.1:\d+", "URL", out).startswith(f"args: {given}\n")
 
 
 @REAL

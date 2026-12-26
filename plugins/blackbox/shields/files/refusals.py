@@ -35,7 +35,7 @@ from ..contract import ShieldMode
 from . import refusal_gaps
 
 #: The event kinds the helper sends, and the plan announces: a refusal, and how many refusals of one
-#: label it held back over its per-label budget (``{"refused": label, "count": n}``).
+#: label it held back over its budgets, repeats first (``{"refused": label, "count": n}``).
 SANDBOX_REFUSAL = "sandbox_refusal"
 SANDBOX_REFUSAL_HELD = "sandbox_refusal_held"
 KINDS = (SANDBOX_REFUSAL, SANDBOX_REFUSAL_HELD, *refusal_gaps.KINDS)
@@ -56,7 +56,7 @@ dropped = 0
 repeats = 0
 #: Held-back refusals per label, as the helper reported them (running totals).
 held_back: dict[str, int] = {}
-_seen: dict[tuple[int, str, str], float] = {}
+_seen: dict[tuple[int, str, str, str], float] = {}
 _held_said: dict[str, float] = {}
 _held_state = {"loaded": False}
 _lock = threading.Lock()   # file reports may arrive on more than one request thread
@@ -82,6 +82,21 @@ def _checked(event: Any, now: float) -> Optional[tuple[str, str, str, str, int, 
     return refused, path, host, program, _pid_of(event), float(min(ts, now))
 
 
+def _finding(refused: str, target: str, program: str, own: str, mode: ShieldMode, self_protected: Sequence[str]) -> Any:
+    """What one refusal of *target* (a path, an address, or "") is recorded as: of a file kept closed for Blackbox
+    (*self_protected*) or inside a protected item, as the denied stream records it; else by its kind, marked when it is
+    agent *own*'s own look at its start."""
+    from .changes import PROTECTED, _inside_any, _scope
+    from .protect import sandbox_hit, sandbox_refusal_hit, sandbox_self_hit
+    is_path = target.startswith("/")
+    if is_path and _inside_any(target, self_protected):
+        return sandbox_self_hit(target, program)
+    scope = _scope(target, mode) if is_path else None
+    if scope is not None and scope[1] == PROTECTED:
+        return sandbox_hit(scope[0], target, program)
+    return sandbox_refusal_hit(refused, target, program, own)
+
+
 def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
            owner_of_pid: Optional[Callable[[int], Any]] = None, self_protected: Sequence[str] = ()) -> int:
     """Records each well-formed refusal of *events* that is not a repeat (answers how many); takes the
@@ -90,8 +105,9 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
     protected-paths stream does not read that path."""
     global dropped, repeats
     from ... import audit
-    from .changes import PROTECTED, _inside_any, _late, _owned, _owner, _scope
-    from .protect import SANDBOX_AGENT, sandbox_hit, sandbox_refusal_hit, sandbox_self_hit
+    from .changes import _late, _owned, _owner
+    from .protect import SANDBOX_AGENT
+    from .sandbox import own_start
     now = time.time() if now is None else now
     recorded = 0
     for event in events:
@@ -111,7 +127,9 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
                 logger.warning("a sandbox refusal from the helper was malformed and dropped (%d so far)", dropped)
                 continue
             refused, path, host, program, pid, ts = checked
-            key = (pid, refused, path or host)
+            # An agent's own look at its start is not told, so what follows it is no repeat of it (BB-401).
+            own = own_start.looked_for_by(program, path or host, ts)
+            key = (pid, refused, path or host, own)
             # A late one older than the last recorded was delivered before (its answer was lost); a live one is
             # older only when the clock was set back, and is news.
             if key in _seen and (abs(ts - _seen[key]) < REPEAT_SECONDS or (ts < _seen[key] and _late(ts, now))):
@@ -120,13 +138,7 @@ def record(events: Sequence[Any], mode: ShieldMode, now: Optional[float] = None,
             _seen[key] = ts
             while len(_seen) > MAX_REMEMBERED:
                 _seen.pop(next(iter(_seen)))
-        scope = _scope(path, mode) if path else None
-        if path and _inside_any(path, self_protected):
-            finding = sandbox_self_hit(path, program)   # self-protection tamper, as the denied stream records it
-        elif scope is not None and scope[1] == PROTECTED:
-            finding = sandbox_hit(scope[0], path, program)   # File Shield's hit, as the denied stream records it
-        else:
-            finding = sandbox_refusal_hit(refused, path or host, program)
+        finding = _finding(refused, path or host, program, own, mode, self_protected)
         audit.record_for(SANDBOX_AGENT, event="sandbox_deny", findings=[finding.to_dict()],
                          detail={"decision": "block", "tool_name": program or "program",
                                  "tool_call_id": f"sandbox-refusal:{ts:.0f}:{pid}:{refused}", **_owned(_owner(owner_of_pid, pid, ts, now))}, at=ts)

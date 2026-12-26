@@ -239,11 +239,15 @@ confirmed with your system password instead.
 - **Linux: Blackbox no longer says it ended a remote session when it did not.** Ending one is not built for Linux yet: the
   request was accepted and nothing happened. It is now refused with the reason, and the page offers "Block this address
   for 24 hours" instead. The page also says that only SSH sessions are listed on Linux.
+- **macOS: on a new Mac the installer asks for Apple's developer tools.** Without them it said to check the internet
+  connection, though the connection was fine.
 - **macOS: a connection to an address the Threat Firewall blocks fails at once.** It was blocked, but the program waited
   until its own time limit ran out. The same goes for an address you cut, and for a connection already open to one.
 - **macOS: OpenCode 2 starts inside Blackbox's sandbox.** It runs its tools in a shared server outside the sandbox, which
   the sandbox refuses reaching, so it did not start. Blackbox now starts it with a server of its own inside the sandbox
-  each time, and stops that server when you close OpenCode.
+  each time, and stops that server when you close OpenCode. `opencode models`, `stats`, `session`, `auth`, `mcp list`
+  and the others that ask a server get one too; they waited without end. `service`, `pair`, `reload` and `machine` are about
+  the shared server itself, which the sandbox still refuses.
 - **macOS: agents work in Block mode with "System services Blackbox has not listed" blocked.** Blackbox took such an
   agent for one outside its sandbox and refused everything it did, and Codex could not reach its model. **That
   setting no longer closes your keychain by itself:** the setting "Keychain" decides, and it is allowed unless you
@@ -260,7 +264,8 @@ confirmed with your system password instead.
   encrypted DNS (`DNSOverTLS=yes`), or a file read after Blackbox's sets a server again, DNS Shield stays off and says why;
   changed so while it is on, your own DNS comes back.
 - **Every time Blackbox's entry is taken out of Hermes' or OpenClaw's settings, you are told.** An entry removed at the
-  moment of Blackbox's once-a-minute refresh of your agents was put back without a finding or a notice.
+  moment of Blackbox's once-a-minute refresh of your agents was put back without a finding or a notice. One found gone as the
+  dashboard started had a finding and no notice; so had an agent's hook found changed then. Both now send one.
 - **The dashboard and the `blackbox` command start even when Blackbox was taken out of Hermes's settings** while the dashboard
   was stopped (macOS and Linux). Hermes then had no `blackbox` command: the dashboard failed at every start, `blackbox status` failed
   too, and nothing put Blackbox back. It is now put back before the start, and the dashboard reports the removal.
@@ -498,6 +503,9 @@ confirmed with your system password instead.
   was reported as "running without Blackbox". It is now reported only when Blackbox's plugin is missing, came after OpenCode
   started, or is skipped (`--pure`, `OPENCODE_PURE`, another config folder). A plugin that is in place but fails to load
   inside OpenCode raises no alarm.
+- **Starting OpenCode in the sandbox no longer sends four notifications.** At each start OpenCode itself looks for AWS keys and
+  for model servers on three local ports. The sandbox still refuses that and the activity log still shows it, but you are not
+  notified. The same access by another program, or later on, still notifies you.
 - **Hermes is asked only what your answer can change.** "Allow once" for a Hermes agent did nothing: it was refused again and
   asked again. It is no longer offered where it can not work. "Allow for Hermes agent" is, and applies from its next
   command or session. When the sandbox refuses Hermes opening a file in an app, or
@@ -585,6 +593,14 @@ confirmed with your system password instead.
   started with an empty list and waited for the dashboard's next plan, so the site opened, for up to a minute on a slow machine.
   It now keeps your blocks from before the restart and loads them before it answers any name, and the page hears from it at once.
   On a busy machine it waits for its own name service to start instead of handing names back to the system meanwhile.
+- **macOS: an agent's internet no longer stops until the protection helper is restarted.** The port the helper gives each agent
+  could go dead while it still accepted connections, so installs and model calls hung; DNS Shield's lookups could turn slow the
+  same way. macOS can still put a socket in that state, and the helper now works with one that is. It also asks each agent's
+  port in turn whether it carries data, and logs one that does not.
+- **macOS: a burst of sandbox refusals no longer hides the next one.** One plain `lsof` used up a limit it shared with every
+  other refusal of its kind, so a refused read of an SSH key right after it left no record. The read itself was always refused.
+  Repeats now have a limit of their own, and different refusals a far higher one; past a limit they are counted.
+  When more arrive than can be written down, the program with the most waiting loses its oldest, never another program's one.
 - **Linux: "Lock remote access" no longer cuts the sessions already open.** Turning it on over SSH locked you out of your own
   machine. It now refuses new connections only, and the addresses you allow for SSH keep SSH. End an open session yourself if
   it is not yours.

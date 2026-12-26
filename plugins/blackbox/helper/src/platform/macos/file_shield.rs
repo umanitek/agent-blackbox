@@ -59,7 +59,7 @@ pub struct WatchPlan {
 
 /// The event kind of a live sandbox refusal, sent only to a plugin that announced it.
 pub const SANDBOX_REFUSAL: &str = "sandbox_refusal";
-/// The event kind of how many refusals of one label the stream held back over its budget
+/// The event kind of how many refusals of one label the stream held back over its budgets
 /// ({"refused": label, "count": n}), sent only to a plugin that announced it.
 pub const SANDBOX_REFUSAL_HELD: &str = "sandbox_refusal_held";
 
@@ -248,7 +248,7 @@ fn follow(home: &Path, base: &str, stop: &AtomicBool) {
         // Refusals are kept until the plugin takes them; a file change is news only now.
         let (denied, mut changed): (Vec<Change>, Vec<Change>) = gather(&running.receiver).into_iter().partition(is_refusal);
         kept.keep(denied.iter().map(|change| event(change, now())).collect());
-        // What the live stream held back over a label's budget goes out on every pass, even when no
+        // What the live stream held back over its budgets goes out on every pass, even when no
         // new refusal arrived (a flood that stopped still says how much it was).
         if let Some(every) = &running.every {
             kept.keep(held_events(every.held.take(), held_wanted(&plan)).iter().map(|held| event(held, now())).collect());
