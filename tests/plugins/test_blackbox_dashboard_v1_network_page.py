@@ -6,7 +6,10 @@ Shield's own data faked (``_v1_network``). Contracts:
 * what it draws comes from the v1 records: the traffic table, the keys with their buttons, the sessions, the lists, the
   blocked addresses and failed logins, the freeze;
 * each button sends its v1 change with the body the SDK sends: Freeze this machine (the owner's, at the trusted
-  level), Unfreeze, Approve, Unblock.
+  level), Unfreeze, Approve, Unblock;
+* every open remote session is listed with what stops it: End session where it has a process of its own, else Block this
+  address. The lock leaves open sessions open, so the page never says it closed them;
+* on Linux, where the helper lists SSH sessions only and ends none (BB-237), the page says so and offers the block.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from pathlib import Path
 
 import pytest
 from _v1_app import as_plain_program
-from _v1_network import FREEZE, SSH_VIEW, network_v1
+from _v1_network import FREEZE, REMOTE, SSH_VIEW, network_v1
 
 REPO = Path(__file__).resolve().parents[2]
 PAGE = REPO / "plugins" / "blackbox" / "shields" / "network" / "page" / "network.html"
@@ -28,7 +31,7 @@ NODE = shutil.which("node")
 BASE = "/api/v1/shields/network-shield"
 READS = ("/system", "/traffic", "/ssh", "/lists", "/remote")
 HOSTS = ["system", "rates", "connections", "ssh-freeze", "ssh-keys", "ssh-sessions", "ssh-events", "lists",
-         "remote-status", "remote-blocked", "remote-failed"]
+         "remote-status", "remote-note", "remote-sessions", "remote-blocked", "remote-failed"]
 OLD_API = "/api/shields/network-shield/api/"
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node draws the page")
@@ -104,3 +107,104 @@ def test_a_v1_client_that_did_not_load_is_loaded_again_on_the_next_read(tmp_path
     drawn = _render(tmp_path, {"answers": _answers(v1), "run_intervals": True}, env={"BB_V1_CLIENT_FAILS": "1"})
     live = [url for url in drawn["gets"] if url.startswith(BASE)]
     assert any(url.split("?")[0] == BASE + "/system" for url in live), drawn["gets"]
+
+
+def _session(how: str, **fields) -> dict:
+    return {"id": f"{how}-1", "how": how, "how_label": how, "user": "me", "remote_ip": "192.0.2.4", "remote_port": 5000,
+            "local_port": 22, "pid": 99, "started": 1.0, "duration": 60, **fields}
+
+
+def _remote_page(tmp_path, monkeypatch, remote: dict, **fixture) -> dict:
+    v1 = network_v1(tmp_path, monkeypatch, reads={"remote-access": {**REMOTE, **remote}})
+    return _render(tmp_path, {"answers": _answers(v1), **fixture})
+
+
+def test_every_kind_of_open_session_has_the_button_that_stops_it(tmp_path, monkeypatch):
+    """A session the helper can end has End session; any other has Block this address, never a button that is refused."""
+    from plugins.blackbox.shields.network.monitor.platform import linux, macos
+
+    for system in (macos, linux):
+        sessions = [_session(how) for how in system.LISTED_SESSIONS]
+        home = tmp_path / system.__name__.rsplit(".", 1)[-1]
+        home.mkdir()
+        drawn = _remote_page(home, monkeypatch, {"sessions": sessions, "listed_kinds": list(system.LISTED_SESSIONS),
+                                                 "endable_kinds": list(system.ENDABLE_SESSIONS)})
+        text = _text(drawn, "remote-sessions")
+        assert all(how in text for how in system.LISTED_SESSIONS) and "192.0.2.4" in text, text
+        assert text.count("button End session") == len(system.ENDABLE_SESSIONS), text
+        assert text.count("button Block this address") == len(sessions) - len(system.ENDABLE_SESSIONS), text
+
+
+#: Remote access as Linux answers it: SSH sessions are the only ones listed, and none can be ended.
+LINUX = {"listed_kinds": ["ssh"], "endable_kinds": []}
+
+
+def test_on_linux_an_open_session_is_stopped_by_blocking_its_address(tmp_path, monkeypatch):
+    """BB-237: End session was offered, answered "closes within seconds", and nothing was ended."""
+    drawn = _remote_page(tmp_path, monkeypatch, {**LINUX, "sessions": [_session("ssh")]},
+                         clicks=[["remote-sessions", "Block this address for 24 hours"]])
+    assert drawn["posts"] == [[BASE + "/remote/block", {"ip": "192.0.2.4", "minutes": 1440}]]
+    assert "End session" not in _text(drawn, "remote-sessions")
+    note = _text(drawn, "remote-note")
+    assert "nothing more from this address gets in" in note and "closes" not in note, note
+
+
+def test_on_linux_the_page_says_only_ssh_sessions_are_listed(tmp_path, monkeypatch):
+    """An open VNC or RDP session is not listed there, and the lock leaves it open: "none is open" would be untrue."""
+    text = _text(_remote_page(tmp_path, monkeypatch, {**LINUX, "lock": True}), "remote-sessions")
+    assert "No remote session is open" not in text
+    assert "Only SSH sessions are listed here" in text and "VNC" in text, text
+
+
+def test_the_page_says_tailscale_ssh_is_not_covered():
+    page = " ".join(PAGE.read_text(encoding="utf-8").split())
+    assert ("Tailscale's own SSH server is not covered: its sessions may not be listed, and neither the lock nor a blocked "
+            "address may stop them. Turn it off in Tailscale.") in page
+
+
+@pytest.mark.parametrize(("how", "text", "path", "body"), [
+    ("screen-sharing", "End session", "/remote/sessions/end", {"session_id": "screen-sharing-1"}),
+    ("smb", "Block this address for 24 hours", "/remote/block", {"ip": "192.0.2.4", "minutes": 1440}),
+])
+def test_a_sessions_button_sends_its_v1_change(tmp_path, monkeypatch, how, text, path, body):
+    drawn = _remote_page(tmp_path, monkeypatch, {"sessions": [_session(how)]}, clicks=[["remote-sessions", text]])
+    assert drawn["posts"] == [[BASE + path, body]]
+
+
+def test_a_refused_change_stays_on_the_page_after_the_next_read(tmp_path, monkeypatch):
+    """The reads that follow a change redrew the status line over the refusal, so nobody saw why nothing happened."""
+    refusal = {"error": {"code": "conflict", "message": "This address is your organisation's server."}}
+    drawn = _remote_page(tmp_path, monkeypatch, {"sessions": [_session("smb")]},
+                         clicks=[["remote-sessions", "Block this address for 24 hours"]],
+                         post={BASE + "/remote/block": [409, refusal]})
+    assert "organisation's server" in _text(drawn, "remote-note")
+
+
+@pytest.mark.parametrize(("remote", "says", "locked"), [
+    ({"lock": True, "lock_active": True}, "Remote access is locked:", True),
+    ({"lock": True, "lock_active": False}, "Locking remote access", False),
+    ({"lock": True, "lock_active": False, "lock_error": "nft is missing"}, "Could not lock remote access: nft is missing", False),
+    ({"lock": True, "lock_active": False, "watching": False, "lock_error": "the helper is not reporting"}, "Could not lock", False),
+    ({"lock": False, "lock_active": True}, "Unlocking remote access", False),
+    ({"lock": False, "lock_active": False}, "Remote access is not locked.", False),
+], ids=["in-force", "locking", "failed", "helper-quiet", "unlocking", "off"])
+def test_the_page_says_locked_only_while_the_lock_is_saved_and_in_force(tmp_path, monkeypatch, remote, says, locked):
+    """BB-375 (LES-166): the page read the saved switch and said "locked" while another machine could still connect."""
+    drawn = _text(_remote_page(tmp_path, monkeypatch, remote), "remote-status")
+    assert says in drawn, drawn
+    assert ("Remote access is locked" in drawn) == locked, drawn
+    if remote["lock"] and not locked:
+        assert "Other machines may still" in drawn or "other machines can still connect" in drawn, drawn
+
+
+def test_the_locked_page_says_open_sessions_stay(tmp_path, monkeypatch):
+    drawn = _text(_remote_page(tmp_path, monkeypatch, {"lock": True, "lock_active": True}), "remote-status")
+    assert "only this machine can reach" not in drawn
+    assert "new connections" in drawn and "already open" in drawn
+
+
+def test_no_session_is_said_only_while_the_helper_watches(tmp_path, monkeypatch):
+    for watching, words in ((True, "No remote session is open."), (False, "could not be read")):
+        home = tmp_path / str(watching)
+        home.mkdir()
+        assert words in _text(_remote_page(home, monkeypatch, {"watching": watching}), "remote-sessions")

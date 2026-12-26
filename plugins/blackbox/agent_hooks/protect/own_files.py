@@ -1,25 +1,21 @@
-"""Hooks that are files of Blackbox's own: Copilot CLI's hooks file, Cline's per-event scripts,
-OpenCode's plugin. Nothing of the user's is edited: Blackbox writes its own files and removes only
-files that carry :data:`.config_edit.MARK`.
+"""Hooks that are files of Blackbox's own: Copilot CLI's hooks file, Cline's per-event scripts, OpenCode's plugin. Nothing
+of the user's is edited: Blackbox writes its own files and removes only files that carry :data:`.config_edit.MARK`.
 
-Cline runs one script per event (``~/Documents/Cline/Hooks/PreToolUse``). When the user already has
-a script for an event, Blackbox does NOT replace it: that event is left to the user's script and
-the result says so.
+Cline runs one script per event (``~/Documents/Cline/Hooks/PreToolUse``). A script the user already has for an event
+is NOT replaced: that event is left to it and the result says so.
 
 Usage: same as :mod:`.config_edit` — ``install(host, home, invocations)``, ``uninstall(host, home)``,
 ``installed_commands(host, home)``; *invocations* maps each agent event to ``(argv, command)``.
 
-Two agents take hooks in a second form as well (``Host.companions``): Cline's CLI and SDK load an
-SDK plugin (:data:`_CLINE_PLUGIN`, ``~/Documents/Cline/Plugins/blackbox.js``) beside the scripts,
-and OpenCode 2 loads :data:`_OPENCODE_V2_PLUGIN` (``plugins/blackbox/index.js``) and runs no
-version-1 plugin. Both are written with the main form; ``installed_commands`` lists them, so a
-missing one is repaired by the sweep.
+Two agents take hooks in a second form as well (``Host.companions``): Cline's CLI and SDK load an SDK plugin
+(:data:`_CLINE_PLUGIN`, ``~/Documents/Cline/Plugins/blackbox.js``) beside the scripts, and OpenCode 2 loads
+:data:`_OPENCODE_V2_PLUGIN` (``plugins/blackbox/index.js``) and runs no version-1 plugin. Both are written with the
+main form; ``installed_commands`` lists them, so a missing one is repaired by the sweep.
 
-**Undo:** Blackbox-owned hook files are removed when protection is switched off; a user's own
-file for the same event is never replaced or removed. Every folder Blackbox had to CREATE for them
-(``~/Documents/Cline`` on a machine where Cline never made it) is recorded (:data:`MADE_FOLDERS`)
-and taken back on removal when still empty — nothing else, nothing with the person's files in it
-(KI-689, Linux round L4: an uninstall left an empty ``~/Documents/Cline``).
+**Undo:** Blackbox-owned hook files are removed when protection is switched off; a user's own file for the same event
+is never replaced or removed. Every folder Blackbox had to CREATE for them (``~/Documents/Cline`` on a machine where
+Cline never made it) is recorded (:data:`MADE_FOLDERS`) and taken back on removal when still empty — nothing else,
+nothing with the person's files in it (KI-689, Linux round L4: an uninstall left an empty ``~/Documents/Cline``).
 """
 
 from __future__ import annotations
@@ -139,9 +135,8 @@ export const BlackboxPlugin = async ({{ directory, client }} = {{}}) => ({{
 }});
 """
 
-#: OpenCode 2 (opencode.ai/docs/build/plugins/server, read 2026-11-22): a default export with an
-#: ``id`` and ``setup(ctx)``; ``ctx.tool.hook("execute.before" | "execute.after")`` gets ONE
-#: mutable event ({tool, sessionID, id, input} + {status, result}); throwing refuses the call.
+#: OpenCode 2 (opencode.ai/docs/build/plugins/server, read 2026-11-22): a default export with an ``id`` and ``setup(ctx)``;
+#: ``ctx.tool.hook("execute.before" | "execute.after")`` gets ONE mutable event; throwing refuses the call.
 _OPENCODE_V2_PLUGIN = """// Blackbox Agent Hooks — written by Blackbox ({mark}); removing Blackbox removes this file.
 // OpenCode 2 plugin. Asks Blackbox before every tool call (a verified threat is refused) and
 // after it (an output carrying a known prompt injection is replaced). A call that was not checked is refused; a hook that is gone lets
@@ -285,14 +280,21 @@ def _ours(path: Path) -> bool:
 
 #: How long an agent plugin waits for the hook runner (ms): the ONE hook-wait floor of every agent type
 #: (``config_edit.HOOK_WAIT_FLOOR_SECONDS``), so a verdict the runner reaches in time is never thrown away.
-#: WHY one constant (FIX-0612): the runner's budget moved and Cline's plugin stayed at 2.5 s, so a refusal
-#: decided later let the tool run; then budget + 1.5 s (8 s) sat below the runner's 2.5 s overhead.
+#: WHY one constant (FIX-0612): the runner's budget moved, Cline's plugin stayed at 2.5 s, and a later refusal let the tool run.
 PLUGIN_WAIT_MS = int(HOOK_WAIT_FLOOR_SECONDS * 1000)
 
 
 def _by_kind(host: Host, invocations: Invocations) -> dict[str, list[str]]:
     """The runner's argv for each kind of event (``pre_tool`` → argv), from the agent's events."""
     return {host.events[event]: argv for event, (argv, _command) in invocations.items()}
+
+
+def _write_changed(target: Path, text: str, home: Path) -> None:
+    """Writes a plugin file unless it holds *text* already: the sweep installs on every pass, and the file's age says
+    whether a running agent loaded it (``unguarded.awaits_first_action``)."""
+    if target.is_symlink() or not target.is_file() or target.read_bytes() != text.encode("utf-8"):
+        _make_folder(target.parent, home)
+        atomic_write(target, text)
 
 
 def _install_companions(host: Host, home: Path, invocations: Invocations) -> None:
@@ -303,8 +305,7 @@ def _install_companions(host: Host, home: Path, invocations: Invocations) -> Non
         text = _COMPANION_TEXT[form].format(mark=MARK, late=json.dumps(NOT_CHECKED_IN_TIME), unchecked=json.dumps(ENDED), wait_ms=PLUGIN_WAIT_MS, before=json.dumps(by_kind.get("pre_tool", [])),
                                             after=json.dumps(by_kind.get("post_tool", [])),
                                             prompt=json.dumps(by_kind.get("prompt", [])))
-        _make_folder(target.parent, home)
-        atomic_write(target, text)
+        _write_changed(target, text, home)
 
 
 def install(host: Host, home: Path, invocations: Invocations) -> EditResult:
@@ -322,8 +323,7 @@ def install(host: Host, home: Path, invocations: Invocations) -> EditResult:
             by_kind = _by_kind(host, invocations)
             text = _OPENCODE_PLUGIN.format(mark=MARK, late=json.dumps(NOT_CHECKED_IN_TIME), unchecked=json.dumps(ENDED), wait_ms=PLUGIN_WAIT_MS, before=json.dumps(by_kind.get("pre_tool", [])),
                                            after=json.dumps(by_kind.get("post_tool", [])))
-            _make_folder(target.parent, home)
-            atomic_write(target, text)
+            _write_changed(target, text, home)
             return EditResult(True, str(target))
         return _install_scripts(target, invocations, home)
     except OSError as exc:

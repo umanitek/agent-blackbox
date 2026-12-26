@@ -30,6 +30,7 @@ from ...kernel.constants import DEFAULT_DASHBOARD_PORT
 from .. import lifecycle, sync_meter
 from ..request_body import read_bounded
 from ..assistant import runner as assistant_runner
+from .plan_graph import PlanGraph
 
 NO_CACHE = {"Cache-Control": "no-store"}
 #: How often the PATH-block guard looks (DEC-265, BB-107). WHY this pace (a security bound, LES-141): with the shell
@@ -37,6 +38,8 @@ NO_CACHE = {"Cache-Control": "no-store"}
 #: sandbox; the guard puts it back within this many seconds, and at each session start. Each look costs a few small
 #: reads (about 0.05 ms measured), so it is never slowed to save work.
 PATH_GUARD_SECONDS = 2.0
+#: The process's one reading of the threat graph for the helper's plan (looked up at each reading, so a test's fake is used).
+_PLAN_GRAPH = PlanGraph(lambda: ruleset.network_indicators(), lambda: sync_meter.current_state())
 _NAME = re.compile(shields.API_NAME_PATTERN)
 _SHIELD_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
@@ -102,6 +105,7 @@ def context(body: bytes = b"", headers: Any = None, peer: Optional[shields.Peer]
         request_headers={str(name).lower(): str(value) for name, value in dict(headers or {}).items()},
         network_indicators=ruleset.network_indicators,
         network_indicators_now=lambda: ruleset.network_indicators(wait=False),
+        plan_graph=_PLAN_GRAPH.now,
         graph_reachable=ruleset.graph_reachable,
         graph_sync_state=sync_meter.current_state,
         ask_assistant=lambda message: ask_assistant(message, settings),

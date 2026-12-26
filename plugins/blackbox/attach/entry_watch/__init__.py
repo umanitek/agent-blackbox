@@ -12,6 +12,7 @@ dashboard says them (``dashboard.background.entry_reports``).
 Usage::
 
     WATCH.look([("hermes", "/home/me/.hermes"), ...])   # every sweep, before it attaches anything
+    row = WATCH.attach_again("hermes", home, attach)    # every attach a sweep then makes: it says what it put back
     record.say_each(tell)                               # tell({"kind", "target", "outcome"})
 """
 
@@ -21,7 +22,7 @@ import logging
 import os
 from collections import Counter
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 from ...kernel import yaml_files
 from .. import declined, entry_record as record, hermes_homes, openclaw_bridge, openclaw_discovery, serial
@@ -88,6 +89,18 @@ class EntryWatch:
                 rows.append(row)
         return rows
 
+    @serial.serialized
+    def attach_again(self, kind: str, target: str | Path, attach: Callable[[], Optional[Mapping[str, Any]]]) -> dict[str, Any]:
+        """Run *attach*, a sweep's own attach of one agent, and answer its row. An entry on record that it found gone and put
+        back is reported as :meth:`look` reports one. WHY (BB-369): an entry taken out after the look was put back by the
+        attach that followed it, and nobody was told. The attach says so itself (``enabled``): any look before it leaves a gap."""
+        key = declined.key(kind, target)
+        watched = key in record.known() and not declined.is_declined(kind, target)   # before: the attach puts it on record
+        row = dict(attach() or {})
+        if watched and row.get("enabled"):
+            self._report(kind, str(target), key, row, restored=bool(row.get("ok")))
+        return row
+
     def _look_at(self, kind: str, target: str, known: set[str]) -> Optional[dict[str, Any]]:
         key = declined.key(kind, target)
         state = self._state(kind, target, key)
@@ -126,7 +139,11 @@ class EntryWatch:
         self._unread.pop(key, None)
         attach_one = hermes_homes.attach_hermes if kind == "hermes" else openclaw_bridge.attach_openclaw
         row = dict(attach_one(Path(target)))
-        restored = bool(row.get("ok")) and _in_settings(kind, _settings_file(kind, target)) is True
+        self._report(kind, target, key, row, restored=bool(row.get("ok")) and _in_settings(kind, _settings_file(kind, target)) is True)
+        return row
+
+    def _report(self, kind: str, target: str, key: str, row: Mapping[str, Any], *, restored: bool) -> None:
+        """Keep a report of *key*'s lost entry; one that can not be put back is reported once until it is."""
         if restored:
             self._failed.discard(key)
         if restored or key not in self._failed:
@@ -135,7 +152,6 @@ class EntryWatch:
             record.leave({"kind": kind, "target": target, "outcome": RESTORED if restored else NOT_RESTORED})
         if not restored:
             self._failed.add(key)
-        return row
 
 
 #: This process's one watch.

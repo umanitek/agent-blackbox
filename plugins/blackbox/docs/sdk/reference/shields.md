@@ -846,7 +846,7 @@ Example answer:
 
 `POST /api/v1/shields/network-shield/remote/sessions/end`
 
-End a live remote session (the system protection helper ends it; at once: it only protects more).
+End a live remote session (the system protection helper ends it; at once: it only protects more). Refused on Linux, where the helper ends none yet: block its address instead.
 
 - **Who may call it:** the person's own programs (owner)
 - **Changes Blackbox:** yes
@@ -1232,6 +1232,9 @@ Example answer:
     "failures": 0,
     "window_minutes": 0
   },
+  "endable_kinds": [
+    ""
+  ],
   "failed_logins": [
     {
       "count": 0,
@@ -1245,8 +1248,12 @@ Example answer:
   "failed_timeline": [
     0
   ],
+  "listed_kinds": [
+    ""
+  ],
   "lock": false,
   "lock_active": false,
+  "lock_error": "",
   "recent": [
     {
       "at": 0,

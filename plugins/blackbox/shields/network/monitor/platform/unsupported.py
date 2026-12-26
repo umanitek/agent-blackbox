@@ -5,6 +5,10 @@ from __future__ import annotations
 
 from typing import Optional
 
+#: No helper here: no remote session is listed, and none can be ended.
+LISTED_SESSIONS: tuple[str, ...] = ()
+ENDABLE_SESSIONS: tuple[str, ...] = ()
+
 TIMEOUT_SECONDS = 5.0
 
 

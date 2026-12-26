@@ -89,7 +89,7 @@ less waits for the person, and comes back as a held change (see
 | `bb.shields.network.freeze.start(reason=…, auto_release_seconds=0)` | `bb.shields.network.freeze.start({ reason, autoReleaseSeconds })` | freeze this machine now; this applies at once. With `auto_release_seconds` the freeze lifts by itself after that long (0: it waits for the person) |
 | `bb.shields.network.freeze.lift(release_code=None)` | `bb.shields.network.freeze.lift({ releaseCode })` | lift the freeze: with the organisation's `release_code` it lifts at once, without one it waits for the person |
 | `bb.shields.network.accept_list_size(list_id)` | `bb.shields.network.acceptListSize(list)` | accept a public list's new, smaller size; this waits for the person |
-| `bb.shields.network.remote.end_session(session_id)` | `bb.shields.network.remote.endSession(sessionId)` | end a live remote session (at once) |
+| `bb.shields.network.remote.end_session(session_id)` | `bb.shields.network.remote.endSession(sessionId)` | end a live remote session (at once); refused on Linux, where you block its address instead |
 | `bb.shields.network.remote.block(ip, minutes=60)` | `bb.shields.network.remote.block(ip, { minutes })` | refuse an address inbound for some minutes (at once) |
 | `bb.shields.network.remote.set(lock=…, failures=…, window_minutes=…, block_minutes=…)` | `bb.shields.network.remote.set({ lock, failures, windowMinutes, blockMinutes })` | lock or unlock remote access, switch the automatic block, or set its rules (a looser rule waits for the person) |
 | `bb.shields.network.remote.unblock(ip)` | `bb.shields.network.remote.unblock(ip)` | unblock an address the automatic block blocked; this waits for the person |

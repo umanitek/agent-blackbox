@@ -4,7 +4,8 @@
 //!
 //! * **Resolved** (systemd-resolved owns `/etc/resolv.conf`): a drop-in
 //!   `/etc/systemd/resolved.conf.d/90-blackbox-dns-shield.conf` gives resolved the global server
-//!   127.0.0.1 for every domain (`Domains=~.`), and each link loses its default route
+//!   127.0.0.1, and no other (the person's own are forwarded to: [`super::resolved_settings`]), for every
+//!   domain (`Domains=~.`; a link to it, [`RESOLVED_LAST`], has it read again after every other file), and each link loses its default route
 //!   (`resolvectl default-route <link> false`) so no query also goes to the link's own servers; a
 //!   link's routing domains (a VPN's split DNS) keep working. Restore: the drop-in removed,
 //!   resolved restarted, each link's default route put back as it was.
@@ -27,12 +28,18 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::process::Command;
 
+use super::resolved_settings;
 use crate::platform::SavedDns;
 
 pub const RESOLV_CONF: &str = "/etc/resolv.conf";
 pub const RESOLVED_DIR: &str = "/run/systemd/resolve";
 pub const RESOLVED_UPSTREAMS: &str = "/run/systemd/resolve/resolv.conf";
 pub const RESOLVED_DROP_IN: &str = "/etc/systemd/resolved.conf.d/90-blackbox-dns-shield.conf";
+/// A link to that drop-in under a name systemd sorts last, so it is read once more after every other file.
+/// WHY: a server set in a file that sorts after `90-` (`DigitalOcean.conf` on every machine of that cloud) would
+/// come back beside Blackbox's. WHY a link: a helper from before it removes only the drop-in, and a link to nothing
+/// is not read, so a rollback never leaves the machine pointed at a resolver that is gone.
+pub const RESOLVED_LAST: &str = "/etc/systemd/resolved.conf.d/zz-blackbox-dns-shield.conf";
 pub const NM_DROP_IN: &str = "/etc/NetworkManager/conf.d/90-blackbox-dns-shield.conf";
 pub const NETWORKD_LEASES: &str = "/run/systemd/netif/leases";
 pub const RESOLVECTL: &str = "resolvectl";
@@ -42,7 +49,9 @@ pub const NMCLI: &str = "nmcli";
 pub const RESOLVER: &str = "127.0.0.1";
 /// The first line of every file Blackbox writes here: how a setting already ours is told.
 pub const MARK: &str = "# Blackbox DNS Shield";
-pub const RESOLVED_TEXT: &str = "# Blackbox DNS Shield — removed when DNS Shield is turned off.\n[Resolve]\nDNS=127.0.0.1\nDomains=~.\n";
+/// The empty `DNS=` forgets the servers of the files read before it: without it resolved keeps asking those
+/// ([`super::resolved_settings`]). `Domains=` only adds, so the person's search domains keep working.
+pub const RESOLVED_TEXT: &str = "# Blackbox DNS Shield — removed when DNS Shield is turned off.\n[Resolve]\nDNS=\nDNS=127.0.0.1\nDomains=~.\n";
 pub const NM_TEXT: &str = "# Blackbox DNS Shield — removed when DNS Shield is turned off.\n[global-dns-domain-*]\nservers=127.0.0.1\n";
 pub const PLAIN_TEXT: &str = "# Blackbox DNS Shield — the original comes back when DNS Shield is turned off.\nnameserver 127.0.0.1\n";
 /// Saved-state keys (each maps to a list of strings).
@@ -55,7 +64,7 @@ pub const RESOLV_LINK: &str = "resolv.conf-link";
 /// when it is still empty — never a folder that was there before (KI-677).
 pub const MADE_FOLDER: &str = "made-folder";
 const SMALL: u64 = 64 * 1024;
-const STUBS: [&str; 2] = ["127.0.0.53", "127.0.0.54"];
+pub(super) const STUBS: [&str; 2] = ["127.0.0.53", "127.0.0.54"];
 
 /// How this machine resolves (see the module doc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +97,8 @@ pub struct DnsView {
     pub resolv_link: Option<String>,
     pub resolved_running: bool,
     pub links: Vec<Link>,
+    /// The servers systemd-resolved asks whatever the link (`resolvectl dns`'s `Global:` line).
+    pub global: Vec<String>,
     pub resolved_drop_in: bool,
     pub nm_drop_in: bool,
     /// Whether the folders the drop-ins go in exist (resolved's, NetworkManager's).
@@ -127,6 +138,11 @@ pub fn parse_links(text: &str) -> BTreeMap<String, Vec<String>> {
         let name = head.split_once('(')?.1.trim_end_matches(')').trim().to_string();
         Some((name, values.split_whitespace().map(str::to_string).collect()))
     }).collect()
+}
+
+/// The words of the `Global:` line of `resolvectl dns`.
+pub fn parse_global(text: &str) -> Vec<String> {
+    text.lines().filter_map(|line| line.trim().strip_prefix("Global:")).flat_map(str::split_whitespace).map(str::to_string).collect()
 }
 
 /// How the machine of *view* resolves.
@@ -171,7 +187,8 @@ pub fn point(view: &DnsView, already: &SavedDns) -> (Vec<Action>, SavedDns) {
     }
     let actions = match mode {
         Mode::Resolved => {
-            let mut actions = vec![Action::Write(RESOLVED_DROP_IN.into(), RESOLVED_TEXT.into()), run_line(&[SYSTEMCTL, "restart", "systemd-resolved"])];
+            let mut actions = vec![Action::Write(RESOLVED_DROP_IN.into(), RESOLVED_TEXT.into()),
+                                   Action::Symlink(RESOLVED_DROP_IN.into(), RESOLVED_LAST.into()), run_line(&[SYSTEMCTL, "restart", "systemd-resolved"])];
             for link in view.links.iter().filter(|link| !link.servers.is_empty() || link.default_route == "yes") {
                 let route_key = format!("{LINK_ROUTE}{}", link.name);
                 if !view.resolved_drop_in {
@@ -208,6 +225,7 @@ pub fn restore(saved: &SavedDns) -> Vec<Action> {
     match mode {
         "resolved" => {
             actions.push(Action::Remove(RESOLVED_DROP_IN.into()));
+            actions.push(Action::Remove(RESOLVED_LAST.into()));
             actions.extend(made_folder(saved, RESOLVED_DROP_IN));
             actions.push(run_line(&[SYSTEMCTL, "restart", "systemd-resolved"]));
             for (key, value) in saved.iter().filter(|(key, _)| key.starts_with(LINK_ROUTE)) {
@@ -243,7 +261,7 @@ pub fn in_effect(view: &DnsView) -> Option<bool> {
 /// Whether DNS no longer points at the resolver in *view* (someone changed it under DNS Shield).
 pub fn drifted(view: &DnsView) -> bool {
     match mode(view) {
-        Mode::Resolved => !view.resolved_drop_in || view.links.iter().any(|link| !link.servers.is_empty() && link.default_route == "yes"),
+        Mode::Resolved => !view.resolved_drop_in || view.global != [RESOLVER] || view.links.iter().any(|link| !link.servers.is_empty() && link.default_route == "yes"),
         // The drop-in is only asked for: what NetworkManager really wrote is resolv.conf (LES-166).
         Mode::NetworkManager => !view.nm_drop_in || nameservers(&String::from_utf8_lossy(&view.resolv)) != [RESOLVER],
         Mode::Plain => nameservers(&String::from_utf8_lossy(&view.resolv)) != [RESOLVER],
@@ -280,7 +298,7 @@ fn text(path: &str) -> String {
     crate::safe_read::read_regular(Path::new(path), SMALL).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
-fn output(words: &[&str]) -> Option<String> {
+pub(super) fn output(words: &[&str]) -> Option<String> {
     let out = crate::command::output(Command::new(words[0]).args(&words[1..]), crate::command::TIMEOUT).ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -293,17 +311,20 @@ pub fn read_view() -> DnsView {
     let resolved_running = Path::new(RESOLVED_UPSTREAMS).exists() || Path::new(RESOLVED_DIR).join("io.systemd.Resolve").exists();
     let mut links = vec![];
     let mut links_unread = false;
+    let mut global = vec![];
     if resolved_running {
         let (asked_servers, asked_routes) = (output(&[RESOLVECTL, "dns"]), output(&[RESOLVECTL, "default-route"]));
         links_unread = asked_servers.is_none() || asked_routes.is_none();
-        let servers = parse_links(&asked_servers.unwrap_or_default());
+        let asked_servers = asked_servers.unwrap_or_default();
+        global = parse_global(&asked_servers);
+        let servers = parse_links(&asked_servers);
         let routes = parse_links(&asked_routes.unwrap_or_default());
         for (name, found) in servers {
             let default_route = routes.get(&name).and_then(|v| v.first().cloned()).unwrap_or_default();
             links.push(Link { name, servers: found, default_route });
         }
     }
-    DnsView { resolv, resolv_link, resolved_running, links, links_unread,
+    DnsView { resolv, resolv_link, resolved_running, links, links_unread, global,
               resolved_drop_in: Path::new(RESOLVED_DROP_IN).exists(), nm_drop_in: Path::new(NM_DROP_IN).exists(),
               resolved_folder: folder_of(RESOLVED_DROP_IN).is_some_and(|folder| Path::new(&folder).is_dir()),
               nm_folder: folder_of(NM_DROP_IN).is_some_and(|folder| Path::new(&folder).is_dir()) }
@@ -364,8 +385,21 @@ pub fn current_upstreams() -> Vec<SocketAddr> {
     let view = read_view();
     let source = if mode(&view) == Mode::Resolved { text(RESOLVED_UPSTREAMS) } else { String::from_utf8_lossy(&view.resolv).into_owned() };
     let mut servers = nameservers(&source);
+    let resolved = mode(&view) == Mode::Resolved;
     servers.extend(view.links.into_iter().flat_map(|link| link.servers));
-    upstreams(servers)
+    let servers = upstreams(servers);
+    if resolved { resolved_settings::read().first(servers) } else { servers }
+}
+
+/// *network*, the person's own servers in systemd-resolved's settings before it while DNS Shield's drop-in stands there.
+pub fn with_own_servers(network: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    if Path::new(RESOLVED_DROP_IN).exists() { resolved_settings::read().first(network) } else { network }
+}
+
+/// Why DNS Shield can not work with the settings of *view*'s machine, None when it can: asked before it is
+/// switched on and by everything that keeps it on (the person can change them meanwhile).
+pub fn refusal(view: &DnsView) -> Option<String> {
+    (mode(view) == Mode::Resolved).then(|| resolved_settings::read().refusal()).flatten()
 }
 
 /// The servers this network handed out (NetworkManager's, else systemd-networkd's leases).
@@ -384,11 +418,42 @@ mod tests {
     /// is "could not tell" — it read as in effect (no link with a server was seen, because none was read).
     #[test]
     fn links_that_could_not_be_read_are_not_dns_shield_in_effect() {
-        let asked = DnsView { resolved_drop_in: true, ..resolved_view() };
+        let asked = DnsView { resolved_drop_in: true, global: vec![RESOLVER.into()], ..resolved_view() };
         assert_eq!(mode(&asked), Mode::Resolved);
         assert_eq!(in_effect(&DnsView { links_unread: true, links: vec![], ..asked.clone() }), None);
         assert_eq!(in_effect(&DnsView { links: vec![], ..asked.clone() }), Some(true));
         assert_eq!(in_effect(&DnsView { resolved_drop_in: false, links_unread: true, ..asked }), Some(false), "no drop-in: off, whatever was read");
+    }
+
+    /// Private security finding, 2026-12-26: a server the person set in resolved's own settings stayed first in its
+    /// list, every name went past Blackbox's resolver, and DNS Shield read as in effect.
+    #[test]
+    fn a_server_beside_blackboxs_in_resolveds_list_is_not_dns_shield_in_effect() {
+        let with = |servers: &str| DnsView { resolved_drop_in: true, links: vec![], global: parse_global(&format!("Global: {servers}\nLink 2 (eth0): 192.168.64.1\n")), ..resolved_view() };
+        assert_eq!(in_effect(&with("9.9.9.9 127.0.0.1")), Some(false));
+        assert_eq!(in_effect(&with("127.0.0.1 9.9.9.9")), Some(false), "asked as soon as Blackbox's is slow once");
+        assert_eq!(in_effect(&with("")), Some(false), "Blackbox's not in the list");
+        assert_eq!(in_effect(&with("127.0.0.1")), Some(true));
+    }
+
+    /// The same finding: resolved adds each file's servers to the list, unless a file empties it first.
+    #[test]
+    fn the_resolved_drop_in_empties_the_server_list_before_it_names_blackboxs() {
+        let servers: Vec<&str> = RESOLVED_TEXT.lines().filter(|line| line.starts_with("DNS=")).collect();
+        assert_eq!(servers, ["DNS=", "DNS=127.0.0.1"]);
+        assert!(!RESOLVED_TEXT.lines().any(|line| line == "Domains="), "the person's search domains stay");
+    }
+
+    /// A server set in a file that sorts after `90-` came back beside Blackbox's (a cloud's own `DigitalOcean.conf`).
+    #[test]
+    fn the_resolved_drop_in_is_read_once_more_after_every_other_file_and_leaves_nothing_behind() {
+        let (actions, saved) = point(&resolved_view(), &SavedDns::new());
+        let restart = |actions: &[Action]| actions.iter().position(|a| matches!(a, Action::Run(words) if words[0] == SYSTEMCTL)).unwrap();
+        let linked = actions.iter().position(|a| *a == Action::Symlink(RESOLVED_DROP_IN.into(), RESOLVED_LAST.into())).expect("linked");
+        assert!(linked < restart(&actions), "resolved reads it when it starts");
+        let back = restore(&saved);
+        let removed = back.iter().position(|a| *a == Action::Remove(RESOLVED_LAST.into())).expect("removed");
+        assert!(removed < restart(&back));
     }
 
     fn resolved_view() -> DnsView {
@@ -472,7 +537,7 @@ mod tests {
     #[test]
     fn drift_links_and_dhcp_parse() {
         assert!(drifted(&resolved_view()), "no drop-in yet");
-        let pointed = DnsView { resolved_drop_in: true, links: vec![], ..resolved_view() };
+        let pointed = DnsView { resolved_drop_in: true, links: vec![], global: vec![RESOLVER.into()], ..resolved_view() };
         assert!(!drifted(&pointed));
         assert!(!drifted(&DnsView { resolv: PLAIN_TEXT.into(), ..Default::default() }));
         let links = parse_links("Global: 1.1.1.1\nLink 2 (enp0s1): 192.168.64.1 fe80::1%enp0s1\nLink 3 (wg0):\n");

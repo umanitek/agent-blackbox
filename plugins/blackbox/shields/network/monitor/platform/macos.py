@@ -9,6 +9,10 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+#: The kinds of remote session the helper lists here, and those it can end (each has a process of its own).
+LISTED_SESSIONS = ("ssh", "tailscale-ssh", "screen-sharing", "remote-desktop", "smb", "remote-apple-events")
+ENDABLE_SESSIONS = ("ssh", "screen-sharing", "remote-desktop")
+
 NETTOP = "/usr/bin/nettop"
 NETTOP_ARGS = ("-L", "1", "-x", "-n", "-J", "state,bytes_in,bytes_out")
 LSOF = "/usr/sbin/lsof"

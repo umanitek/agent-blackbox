@@ -18,8 +18,8 @@ class AttachReport(TypedDict, total=False):
     Every report: ``target`` (the folder), ``kind`` ("hermes" | "openclaw"), ``ok`` (the
     operation finished; False with ``error`` when it failed open), ``already`` (nothing to do),
     ``dry_run``. Attach: ``protected`` (Blackbox loads there now), ``changed`` (anything was
-    written — what auto-attach audits; every kind sets it). Hermes attach: ``copied`` (the plugin
-    files), ``enabled`` (``plugins.enabled``). Hermes refresh: ``source`` (the folder copied
+    written — what auto-attach audits; every kind sets it), ``enabled`` (it was off in the agent's settings as this
+    attach read them, and was switched on). Hermes attach: ``copied`` (the plugin files). Hermes refresh: ``source`` (the folder copied
     from), ``copied``, ``matches`` (the copy on disk equals the source). Hermes detach: ``disabled``, ``removed`` (files
     deleted). OpenClaw: ``config_path`` (the config file), ``backed_up`` (a copy of it was kept), ``version`` /
     ``unsupported`` (the OpenClaw found), ``note`` (said to the operator, e.g. comments not kept).

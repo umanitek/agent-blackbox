@@ -2,8 +2,9 @@
 protections (PROTECT). Each becomes part of the plan the root helper applies (``remote``).
 
 * **Lock remote access** (one switch): the remote-access ports — SSH, Screen Sharing, Remote
-  Management, file sharing, Remote Apple Events — refuse everyone but this machine (pf, ahead of
-  SSH lockdown's allow list). Remote-control apps connect OUT to their vendor's relay, which pf
+  Management, file sharing, Remote Apple Events — refuse every new connection but this machine's.
+  Sessions already open stay open, and SSH lockdown's allowed sources keep SSH. Tailscale's own SSH
+  server is not covered. Remote-control apps connect OUT to their vendor's relay, which the firewall
   cannot tell apart by app: while locked, their relay domains (:func:`catalog.relay_domains`)
   are refused by DNS Shield — so that part needs DNS Shield on, and an app that connects by
   address still gets through. Per-app blocking comes with the signed Network Extension.
@@ -12,7 +13,8 @@ protections (PROTECT). Each becomes part of the plan the root helper applies (``
   period. Failed logins never freeze the machine (scanners would freeze every one).
 * **Blocked addresses**: blocked by the user (or by auto-block), each with an expiry.
 * **End session**: a session the user confirmed ending, handed to the helper once, with the pid
-  and start the watch reported (the helper checks it is still exactly that session).
+  and start the watch reported (the helper checks it is still exactly that session). Refused where
+  the helper ends none (Linux, BB-237): there blocking the address stops the session.
 
 Settings and blocks are kept apart (``network-shield/remote-lock.json``); the public shield's
 settings schema is not touched. Defaults: everything off.
@@ -36,7 +38,7 @@ from ....kernel import constants
 from ....kernel.bounded_files import read_json_object, write_json_object
 from ....shields.network import mode as mode_module
 from ....shields.shield_api import ShieldApiError
-from ..monitor import gateways, remote_access
+from ..monitor import gateways, platform, remote_access
 
 DEFAULT_BRUTE_FORCE = {"enabled": False, "failures": 5, "window_minutes": 10, "block_minutes": 60}
 LIMITS = {"failures": (3, 50), "window_minutes": (1, 120), "block_minutes": (5, 10080)}
@@ -47,8 +49,8 @@ END_EXPIRES_SECONDS = 120
 #: An unblocked address's earlier failures stop counting: ``forgiven`` {ip: when} is kept this long
 #: (the longest window failures are counted over), then dropped.
 FORGIVEN_SECONDS = LIMITS["window_minutes"][1] * 60
-#: Kinds of session that have a process of their own to end.
-ENDABLE = ("ssh", "screen-sharing", "remote-desktop")
+#: Kinds of session the helper can end on this system: those with a process of their own; none on Linux yet.
+ENDABLE = platform.ENDABLE_SESSIONS
 
 _lock = threading.Lock()
 #: Gateways and organisation servers already reported as not auto-blocked (one alert each per run, not per report).
@@ -286,6 +288,8 @@ def check_failures(now: Optional[float] = None) -> list[str]:
 def request_end(session: Mapping[str, Any], now: Optional[float] = None) -> None:
     """Queues ending *session* (a live one from the watch) for the helper's next plan."""
     now = time.time() if now is None else now
+    if not ENDABLE:
+        raise ShieldApiError(409, "Blackbox cannot end a session on this system yet. Block its address instead: nothing more from it gets in.")
     if session.get("how") not in ENDABLE:
         raise ShieldApiError(409, "This kind of session has no process of its own to end.")
     # The helper never ends pid 0/1 (launchd); queuing it would answer "requested" for an end

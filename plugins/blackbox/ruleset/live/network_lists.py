@@ -26,7 +26,7 @@ next time. A partial list is served with ``complete=False`` — never presented 
 Usage::
 
     from plugins.blackbox import ruleset
-    found = ruleset.network_indicators()            # waits for a build (the enforcer's plan)
+    found = ruleset.network_indicators()            # waits for a build (a background reader)
     found = ruleset.network_indicators(wait=False)  # what is known now, or None (a page)
     found.domains, found.ips, found.complete
 """
@@ -275,8 +275,8 @@ def network_indicators(scope: Optional[VerifiedScope], store_factory: Optional[C
     """The verified domains and IPs for *scope*, or None before any could be read.
 
     A complete list for this scope is answered at once. Otherwise one background build starts
-    (or the running one is joined); *wait* True waits for it (the enforcer's plan), False answers
-    what is known now (a page). *store_factory* builds the store client (tests hand in a fake).
+    (or the running one is joined); *wait* True waits for it — up to :data:`WAIT_SECONDS`, so
+    only on a thread nobody waits for (``dashboard.shields_routes.plan_graph``, BB-373) — False answers what is known now (a page). *store_factory* builds the store client (tests hand in a fake).
     """
     if scope is None or not scope.context_graph_id or not scope.store_url or not scope.assertion_graphs:
         return None

@@ -78,6 +78,19 @@ def summary(state: Optional[Mapping[str, Any]] = None, now: Optional[float] = No
     }
 
 
+def remote_lock_error(wanted: bool) -> str:
+    """Why Lock remote access, saved on (*wanted*), can not be in force: no helper, a quiet one, or what the helper
+    said failed. "" while it is in force, not wanted, or only not taken by the helper yet (BB-375)."""
+    status = summary()
+    if not wanted or status["remote_lock_active"]:
+        return ""
+    if not status["installed"]:
+        return "the system protection helper is not installed"
+    if not status["running"]:
+        return "the system protection helper is not reporting"
+    return str(status["errors"].get("remote_lock") or "")
+
+
 def recent_blocks(limit: int = 100) -> list[dict[str, Any]]:
     """The latest refused names, newest first."""
     return list(read_state().get("recent", []))[:max(0, limit)]
@@ -89,4 +102,4 @@ def top_blocked(limit: int = 20) -> list[dict[str, Any]]:
     return [{"domain": name, **entry} for name, entry in list(counts.items())[:max(0, limit)]]
 
 
-__all__ = ["STALE_AFTER_SECONDS", "read_state", "recent_blocks", "summary", "top_blocked"]
+__all__ = ["STALE_AFTER_SECONDS", "read_state", "recent_blocks", "remote_lock_error", "summary", "top_blocked"]

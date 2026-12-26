@@ -176,6 +176,11 @@ def cut_off_reason(raised: Any, caller: Optional[int] = None) -> Optional[str]:
     named = "; ".join(f"{session.user or 'an account'} from {session.remote_ip} with "
                       + (f"the key {session.fingerprint}" if session.fingerprint else f"a {session.method or 'login'} not approved")
                       for session in cut[:5])
+    if caller is None:   # WHY other words: the session named may be an intruder's, whose key must never be approved (BB-234)
+        return (f"SSH access was not raised to {raised.level}: it would end an SSH session that is not approved ({named}), and "
+                "Blackbox could not tell whether it is yours. If you do not know this login, do not approve it: raise the level "
+                "from a program running on this computer itself, or in an SSH session whose key is approved, and the unknown "
+                "login is ended. If it is yours, approve its key first.")
     return (f"SSH access was not raised to {raised.level}: it would end your SSH session ({named}), which is not approved. "
             "Approve that key first, then raise the level.")
 

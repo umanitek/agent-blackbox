@@ -237,9 +237,12 @@ class RemoteTool:
 class RemoteAccess:
     """Remote access to this machine: whether the helper reports it (``watching``), whether remote access is locked
     (``lock``, the saved setting) and whether that lock is in force now (``lock_active``, as the helper measured it),
+    why a saved lock can not be in force (``lock_error``; "" while the helper has only not taken it yet),
     the automatic block (its settings and whether it is in force), the addresses it blocked and the failed logins; the
     live sessions, the recent alerts, the failed logins per minute over the last half hour (oldest first), the remote
-    services, and the remote-control apps and tunnels running."""
+    services, and the remote-control apps and tunnels running. ``listed_kinds`` are the kinds of session (``how``) the
+    helper lists on this system: any other may be open and not shown. ``endable_kinds`` are those ``end_session`` can
+    end here (none on Linux: block the address instead)."""
 
     watching: bool = False
     lock: bool = False
@@ -254,6 +257,9 @@ class RemoteAccess:
     services: tuple[RemoteService, ...] = ()
     apps: tuple[RemoteTool, ...] = ()
     tunnels: tuple[RemoteTool, ...] = ()
+    listed_kinds: tuple[str, ...] = ()
+    endable_kinds: tuple[str, ...] = ()
+    lock_error: str = ""
 
 
 @dataclass(frozen=True)

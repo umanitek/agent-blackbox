@@ -260,7 +260,7 @@ def test_a_keychain_refusal_never_offers_to_open_the_whole_keychain_once(monkeyp
     with_kind = dataclasses.replace(BY_ID["keychain"], refusal_kinds=("keychain",))
     monkeypatch.setitem(BY_ID, "keychain", with_kind)
     monkeypatch.setattr(permissions, "PERMISSIONS", tuple(with_kind if each.id == "keychain" else each for each in permissions.PERMISSIONS))
-    assert permissions._asked_for("keychain") != "keychain"
+    assert permissions._asked_for("keychain", "claude-code") != "keychain"
     assert permissions.ask("keychain", "claude-code", "s-1", "/", "security find-generic-password") is False
     assert requests.pending() == []
 

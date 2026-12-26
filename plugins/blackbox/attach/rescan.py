@@ -11,7 +11,8 @@ Which targets a round may attach is ``attach.automatic_targets`` (one policy): w
 off (the default) nothing new is ever attached and a reconcile (``force`` = the manual refresh, or
 every :data:`RECONCILE_INTERVAL_S`, or at once when the settings changed: below) only re-hooks targets already
 attached; with it on, new targets too. Never one the operator switched off. Fail-open per target. Before that, every
-round, an entry taken out of an agent's settings outside Blackbox is put back and reported (``attach.entry_watch``).
+round, an entry taken out of an agent's settings outside Blackbox is put back and reported (``attach.entry_watch``);
+one taken out later in the round, which its own attach puts back, is reported too.
 
 WHY a settings change is a reconcile: OpenClaw decides with a COPY of the mode, block level and protected paths, written
 into its config at attach (``openclaw_bridge``). A person who switched Audit to Block kept Audit there for up to a
@@ -66,10 +67,7 @@ class AgentRescan:
             current |= {("openclaw", str(workspace)) for workspace in attach.discover_openclaw_workspaces()}
             current = set(attach.still_there(current))
             put_back = attach.entry_watch.WATCH.look(sorted(current))   # every round, whatever auto_attach says
-            try:
-                self._report()
-            except Exception:  # health: allow BLE001 -- a report that could not be kept waits; the sweep goes on
-                logger.warning("blackbox rescan: could not report a lost entry", exc_info=True)
+            self._say_losses()
             now = time.monotonic()
             settings = load_blackbox_config_snapshot()
             reconcile = force or settings != self._settings or now - self._last_reconcile >= RECONCILE_INTERVAL_S
@@ -78,10 +76,18 @@ class AgentRescan:
             if reconcile:
                 self._last_reconcile = now
             touched = put_back + attach.protect_automatically(targets)   # notes each newly protected agent
+            if targets:
+                self._say_losses()   # an entry taken out since the look, which that attach put back (BB-369)
             for kind, target in self._known - current:
                 logger.info("blackbox rescan: %s workspace vanished at %s", kind, target)
             self._known, self._settings = current, settings   # kept only after the round: one that failed is tried again
             return touched
+
+    def _say_losses(self) -> None:
+        try:
+            self._report()
+        except Exception:  # health: allow BLE001 -- a report that could not be kept waits; the sweep goes on
+            logger.warning("blackbox rescan: could not report a lost entry", exc_info=True)
 
     def loop(self) -> None:
         """Every :data:`INTERVAL_S` seconds, one :meth:`once`, until *stopped*. Do NOT pre-seed the

@@ -20,10 +20,14 @@ from __future__ import annotations
 import time
 from typing import Any, Optional
 
+from .. import platform
 from . import catalog, names, records
 from .records import alerts, failure_timeline, failures_since, live_sessions, note, record, validate
 
 __all__ = ["alerts", "catalog", "failures_since", "live_sessions", "note", "record", "validate", "view"]
+
+#: The kinds of remote session the helper lists on this system: any other may be open and not shown.
+LISTED = platform.LISTED_SESSIONS
 
 
 def _who(session: dict[str, Any]) -> dict[str, Any]:
@@ -42,7 +46,8 @@ def lock_active(now: Optional[float] = None) -> bool:
 def view(now: Optional[float] = None, failures_window_minutes: int = 10) -> dict[str, Any]:
     """Sessions (who / how / user / since / duration / processes), recent events, failed logins
     (per source over the window, plus a per-minute timeline), services, remote-control apps and
-    tunnels. *watching* is False while the helper's snapshot is stale or absent."""
+    tunnels; *listed_kinds*: the kinds of session this system can list.
+    *watching* is False while the helper's snapshot is stale or absent."""
     now = time.time() if now is None else now
     state = records.state()
     snapshot = state.get("snapshot") or {}
@@ -59,6 +64,7 @@ def view(now: Optional[float] = None, failures_window_minutes: int = 10) -> dict
     return {
         "watching": bool(snapshot) and now - float(snapshot.get("at") or 0) < records.STALE_AFTER_SECONDS,
         "sessions": sessions,
+        "listed_kinds": list(LISTED),
         "recent": alerts(30),
         "failed_logins": sorted(by_source.values(), key=lambda entry: -entry["count"]),
         "failed_timeline": failure_timeline(now),
@@ -66,5 +72,5 @@ def view(now: Optional[float] = None, failures_window_minutes: int = 10) -> dict
         "service_labels": records.SERVICE_LABELS,
         "apps": found["apps"],
         "tunnels": found["tunnels"],
-        "lock_active": bool(snapshot.get("lock_active")),
+        "lock_active": lock_active(now),   # never a quiet helper's last answer (BB-375)
     }

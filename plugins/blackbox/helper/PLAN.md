@@ -80,6 +80,10 @@ addresses it last applied and adds these (`plan.rs` `Kept`), and does not save t
 last one. A list is cleared only by switching its protection off, or by a complete plan
 (`keep_verified: false`). Absent (an older plugin) means false.
 
+A plan is never held back by the graph: it is answered from the last reading of the graph, which is
+renewed in the background, so a lock, a blocked address or SSH lockdown goes out at the next poll
+while the graph is still being downloaded.
+
 ## System plan — `GET /api/shields/network-shield/api/system-plan?nonce=<hex>`
 
 `{"watch": bool, "posture_fixes": ["firewall-on", …], "tamper_guard": bool, "posture_refresh": n,

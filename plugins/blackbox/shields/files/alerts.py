@@ -175,10 +175,11 @@ def _package_alerts() -> list[dict[str, Any]]:
 
 
 def _request_alerts() -> list[dict[str, Any]]:
-    """An agent wants a sandbox permission it does not have: the person is asked (no path, no command)."""
+    """An agent wants a sandbox permission it does not have: the person is asked (no path, no command). The answers are
+    not named: which ones there are differs per request (``permissions.answers.offered``; BB-355)."""
     return [_alert(f"permission-request:{request.id}", "permission-request", request.created, "medium", "", request.agent,
                    f"{_agent_name(request.agent) if request.agent else agent_hosts.UNKNOWN_AGENT} wants to use {sandbox.permissions.BY_ID[request.permission].name}. "
-                   "Open Blackbox to allow it once, always here, or keep it blocked.")
+                   "Open Blackbox to answer.")
             for request in sandbox.permissions.requests.pending()]
 
 

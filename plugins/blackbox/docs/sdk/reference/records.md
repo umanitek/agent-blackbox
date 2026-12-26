@@ -1784,7 +1784,7 @@ One public blocklist: its id and name, how many names it holds, its ``problem`` 
 
 ## RemoteAccess
 
-Remote access to this machine: whether the helper reports it (``watching``), whether remote access is locked (``lock``, the saved setting) and whether that lock is in force now (``lock_active``, as the helper measured it), the automatic block (its settings and whether it is in force), the addresses it blocked and the failed logins; the live sessions, the recent alerts, the failed logins per minute over the last half hour (oldest first), the remote services, and the remote-control apps and tunnels running.
+Remote access to this machine: whether the helper reports it (``watching``), whether remote access is locked (``lock``, the saved setting) and whether that lock is in force now (``lock_active``, as the helper measured it), why a saved lock can not be in force (``lock_error``; "" while the helper has only not taken it yet), the automatic block (its settings and whether it is in force), the addresses it blocked and the failed logins; the live sessions, the recent alerts, the failed logins per minute over the last half hour (oldest first), the remote services, and the remote-control apps and tunnels running. ``listed_kinds`` are the kinds of session (``how``) the helper lists on this system: any other may be open and not shown. ``endable_kinds`` are those ``end_session`` can end here (none on Linux: block the address instead).
 
 | Field | Type | Always there |
 |---|---|---|
@@ -1792,10 +1792,13 @@ Remote access to this machine: whether the helper reports it (``watching``), whe
 | `auto_block` | [AutoBlock](records.md#autoblock) | no |
 | `blocked` | list of [BlockedAddress](records.md#blockedaddress) | no |
 | `brute_force` | [BruteForce](records.md#bruteforce) | no |
+| `endable_kinds` | list of text | no |
 | `failed_logins` | list of [FailedLogin](records.md#failedlogin) | no |
 | `failed_timeline` | list of whole number | no |
+| `listed_kinds` | list of text | no |
 | `lock` | true or false | no |
 | `lock_active` | true or false | no |
+| `lock_error` | text | no |
 | `recent` | list of [RemoteAlert](records.md#remotealert) | no |
 | `services` | list of [RemoteService](records.md#remoteservice) | no |
 | `sessions` | list of [RemoteSession](records.md#remotesession) | no |

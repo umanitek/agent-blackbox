@@ -112,11 +112,7 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
         "target": str(workspace),
         "config_path": str(config_path),
         "kind": "openclaw",
-        "ok": False,
-        "protected": False,
-        "changed": False,
-        "already": False,
-        "backed_up": False,
+        "ok": False, "protected": False, "changed": False, "already": False, "backed_up": False,
         "dry_run": dry_run,
     }
     try:
@@ -141,6 +137,7 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
             report["note"] = "this Blackbox install does not include the OpenClaw plugin, so OpenClaw does not load Blackbox"
             logger.info("blackbox.attach: %s", report["note"])
 
+        found_off = not openclaw_discovery.loads_blackbox(data)
         changed = _merge_openclaw(data, cfg, load_path)
         report["changed"] = changed
         report["already"] = not changed
@@ -148,6 +145,7 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
 
         if changed and not dry_run:
             _rewrite_config(config_path, data, report, ATTACH_BACKUP_SUFFIX)
+            report["enabled"] = found_off
         # Honest status: without a load path the blackbox block is recorded but
         # OpenClaw won't actually load the hook, so this workspace isn't protected.
         report["ok"] = load_path is not None

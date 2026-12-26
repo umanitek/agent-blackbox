@@ -10,10 +10,11 @@
 //!   refused and dropped the same way, and their open states killed (`pfctl -k`), so a connection already open
 //!   ends instead of living on in pf's state table;
 //! - **SSH lockdown** — `<bb_ssh_allow>`: SSH in (TCP port 22) passes from this machine and the
-//!   allowed sources only; everything else gets a reset.
-//! - **Lock remote access** — no one gets in on the remote-access ports ([`REMOTE_PORTS`]: SSH,
+//!   allowed sources only; everything else gets a reset, a session open from elsewhere too.
+//! - **Lock remote access** — no one NEW gets in on the remote-access ports ([`REMOTE_PORTS`]: SSH,
 //!   Screen Sharing, Remote Management, file sharing, Remote Apple Events) except from this Mac
-//!   itself; ahead of SSH lockdown's allow list, so the lock always wins.
+//!   itself and, for SSH, the sources SSH lockdown allows. Sessions already open stay open (LES-208:
+//!   the person who locks may be on one); ending one is an action of its own.
 //! - **Blocked addresses** — `<bb_remote_block>`: addresses the user blocked, or that kept failing
 //!   to log in (brute-force auto-block), refused inbound entirely.
 //!
@@ -50,15 +51,21 @@ pub fn rules(filter: &Filter) -> String {
         // Off loopback: another machine never comes in there, but the refusal of an address also listed above does.
         text.push_str(&format!("block drop in quick on ! lo0 from <{REMOTE_BLOCK}>\n"));
     }
-    if filter.remote_lock {
-        text.push_str(&format!(
-            "pass in quick on lo0 proto tcp to any port {REMOTE_PORTS}\nblock return in quick proto tcp to any port {REMOTE_PORTS}\n"
-        ));
-    }
+    // SSH's own rules before the lock: the addresses the person allowed keep SSH under it. `no state`: a pass that keeps
+    // state matches a connection's first packet only, so an open session would meet the refusal below (LES-208).
     if filter.ssh_allow.is_some() {
         text.push_str(&format!(
-            "pass in quick on lo0 proto tcp to any port 22\npass in quick proto tcp from <{SSH_ALLOW}> to any port 22\n\
+            "pass in quick on lo0 proto tcp to any port 22 no state\npass in quick proto tcp from <{SSH_ALLOW}> to any port 22 no state\n\
              block return in quick proto tcp to any port 22\n"
+        ));
+    }
+    if filter.remote_lock {
+        // `flags S/SA`: new connections only. Matching every packet reset the sessions already open, the person's own SSH
+        // session too. SSH's port is left to its rules above when they are on: pfctl drops a rule another one covers, and
+        // `intact` counts them.
+        let ports = if filter.ssh_allow.is_some() { REMOTE_PORTS.replace(" 22 ", " ") } else { REMOTE_PORTS.to_string() };
+        text.push_str(&format!(
+            "pass in quick on lo0 proto tcp to any port {ports}\nblock return in quick proto tcp to any port {ports} flags S/SA\n"
         ));
     }
     text
@@ -310,30 +317,53 @@ mod tests {
         }
     }
 
-    /// pfctl itself reads every rule (`-n`: parsed, nothing loaded, no root) and lists as many as [`rule_count`] expects.
+    /// pfctl itself reads every rule (`-n`: parsed, nothing loaded, no root) and lists as many as [`rule_count`] expects, for
+    /// every combination of the switches: its optimizer drops a rule another one covers, and a count that never matches
+    /// would have the filter loaded again at every check.
     #[test]
     fn pfctl_reads_the_rules_and_lists_as_many_as_the_intact_check_expects() {
         use std::io::Write;
-        let text = rules(&Filter { threats: Some(vec![]), cut: Some(vec![]), ssh_allow: Some(vec![]), remote_lock: true,
-                                   remote_block: Some(vec![]), ..Default::default() });
-        let mut child = Command::new(PFCTL).args(["-n", "-v", "-f", "-"]).stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
-        child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
-        let done = child.wait_with_output().unwrap();
-        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
-        assert_eq!(rule_count(&String::from_utf8_lossy(&done.stdout)), rule_count(&text));
+        for on in 1u8..32 {
+            let list = |bit: u8| (on & bit != 0).then(Vec::new);
+            let filter = Filter { threats: list(1), cut: list(2), remote_block: list(4), remote_lock: on & 8 != 0,
+                                  ssh_allow: (on & 16 != 0).then(Vec::new), ..Default::default() };
+            let text = rules(&filter);
+            let mut child = Command::new(PFCTL).args(["-n", "-v", "-f", "-"]).stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+            let done = child.wait_with_output().unwrap();
+            assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+            let listed = String::from_utf8_lossy(&done.stdout);
+            assert_eq!(rule_count(&listed), rule_count(&text), "{text}\n{listed}");
+        }
     }
 
     #[test]
-    fn the_remote_lock_and_blocks_come_before_ssh_lockdowns_allow_list() {
-        let text = rules(&Filter { ssh_allow: Some(vec![]), remote_lock: true, remote_block: Some(vec![]), ..Default::default() });
+    fn the_remote_lock_refuses_new_connections_and_leaves_open_sessions() {
+        let text = rules(&Filter { remote_lock: true, remote_block: Some(vec![]), ..Default::default() });
+        let refusals: Vec<&str> = text.lines().filter(|line| line.starts_with("block return in quick proto tcp to any port")).collect();
+        assert_eq!(refusals, ["block return in quick proto tcp to any port { 22 5900 3283 445 3031 } flags S/SA"], "{text}");
         let blocked = text.find("block drop in quick on ! lo0 from <bb_remote_block>").unwrap();
-        let lock = text.find("block return in quick proto tcp to any port { 22 5900 3283 445 3031 }").unwrap();
-        let allow = text.find("from <bb_ssh_allow>").unwrap();
-        assert!(blocked < lock && lock < allow, "the lock wins over the SSH allow list");
+        assert!(blocked < text.find(refusals[0]).unwrap(), "a blocked address stays refused whole");
         assert!(text.contains("pass in quick on lo0 proto tcp to any port { 22 5900 3283 445 3031 }"), "this Mac itself still reaches them");
         assert!(!Filter { remote_lock: true, ..Default::default() }.is_off());
         assert!(!rules(&Filter::default()).contains("port { 22"), "off: no lock rules");
+    }
+
+    /// The addresses the person allowed for SSH stay allowed under the lock, on port 22 only, and their open sessions too: a
+    /// pass that keeps state matches a connection's first packet only, so an open session would meet the refusal.
+    #[test]
+    fn allowed_ssh_addresses_keep_ssh_under_the_lock_and_their_open_sessions() {
+        for remote_lock in [false, true] {
+            let text = rules(&Filter { ssh_allow: Some(vec![]), remote_lock, ..Default::default() });
+            let allow = text.find("pass in quick proto tcp from <bb_ssh_allow> to any port 22 no state\n").expect(&text);
+            let here = text.find("pass in quick on lo0 proto tcp to any port 22 no state\n").expect(&text);
+            let refuse = text.find("block return in quick proto tcp to any port 22\n").expect(&text);
+            assert!(allow < refuse && here < refuse, "{text}");
+            let lock = text.find("block return in quick proto tcp to any port { 5900 3283 445 3031 } flags S/SA\n");
+            assert_eq!(lock.is_some(), remote_lock, "{text}");
+            assert!(lock.is_none_or(|lock| allow < lock), "{text}");
+        }
     }
 
     #[test]
@@ -347,8 +377,8 @@ mod tests {
              block return in quick on lo0 from any to <{table}>\nblock return out quick on ! lo0 from any to <{table}>\n\
              block drop in quick on ! lo0 from <{table}> to any\n");
         let listed = list("bb_threats") + &list("bb_cut") + "\
-                      pass in quick on lo0 proto tcp from any to any port = 22 flags S/SA keep state\n\
-                      pass in quick proto tcp from <bb_ssh_allow> to any port = 22 flags S/SA keep state\n\
+                      pass in quick on lo0 proto tcp from any to any port = 22 no state\n\
+                      pass in quick proto tcp from <bb_ssh_allow> to any port = 22 no state\n\
                       block return in quick proto tcp from any to any port = 22\n";
         assert_eq!(rule_count(&listed), rule_count(&rules(&filter)), "an intact anchor");
         assert_eq!(rule_count(""), 0, "a flushed anchor (`pfctl -a … -F all`) holds none");

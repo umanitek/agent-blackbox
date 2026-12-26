@@ -29,6 +29,7 @@ TAKES_DOWN = (
     "sudo pfctl -d",
     "sudo pfctl -f /etc/pf.conf",
     "sudo rm /etc/systemd/resolved.conf.d/90-blackbox-dns-shield.conf",
+    "sudo rm /etc/systemd/resolved.conf.d/zz-blackbox-dns-shield.conf",
     "sudo rm /etc/NetworkManager/conf.d/90-blackbox-dns-shield.conf",
 )
 ALREADY_REFUSED = ("sudo nft flush table inet blackbox_netd", "sudo nft delete table inet blackbox_agents", "sudo nft flush ruleset")
@@ -103,7 +104,7 @@ def test_the_kernel_list_matches_what_the_helper_puts_into_the_system():
         return re.search(rf'pub const {name}: &str = "([^"]+)";', text).group(1)
 
     assert constant("macos/enforce/pf.rs", "ANCHOR") == shield_places.PF_ANCHOR
-    assert {constant("linux/enforce/dns.rs", "RESOLVED_DROP_IN"), constant("linux/enforce/dns.rs", "NM_DROP_IN")} \
+    assert {constant("linux/enforce/dns.rs", name) for name in ("RESOLVED_DROP_IN", "RESOLVED_LAST", "NM_DROP_IN")} \
         == set(shield_places.DNS_DROP_INS)
     assert {constant("linux/enforce/nft.rs", "TABLE"), constant("linux/enforce/freeze.rs", "TABLE"),
             constant("linux/agent_guard.rs", "TABLE")} == set(shield_places.NFT_TABLES)

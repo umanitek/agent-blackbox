@@ -38,7 +38,8 @@ class NetworkRemote(_Namespace):
         return self._change(_op("shields.network.remote_settings"), body, models.RemoteLock)
 
     def end_session(self, session_id: str) -> Change[models.SessionEndRequested]:
-        """End a live remote session (its ``RemoteSession.id``): at once, the system protection helper ends it."""
+        """End a live remote session (its ``RemoteSession.id``): at once, the system protection helper ends it.
+        Refused on Linux, where it ends none yet: :meth:`block` its address instead."""
         return self._change(_op("shields.network.end_session"), {"session_id": session_id}, models.SessionEndRequested)
 
     def block(self, ip: str, *, minutes: int = 60) -> Change[models.RemoteLock]:

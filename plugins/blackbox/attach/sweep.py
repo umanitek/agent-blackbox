@@ -82,7 +82,8 @@ def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = Fa
     attach_one = {"hermes": hermes_homes.attach_hermes, "openclaw": openclaw_bridge.attach_openclaw}
     for kind, path in chosen:
         try:
-            row = attach_one[kind](path, dry_run=dry_run)
+            row = attach_one[kind](path, dry_run=dry_run) if explicit or dry_run else \
+                WATCH.attach_again(kind, path, lambda: attach_one[kind](path))
         except Exception as exc:   # health: allow BLE001 -- one agent's broken folder never stops the others
             row = AttachReport(target=str(path), kind=kind, ok=False, error=str(exc))
         if dry_run and include_declined:

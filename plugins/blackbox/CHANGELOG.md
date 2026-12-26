@@ -218,8 +218,25 @@ confirmed with your system password instead.
 
 ### Fixed
 
+- **Locking remote access works while the threat graph is still downloading.** On a new install, or after an
+  upgrade that brought the graph up to date, the system protection helper could wait minutes for its next
+  instructions: a remote lock, a blocked address or SSH lockdown was accepted by the page and not in force until
+  later. The helper now gets them at its next check, whatever the graph is doing.
 - **`blackbox attach --no-auto` asks you first.** It stopped protecting the agents you add later at once. It now
   waits for your confirmation, as the same switch in the dashboard does, and both are written on the protection log.
+- **macOS: "Lock remote access" no longer cuts the sessions already open.** Turning it on over SSH locked you out of your
+  own Mac. It now refuses new connections only, and the addresses you allow for SSH keep SSH. If an open session
+  is not yours, stop it from Network Shield's page. Tailscale's own SSH server is not covered: its sessions may not be
+  listed, and neither the lock nor a blocked address may stop them. Turn it off in Tailscale.
+- **Network Shield's page lists every open remote session, with a button to stop it.** It showed SSH sessions only, and
+  none could be ended there. A session with no process of its own, such as file sharing, is stopped by blocking its
+  address for 24 hours. A change that is refused now stays on the page with its reason.
+- **Network Shield says remote access is locked only while it is.** The page read the saved switch and said "locked" while
+  the rules were not in force and another machine could still connect. It now says "Locking…" until the system protection
+  helper reports the rules in force, and "Could not lock" with the reason when they can not be.
+- **Linux: Blackbox no longer says it ended a remote session when it did not.** Ending one is not built for Linux yet: the
+  request was accepted and nothing happened. It is now refused with the reason, and the page offers "Block this address
+  for 24 hours" instead. The page also says that only SSH sessions are listed on Linux.
 - **macOS: a connection to an address the Threat Firewall blocks fails at once.** It was blocked, but the program waited
   until its own time limit ran out. The same goes for an address you cut, and for a connection already open to one.
 - **macOS: agents work in Block mode with "System services Blackbox has not listed" blocked.** Blackbox took such an
@@ -233,6 +250,12 @@ confirmed with your system password instead.
 - **An agent's check that runs while the dashboard is down keeps your mode, and says what to do.** With a `${...}` in
   Hermes' `config.yaml` it could take Block for Audit where the agent's sandbox closes that file. A refused install told
   the agent to wait for your answer, though nobody could ask you; it now says to try again once Blackbox answers.
+- **DNS Shield on Linux now works beside a DNS server you set in systemd-resolved's own settings.** Listed names were not refused
+  there. Your server is still the one asked for every other name, and your search domains keep working. If those settings allow only
+  encrypted DNS (`DNSOverTLS=yes`), or a file read after Blackbox's sets a server again, DNS Shield stays off and says why;
+  changed so while it is on, your own DNS comes back.
+- **Every time Blackbox's entry is taken out of Hermes' or OpenClaw's settings, you are told.** An entry removed at the
+  moment of Blackbox's once-a-minute refresh of your agents was put back without a finding or a notice.
 - **The activity log keeps no tool output.** For Hermes and OpenClaw it kept what each tool printed or read, file
   contents included, cut at 2,000 characters. It now keeps only how the call ended, its exit code and how long the
   output was, as for the other agents. Entries written before this update keep their text until the log drops them.
@@ -383,6 +406,8 @@ confirmed with your system password instead.
 - **OpenClaw keeps its own plugin settings.** Attaching never creates a plugin allow-list in
   OpenClaw's config: Blackbox is added only to a list you already have. Detaching removes a list that
   is left empty.
+- **The notice about a sudo command says only what is known.** It said "Blackbox let it run" while the sandbox could still be
+  holding the command for your answer. It now says Blackbox recorded it.
 - **Notifications give the right reason.** Each refusal's notification gives that finding's own
   reason, never a neighbouring one, and Linux's Security page no longer offers macOS-only controls.
 - **Linux pairing on desktop sessions.** A browser started on GNOME or a default Linux desktop can
@@ -454,6 +479,15 @@ confirmed with your system password instead.
 - **The pages say what some settings really do.** A protected single file can be read for a moment while it is being saved; a
   notice about new files in watched folders needs an add-on that scans them; the vulnerability database is looked up only for
   Hermes and OpenClaw; and on a Mac, agents reach only the local ports you list while their internet is limited.
+- **An OpenCode that has done nothing yet raises no alarm.** Blackbox hears from OpenCode at its first action, so one left open
+  was reported as "running without Blackbox". It is now reported only when Blackbox's plugin is missing, came after OpenCode
+  started, or is skipped (`--pure`, `OPENCODE_PURE`, another config folder). A plugin that is in place but fails to load
+  inside OpenCode raises no alarm.
+- **Hermes is asked only what your answer can change.** "Allow once" for a Hermes agent did nothing: it was refused again and
+  asked again. It is no longer offered where it can not work. "Allow for Hermes agent" is, and applies from its next
+  command or session. When the sandbox refuses Hermes opening a file in an app, or
+  controlling an app with AppleScript, it is no longer asked: no answer could let its next try through. The notification
+  about any agent's ask says "Open Blackbox to answer", and the answers are shown there.
 - **An install that names no version is flagged when some versions are listed.** When the threat graph lists only
   certain versions of a package, `npm install name`, `name@latest` or `pip install 'name>=0.9'` went through
   without a word. Blackbox now flags it, names the listed versions and advises naming an exact one. It does not
@@ -517,6 +551,13 @@ confirmed with your system password instead.
   Python's cache in a folder the sandbox keeps closed, and each try was recorded as a refusal.
 - **Playground tests say they are tests.** A Playground test's shield event says so in its title and
   its story, so it no longer reads as a real agent's action.
+- **SSH access can be raised to strict or maximum while an intruder is logged in as you.** When the change was made
+  through `/api/v1` or the SDK, Blackbox took the intruder's session for your own, refused, and told you to approve that
+  key. It now sees which connection asked. When it still can't tell (a browser through an SSH tunnel), it refuses, but says
+  not to approve a login you don't know and how to raise the level.
+- **Linux: "Lock remote access" no longer cuts the sessions already open.** Turning it on over SSH locked you out of your own
+  machine. It now refuses new connections only, and the addresses you allow for SSH keep SSH. End an open session yourself if
+  it is not yours.
 
 ### Security
 

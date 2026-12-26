@@ -190,12 +190,13 @@ def network_read(name: str, params: Optional[Mapping[str, str]] = None) -> JsonV
     return call_api(NETWORK, "GET", name, quiet_context(), dict(params or {}))
 
 
-def network_write(name: str, body: Mapping[str, Any]) -> JsonValue:
+def network_write(name: str, body: Mapping[str, Any], *, peer: Any = None) -> JsonValue:
     """One of the page's writes (:data:`NETWORK_WRITES`), applied AS GIVEN: the caller passes it through the approval
-    gate first (``approvals.decide`` reads Network Shield's own judge of what turns protection down)."""
+    gate first (``approvals.decide`` reads Network Shield's own judge of what turns protection down). *peer*: the
+    connection it was asked on (``ssh-settings`` tells the asker's own SSH session by it); None when not known."""
     if name not in NETWORK_WRITES:
         raise ValueError(f"not a Network Shield page write: {name}")
-    return call_api(NETWORK, "POST", name, quiet_context(), dict(body))
+    return call_api(NETWORK, "POST", name, quiet_context(peer=peer), dict(body))
 
 
 __all__ = ["BUILT_IN_LISTS", "NETWORK_READS", "NETWORK_WRITES", "EnforcerCounts", "OpenAsk", "PermissionMode",

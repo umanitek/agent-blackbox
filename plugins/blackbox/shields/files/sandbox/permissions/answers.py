@@ -2,7 +2,7 @@
 
 * **Allow once** — a broker's permission: a single-use grant bound to the exact request
   (:mod:`.grants`, 120 s); a profile's permission: a one-launch profile the agent's launcher takes
-  at its next start (the Hermes agent: its next command); a broker that acts on the answer
+  at its next start (never offered to the Hermes agent, :func:`choices`); a broker that acts on the answer
   (stopping a process): done now. Both are handed to *act* (the facade's ``act_on``, so this
   package never imports the facade);
 * **Always for this agent here** (F3) — a rule: this permission allowed for this agent in this
@@ -28,7 +28,7 @@ from dataclasses import replace
 from typing import Any, Callable, Mapping
 
 from ..... import audit
-from .....kernel.agent_hosts import UNKNOWN_AGENT, product_name
+from .....kernel.agent_hosts import HERMES_ID, UNKNOWN_AGENT, product_name
 from .....kernel.display_safety import Worded, named
 from .....kernel.settings import write_settings
 from ....shield_api import ShieldApiError
@@ -46,14 +46,17 @@ Act = Callable[[PermissionRequest], None]
 def choices(request: PermissionRequest) -> list[str]:
     """The answers offered for *request*: once, this agent type, every agent, deny, and ``always`` (F3). A permission
     that is never allowed for good (AppleScript, F5) offers once and deny only; a request from an agent Blackbox could
-    not name offers no "this agent type", so an unknown agent never becomes every agent."""
+    not name offers no "this agent type", so an unknown agent never becomes every agent. The Hermes agent is not offered
+    "once" for what the profile holds: the shell it starts by itself at each session would take the one-launch profile,
+    never the command the person allowed (BB-355)."""
     # A permission not offered yet takes no rule (the writer refuses one), so it is never offered for good either.
     permission = BY_ID[request.permission]
     if Mode.ALLOW not in permission.modes or not permission.controllable \
             or (request.target and not target_lasts(permission.targets, request.target)):
         return [Choice.ONCE.value, Choice.KEEP_BLOCKED.value]
     named_agent = [Choice.AGENT.value] if request.agent else []
-    return [Choice.ONCE.value, *named_agent, Choice.ALL.value, Choice.KEEP_BLOCKED.value, *([Choice.ALWAYS.value] if request.agent else [])]
+    once = [] if request.agent == HERMES_ID and permission.route is Route.PROFILE else [Choice.ONCE.value]
+    return [*once, *named_agent, Choice.ALL.value, Choice.KEEP_BLOCKED.value, *([Choice.ALWAYS.value] if request.agent else [])]
 
 
 def _rule_scope(request: PermissionRequest, choice: Choice, in_project: bool) -> Scope:

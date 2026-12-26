@@ -193,8 +193,11 @@ def remote() -> models.RemoteAccess:
     auto = json_map(view.get("auto_block"))
     return models.RemoteAccess(
         watching=bool(view.get("watching")), lock=bool(view.get("lock")), lock_active=bool(view.get("lock_active")),
+        lock_error=str(view.get("lock_error") or ""),
         brute_force=_brute_force(view.get("brute_force")),
         auto_block=models.AutoBlock(in_force=bool(auto.get("in_force")), because=str(auto.get("because") or "")),
+        listed_kinds=tuple(str(kind) for kind in json_list(view.get("listed_kinds"))),
+        endable_kinds=tuple(str(kind) for kind in json_list(view.get("endable_kinds"))),
         blocked=_blocked(view.get("blocked")),
         failed_logins=json_rows(lambda row: models.FailedLogin(ip=str(row.get("ip") or ""), count=whole(row.get("count")),
                                                users=tuple(str(user) for user in json_list(row.get("users"))),
@@ -270,7 +273,7 @@ def _remote_lock(answer: Any) -> models.RemoteLock:
 
 # -- the writes (each through the approval gate) ----------------------------------------------------------------------
 
-def _write(operation: str, body: dict, read: Callable[[Any], Any]) -> Outcome:
+def _write(operation: str, body: dict, read: Callable[[Any], Any], *, peer: Any = None) -> Outcome:
     """Apply v1 *operation* with *body* once the approval gate lets it: the Network Shield write its row is judged as
     (an approval never binds a field the shield keeps out of it, such as a release code: ``approvals.decide``)."""
     from .. import approvals
@@ -279,17 +282,19 @@ def _write(operation: str, body: dict, read: Callable[[Any], Any]) -> Outcome:
 
     def apply() -> Any:
         from .. import shields
-        return read(shields.front.network_write(name, body))
+        return read(shields.front.network_write(name, body, peer=peer))
     return through_approvals(route, body, apply)
 
 
-def ssh_settings(change: models.SshSettingsChange) -> Outcome:
+def ssh_settings(change: models.SshSettingsChange, *, peer: Any = None) -> Outcome:
+    """Set the SSH access level. *peer* is the connection the change was asked on (``shields.Peer``): the shield refuses a
+    raise that would end the asker's own SSH session, and without it can not tell that session from an intruder's."""
     body: dict = {}
     if change.level is not None:
         body["level"] = change.level
     if change.remove_unreadable:
         body["remove_unreadable"] = list(change.remove_unreadable)
-    return _write("shields.network.ssh_settings", body, lambda view: ssh_record(json_map(view)))
+    return _write("shields.network.ssh_settings", body, lambda view: ssh_record(json_map(view)), peer=peer)
 
 
 def approve_key(change: models.SshKeyApproval) -> Outcome:
@@ -350,7 +355,7 @@ def remote_settings(change: models.RemoteSettingsChange) -> Outcome:
 
 def end_session(change: models.SessionEnd) -> Outcome:
     """Ask the system protection helper to end a live remote session (it only protects more: applies at once; a
-    session that already ended is the shield's own 404)."""
+    session that already ended is the shield's own 404, and a kind the helper cannot end here its 409)."""
     return _write("shields.network.end_session", {"session_id": change.session_id},
                   lambda answer: models.SessionEndRequested(requested=bool(json_map(answer).get("requested")),
                                                             session_id=str(json_map(answer).get("session_id") or "")))

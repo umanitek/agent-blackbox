@@ -85,8 +85,11 @@ def require_remote_on() -> None:
 
 def malicious_ips(context: ShieldContext) -> frozenset[str]:
     """The verified graph's malicious addresses known now (public ones only; never waits)."""
-    indicators = context.indicators_now()
-    return public_only(indicators.ips) if indicators is not None else frozenset()
+    return _public_ips(context.indicators_now())
+
+
+def _public_ips(lists: Any) -> frozenset[str]:
+    return public_only(lists.ips) if lists is not None else frozenset()
 
 
 def alerts(limit: int = MAX_ALERTS) -> list[dict[str, Any]]:
@@ -160,20 +163,21 @@ def system_status(_context: ShieldContext, _params: Mapping[str, str]) -> dict[s
     return system.reading()
 
 
-def _connected_threats(context: ShieldContext, current: Any) -> frozenset[str]:
-    """The listed addresses this machine is connected to now — read only while ``cut`` is on."""
+def _connected_threats(current: Any, lists: Any) -> frozenset[str]:
+    """The addresses on *lists* this machine is connected to now — read only while ``cut`` is on."""
     if mode_module.CUT not in mode_module.protections(current):
         return frozenset()
-    reading = monitor.read(malicious_ips(context))
+    reading = monitor.read(_public_ips(lists))
     return frozenset(c.remote_ip for process in reading.processes for c in process.connections if c.threat)
 
 
 def enforcement_plan(context: ShieldContext, params: Mapping[str, str]) -> Any:
     """The helper's DNS / firewall / cut / SSH plan, signed for the helper's nonce (helper_link):
-    a keyed helper obeys only a plan signed with its key, so an unsigned answer applies nothing."""
-    current = mode_module.current()
-    plan = enforcement.plan(current, context.network_indicators(), have=str(params.get("have") or "")[:64],
-                            cut_ips=_connected_threats(context, current), syncing=_not_done(context))
+    a keyed helper obeys only a plan signed with its key, so an unsigned answer applies nothing. Nothing here waits for
+    the threat graph (BB-373): the plan also carries the person's lock, blocked addresses and SSH lockdown."""
+    current, graph = mode_module.current(), context.graph_for_plan()
+    plan = enforcement.plan(current, graph.lists, have=str(params.get("have") or "")[:64],
+                            cut_ips=_connected_threats(current, graph.lists), syncing=not graph.synced)
     return helper_link.signed(plan, params)
 
 
@@ -227,7 +231,9 @@ def address(_context: ShieldContext, params: Mapping[str, str]) -> dict[str, Any
 
 def remote(_context: ShieldContext, _params: Mapping[str, str]) -> dict[str, Any]:
     require_remote_on()
-    return {**remote_access.view(), **remote_lock.settings(), "auto_block": remote_lock.auto_block()}
+    settings = remote_lock.settings()
+    return {**remote_access.view(), **settings, "auto_block": remote_lock.auto_block(),
+            "endable_kinds": list(remote_lock.ENDABLE), "lock_error": enforcer_status.remote_lock_error(settings["lock"])}
 
 
 def public_lists(_context: Any = None, _params: Any = None) -> list[dict[str, Any]]:

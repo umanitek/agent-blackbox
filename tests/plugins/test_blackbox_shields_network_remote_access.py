@@ -19,10 +19,12 @@ import time
 
 import pytest
 
+from plugins.blackbox.kernel import system_helper
 from plugins.blackbox.shields.network import mode as network_mode
 from plugins.blackbox.shields.shield_api import ShieldApiError
 from plugins.blackbox.shields.network import api
 from plugins.blackbox.shields.network.monitor import remote_access
+from plugins.blackbox.shields.network.monitor.platform import linux, macos, unsupported
 from plugins.blackbox.shields.network.monitor.remote_access import catalog, names, records
 from plugins.blackbox.shields.network.protect import enforcement, enforcer_status, remote_lock
 from plugins.blackbox.shields.network.respond import sessions
@@ -218,7 +220,34 @@ def test_the_remote_part_is_all_off_while_the_shield_is_off_and_the_lock_undoes(
 # ------------------------------------------------------------------ ending a session
 
 
-def test_only_a_live_session_with_its_own_process_can_be_ended_once():
+@pytest.fixture
+def ends_sessions(monkeypatch):
+    """A system whose helper ends sessions (macOS), whichever one runs the test."""
+    monkeypatch.setattr(remote_lock, "ENDABLE", macos.ENDABLE_SESSIONS)
+
+
+def test_where_the_helper_ends_no_session_the_request_is_refused_not_answered_as_done(monkeypatch):
+    """BB-237: on Linux the request was queued and answered as applied while the session went on."""
+    monkeypatch.setattr(remote_lock, "ENDABLE", linux.ENDABLE_SESSIONS)
+    with pytest.raises(ShieldApiError) as refused:
+        remote_lock.request_end(SESSION, now=NOW)
+    assert refused.value.status == 409 and "block its address" in str(refused.value).lower()
+    assert remote_lock.plan_part(True, NOW)["end"] == []
+
+
+def test_the_remote_read_says_which_sessions_this_system_lists_and_ends(monkeypatch):
+    monkeypatch.setattr(remote_lock, "ENDABLE", linux.ENDABLE_SESSIONS)
+    monkeypatch.setattr(remote_access, "LISTED", linux.LISTED_SESSIONS)
+    view = api.remote(None, {})
+    assert (view["listed_kinds"], view["endable_kinds"]) == (["ssh"], [])
+
+
+def test_every_kind_a_system_names_is_one_the_report_knows():
+    for system in (macos, linux, unsupported):
+        assert set(system.ENDABLE_SESSIONS) <= set(system.LISTED_SESSIONS) <= set(records.HOWS)
+
+
+def test_only_a_live_session_with_its_own_process_can_be_ended_once(ends_sessions):
     with pytest.raises(ShieldApiError) as gone:
         sessions.end_session({"session_id": SESSION["id"]})
     assert gone.value.status == 404
@@ -233,7 +262,7 @@ def test_only_a_live_session_with_its_own_process_can_be_ended_once():
     assert remote_lock.plan_part(True, NOW + remote_lock.END_EXPIRES_SECONDS + 1)["end"] == [], "a request expires"
 
 
-def test_a_session_named_after_launchd_is_refused_before_it_is_queued():
+def test_a_session_named_after_launchd_is_refused_before_it_is_queued(ends_sessions):
     """E2E B5 (bb-e2e-1121): an SSH session attributed to launchd (pid 1) answered "requested", and
     the helper — which never ends pid 1 — silently refused. It is refused in the window now."""
     for pid in (0, 1):
@@ -326,6 +355,38 @@ def test_the_status_says_remote_access_is_locked_only_while_the_helper_reports_i
     assert enforcer_status.summary(now=now)["remote_lock_active"] is True
     stale = now + records.STALE_AFTER_SECONDS + 1
     assert enforcer_status.summary(now=stale)["remote_lock_active"] is False, "a helper that stopped reporting is not a lock"
+
+
+def _lock_read(monkeypatch, *, reported_ago=0.0, installed=True, active=False, error=None):
+    """The remote read with the lock saved, after a helper report made *reported_ago* seconds ago (None: never)."""
+    monkeypatch.setattr(system_helper, "installed", lambda: installed)
+    remote_lock.update({"lock": True})
+    if reported_ago is not None:
+        part = {**_remote(sessions=()), "lock_active": active}
+        results = {"remote_lock": {"applied": active, "error": error}}
+        enforcement.record_report(_report(part, protections=results), now=time.time() - reported_ago)
+    view = api.remote(None, {})
+    return view["lock"], view["lock_active"], view["lock_error"]
+
+
+def test_the_remote_read_says_the_lock_is_in_force_only_from_a_fresh_report(monkeypatch):
+    """BB-375 (LES-166): saved is not in force; a helper that went quiet leaves its last answer behind, never "locked"."""
+    assert _lock_read(monkeypatch, active=True) == (True, True, "")
+    saved, active, why = _lock_read(monkeypatch, active=True, reported_ago=records.STALE_AFTER_SECONDS + 5)
+    assert (saved, active) == (True, False) and "not reporting" in why
+
+
+def test_the_remote_read_says_why_a_saved_lock_is_not_in_force(monkeypatch):
+    assert _lock_read(monkeypatch) == (True, False, ""), "the helper has not taken it yet: no failure to name"
+    assert _lock_read(monkeypatch, error="nft is missing") == (True, False, "nft is missing")
+    assert "not installed" in _lock_read(monkeypatch, installed=False)[2]
+    remote_lock.update({"lock": False})
+    assert api.remote(None, {})["lock_error"] == "", "no lock is wanted: nothing failed"
+
+
+def test_a_helper_that_never_reported_has_not_locked_anything(monkeypatch):
+    saved, active, why = _lock_read(monkeypatch, reported_ago=None)
+    assert (saved, active) == (True, False) and "not reporting" in why
 
 
 def test_a_macos_system_program_is_never_taken_for_a_remote_control_app():

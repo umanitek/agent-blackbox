@@ -78,6 +78,7 @@
     <div id="ssh-freeze" class="note"></div>
     <div id="ssh-level" class="buttons"></div>
     <div id="ssh-status" class="muted note">Reading SSH access…</div>
+    <div id="ssh-note" class="alert"></div>
     <h2>Keys that can log in</h2>
     <div id="ssh-keys" class="muted"></div>
     <div id="ssh-unread"></div>
@@ -88,12 +89,18 @@
   </section>
   <section class="card" id="public-lists">
     <h2>Public lists</h2>
+    <div id="lists-note" class="alert"></div>
     <div id="lists" class="muted">Reading the lists…</div>
   </section>
   <section class="card" id="remote">
     <h2>Remote access</h2>
     <div id="remote-status" class="muted note">Reading remote access…</div>
+    <div id="remote-note" class="alert"></div>
     <div id="remote-controls" class="buttons"></div>
+    <h2>Open sessions into this machine</h2>
+    <p class="muted">Tailscale's own SSH server is not covered: its sessions may not be listed, and neither the lock nor a blocked
+      address may stop them. Turn it off in Tailscale.</p>
+    <div id="remote-sessions" class="muted"></div>
     <h2>Blocked addresses</h2>
     <div id="remote-blocked" class="muted"></div>
     <h2>Failed logins</h2>
@@ -190,10 +197,12 @@
       host.appendChild(table);
     }).catch(function () {});
   }
-  // One change: its v1 call, then the views read again; a refusal shows the engine's own words in *statusId*.
-  function change(call, statusId) {
-    return v1(call).catch(function (error) {
-      document.getElementById(statusId || "ssh-status").textContent = String((error && error.message) || "Not changed.");
+  // One change: its v1 call, then the views read again. *noteId* says how it went: the engine's own words for a refusal,
+  // else *done*. WHY a line of its own: the reads that follow redraw the status lines, and a refusal there was never seen.
+  function change(call, noteId, done) {
+    var note = document.getElementById(noteId || "ssh-note");
+    return v1(call).then(function () { note.textContent = done || ""; }, function (error) {
+      note.textContent = String((error && error.message) || "Not changed.");
     }).then(function () { readSsh(); readRemote(); });
   }
   function button(text, action, on) { var b = el("button", on ? "on" : null, text); b.addEventListener("click", action); return b; }
@@ -250,7 +259,7 @@
         line.appendChild(el("span", l.names && !l.refused ? null : "alert", !l.names ? String(l.name) + " — " + String(l.problem) + ": it blocks nothing"
           : l.refused ? String(l.name) + " — using the copy from " + String(l.copy_date) + " (" + l.names + " names); the newest was not taken: " + String(l.refused)
           : String(l.name) + " — " + l.names + " names"));
-        if (l.names && l.refused) line.appendChild(button("Accept the new size", function () { change(function (bb) { return bb.shields.network.acceptListSize(l.id); }, "lists").then(readLists); }));
+        if (l.names && l.refused) line.appendChild(button("Accept the new size", function () { change(function (bb) { return bb.shields.network.acceptListSize(l.id); }, "lists-note").then(readLists); }));
         host.appendChild(line);
       });
       if (!host.children.length) host.textContent = "No public list is available.";
@@ -289,17 +298,48 @@
   // Remote access: open exactly while its protections are in force (Network Shield on, or SSH access
   // strict/maximum — remote_lock.in_force); "Auto-block" shows what is in force, not only its switch
   // (BB-026). Unblocking and switching off wait for the person (approvals.js answers the 428).
-  function remoteChange(call) { return change(call, "remote-status"); }
+  function remoteChange(call, done) { return change(call, "remote-note", done); }
+  // The engine says which kinds of session the helper lists and can end on this system (listed_kinds, endable_kinds; it
+  // ends none on Linux). Any other is stopped by blocking its address, which silences what is already open but does not
+  // close it: the words after a block never say that it did.
+  var BLOCK_MINUTES = 24 * 60;
+  var BLOCKED = "Blocked for 24 hours: nothing more from this address gets in, its open sessions included. Such a session may stay listed until it times out.";
+  function renderRemoteSessions(r) {
+    var host = document.getElementById("remote-sessions"); host.textContent = "";
+    if (!r.watching) { host.textContent = "The open sessions could not be read: the helper is not reporting."; return; }
+    var all = r.listed_kinds.indexOf("screen-sharing") >= 0;
+    if (!(r.sessions || []).length) host.appendChild(el("div", null, all ? "No remote session is open." : "No SSH session is open."));
+    if (!all) host.appendChild(el("div", null, "Only SSH sessions are listed here. An open screen-sharing session (VNC, RDP and the like) stays open and is not shown: end it in its own program."));
+    r.sessions.forEach(function (s) {
+      var line = el("div", "row"), who = s.who || {}, name = who.tailscale_name || who.host;
+      line.appendChild(el("span", null, [s.how_label || s.how, "from " + s.remote_ip + (name ? " (" + name + ")" : ""), s.user, "since " + when(s.started)].filter(Boolean).join(" · ")));
+      line.appendChild(r.endable_kinds.indexOf(s.how) >= 0
+        ? button("End session", function () { remoteChange(function (bb) { return bb.shields.network.remote.endSession(s.id); }, "Asked the helper to end the session: it closes within seconds."); })
+        : button("Block this address for 24 hours", function () { remoteChange(function (bb) { return bb.shields.network.remote.block(s.remote_ip, { minutes: BLOCK_MINUTES }); }, BLOCKED); }));
+      host.appendChild(line);
+    });
+  }
+  // "Locked" only while the lock is saved AND the helper reports its rules in force (LES-166, BB-375): the saved switch
+  // alone said so while another machine could still connect.
+  function lockWords(r) {
+    if (r.lock && r.lock_active) return "Remote access is locked: new connections from other machines are refused, except SSH from the addresses you allow in SSH lockdown. Sessions already open stay open: stop them below.";
+    if (r.lock && r.lock_error) return "Could not lock remote access: " + String(r.lock_error) + ". Other machines may still be able to connect.";
+    if (r.lock) return "Locking remote access… It is not in force yet: other machines can still connect.";
+    if (r.lock_active) return "Unlocking remote access… New connections are still refused.";
+    return "Remote access is not locked.";
+  }
   function renderRemote(r) {
     var bf = r.brute_force || {}, auto = r.auto_block || {}, status = [];
-    status.push(r.lock ? "Remote access is locked: only this machine can reach its remote-access ports." : "Remote access is not locked.");
+    status.push(lockWords(r));
     status.push(auto.in_force
       ? "Auto-block is ON" + (auto.because === "ssh-access" ? " (SSH access is strict or maximum)" : "") + ": " + bf.failures + " failed logins within " + bf.window_minutes + " min block the address for " + bf.block_minutes + " min."
       : "Auto-block is off: failed logins are only recorded.");
     if (!r.watching) status.push("The helper is not reporting: logins are not being watched now.");
-    document.getElementById("remote-status").textContent = status.join(" ");
+    var line = document.getElementById("remote-status");
+    line.textContent = status.join(" "); line.className = r.lock && !r.lock_active ? "alert note" : "muted note";
+    renderRemoteSessions(r);
     var controls = document.getElementById("remote-controls"); controls.textContent = "";
-    controls.appendChild(button(r.lock ? "Unlock remote access" : "Lock remote access", function () { remoteChange(function (bb) { return bb.shields.network.remote.set({ lock: !r.lock }); }); }, r.lock));
+    controls.appendChild(button(r.lock ? "Unlock remote access" : "Lock remote access", function () { remoteChange(function (bb) { return bb.shields.network.remote.set({ lock: !r.lock }); }); }, r.lock && r.lock_active));
     if (auto.because !== "ssh-access") controls.appendChild(button(bf.enabled ? "Switch auto-block off" : "Switch auto-block on", function () { remoteChange(function (bb) { return bb.shields.network.remote.set({ autoBlock: !bf.enabled }); }); }, bf.enabled));
     var blocked = document.getElementById("remote-blocked"); blocked.textContent = "";
     if (!(r.blocked || []).length) blocked.textContent = "No address is blocked.";
@@ -317,7 +357,7 @@
   }
   function readRemote() {
     v1(function (bb) { return bb.shields.network.remote.get(); }).then(renderRemote).catch(function (error) {
-      ["remote-controls", "remote-blocked", "remote-failed"].forEach(function (id) { document.getElementById(id).textContent = ""; });
+      ["remote-controls", "remote-sessions", "remote-blocked", "remote-failed"].forEach(function (id) { document.getElementById(id).textContent = ""; });
       document.getElementById("remote-status").textContent = String((error && error.message) || "Remote access could not be read.");
     });
   }

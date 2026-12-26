@@ -74,7 +74,8 @@ _DAEMON_WORDS = {"codex": ("--managed-daemon", "daemon")}
 _MAINTENANCE = {"claude-code": ("install", "update", "upgrade", "doctor", "config", "migrate-installer", "setup-token",
                                 "--version", "-v", "--help", "-h")}
 #: Runs whose hooks the agent itself skips (documented): the reason shown to the person.
-_SKIPS = {("claude-code", "--bare"): "started with --bare, which skips every hook"}
+_SKIPS = {("claude-code", "--bare"): "started with --bare, which skips every hook",
+          ("opencode", "--pure"): "started with --pure, which loads no plugin, Blackbox's included"}
 #: Runtimes that run an agent's script — the script (or ``-m`` module) is then the program. Any
 #: spelling a runtime is installed under: ``python3.14``, macOS's framework ``Python``, ``nodejs``.
 _RUNTIME = re.compile(r"^(?:node(?:js)?|bun|deno|tsx|pypy3?|[Pp]ython(?:\d+(?:\.\d+)*)?)$")

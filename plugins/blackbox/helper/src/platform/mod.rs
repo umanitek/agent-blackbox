@@ -237,6 +237,11 @@ pub trait Enforcer: Send + Sync {
     fn filter_intact(&self, _filter: &Filter) -> Option<bool> {
         None
     }
+    /// Why DNS Shield can not work beside the system's own DNS settings as they are now, None when it can: asked
+    /// every plan cycle while it is on, so it must be cheap. Linux answers it (encrypted DNS only, for one).
+    fn dns_refusal(&self) -> Option<String> {
+        None
+    }
     /// Whether the system's DNS really points at Blackbox's resolver now (None when it cannot be
     /// read): what is IN EFFECT, never the saved state — asked every plan cycle, so it must be cheap.
     fn dns_in_effect(&self) -> Option<bool> {

@@ -46,6 +46,8 @@ The version-2 file imports nothing from `@opencode/plugin` (`Plugin.define` only
 
 - OpenCode 2 itself was not run: it is not npm's `latest` yet.
 - `opencode --pure` "runs without external plugins" — Blackbox's included. Such a run shows as unprotected.
+- Blackbox's plugin is asked at each tool call, not when OpenCode starts: an OpenCode that has done nothing yet raises no alarm while the plugin is in place and older than the run. **Limit:** if the plugin is in place but OpenCode fails to load it, no alarm is raised.
+- `OPENCODE_PURE` set to `1` or `true` does what `--pure` does (read in 1.19.6's program: `--pure` sets it). Such a run, and one whose `HOME`, `XDG_CONFIG_HOME` or `OPENCODE_CONFIG_DIR` points elsewhere, is reported as unprotected. `OPENCODE_DISABLE_DEFAULT_PLUGINS` is about OpenCode's own plugins.
 - No prompt or session events are wired (version 2 has `ctx.session.hook("prompt")`; not used yet).
 
 ## Sub-agents (2026-11-22, KI-555)

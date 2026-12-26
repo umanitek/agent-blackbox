@@ -23,7 +23,11 @@ impl Enforcer for LinuxEnforcer {
     fn point_dns_at_shield(&self, already: &SavedDns) -> Pointed {
         // What to save is read from the system BEFORE any change, so it is the original also when
         // a later action fails: it goes back with the error ([`Pointed`]).
-        let (actions, saved) = dns::point(&dns::read_view(), already);
+        let view = dns::read_view();
+        if let Some(why) = dns::refusal(&view) {
+            return Pointed { saved: SavedDns::new(), error: Some(why) };
+        }
+        let (actions, saved) = dns::point(&view, already);
         let errors = dns::run(&actions);
         Pointed { saved, error: (!errors.is_empty()).then(|| errors.join("; ")) }
     }
@@ -41,11 +45,11 @@ impl Enforcer for LinuxEnforcer {
     }
 
     fn dhcp_upstreams(&self) -> Vec<SocketAddr> {
-        dns::dhcp_upstreams()
+        dns::with_own_servers(dns::dhcp_upstreams())
     }
 
     fn upstreams_from_saved(&self, saved: &SavedDns) -> Vec<SocketAddr> {
-        dns::upstreams_from_saved(saved)
+        dns::with_own_servers(dns::upstreams_from_saved(saved))
     }
 
     fn boot_time(&self) -> u64 {
@@ -77,6 +81,10 @@ impl Enforcer for LinuxEnforcer {
 
     fn filter_intact(&self, filter: &Filter) -> Option<bool> {
         nft::intact(filter)
+    }
+
+    fn dns_refusal(&self) -> Option<String> {
+        dns::refusal(&dns::read_view())
     }
 
     fn dns_in_effect(&self) -> Option<bool> {

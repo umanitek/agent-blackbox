@@ -70,7 +70,8 @@ export declare class NetworkRemote extends Namespace {
         windowMinutes?: number;
         blockMinutes?: number;
     }): Promise<Change<m.RemoteLock>>;
-    /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. */
+    /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. Refused on Linux,
+     * where it ends none yet: `block` its address instead. */
     endSession(sessionId: string): Promise<Change<m.SessionEndRequested>>;
     /** Refuse `ip` inbound for `minutes` (5 to 10080): at once, it only protects more. */
     block(ip: string, options?: {

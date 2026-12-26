@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 from ... import engine
 from ...kernel import query_values
+from ..shields_routes import api_routes
 from . import answers
 from .change_handlers import guarded, outcome, record
 from .handlers import Call, viewed
@@ -29,6 +30,12 @@ def _unfreeze(call: Call) -> Any:
         return outcome(call, call.front.network.unfreeze(record(call, engine.models.Unfreeze)))
     except ValueError as bad:
         return answers.error(call.request, 400, "invalid_request", str(bad))
+
+
+def _ssh_settings(call: Call) -> Any:
+    # WHY the connection: raising the level must not end the asker's own SSH session, and only the socket says which it is
+    change = record(call, engine.models.SshSettingsChange)
+    return outcome(call, call.front.network.ssh_settings(change, peer=api_routes.peer_of(call.request)))
 
 
 def _blocks(call: Call) -> Any:
@@ -76,7 +83,7 @@ NETWORK_HANDLERS: dict[str, Callable[[Call], Any]] = {name: guarded(work) for na
     "shields.network.tamper_guard": _change("tamper_guard", "TamperGuardChange"),
     "shields.network.blocks": _blocks,
     "shields.network.address": _address,
-    "shields.network.ssh_settings": _change("ssh_settings", "SshSettingsChange"),
+    "shields.network.ssh_settings": _ssh_settings,
     "shields.network.approve_key": _change("approve_key", "SshKeyApproval"),
     "shields.network.unapprove_key": _change("unapprove_key", "SshKeyChoice"),
     "shields.network.remove_key": _change("remove_key", "SshKeyRemoval"),

@@ -62,16 +62,7 @@ from .packs import TABLE_MAX_BYTES, ShieldData, load_shield_data, read_json_file
 from .self_test import SELF_TESTS, SelfTest
 from .setting_lists import removals
 from .shield_api import MAX_WRITE_BYTES as API_MAX_WRITE_BYTES, NAME_PATTERN as API_NAME_PATTERN
-from .shield_api import (
-    AssistantAnswer,
-    InstanceRef,
-    Peer,
-    RawAnswer,
-    RunningAgent,
-    ShieldApi,
-    ShieldApiError,
-    ShieldContext,
-)
+from .shield_api import AssistantAnswer, GraphReading, InstanceRef, Peer, RawAnswer, RunningAgent, ShieldApi, ShieldApiError, ShieldContext
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +71,7 @@ from .front import answer_permission, freeze_status, permission_requests, permis
 from .files.front import card_view, card_write, file_changes, file_refusals, held_back_asks, open_in_sandbox, protect_item, protected_items, sandbox_view, unprotect_item
 
 __all__ = ["AGENT_PERMISSIONS", "AGENT_SANDBOX", "ALWAYS_ON", "API_MAX_WRITE_BYTES", "API_NAME_PATTERN", "ASK_ALLOWED", "ASK_WAITING",
-    "PACKAGE_INSTALLS", "V1_ADDITION_PARAM", "AssistantAnswer", "BrowserRoot", "Capability", "HookPermissions", "InstanceRef", "Pack", "Peer", "RawAnswer", "Registrar",
+    "PACKAGE_INSTALLS", "V1_ADDITION_PARAM", "AssistantAnswer", "BrowserRoot", "Capability", "GraphReading", "HookPermissions", "InstanceRef", "Pack", "Peer", "RawAnswer", "Registrar",
     "RunningAgent", "SelfTest", "Shield", "ShieldAlert", "ShieldApi", "ShieldApiError", "ShieldContext", "ShieldEvent", "ShieldExtension",
     "ShieldMode", "ShieldStatus", "ShieldsSnapshot", "V1Addition", "addon_routes", "agent_sandbox_weakening", "alerts", "all_shields", "allow_lists", "allows", "answer_permission",
     "apply_sandbox_default", "ask_once", "attack_table", "browser_roots", "call_api", "card_view", "card_write", "check", "check_agent_session", "describe_change",

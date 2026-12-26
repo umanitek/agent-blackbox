@@ -93,12 +93,22 @@ FindingOwners = Callable[[], Callable[[Mapping[str, Any]], Optional[InstanceRef]
 
 
 @dataclass(frozen=True)
+class GraphReading:
+    """One reading of the threat graph for the helper's plan: the verified network *lists* (``ruleset.NetworkIndicators``;
+    None before any was read) and whether this node was known to be done downloading the graph (*synced*)."""
+
+    lists: Optional[Any]
+    synced: bool
+
+
+@dataclass(frozen=True)
 class ShieldContext:
     """What the dashboard hands a shield endpoint for one call.
 
     * ``network_indicators()`` — the verified graph's malicious domains and IPs
       (``ruleset.network_indicators``), or None before any could be read — it may wait for a
-      build (an endpoint that must have the whole list); ``network_indicators_now()`` never waits (a page);
+      build; ``network_indicators_now()`` never waits for one (a page); ``plan_graph()`` is the last
+      :class:`GraphReading`, answered at once whatever the graph is doing (the root helper's plan, BB-373);
     * ``ask_assistant(message)`` — one turn of Blackbox's assistant (the one runner,
       ``dashboard/assistant/runner.py``);
     * ``lookup_hashes(sha256s)`` — which file fingerprints (SHA-256) the verified graph lists;
@@ -112,6 +122,7 @@ class ShieldContext:
     ask_assistant: Callable[[str], AssistantAnswer]
     blocking: bool = False
     network_indicators_now: Optional[Callable[[], Optional[Any]]] = None
+    plan_graph: Optional[Callable[[], GraphReading]] = None
     #: ``lookup_hashes(sha256s) -> (the ones the verified graph lists, every one could be asked)``
     #: — a shield's file verdicts; None where the graph cannot be asked.
     lookup_hashes: Optional[Callable[[Sequence[str]], tuple[frozenset[str], bool]]] = None
@@ -147,6 +158,13 @@ class ShieldContext:
     def indicators_now(self) -> Optional[Any]:
         """The verified network lists known now, never waiting for a build."""
         return (self.network_indicators_now or self.network_indicators)()
+
+    def graph_for_plan(self) -> GraphReading:
+        """What the helper's plan knows of the graph: ``plan_graph``'s reading, else (a context without one) read here."""
+        if self.plan_graph is not None:
+            return self.plan_graph()
+        lists = self.indicators_now()
+        return GraphReading(lists=lists, synced=self.graph_sync_state is None or self.graph_sync_state() == "synced")
 
 
 @dataclass(frozen=True)

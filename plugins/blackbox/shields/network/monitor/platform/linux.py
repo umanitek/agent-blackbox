@@ -27,6 +27,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
+#: The kinds of remote session the helper lists here, and those it can end: none yet (the helper's
+#: ``Observer::verify_end`` refuses every request; BB-237). Blocking the address stops one.
+LISTED_SESSIONS = ("ssh",)
+ENDABLE_SESSIONS: tuple[str, ...] = ()
+
 #: Where each tool lives across distributions (usrmerge or not, Fedora's sbin).
 SS_COMMANDS = ("/usr/bin/ss", "/usr/sbin/ss", "/bin/ss", "/sbin/ss")
 PS_COMMANDS = ("/usr/bin/ps", "/bin/ps")

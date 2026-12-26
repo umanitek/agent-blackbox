@@ -256,6 +256,7 @@ def live() -> dict[str, Any]:
     attribute_kernel_refusals()
     views.close_stale(table.keys() if table else None, read_at=_seen["read_at"])
     prompt_text.expire()
+    running = [proc for proc in running if not unguarded.awaits_first_action(proc, Path.home())]   # BB-358
     tree = views.live(running, [asdict(row) for row in profile_rows()])
     unguarded.report(tree["unprotected"])   # each agent run with no Blackbox session: one HIGH finding (R8)
     tree["prompt_text"] = asdict(prompt_text.status())

@@ -29,9 +29,11 @@ attach = load_blackbox("attach")
 audit = load_blackbox("audit")
 config_mod = load_blackbox("kernel.config")
 constants = load_blackbox("kernel.constants")
+coverage = load_blackbox("attach.coverage")
 declined = load_blackbox("attach.declined")
 entry_reports = load_blackbox("dashboard.background.entry_reports")
 entry_watch = load_blackbox("attach.entry_watch")
+hermes_homes = load_blackbox("attach.hermes_homes")
 openclaw_bridge = load_blackbox("attach.openclaw_bridge")
 plugin_copy = load_blackbox("attach.plugin_copy")
 rescan = load_blackbox("attach.rescan")
@@ -139,6 +141,69 @@ def test_each_removal_is_said(machine, kind):
         machine.take_out(kind)
         machine.sweep.once()
     assert len(machine.said()) == 2 and machine.on(kind)
+
+
+def _taken_out_before(machine, monkeypatch, kind, module, name):
+    """*kind*'s entry goes, once, just before *module*'s *name* runs in the round."""
+    real, left = getattr(module, name), [kind]
+
+    def later(*args, **kwargs):
+        if left and (name != "set_protection" or args[0] == kind):
+            machine.take_out(left.pop())
+        return real(*args, **kwargs)
+    monkeypatch.setattr(module, name, later)
+    return left
+
+
+@pytest.mark.parametrize("module, name", [(rescan, "load_blackbox_config_snapshot"), (coverage, "set_protection")],
+                         ids=["after the look", "as the round attaches again"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_entry_taken_out_during_the_minute_round_is_said_once(machine, monkeypatch, kind, module, name):
+    """BB-369: the round that attaches every agent again put the entry back itself, after the look, and said nothing."""
+    newly = len(coverage.RECENT.recent())
+    left = _taken_out_before(machine, monkeypatch, kind, module, name)
+    machine.sweep.once(force=True)
+    assert not left
+    machine.sweep.once()
+    assert machine.on(kind)
+    [row] = machine.said()
+    assert row["framework"] == kind and "put it back" in row["evidence"]
+    assert len(coverage.RECENT.recent()) == newly   # it was protected all along: not announced as a new agent
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_entry_taken_out_during_another_automatic_attach_is_said_once(machine, monkeypatch, kind, auto_attach):
+    """``attach_all`` without the person's word: the dashboard's start, a session's own sweep, "protect every agent"."""
+    left = _taken_out_before(machine, monkeypatch, kind, sweep, "automatic_targets")
+    attach.attach_all()
+    assert not left
+    machine.sweep.once()
+    machine.sweep.once()
+    assert machine.on(kind) and [row["framework"] for row in machine.said()] == [kind]
+
+
+def test_an_entry_that_could_not_be_put_back_during_the_round_is_said_once_until_it_is(machine, monkeypatch):
+    """The round's own attach fails: the next look says it, and says so again only once it is back."""
+    left = _taken_out_before(machine, monkeypatch, "hermes", coverage, "set_protection")
+    real = hermes_homes._switch_on
+    monkeypatch.setattr(hermes_homes, "_switch_on", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
+    machine.sweep.once(force=True)
+    machine.sweep.once()
+    machine.sweep.once(force=True)
+    assert not left and ["could not put it back" in row["evidence"] for row in machine.said()] == [True]
+    monkeypatch.setattr(hermes_homes, "_switch_on", real)
+    machine.sweep.once()
+    assert machine.on("hermes") and len(machine.said()) == 2
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_minute_round_says_nothing_when_nothing_was_taken_out(machine, kind, monkeypatch):
+    """Also when the round rewrites the entry: OpenClaw keeps a copy of the person's settings in it."""
+    changed = {**rescan.load_blackbox_config_snapshot(), "mode": "block"}
+    monkeypatch.setattr(openclaw_bridge, "load_blackbox_config_snapshot", lambda: changed)
+    machine.sweep.once(force=True)
+    machine.sweep.once(force=True)
+    assert machine.on(kind) and not machine.said()
 
 
 def test_openclaw_told_not_to_load_the_entry_is_a_removal_too(machine):

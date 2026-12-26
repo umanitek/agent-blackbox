@@ -44,6 +44,8 @@ REMOTE = {"watching": True, "sessions": [], "lock": False, "brute_force": {"enab
                                                                             "window_minutes": 10, "block_minutes": 60},
           "blocked": [{"ip": "203.0.113.9", "reason": "failed logins", "until": 0, "at": 2.0}],
           "auto_block": {"in_force": True, "because": ""},
+          "listed_kinds": ["ssh", "tailscale-ssh", "screen-sharing", "remote-desktop", "smb", "remote-apple-events"],
+          "endable_kinds": ["ssh", "screen-sharing", "remote-desktop"], "lock_active": False, "lock_error": "",
           "failed_logins": [{"ip": "203.0.113.9", "count": 6, "users": ["root"], "last": 4.0}]}
 LOCK_ANSWER = {"lock": True, "brute_force": REMOTE["brute_force"], "blocked": []}
 
@@ -67,7 +69,8 @@ def network_v1(tmp_path, monkeypatch, reads=None):
     for name, answer in (("ssh-settings", SSH_VIEW), ("ssh-key-approve", SSH_VIEW), ("ssh-key-unapprove", SSH_VIEW),
                          ("ssh-key-remove", {"requested": True}), ("unfreeze", {**FREEZE, "frozen": False}), ("freeze", FREEZE),
                          ("list-accept-size", LISTS), ("remote-settings", LOCK_ANSWER),
-                         ("unblock-address", LOCK_ANSWER)):
+                         ("unblock-address", LOCK_ANSWER), ("block-address", LOCK_ANSWER),
+                         ("end-session", {"requested": True, "session_id": ""})):
         monkeypatch.setitem(api.writes, name, writer(name, answer))
     app.sent = sent
     return app

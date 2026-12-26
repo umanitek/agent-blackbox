@@ -244,6 +244,22 @@ def test_raising_the_level_from_an_unapproved_own_session_is_refused_naming_its_
         save_settings("strict", [{"public_key": LAPTOP, "users": ["admin"]}], caller=None)   # not found: this account's sessions count
 
 
+def test_when_the_asker_is_unknown_the_refusal_never_says_to_approve_a_key_that_may_be_an_intruder_s(live):
+    """BB-234: the session named may be an intruder's on the person's own account."""
+    with pytest.raises(SettingsRefused) as refused:
+        save_settings("strict", [{"public_key": LAPTOP, "users": ["admin"]}], caller=None)
+    words = str(refused.value)
+    assert "own-key-not-approved" in words and "could not tell" in words
+    assert "your SSH session" not in words and "Approve that key first" not in words
+    assert "do not approve it" in words
+
+
+def test_an_intruder_on_the_person_s_own_account_does_not_hold_the_level_down(live):
+    live[0] = _session(100, "admin", INTRUDER_FP, False)            # the intruder, on the person's account
+    live[1] = _session(300, "admin", LAPTOP_FP, True)               # the person, with an approved key
+    save_settings("strict", [{"public_key": LAPTOP, "users": ["admin"]}], caller=300)
+
+
 def test_an_intruder_s_session_never_holds_the_level_down(live):
     save_settings("strict", [{"public_key": LAPTOP, "users": ["admin"]}], caller=0)      # asked from no SSH session
     live[0] = _session(100, "admin", LAPTOP_FP, True)               # the person's own key is approved

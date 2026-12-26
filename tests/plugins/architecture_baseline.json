@@ -7,7 +7,7 @@
   "functions": {
     "attach/hermes_homes.py::attach_hermes": 48,
     "attach/openclaw_bridge.py::_merge_openclaw": 47,
-    "attach/openclaw_bridge.py::attach_openclaw": 60,
+    "attach/openclaw_bridge.py::attach_openclaw": 58,
     "attach/openclaw_discovery.py::discover_openclaw_workspaces": 67,
     "audit/activity.py::_build_local_activity": 117,
     "cli.py::setup_cli": 43,

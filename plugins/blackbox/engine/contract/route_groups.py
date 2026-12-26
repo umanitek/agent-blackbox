@@ -80,7 +80,8 @@ NETWORK_ROUTES: tuple[Route, ...] = (
           params=(Param("limit", "How many on this page (1 to 300; 100 when not given).", kind="integer"),
                   Param("cursor", "Where the previous page ended."))),
     Route("POST", _NETWORK + "remote/sessions/end", "shields.network.end_session", "shields",
-          "End a live remote session (the system protection helper ends it; at once: it only protects more).", _OWNER,
+          "End a live remote session (the system protection helper ends it; at once: it only protects more). Refused on "
+          "Linux, where the helper ends none yet: block its address instead.", _OWNER,
           "SessionEndRequested", "SessionEnd", changes=True, judged_as=shield_route(_NETWORK_SHIELD, "end-session")),
     Route("POST", _NETWORK + "remote/block", "shields.network.block_address", "shields",
           "Refuse an address inbound for some minutes (at once: it only protects more); answers the remote lock.",

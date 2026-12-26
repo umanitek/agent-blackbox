@@ -8,7 +8,8 @@ Contracts, on answers captured from OSV (``fixtures/osv_answers.json``) and smal
 * the severity is the worst label, whatever the order, and the advisory named is one that has it;
 * an advisory with no usable label never raises a package above its labelled ones (PyPI lists most advisories twice,
   once without a label: idna 3.4 is medium); it reads "high" only when no advisory has a label;
-* a malicious-package advisory is the one named, and never reads below "high".
+* a malicious-package advisory is the one named, and never reads below "high";
+* an install through the Hermes hook leaves that flag in the audit, in Block mode too (BB-371).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -84,3 +86,26 @@ def test_an_install_of_lodash_4_17_20_is_worth_a_flag_by_default(answers):
     found = detection.discover_dependency_candidates("terminal", {"command": "npm install lodash@4.17.20"}, Ruleset(), osv.lookup)
     assert [each.severity for each in found] == ["high"]
     assert reporting._flag_worthy(BlackboxConfig(), found, shields.snapshot()) == found
+
+
+@pytest.mark.parametrize("permission", ["allow", "block"])
+def test_hermes_installing_lodash_4_17_20_in_block_mode_leaves_a_flag(answers, monkeypatch, tmp_path, permission):
+    """The live round's own case (BB-371), through the Hermes hook and into the audit: Block mode, and "Packages with known
+    vulnerabilities" at its default and on block. The lookup only flags, so the install goes ahead and the flag is there."""
+    from plugins.blackbox import audit, ruleset
+    from plugins.blackbox.guard import hooks
+    from plugins.blackbox.kernel import config
+
+    monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
+    monkeypatch.setattr(config, "_blackbox_entry", lambda: {
+        "mode": "block", "report": False, "agent_sandbox": {"permissions": [{"permission": "vulnerable-packages", "mode": permission}]}})
+    monkeypatch.setattr(ruleset, "get", lambda cfg=None: ruleset.Ruleset())
+    answers["answer"] = CAPTURED[0]["answer"]
+    before = set(threading.enumerate())
+    refused = hooks.on_pre_tool_call(tool_name="terminal", args={"command": "npm install lodash@4.17.20"}, session_id="s", tool_call_id="c")
+    for lookup in set(threading.enumerate()) - before:
+        if lookup.name == "blackbox-osv":
+            lookup.join(timeout=20)
+    flagged = [row for row in audit.read_findings(limit=20) if row.get("identifier") == "dep:npm:lodash@4.17.20"]
+    assert refused is None
+    assert [row["severity"] for row in flagged] == ["high"], audit.read_findings(limit=20)

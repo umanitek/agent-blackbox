@@ -12,8 +12,8 @@ stopped — with the reason in a few words.
 
 - "Blackbox stopped Claude Code — Claude Code in payments tried a dangerous command. Stopped by
   Blackbox: it matches the verified threat graph."
-- "Codex asked for administrator rights — Codex in api ran a command that asks for root (sudo).
-  Blackbox let it run and recorded it."
+- "Codex asked for administrator rights — Codex in api used a command that asks for root (sudo).
+  Blackbox recorded it."
 - "Gemini CLI is running a program as root — …"
 - "Claude Code is running without Blackbox — …"
 

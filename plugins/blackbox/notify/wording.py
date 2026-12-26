@@ -231,9 +231,9 @@ def _about_the_agent(identifier: str, key: str, name: str, subject: str, project
         return Notice(id=key, kind="owner-key-unplaced", level="warning", title=f"Blackbox refused {name}",
                       body="A program used Blackbox's owner key, and Blackbox could not read which program started it, so it did "
                            "not accept the key. Open Blackbox to see what to do if the program is yours.", **common)
+    # Never what became of it: this is said as the agent asks, while the sandbox may still hold the command (BB-365).
     return Notice(id=key, kind="elevation-request", level="warning", title=f"{name} asked for administrator rights",
-                  body=f"{subject}{_where(project)} ran a command that asks for root (sudo). Blackbox let it run and recorded it.",
-                  **common)
+                  body=f"{subject}{_where(project)} used a command that asks for root (sudo). Blackbox recorded it.", **common)
 
 
 def _is_refused_access(identifier: str, row: Mapping[str, Any]) -> bool:

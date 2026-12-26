@@ -457,7 +457,8 @@ One `opencode` process (TUI) or `opencode serve`; agents and sub-agents run insi
 | macos | headless | hooks | Partly tested | 2026-11-22, Blackbox 1.5.0, agent 1.19.6, macOS 26.6.2: test VM, REAL opencode run with a hosted model (gemini-3.5-flash-lite): sessions with launch mode, two at once, a 12-call loop, task-tool sub-agents linked under the session with their task and counts (KI-555 fixed) but closed only by the quiet limit (KI-574), File Shield and self-protection refusals, sudo flagged — partial |
 
 **Not covered:**
-- `opencode --pure` runs without external plugins: nothing Blackbox installs is loaded.
+- `opencode --pure`, or OpenCode started with `OPENCODE_PURE=1`, runs without external plugins: nothing Blackbox installs is loaded.
+- OpenCode reports to Blackbox only when it acts. If Blackbox's plugin is in place but OpenCode fails to load it, no alarm is raised and its actions are not checked. After installing, ask OpenCode to run one command: `blackbox status` then shows it as connected.
 - OpenCode 2 is not on npm's `latest` yet (1.19.6 is): the version-2 plugin is built against @opencode/plugin 2.3.2 and run under Node with its documented events, not in OpenCode 2 itself.
 - No prompt or session events.
 - A program the agent compiles and runs is seen by the sandbox layer, not by hooks.

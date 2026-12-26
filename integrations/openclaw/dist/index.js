@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:719f0698f8f54b9e839b39f6f3f4d34336d7b65f233711b068c6dca29a727679 */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:a9e82a2a4818980736800cb69cd193761a95b67eab77c061cdfa6bc6fe89959f */
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -6776,7 +6776,10 @@ var REMOTEACCESS_FIELDS = [
   ["failed_timeline", () => []],
   ["services", () => [], decodeRemoteService],
   ["apps", () => [], decodeRemoteTool],
-  ["tunnels", () => [], decodeRemoteTool]
+  ["tunnels", () => [], decodeRemoteTool],
+  ["listed_kinds", () => []],
+  ["endable_kinds", () => []],
+  ["lock_error", () => ""]
 ];
 function decodeRemoteAccess(body) {
   return decodeWith(body, "RemoteAccess", REMOTEACCESS_FIELDS);
@@ -8123,7 +8126,8 @@ var NetworkRemote = class extends Namespace {
     ];
     return this.change(op("shields.network.remote_settings"), Object.fromEntries(fields2.filter(([, value]) => value !== void 0)));
   }
-  /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. */
+  /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. Refused on Linux,
+   * where it ends none yet: `block` its address instead. */
   endSession(sessionId) {
     return this.change(op("shields.network.end_session"), { session_id: sessionId });
   }

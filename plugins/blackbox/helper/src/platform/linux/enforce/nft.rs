@@ -8,9 +8,10 @@
 //! - **Cut malicious connections** — `cut4/6`: the same both ways, and their open sockets and
 //!   connection-tracking entries ended ([`kill_states`]);
 //! - **SSH lockdown** — `ssh_allow4/6`: SSH in (TCP 22) from anywhere but this machine and the
-//!   allowed sources gets a reset;
-//! - **Lock remote access** — the remote-access ports ([`REMOTE_PORTS`]) refused to everyone but
-//!   this machine itself, ahead of SSH lockdown's allow list (the lock always wins);
+//!   allowed sources gets a reset, a session open from elsewhere too;
+//! - **Lock remote access** — the remote-access ports ([`REMOTE_PORTS`]) refuse every NEW connection
+//!   but this machine's own and, for SSH, those from the sources SSH lockdown allows. Sessions already open stay open
+//!   (LES-208: the person who locks may be on one); ending one is an action of its own;
 //! - **Blocked addresses** — `remote_block4/6`: refused inbound entirely.
 //!
 //! Each apply replaces the whole table in ONE `nft -f -` transaction (create, delete, create:
@@ -72,6 +73,9 @@ pub const REFUSE_TCP_WITH: &str = "reject with tcp reset";
 pub const REFUSE_OTHER: &str = "reject with icmpx admin-prohibited";
 /// What the inbound threat / cut drops match first: not loopback (see the module doc).
 pub const FROM_OUTSIDE: &str = "iif != \"lo\"";
+/// A connection's first packet. WHY the flags, not `ct state new`: the kernel may only start tracking connections with the
+/// rule that asks, so a session already open would read as new (LES-208).
+const NEW_CONNECTION: &str = "tcp flags & (syn | ack) == syn";
 /// The table's named counters, one per kind of rule.
 pub const COUNTERS: [&str; 8] = ["threats_out", "threats_in", "cut_out", "cut_in", "remote_block", "remote_lock", "ssh_lockdown", "endpoints_out"];
 /// What the counters held before the table was last replaced (reset by a replacement).
@@ -137,7 +141,9 @@ fn rules(filter: &Filter) -> (Vec<String>, Vec<String>) {
         input.push("ip6 saddr @remote_block6 counter name remote_block drop".to_string());
     }
     if filter.remote_lock {
-        input.push(format!("iif != \"lo\" tcp dport {REMOTE_PORTS} counter name remote_lock reject with tcp reset"));
+        // SSH's port is left to SSH lockdown's own rules below when they are on: its allowed addresses keep SSH.
+        let ports = if filter.ssh_allow.is_some() { REMOTE_PORTS.replace(" 22,", "") } else { REMOTE_PORTS.to_string() };
+        input.push(format!("iif != \"lo\" tcp dport {ports} {NEW_CONNECTION} counter name remote_lock reject with tcp reset"));
     }
     for (on, set) in [(filter.threats.is_some(), "threats"), (filter.cut.is_some(), "cut")] {
         if on {
@@ -335,6 +341,10 @@ pub fn kill_states(ip: &IpAddr) -> Result<u64, String> {
 }
 
 #[cfg(test)]
+#[path = "nft_lock_tests.rs"]
+mod lock_tests;
+
+#[cfg(test)]
 pub(super) mod tests {
     use super::*;
 
@@ -392,12 +402,13 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_lock_and_blocks_come_before_ssh_lockdowns_allow_list_and_lists_split_by_family() {
+    fn blocks_come_first_the_lock_leaves_ssh_to_ssh_lockdown_and_lists_split_by_family() {
         let text = ruleset(&every_protection());
         let blocked = text.find("ip saddr @remote_block4 counter name remote_block drop").unwrap();
-        let lock = text.find("iif != \"lo\" tcp dport { 22, 3389").unwrap();
+        let lock = text.find("iif != \"lo\" tcp dport { 3389, 5900-5903, 21115-21119, 5938, 7070 } tcp flags").unwrap();
         let ssh = text.find("ip saddr != @ssh_allow4").unwrap();
-        assert!(blocked < lock && lock < ssh, "the lock wins over the SSH allow list");
+        assert!(blocked < lock && blocked < ssh, "a blocked address stays refused whole");
+        assert!(ruleset(&Filter { remote_lock: true, ..Default::default() }).contains("tcp dport { 22, 3389, "), "without SSH lockdown the lock closes SSH");
         assert!(text.contains("set threats4 { type ipv4_addr; flags interval; auto-merge; elements = { 203.0.113.7 } }"), "once");
         assert!(text.contains("set threats6 { type ipv6_addr; flags interval; auto-merge; elements = { 2001:db8::7 } }"));
         assert!(text.contains("elements = { 192.168.1.0/24, 192.168.1.5 }") && text.contains("elements = { fd00::/8 }"));

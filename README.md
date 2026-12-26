@@ -984,23 +984,23 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,145 Python files, 171,902 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
+1,146 Python files, 172,148 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 217 | 30,997 | `████████████████████` |
-| `kernel/` | 155 | 20,847 | `█████████████` |
+| `shields/` | 217 | 31,064 | `████████████████████` |
+| `kernel/` | 155 | 20,848 | `█████████████` |
 | `detection/` | 90 | 15,649 | `██████████` |
 | `curate/` | 88 | 14,848 | `██████████` |
-| `agent_hooks/` | 67 | 13,335 | `█████████` |
+| `agent_hooks/` | 67 | 13,379 | `█████████` |
 | `community/` | 73 | 11,032 | `███████` |
-| `engine/` | 66 | 9,823 | `██████` |
-| `ruleset/` | 49 | 9,239 | `██████` |
-| `dashboard/` | 70 | 8,670 | `██████` |
-| `sdk/` | 70 | 8,557 | `██████` |
+| `engine/` | 66 | 9,835 | `██████` |
+| `ruleset/` | 49 | 9,240 | `██████` |
+| `dashboard/` | 71 | 8,764 | `██████` |
+| `sdk/` | 70 | 8,561 | `██████` |
 | `sync/` | 43 | 7,541 | `█████` |
 | `setup/` | 23 | 3,229 | `██` |
-| `attach/` | 17 | 3,110 | `██` |
+| `attach/` | 17 | 3,133 | `██` |
 | `guard/` | 20 | 2,883 | `██` |
 | `audit/` | 15 | 2,565 | `██` |
 | `approvals/` | 15 | 2,027 | `█` |
@@ -1147,7 +1147,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>ruleset/</code></b> · 49 files · 9,239 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
+<summary><b><code>ruleset/</code></b> · 49 files · 9,240 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
 
 | File | What it does |
 |---|---|
@@ -1204,7 +1204,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 217 files · 30,997 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 217 files · 31,064 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1584,7 +1584,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>dashboard/</code></b> · 70 files · 8,670 lines · The loopback web UI and its API.</summary>
+<summary><b><code>dashboard/</code></b> · 71 files · 8,764 lines · The loopback web UI and its API.</summary>
 
 | File | What it does |
 |---|---|
@@ -1638,6 +1638,7 @@ Click a module to open its file list.
 | `settings_routes/__init__.py` | The person's Blackbox settings: ``GET /api/settings`` (the detection policy with its defaults, the shields' |
 | `shields_routes/__init__.py` | The dashboard's side of shields: the settings each shield adds, and ``GET /api/shields`` |
 | `shields_routes/api_routes.py` | ``GET`` / ``POST /api/shields/{shield_id}/api/{name}`` — a shield's own endpoints |
+| `shields_routes/plan_graph.py` | What the root helper's network plan knows of the threat graph, read beside the helper's requests, never inside one |
 | `shields_routes/viewer_cards.py` | ``GET /api/shields``'s cards as the dashboard's read-only view reads them |
 | `sync_meter/__init__.py` | The dashboard's verified-sync meter route: ``GET /api/verified-sync``, one cached reading per |
 | `sync_meter/lookup_alarm.py` | The finding that says the threat graph cannot answer — never silent, never a flood |
@@ -1662,7 +1663,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>attach/</code></b> · 17 files · 3,110 lines · Finds every local agent and wires protection into it.</summary>
+<summary><b><code>attach/</code></b> · 17 files · 3,133 lines · Finds every local agent and wires protection into it.</summary>
 
 | File | What it does |
 |---|---|
@@ -1818,7 +1819,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 155 files · 20,847 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 155 files · 20,848 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -1981,7 +1982,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>agent_hooks/</code></b> · 67 files · 13,335 lines</summary>
+<summary><b><code>agent_hooks/</code></b> · 67 files · 13,379 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2036,7 +2037,7 @@ Click a module to open its file list.
 | `protect/identity.py` | Which instance a hook event belongs to — the runner's sibling (standard |
 | `protect/judge_apart.py` | The runner's processes: an answer to a tool call that nothing in the call can keep back, and the judgement in a |
 | `protect/judge_here.py` | The hook runner's answer IN TIME: the dashboard first, then the installed plugin's own |
-| `protect/own_files.py` | Hooks that are files of Blackbox's own: Copilot CLI's hooks file, Cline's per-event scripts |
+| `protect/own_files.py` | Hooks that are files of Blackbox's own: Copilot CLI's hooks file, Cline's per-event scripts, OpenCode's plugin. Nothing |
 | `protect/platform/linux.py` | Who listens on a loopback TCP port, on Linux: the hook runner's check that the dashboard it asks |
 | `protect/platform/macos.py` | macOS: who holds a loopback socket, and when a process started — read from the kernel (libproc, sysctl) |
 | `protect/recorder.py` | The bookkeeping of hook events, done after the agent has its answer |
@@ -2130,7 +2131,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>engine/</code></b> · 66 files · 9,823 lines</summary>
+<summary><b><code>engine/</code></b> · 66 files · 9,835 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2248,7 +2249,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sdk/</code></b> · 70 files · 8,557 lines</summary>
+<summary><b><code>sdk/</code></b> · 70 files · 8,561 lines</summary>
 
 | File | What it does |
 |---|---|

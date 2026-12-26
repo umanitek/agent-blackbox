@@ -77,7 +77,8 @@ def test_a_flagged_action_says_it_was_not_stopped():
 def test_asking_for_root_and_running_as_root_have_their_own_words():
     asked = wording.finding(_finding("agent:elevation-request", decision="flag", source="custom", severity="high"))
     assert asked.kind == "elevation-request" and asked.title == "Claude Code asked for administrator rights"
-    assert "Blackbox let it run and recorded it" in asked.body
+    # Written as the agent asks: whether the sandbox holds the command for the person's answer is not known yet (BB-365).
+    assert asked.body == "Claude Code in payments used a command that asks for root (sudo). Blackbox recorded it."
     root = wording.finding(_finding("agent:running-as-root", decision="flag", source="custom", fields={"session": "claude-code:bbbb"},
                                     session_id=""))
     assert root.kind == "running-as-root" and root.level == "critical" and root.instance == "claude-code:bbbb"

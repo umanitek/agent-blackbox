@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Any, Iterable, TypedDict
 
 from ..kernel.config import load_blackbox_config, settings_known
-from . import declined, hermes_homes, openclaw_bridge, openclaw_discovery, plugin_copy, serial
+from . import declined, entry_record, hermes_homes, openclaw_bridge, openclaw_discovery, plugin_copy, serial
+from .entry_watch import WATCH
 from .sweep import Target, attach_all, is_attached, set_protection
 
 logger = logging.getLogger(__name__)
@@ -100,10 +101,11 @@ def protect_automatically(targets: Iterable[Target]) -> list[dict[str, Any]]:
     for kind, target in sorted(targets):
         # Asked BEFORE attaching: "not already" in the attach row also means "its entry was
         # rewritten" (OpenClaw rewrites its own config; the entry is then put back), and an
-        # agent that was protected all along must not be announced as newly protected.
-        was_protected = is_attached(kind, target)
+        # agent that was protected all along must not be announced as newly protected. One whose entry
+        # was just taken out is on record: that is said as a removal (entry_watch).
+        was_protected = is_attached(kind, target) or declined.key(kind, target) in entry_record.known()
         try:
-            row = dict(set_protection(kind, target, True) or {})
+            row = WATCH.attach_again(kind, target, lambda: set_protection(kind, target, True))
         except Exception as exc:   # health: allow BLE001 -- one agent's broken config never stops the sweep
             logger.warning("blackbox rescan: attach %s %s raised: %s", kind, target, exc)
             continue

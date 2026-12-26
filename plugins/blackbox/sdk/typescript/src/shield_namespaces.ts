@@ -80,7 +80,8 @@ export class NetworkRemote extends Namespace {
       ["brute_force_block_minutes", options.blockMinutes]];
     return this.change(op("shields.network.remote_settings"), Object.fromEntries(fields.filter(([, value]) => value !== undefined)));
   }
-  /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. */
+  /** End a live remote session (its `RemoteSession.id`): at once, the system protection helper ends it. Refused on Linux,
+   * where it ends none yet: `block` its address instead. */
   endSession(sessionId: string): Promise<Change<m.SessionEndRequested>> {
     return this.change(op("shields.network.end_session"), { session_id: sessionId });
   }
