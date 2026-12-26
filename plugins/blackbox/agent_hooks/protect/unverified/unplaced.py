@@ -32,6 +32,12 @@ def apart(event: Mapping[str, Any], process: tuple[int, float]) -> dict[str, Any
     return {**event, FIELD: process, "session": _SESSION + str(event.get("session") or ""), "sandboxed": False, "sandbox_profile": ""}
 
 
+def own_session(event: Mapping[str, Any]) -> str:
+    """The session *event*'s agent named, whether or not :func:`apart` moved the event to one of its own."""
+    session = str(event.get("session") or "")
+    return session.removeprefix(_SESSION) if FIELD in event else session
+
+
 def remember(agent: dict[str, Any], now: float) -> None:
     """Count one such event in *agent*'s state row (never its ``last_event`` or ``events``)."""
     row = agent.get(_STATE) if isinstance(agent.get(_STATE), dict) else {}
@@ -48,4 +54,4 @@ def recent(agent: Mapping[str, Any], name: str, seconds: float) -> str:
             "Start it from a new terminal window instead.")
 
 
-__all__ = ["FIELD", "apart", "recent", "remember"]
+__all__ = ["FIELD", "apart", "own_session", "recent", "remember"]

@@ -19,12 +19,13 @@ import os
 import subprocess
 import sys
 
-from blackbox.models import Verdict
+from blackbox.models import Finding, Verdict
 from blackbox.testing import FakeEngine
 
 page_sample = sys.argv[1]
+finding = Finding(id="f-1", category="fileaccess", severity="critical", title="Access to a user-protected path")
 with FakeEngine() as engine:
-    engine.script_check(Verdict(decision="block", message="Blocked: this downloads a script and runs it straight away."))
+    engine.script_check(Verdict(decision="flag", findings=(finding,)))
     environment = {**os.environ, "BLACKBOX_HOME": str(engine.home)}
     subprocess.run([sys.executable, page_sample], env=environment, check=True, timeout=60)
 ```
@@ -38,7 +39,8 @@ import { FakeEngine } from "@umanitek/blackbox/testing";
 const pageSample = process.argv[2]!;
 const engine = await FakeEngine.start();
 try {
-  engine.scriptCheck({ decision: "block", checked: true, message: "Blocked: this downloads a script and runs it straight away." });
+  const finding = { id: "f-1", category: "fileaccess", severity: "critical", title: "Access to a user-protected path" };
+  engine.scriptCheck({ decision: "flag", checked: true, findings: [finding] });
   const child = spawn(process.execPath, [...process.execArgv, pageSample], {
     stdio: "inherit",
     env: { ...process.env, BLACKBOX_HOME: engine.home },
@@ -57,8 +59,8 @@ python run_with_test_engine.py quickstart.py      # or: node run_with_test_engin
 
 <!-- output: run_with_test_engine -->
 ```text
-block
-Blocked: this downloads a script and runs it straight away.
+flag
+critical: Access to a user-protected path
 ```
 
 Change the scripted verdict to try another answer. In your own tests, you can skip the second
@@ -143,6 +145,9 @@ read, retried once: audit
 
 It answers checks with the verdict you script; it does not judge actions. Test your own logic
 with it, not Blackbox's rules.
+
+It takes an ask for any permission name, from any program. Blackbox takes one only from code an agent runs, for a
+permission that is set to ask ([An agent asks for a permission](permissions.md#an-agent-asks-for-a-permission)).
 
 It serves every operation of the API but three. The ones with a behaviour of their own are listed in `OWN`; every
 other one answers the spec's example (every field, empty values) until you script it with `answer()`, never real

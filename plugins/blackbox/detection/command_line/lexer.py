@@ -46,7 +46,6 @@ from __future__ import annotations
 import functools
 import itertools
 import re
-
 from . import quoted, unread
 from ..command_line import commands_of
 
@@ -356,6 +355,7 @@ def _choices(word: str, groups: dict[int, tuple[int, list[int]]], at: int, depth
     return out
 
 
+@unread.once_a_judgement()
 @functools.lru_cache(maxsize=8)
 def _lexed(command: str) -> tuple[tuple[str, ...], bool, bool]:
     """(words, a brace group left unexpanded, a ``$'…'`` not decoded); a ``;`` between commands split on their own."""

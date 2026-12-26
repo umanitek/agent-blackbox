@@ -10,7 +10,7 @@
 |---|---|
 | `kind` | what happened (below) |
 | `summary` | one line for the person |
-| `ref` | the id of what it is about (for a finding, the finding's id) |
+| `ref` | the id of what it is about (for a finding, the id of the rule that matched: the same every time that rule matches) |
 | `at` | when, in seconds since 1970 |
 | `cursor` | the event's place in the log: keep it to carry on from there later |
 | `outcome` | how an `ask.answered` or `approval.done` closed (see below); "" on every other kind |
@@ -19,7 +19,7 @@
 
 | Kind | When | `ref` | Who sees it |
 |---|---|---|---|
-| `finding` | a new finding is written | the finding's id | the person's programs; an agent its own |
+| `finding` | a new finding is written | the matched rule's id | the person's programs; an agent its own |
 | `ask.waiting` | an agent asks for a permission | the ask's id | the person's programs; that agent's own session |
 | `ask.answered` | that ask closed: the person answered it, or nobody did in time | the ask's id | the same |
 | `approval.waiting` | a change is held for the person | the approval's id | the person's programs only |
@@ -37,6 +37,9 @@ it close. The event's `outcome` says how:
 | `approval.done` | `denied` | the person denied it |
 | `approval.done` | `expired` | nobody answered in time: the change is not applied |
 | `approval.done` | `dropped` | more changes were waiting than Blackbox keeps, and this was the oldest: it is not applied |
+
+Do not use `ref` to drop repeats: two findings of the same rule carry the same `ref`, so you would lose the second
+one. Each event has its own `cursor`: use that to tell events apart.
 
 An ask's summary names only the agent and the permission. Read the ask itself (`bb.permissions.asks.list()`) or the
 held change (`bb.approvals.get(id)`) for the rest. Write your code so it ignores a kind or an outcome it does not

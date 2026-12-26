@@ -22,7 +22,7 @@ from typing import Any, Mapping, Optional
 
 from ..audit import SANDBOX_RECORDER, UNIDENTIFIED_RECORDER, protection_log
 from ..kernel import constants, persistence_places, threat_ids
-from ..kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
+from ..kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, NOT_VERIFIED, NOT_VERIFIED_SAID
 from .model import Notice
 
 ELEVATION_ID = "agent:elevation-request"
@@ -297,9 +297,8 @@ def finding(row: Mapping[str, Any]) -> Optional[Notice]:
         return Notice(id=key, kind="protected-mention", level="warning", title=f"A prompt to {name} names something you protect",
                       body=f"A prompt{_where(project)} names an item you protect. The prompt itself opened nothing. "
                            "File Shield refuses an agent that reaches for the item, and tells you when it does.", **common)
-    what = WHAT.get(str(row.get("category") or ""), "did something Blackbox watches for")
-    why = WHY.get(str(row.get("source") or ""), "a Blackbox rule covers it")
-    what, why = _reason(row, what, why)
+    what, why = _reason(row, WHAT.get(str(row.get("category") or ""), "did something Blackbox watches for"),
+                        WHY.get(str(row.get("source") or ""), "a Blackbox rule covers it"))
     if persistence_places.is_startup_item(identifier):
         what, why = "tried to leave something that starts by itself later", "nothing an agent leaves may run outside its checks"
     if threat_ids.is_self_protection(identifier):
@@ -317,11 +316,12 @@ def finding(row: Mapping[str, Any]) -> Optional[Notice]:
                       body=f"{subject}{_where(project)} installed a package on the threat list ({why}). "
                            + (str(row.get("advice") or "")[:400] or "Remove it, and check what its install scripts changed."),
                       **common)
+    mark, said = (" (not verified)", f" {NOT_VERIFIED_SAID}") if row.get(NOT_VERIFIED) else ("", "")
     if stopped:
-        return Notice(id=key, kind="stopped", level="critical" if severity == "critical" else "warning",
-                      title=f"Blackbox stopped {name}", body=f"{subject}{_where(project)} {what}. Stopped by Blackbox: {why}.", **common)
-    return Notice(id=key, kind="flagged", level=_LEVEL.get(severity, "info"), title=f"Blackbox flagged {name}",
-                  body=f"{subject}{_where(project)} {what}. Flagged, not stopped: {why}.", **common)
+        return Notice(id=key, kind="stopped", level="critical" if severity == "critical" else "warning", title=f"Blackbox stopped {name}{mark}",
+                      body=f"{subject}{_where(project)} {what}. Stopped by Blackbox: {why}.{said}", **common)
+    return Notice(id=key, kind="flagged", level=_LEVEL.get(severity, "info"), title=f"Blackbox flagged {name}{mark}",
+                  body=f"{subject}{_where(project)} {what}. Flagged, not stopped: {why}.{said}", **common)
 
 
 def _instance_common(row: Mapping[str, Any]) -> dict[str, Any]:

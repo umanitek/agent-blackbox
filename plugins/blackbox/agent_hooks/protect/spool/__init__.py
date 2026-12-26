@@ -13,11 +13,11 @@ dashboard's observer look every few seconds, records them.
 Security, said plainly: the spool folder is one the sandbox leaves writable, so the agent can
 write, change or delete files in it. Therefore:
 
-* nothing in a spooled file is trusted: each event is judged again here by the same checks
-  (``events.judge``) and only the decision the agent was TOLD and the mode it was made in are kept from
-  the file — a refusal stays a refusal ("allowed then, refused now" is recorded as too late: the action
-  ran), and the mode of NOW changes neither what refused it nor what was let pass (:func:`_mode`); a mode
-  that would not have refused what was refused is not believed (:func:`_judged`). A forged
+* a note about a call the dashboard was asked about counts only when that call's own hook signed it (:mod:`..late_calls`);
+* any other is marked ``NOT_VERIFIED`` wherever a person reads it, and nothing in it is trusted: each event is judged again here by the same checks
+  (``events.judge_here``) and only the decision the agent was TOLD and the mode it was made in are kept from the file — a refusal
+  stays a refusal ("allowed then, refused now" is recorded as too late: the action ran), the mode of NOW changes neither what
+  refused it nor what was let pass and a mode that would not have refused it is not believed (:mod:`.judged_again`). A forged
   file can at most make Blackbox record a judgement of a call the agent could have made anyway;
   nothing of it leaves the machine (agent-hook findings are never shared);
 * a refusal's journal mark whose file is gone before the replay read it is itself recorded, as a
@@ -44,17 +44,16 @@ import re
 import stat
 import threading
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional
 
-from ....kernel import action_context, constants
+from ....kernel import constants
 from ....kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
 from ....kernel.bounded_files import read_json_object, write_json_object
-from ....kernel.config import Mode
+from .. import late_calls
 from ..judge_here import JOURNAL_TAG, MAX_SPOOLED, MAX_SPOOLED_BYTES, NOT_CHECKED_IN_TIME, UNSPOOLED
-
-if TYPE_CHECKING:
-    from .. import events
+from .judged_again import judged_again
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +76,8 @@ NOT_READ_EVENT = "hook_marks_not_read"
 MAX_REMOVED_FINDINGS = 20
 #: How many replayed names are remembered (a journal mark may be read after its file was replayed).
 MAX_REMEMBERED = 4 * MAX_SPOOLED
+#: How many of the newest audit rows are looked at for a call its hook recorded itself.
+ROWS_LOOKED_AT = 5000
 #: What a refusal made while the dashboard was away says when its own message is not known.
 AWAY_MESSAGE = "Blackbox refused this action while its dashboard was not running."
 _lock = threading.Lock()
@@ -165,35 +166,23 @@ def _take(where: Folder, name: str) -> Optional[dict[str, Any]]:
     return entry if isinstance(entry, dict) and isinstance(entry.get("body"), dict) else None
 
 
-def _mode(entry: dict[str, Any], refused: bool) -> str:
-    """The mode a spooled event is judged again in: the one it was decided in. WHY (BB-356, BB-289): judged in the mode
-    of now, a refusal made in Block named no reason once the person had switched to Audit, so it never reached the
-    protection log; and a call Audit let pass was told, in Block, as one Blackbox could not stop in time.
-    No mode in the note (an older hook's, or a call not checked in time): a refusal is read as Block's, so what was found
-    in it is named; anything else in the mode of now ("")."""
-    said = entry.get("mode")
-    if said in list(Mode):   # the note is the agent's to write: one of the two modes, or nothing
-        return str(said)
-    return Mode.BLOCK.value if refused else ""
-
-
-def _judged(entry: dict[str, Any], refused: bool) -> Optional[events.Judged]:
-    """A spooled event judged again, in the mode it was decided in; None when there is nothing to record.
-
-    WHY a *refused* one that mode lets pass is judged once more in Block: the note is the agent's to write, and one word
-    changed in it ("block" to "audit") would take its refusal off the protection log. No mode refuses less than Audit, so the
-    note's mode was not the one it was refused in. The second judgement goes without the call's id, or it is
-    taken for the call just answered and nothing is recorded; the row keeps the id.
-    Judged as the hook judged it (``judge_here``): the call ended long ago, so the person is never asked to allow it."""
-    from .. import events   # late: events imports the guard
-    body, mode = entry["body"], _mode(entry, refused)
-    with action_context.decided_in(mode):
-        _answer, judged = events.judge_here(body)
-    if judged is None or judged.blocked or not refused or mode == Mode.BLOCK.value:
-        return judged
-    with action_context.decided_in(Mode.BLOCK.value):
-        _answer, again = events.judge_here({**body, "tool_call_id": ""})
-    return judged if again is None else replace(again, event={**again.event, "tool_call_id": judged.event["tool_call_id"]})
+def _record_due() -> None:
+    """The engine's late answers no hook record came for, but one a hook wrote into the audit itself (outside the sandbox).
+    Each is a job of its own, so one that fails loses no other; while the audit can not be read they all stay held."""
+    waited = late_calls.due()
+    if not waited:
+        return
+    from .. import events, recorder   # late: events imports the guard
+    from .... import audit   # late: only when something waited
+    rows = audit.read_audit(limit=ROWS_LOOKED_AT)
+    written = {(row.get("framework"), row.get("event"), (row.get("detail") or {}).get("tool_call_id")) for row in rows}
+    for judged in waited:
+        event = judged.event
+        # A row of an unsigned note is no record of this call: another program could have left it to hide this one.
+        unsigned = late_calls.settled(event, own=False) and not late_calls.settled(event, own=True)
+        if unsigned or (event["agent"], events.AUDIT_EVENT[event["event"]], event["tool_call_id"]) not in written:
+            recorder.submit(partial(events.bookkeep, judged))
+        late_calls.done(judged)
 
 
 def _record(entry: dict[str, Any]) -> bool:
@@ -203,9 +192,9 @@ def _record(entry: dict[str, Any]) -> bool:
         # mutes that hour's real alert for the same cause. The hook's own news comes over its proven connection instead.
         logger.warning("blackbox: a spooled note claiming Blackbox does not work was dropped: only the hook's own connection carries that")
         return False
-    refused = entry.get("late") is True or entry.get("decided") == "block"
+    refused = entry.get("late") is True or entry.get("decided") == "block"   # what the agent was told
     try:
-        judged = _judged(entry, refused)
+        judged = judged_again(entry, refused)
     except ValueError:
         return False   # not an event: nothing to record
     if judged is None:
@@ -310,12 +299,17 @@ def replay() -> int:
     many events were recorded. Fail-open: 0 on any error. Nothing without a Blackbox home."""
     if not constants.blackbox_home().is_dir():
         return 0
-    try:
-        with _lock:
-            return _replay()
-    except Exception:   # health: allow BLE001 -- fail open: the observer's look goes on without the spool
-        logger.warning("blackbox: the hook spool could not be replayed", exc_info=True)
-        return 0
+    recorded = 0
+    with _lock:
+        try:
+            recorded = _replay()
+        except Exception:   # health: allow BLE001 -- fail open: the observer's look goes on without the spool
+            logger.warning("blackbox: the hook spool could not be replayed", exc_info=True)
+        try:   # its own step: a spool that can not be read never keeps a held call waiting
+            _record_due()
+        except Exception:   # health: allow BLE001 -- fail open: they stay held for the next look
+            logger.warning("blackbox: the calls answered too late could not be recorded yet", exc_info=True)
+    return recorded
 
 
 def _replay() -> int:
@@ -328,8 +322,11 @@ def _replay() -> int:
         try:
             names = sorted(name for name in os.listdir(where) if _NAME.match(name))[:MAX_SPOOLED]
             for name in names:
-                entry = _take(where, name)
-                recorded += bool(entry and _record(entry))
+                try:   # one bad note never ends the look: the marks read above are read only once
+                    entry = _take(where, name)
+                    recorded += bool(entry and _record(entry))
+                except Exception:   # health: allow BLE001 -- fail open: the other notes and the marks are still recorded
+                    logger.warning("blackbox: a spooled note could not be recorded whole", exc_info=True)
         finally:
             if isinstance(where, int):
                 os.close(where)

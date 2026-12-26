@@ -74,8 +74,7 @@ _CAN_NAME_A_PLACE = re.compile(
 
 
 def start_folder() -> str:
-    """The folder a command is read from (the first *folder*): where the call runs, else :data:`START_FOLDER`.
-    WHY (KI-706): read from home, a project's own ``.claude/settings.json`` was taken for Blackbox's."""
+    """Where the call runs, else :data:`START_FOLDER`. WHY: from home, a project's own ``.claude`` read as Blackbox's (KI-706)."""
     return action_context.working_folder() or START_FOLDER
 
 
@@ -84,6 +83,7 @@ def _at_start(folder: str) -> bool:
     return folder == start_folder()
 
 
+@guard_places.once_a_judgement
 def worth_reading(line: str, folder: str) -> bool:
     """True when *line* could name a guarded place: a path-like sign; once the folder is known, a path that climbs
     out of it (``../.claude``); after a ``cd``, a folder in or above one; from the start, a folder inside one, or an
@@ -187,6 +187,7 @@ def _named_places(words: list[str], folder: str) -> int:
 _MAY_SPELL_A_HOME_PLACE = re.compile(r"^(?:\.|[^/]+/)")
 
 
+@guard_places.once_a_judgement
 def _reached(word: str, folder: str) -> str:
     """The guarded path *word*, run in *folder*, reaches (as written, or where a link really leads),
     or "". WHY a link is followed only for a relative name that spells a guarded place from home: a
@@ -209,8 +210,7 @@ def _judged_path(word: str, folder: str) -> str:
     return _reached(word, folder) or _place(word, folder)
 
 
-def _reaches(word: str, folder: str) -> bool:
-    return bool(_reached(word, folder))
+def _reaches(word: str, folder: str) -> bool: return bool(_reached(word, folder))
 
 
 def _git_rewrites_a_checkout(rest: list[str], folder: str) -> bool:
@@ -297,6 +297,7 @@ def _only_reads(name: str, rest: list[str]) -> bool:
     return name in READ_ONLY
 
 
+@guard_places.once_a_judgement
 def line_changes_a_place(line: str, folder: str) -> tuple[bool, str]:
     """``(changes, folder)``: whether *line*, run in *folder*, does more to a guarded place than read it; and the next line's folder."""
     words = shell_words.with_variables(shell_words.words(line))
@@ -356,7 +357,6 @@ def _awk_writes_a_place(rest: list[str], folder: str) -> bool:
 
 def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], folder: str, line: str) -> bool:
     """True when one simple command (*name* with words *rest*) changes a guarded place.
-
     Judging a persistence place (``guard_places.STARTS`` / ``PROGRAMS``) the program run is not
     one of the places it names (``/opt/homebrew/bin/git status``), and a folder that only HOLDS
     one is not reached (deleting ``~/.ssh`` leaves nothing that starts by itself)."""

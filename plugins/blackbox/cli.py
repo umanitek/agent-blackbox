@@ -85,7 +85,7 @@ def setup_cli(parser: argparse.ArgumentParser) -> None:
 def _add_attach_parsers(sub) -> None:
     add_attach_parsers(sub)
     sub.choices["attach"].set_defaults(func=_cmd_attach, stop_new_agents=stop_new_agents)
-    sub.choices["detach"].set_defaults(find_coding_agents=_coding_agents)
+    sub.choices["detach"].set_defaults(find_coding_agents=_coding_agents, note_detached=audit.protection_log.note_detached)
 
 
 def _coding_agents() -> attach.CodingAgents:

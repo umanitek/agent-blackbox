@@ -18,7 +18,7 @@ from __future__ import annotations
 import pytest
 
 from plugins.blackbox import guard
-from plugins.blackbox.detection.paths import guard_places
+from plugins.blackbox.detection.command_line import globs
 
 LITERAL = ("rm ~/.hermes/blackbox/config.yaml", "rm -rf ~/.hermes/blackbox")
 GLOBBED = (
@@ -69,8 +69,8 @@ def test_a_glob_that_names_nothing_of_blackbox_s_is_not_refused(project, command
 def test_a_bare_star_part_of_a_guarded_pattern_spans_folders():
     """A guarded pattern's bare ``*`` part (``/*/.claude/settings.json``: a project at any depth) keeps
     the meaning it was written with; a single ``*`` in a word stays one folder."""
-    assert guard_places.overlaps("/Users/x/work/proj/.claud?/settings.json", "/*/.claude/settings.json")
-    assert guard_places.overlaps("/Users/x/**/settings.json", "/*/.claude/settings.json")
-    assert not guard_places.overlaps("/Users/x/*.yaml", "/Users/x/.hermes/config.yaml")
+    assert globs.overlaps("/Users/x/work/proj/.claud?/settings.json", "/*/.claude/settings.json")
+    assert globs.overlaps("/Users/x/**/settings.json", "/*/.claude/settings.json")
+    assert not globs.overlaps("/Users/x/*.yaml", "/Users/x/.hermes/config.yaml")
     for unrelated in ("/Users/x/*.yaml", "/Users/x/project/build*", "/Users/x/src/*.ts"):
-        assert not guard_places.overlaps(unrelated, "/*/.claude/settings.json"), unrelated
+        assert not globs.overlaps(unrelated, "/*/.claude/settings.json"), unrelated

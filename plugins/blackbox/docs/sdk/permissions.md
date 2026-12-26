@@ -12,13 +12,22 @@ all agents. This page covers three things that fit together:
 
 Code an agent runs cannot change its own permissions. It can ask, and the person answers.
 
+Two things must be true, or the ask is refused:
+
+- **An agent runs the code.** Save the sample as `ask.py` (or `ask.ts`) and tell your agent, for example Claude Code,
+  to run `python ask.py` (or `node ask.ts`). Run it yourself and it ends in [`NotAuthorized`](errors/not_authorized.md):
+  Blackbox takes an ask only from a program that one of your agents started.
+- **The permission is set to ask for that agent.** `bb.permissions.list()` gives each permission's name and setting.
+  One that is already allowed or blocked is not asked for, and ends in [`InvalidRequest`](errors/invalid_request.md).
+  `open-apps` (opening files in apps) is set to ask on a new install.
+
 <!-- sample: python/guides/ask_permission.py -->
 ```python
 import blackbox
 
 bb = blackbox.connect(as_agent=True)
 
-ask = bb.permissions.asks.request("network-outbound", what="fetch the docs", reason="to read the install guide")
+ask = bb.permissions.asks.request("open-apps", what="open report.pdf, so you can read the result")
 print("asked for:", ask.capability)
 print("state:", ask.state)
 print("my open asks:", len(bb.permissions.asks.list().items))
@@ -30,7 +39,7 @@ import * as blackbox from "@umanitek/blackbox";
 
 const bb = await blackbox.connect({ asAgent: true });
 
-const ask = await bb.permissions.asks.request("network-outbound", { what: "fetch the docs", reason: "to read the install guide" });
+const ask = await bb.permissions.asks.request("open-apps", { what: "open report.pdf, so you can read the result" });
 console.log("asked for:", ask.capability);
 console.log("state:", ask.state);
 console.log("my open asks:", (await bb.permissions.asks.list()).items.length);
@@ -38,13 +47,14 @@ console.log("my open asks:", (await bb.permissions.asks.list()).items.length);
 
 <!-- output: ask_permission -->
 ```text
-asked for: network-outbound
+asked for: open-apps
 state: waiting
 my open asks: 1
 ```
 
-`what` says what the agent wants to do, and `reason` why, in words the person will read. Keep
-both short and honest: the person decides from them.
+`what` says what the agent wants to do and why. The person reads it before they answer, marked as the agent's own
+words. Keep it short and honest: the person decides from it. `reason` is accepted too, but Blackbox does not show it
+to the person yet, so put the why in `what`.
 
 ## Set and read permissions
 
@@ -65,7 +75,7 @@ These are the person's own programs' calls.
 | `bb.permissions.clear_open_place(...)` | `bb.permissions.clearOpenPlace(...)` | stop accepting such a place |
 | `bb.agents.sessions.stop_for_restart(instance)` | `bb.agents.sessions.stopForRestart(instance)` | stop an agent still running with its old permissions, so it restarts with the new ones |
 
-The permission names and every argument are in the [reference](reference/permissions.md).
+`bb.permissions.list()` gives the permission names. Every argument is in the [reference](reference/permissions.md).
 
 ## Held changes
 

@@ -95,7 +95,8 @@ FLAGGED = Verdict(decision="flag", message="This package is new; check it before
                   findings=(Finding(id="f-1", category="package", severity="medium",
                                     title="New package with few downloads"),))
 SCENARIOS: dict[str, Scenario] = {
-    "quickstart": Scenario(Verdict(decision="block", message="Blocked: this downloads a script and runs it straight away.")),
+    "quickstart": Scenario(Verdict(decision="flag", findings=(Finding(id="f-1", category="fileaccess", severity="critical",
+                                                                      title="Access to a user-protected path"),))),
     "connect_owner": Scenario(),
     "connect_agent": Scenario(),
     "check_command": Scenario(FLAGGED),

@@ -21,7 +21,7 @@ from ...permissions.egress_ports import LIVE_FOLDER
 from ..codex_start import SWITCH_ARGUMENTS
 from ..posix_scripts import ONCE_MINUTES, PROJECT_INDEX, RUN_INFIX, quote_shell, with_tools
 from .profile import EGRESS_BEGIN, EGRESS_END, EGRESS_PORT_MARK, PROFILE_SUFFIX, SANDBOX_EXEC
-from .launch import (LISTENING, env_sockets_script, exec_function, grants_script, keychains_script, own_sandbox_script,
+from .launch import (LISTENING, PRIVATE_SERVER, env_sockets_script, exec_function, grants_script, keychains_script, own_sandbox_script,
                      smart_ports_script, strict_home_script)
 from .sbpl import REFUSAL_TAG
 
@@ -168,7 +168,7 @@ t="$t
 (allow mach-lookup (global-name \\"{LAUNCH_CONTROL}\\"))
 (deny mach-lookup (global-name \\"{LAUNCH_PROBE_PREFIX}$n\\") (with no-report))"
 {env_sockets_script()}port=$(printf '%s\\n' "$r" | /usr/bin/sed -n 's/^{EGRESS_PORT_MARK}\\([0-9][0-9]*\\)$/\\1/p' | /usr/bin/head -n 1)
-{strict_home_script()}{keychains_script()}{smart_ports_script(listening, owner)}{grants_script(python)}{exec_function(python)}{own_sandbox_script(python)}if [ -z "$port" ]; then bb_codex open "$@"; bb_exec {SANDBOX_EXEC} -p "$t" "$@"; fi
+{strict_home_script()}{keychains_script()}{smart_ports_script(listening, owner)}{grants_script(python)}{exec_function(python)}{own_sandbox_script(python)}{PRIVATE_SERVER}if [ -z "$port" ]; then bb_codex open "$@"; bb_exec {SANDBOX_EXEC} -p "$t" "$@"; fi
 case $p in */profiles/*) l="${{p%/profiles/*}}/{LIVE_FOLDER}"; {{ /bin/mkdir -p "$l" && echo "$$" >>"$l/$port"; }} 2>/dev/null;; esac
 closed=""
 if {lsof} -nP -a -u "$(/usr/bin/id -u)" -iTCP:"$port" -sTCP:LISTEN -t >/dev/null 2>&1; then closed="{EGRESS_TAKEN}"

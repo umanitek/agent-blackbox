@@ -30,6 +30,7 @@ import sys
 
 from .....kernel import constants, persistence_places, protected_defaults
 from .....kernel.os_layout import machine_words
+from . import dev_ports
 from .model import TARGET_HOST, TARGET_ITEM, Mode, Never, Permission, Route
 
 LINUX = sys.platform.startswith("linux")
@@ -42,10 +43,12 @@ INTERNET_ELSEWHERE = "this system limits each agent's network its own way"
 #: "this Mac" / "this computer".
 THIS_MACHINE = machine_words()
 #: What an agent reaches while local services are allowed. WHY per OS: macOS's internet limit, on by default, closes every
-#: local port but the listed ones too (``platform/macos/egress_profile``); the Linux limit leaves them open (BB-341).
-LOCAL_SERVICES_COST = ("while the agent's internet is limited (the default) it reaches only the ports you list and Blackbox's "
-                       "dashboard; without that limit it can reach other programs listening on this Mac too. Listing a port lets agents "
-                       "reach whatever runs there" if MACOS else f"the agent can talk to anything listening on {THIS_MACHINE}")
+#: local port but the listed ones and a few dev-server ports too (``platform/macos/egress_profile``); the Linux limit leaves them open (BB-341).
+LOCAL_SERVICES_COST = ("while the agent's internet is limited (the default) it reaches only the ports you list, Blackbox's "
+                       f"dashboard and the usual ports of dev servers ({dev_ports.words()}). A dev-server port that another program holds "
+                       "when the agent starts stays closed; a program that starts there later can be reached. Without that limit "
+                       "the agent can reach other programs listening on this Mac too. Listing a port lets agents reach whatever "
+                       "runs there" if MACOS else f"the agent can talk to anything listening on {THIS_MACHINE}")
 
 BLOCK_ASK_ALLOW = (Mode.BLOCK, Mode.ASK, Mode.ALLOW)
 BLOCK_ALLOW = (Mode.BLOCK, Mode.ALLOW)

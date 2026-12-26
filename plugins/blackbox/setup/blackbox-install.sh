@@ -2567,8 +2567,9 @@ entry_check_command() {
         blackbox_unit_values_plain "$python" "$cache" "$script" >/dev/null || return 0
         printf '%s -X pycache_prefix=%s -P %s\n' "$python" "$cache" "$script"
     else
-        printf '[ ! -x %s ] || %s -X pycache_prefix=%s -P %s </dev/null || :\n' "$(shell_quoted "$python")" \
-            "$(shell_quoted "$python")" "$(shell_quoted "$cache")" "$(shell_quoted "$script")"
+        # Both are looked for again at each run: a rolled-back upgrade leaves this line and takes the check away.
+        printf '[ ! -x %s ] || [ ! -f %s ] || %s -X pycache_prefix=%s -P %s </dev/null || :\n' "$(shell_quoted "$python")" \
+            "$(shell_quoted "$script")" "$(shell_quoted "$python")" "$(shell_quoted "$cache")" "$(shell_quoted "$script")"
     fi
 }
 

@@ -70,7 +70,7 @@ def test_one_check_splits_and_walks_a_command_once_however_many_checks_ask(monke
     from plugins.blackbox.detection.paths import shell_files
 
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path))
-    lexer._lexed.cache_clear()
+    lexer._lexed.__wrapped__.cache_clear()
     shell_files._file_args.cache_clear()
     command = _padding(120_000) + "cat ~/.ssh/id_rsa"
     assert "fileaccess:terminal:user-protected" in _identifiers(command)

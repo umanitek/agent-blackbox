@@ -19,7 +19,6 @@ import os
 import socket
 import subprocess
 import sys
-from collections import OrderedDict
 from pathlib import Path
 
 import pytest
@@ -67,7 +66,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox.platform, "unavailable", lambda: None)
     monkeypatch.setattr(session_start, "_refusal", session_check.refusal)   # as api_routes.register wires it
     monkeypatch.setattr(session_start, "_listeners", [])
-    monkeypatch.setattr(events, "_answered", OrderedDict())   # no other test's answer for the same call
+    events._answered.clear()   # no other test's answer for the same call
     changes.reset()
     session_check.reset()
     yield home

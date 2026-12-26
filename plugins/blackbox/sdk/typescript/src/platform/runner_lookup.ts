@@ -7,6 +7,7 @@
  *   lookupInstalled(home)               // -> whether there is a lookup to ask at all
  *   runLookup(home, ["9700"])           // -> its answer (the last JSON line it printed), null when it could not tell
  *   await runLookupInTime(home, ["9700"], 5000)   // the same without blocking; TIMED_OUT when none answered by then
+ *   await askRunner(home, "verdict_here.py", ["…"], "{…}", 6500)   // another of the runner's files, given its input
  *
  * Never `/usr/bin/python3`: on a Mac without the developer tools that one opens an install dialog. null means could
  * not tell (no lookup, no answer in time, or an answer that is not JSON): the caller trusts nothing.
@@ -145,11 +146,16 @@ function onlyOurs(file: string, files: AccountLookups): boolean {
 /** Whether this home has the hook runner's lookup and an interpreter recorded to run it, all of them files only this
  * user or root can change (module doc). */
 export function lookupInstalled(home: string, files: AccountLookups = systemLookups()): boolean {
+  return fileInstalled(home, LOOKUP_FILE, files);
+}
+
+/** `lookupInstalled` for *file*, any one of the runner's files. */
+function fileInstalled(home: string, file: string, files: AccountLookups): boolean {
   const folder = path.join(home, "agent-hooks");
   const interpreter = recordedInterpreter(folder);
-  return !!interpreter && fs.existsSync(path.join(folder, LOOKUP_FILE))
-    && [folder, path.join(folder, LOOKUP_FILE), path.join(folder, RECORD_FILE)].every((each) => onlyOurs(each, files))
-    && chainSafe(path.join(folder, LOOKUP_FILE), files) && interpreterTrusted(interpreter, recordedHash(folder, interpreter), files);
+  return !!interpreter && fs.existsSync(path.join(folder, file))
+    && [folder, path.join(folder, file), path.join(folder, RECORD_FILE)].every((each) => onlyOurs(each, files))
+    && chainSafe(path.join(folder, file), files) && interpreterTrusted(interpreter, recordedHash(folder, interpreter), files);
 }
 
 /** The lookup's answer for *args*: the last line it printed, parsed as JSON; null when it is not installed as
@@ -216,5 +222,38 @@ export function runLookupInTime(home: string, args: string[], timeoutMs: number)
     timers.push(setTimeout(() => finish(TIMED_OUT), timeoutMs));
     if (timeoutMs > LOOKUP_TIMEOUT_MS) timers.push(setTimeout(start, LOOKUP_TIMEOUT_MS));
     start();
+  });
+}
+
+/** The most `askRunner` reads of an answer: a verdict and its findings. */
+const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Runs *file*, one of the hook runner's own files in this home, on *input* and gives back all it printed; `TIMED_OUT`
+ * when it had not ended within *timeoutMs* (it is then killed), null when it is not installed as `lookupInstalled`
+ * requires or could not be started. The event loop keeps running. An early end is not told apart: read what it printed.
+ * WHY this process's own environment and folder, where a lookup gets none: the file judges what THIS process is about
+ * to do, and a hooked agent's runner has the agent's too (`$VARIABLES` in a command, a relative path).
+ */
+export function askRunner(home: string, file: string, args: string[], input: string, timeoutMs: number): Promise<string | typeof TIMED_OUT | null> {
+  const folder = path.join(home, "agent-hooks");
+  if (timeoutMs <= 0) return Promise.resolve(TIMED_OUT);
+  if (!fileInstalled(home, file, systemLookups())) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let late = false;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const child = execFile(recordedInterpreter(folder), ["-I", "-S", path.join(folder, file), ...args],
+                             { encoding: "utf8", maxBuffer: MAX_ANSWER_BYTES, killSignal: "SIGKILL" }, (error, out) => {
+        clearTimeout(timer);
+        const notStarted = typeof (error as { code?: unknown } | null)?.code === "string" && child.pid === undefined;
+        resolve(late ? TIMED_OUT : notStarted ? null : out);
+      });
+      timer = setTimeout(() => { late = true; child.kill("SIGKILL"); }, timeoutMs);
+      child.stdin?.on("error", () => {});   // it ended before it read everything: what it printed says so
+      child.stdin?.end(input);
+    } catch {
+      resolve(null);
+    }
   });
 }

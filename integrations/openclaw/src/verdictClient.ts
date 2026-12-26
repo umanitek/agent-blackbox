@@ -13,8 +13,10 @@
  * plugin reads (`fromV1`). An engine older than v1 (404) is asked on the route it had, `POST /api/guard/verdict`
  * (`LegacyVerdictClient`, unchanged) — an upgrade can leave the older engine running for a moment.
  *
- * A service that is not running never stops the agent: a refused connection returns null and the plugin's own checks
- * decide. A service that is there and does not answer in time returns LATE. Every other failure for this call (an
+ * A service that is not running never stops the agent, and never leaves it unjudged either: the plugin Blackbox installed
+ * judges the call in a process of its own, as it does for every hooked agent (`localVerdict.ts`), within the same
+ * budget. Only when that can not run (no runner installed, a damaged Blackbox) is the answer null, and the plugin's own
+ * checks decide. A service that is there and does not answer in time returns LATE. Every other failure for this call (an
  * error status, an answer that is not a verdict, a connection cut, a call this process can not even write out) asks
  * the service about a plain call: judged means THIS call was the cause, UNREAD; an error status for the plain call too
  * means the service is broken for every call, null (fail-open, the log says so); anything else can not be told apart
@@ -30,7 +32,8 @@
  * connection rule, BB-PENDING-d11842: the token came from `GET /api/session`, which gives it to paired browsers only,
  * so every ask was refused and the plugin fell back to its own checks).
  *
- * Its imports: the loopback request (localHttp.ts) for the older route, and the engine SDK's committed build.
+ * Its imports: the loopback request (localHttp.ts) for the older route, the local judgement (localVerdict.ts), and the
+ * engine SDK's committed build.
  *
  * Usage:
  *   const verdicts = new VerdictClient("http://127.0.0.1:9700");
@@ -44,6 +47,7 @@
 import { BlackboxError, EngineNotRunning, EngineTimeout, EngineTooOld, NotFound, connect, proveListenerInTime, type ListenerProof } from "../../../plugins/blackbox/sdk/typescript/dist/index.js";
 import { connect as openSocket } from "node:net";
 import { localFetch } from "./localHttp.js";
+import { localVerdict } from "./localVerdict.js";
 
 /** One finding as Blackbox's Python writes it (`Finding.to_dict()`); only these fields are read. */
 export interface RemoteFinding {
@@ -271,8 +275,12 @@ function nobodyListens(port: number): Promise<boolean> {
 /** Proves the listener within *timeoutMs* (the SDK's `proveListenerInTime`; a test passes its own). */
 type Prove = (timeoutMs: number) => ListenerProof | "timed-out" | Promise<ListenerProof | "timed-out">;
 
+/** Judges a call here, within *timeoutMs*, when the service did not (`localVerdict`; a test passes its own). */
+type JudgeHere = (toolName: string, args: unknown, timeoutMs: number) => Promise<RemoteVerdict | typeof LATE | typeof UNREAD | null>;
+
 export class VerdictClient {
   private readonly baseUrl: string;
+  private readonly judgeHere: JudgeHere;
   private readonly timeoutMs: number;
   private readonly legacy: LegacyVerdictClient;
   private readonly prove: Prove;
@@ -282,10 +290,12 @@ export class VerdictClient {
   /** Why the last call was not asked: the listener was not proven to be Blackbox's ("" when it was asked). */
   lastUnproven: "" | "not-ours" | "could-not-tell" | "timed-out" = "";
 
-  /** `link` (an SDK connection), `fetchImpl` (the older route's), `prove` (the listener's proof) and `timeoutMs` are
-   * seams for tests; an empty `baseUrl` means "never ask". */
-  constructor(baseUrl: string, seams: { link?: Link; fetchImpl?: Fetch; prove?: Prove } = {},
+  /** `home` is Blackbox's data folder, where the runner that judges here is installed ("": none, so null as before).
+   * `link` (an SDK connection), `fetchImpl` (the older route's), `prove` (the listener's proof), `judgeHere` and
+   * `timeoutMs` are seams for tests; an empty `baseUrl` means "never ask". */
+  constructor(baseUrl: string, seams: { home?: string; link?: Link; fetchImpl?: Fetch; prove?: Prove; judgeHere?: JudgeHere } = {},
               timeoutMs: number = VERDICT_TIMEOUT_MS) {
+    this.judgeHere = seams.judgeHere ?? ((toolName, args, within) => localVerdict(seams.home ?? "", toolName, args, within));
     this.baseUrl = (baseUrl || "").replace(/\/+$/, "");
     this.timeoutMs = timeoutMs;
     this.legacy = new LegacyVerdictClient(this.baseUrl, seams.fetchImpl, timeoutMs);
@@ -305,16 +315,23 @@ export class VerdictClient {
    * Blackbox's verdict for this call, with the module doc's policy unchanged (DEC-297): `LATE` when the engine was
    * there and did not answer in time; `UNREAD` when it did not judge this call while it judges others (or that can
    * not be told); `UNPROVEN_IN_TIME` when it could not be proven to be Blackbox in time; null only when it is not
-   * running, or answers every call with an error. The proof and the verdict share the one budget. Every call asks again.
+   * running, or answers every call with an error, AND the call could not be judged here either. The proof, the service's
+   * verdict and the one made here share the one budget. Every call asks again.
    */
   async ask(toolName: string, args: unknown): Promise<RemoteVerdict | typeof LATE | typeof UNREAD | typeof UNPROVEN_IN_TIME | null> {
     if (!this.baseUrl) return null;
     const deadline = Date.now() + this.timeoutMs;
+    return await this.askService(toolName, args, deadline) ?? this.judgeHere(toolName, args, this.left(deadline));
+  }
+
+  /** The running service's verdict; null when there is none to be had from it. */
+  private async askService(toolName: string, args: unknown, deadline: number): Promise<RemoteVerdict | typeof LATE | typeof UNREAD | typeof UNPROVEN_IN_TIME | null> {
     // DEC-176, as the hook runner: a verdict only from a listener proven to be Blackbox's engine. Any local program that
     // binds the port first (before the engine starts, after it stopped) would otherwise answer "allow" to every call.
-    // Unproven: the answer is not taken and the plugin's own checks decide ("unchecked": only an OS with no lookup at
+    // Unproven: the answer is not taken and the call is judged here ("unchecked": only an OS with no lookup at
     // all, Windows; a Mac whose home has no lookup can not tell, U4).
-    const proof = await this.proved();
+    const proof = await Promise.race([this.proved(), this.stopped()]);
+    if (proof === "stopped") return null;
     this.lastUnproven = proof === "proven" || proof === "unchecked" ? "" : proof;
     if (proof === "timed-out") return (await nobodyListens(portOf(this.baseUrl))) ? null : UNPROVEN_IN_TIME;
     if (this.lastUnproven) return null;
@@ -335,6 +352,12 @@ export class VerdictClient {
       if (error instanceof BlackboxError && NOT_READ.has(error.status)) return UNREAD;
       return this.afterFailure(deadline);   // an error status, a cut connection, a call this process can not write
     }
+  }
+
+  /** "stopped" as soon as nothing listens; never settles otherwise. WHY beside the proof: a slow proof of a stopped
+   * service would spend the time the judgement made here needs. */
+  private async stopped(): Promise<"stopped"> {
+    return await nobodyListens(portOf(this.baseUrl)) ? "stopped" : new Promise(() => {});
   }
 
   private proved(): Promise<ListenerProof | "timed-out"> {

@@ -18,15 +18,18 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
 from plugins.blackbox import agent_hooks, audit
 from plugins.blackbox import ruleset as ruleset_mod
-from plugins.blackbox.agent_hooks.protect import events, judge_here, runner, spool
+from plugins.blackbox.agent_hooks.protect import answers, events, judge_here, late_calls, recorder, runner, spool
+from plugins.blackbox.agent_hooks.protect.late_calls.answered import answered_before
 from plugins.blackbox.guard import background as guard_background
 from plugins.blackbox.guard import graph_rules
 from plugins.blackbox.kernel import settings
+from plugins.blackbox.kernel.agent_hosts import NOT_VERIFIED
 from plugins.blackbox.kernel.config import load_blackbox_config
 from plugins.blackbox.notify import wording
 from plugins.blackbox.ruleset import Ruleset
@@ -57,7 +60,10 @@ def machine(tmp_path, monkeypatch):
     monkeypatch.setattr(guard_background, "review_tool", lambda *a, **k: None)
     monkeypatch.setattr(judge_here, "JOURNAL_SOCKET", str(tmp_path / "no-journal"))
     events._answered.clear()
-    return tmp_path
+    late_calls.reset()
+    yield tmp_path
+    recorder.settle(5.0)
+    late_calls.reset()
 
 
 def _mode(mode: str) -> None:
@@ -204,3 +210,55 @@ def test_a_replay_never_asks_the_person_about_a_call_that_ended_long_ago(machine
     monkeypatch.setattr(graph_rules.shields, "ask_once", lambda *a, **k: asked.append(a) or graph_rules.shields.ASK_WAITING)
     assert spool.replay() == 1
     assert asked == [] and _call()["detail"]["decision"] == "block" and _call()["detail"]["blocked"]
+
+
+# -- a call the engine was asked about, whose own hook signed its note ---------------------------------------------------
+
+def _asked_then_refused_by_the_hook(machine, monkeypatch, capsys, engine_mode: str, note_mode: str) -> None:
+    """The engine answers in *engine_mode*, the answer never arrives, and the hook refuses in *note_mode*: its own signed note."""
+    sent = []
+    monkeypatch.setattr(judge_here, "ask", lambda url, body, deadline=0.0: sent.append(dict(body)) or (_ for _ in ()).throw(TimeoutError))
+    _mode(note_mode)
+    assert _hook_while_away(machine, monkeypatch, capsys).get("permissionDecision") == "deny"
+    monkeypatch.setattr(events, "_from_sender", lambda event, sender: (event, ""))   # proven in test_blackbox_agent_hook_sender_check
+    _mode(engine_mode)
+    events.answer_event({**sent[0], "answer_by": time.time() + 3}, sender=object())
+    assert recorder.settle(5.0)
+
+
+def _rows() -> list[dict]:
+    assert recorder.settle(5.0)
+    return [row["detail"] for row in reversed(audit.read_audit(limit=50)) if row.get("event") == "pre_tool_call"]
+
+
+@pytest.mark.parametrize("now", ["block", "audit"])
+def test_a_signed_refusal_after_the_engines_answer_is_judged_in_the_mode_it_was_made_in(machine, monkeypatch, capsys, now):
+    """The second judgement of a call the engine already answered: judged in the mode of now, Audit named no reason for it."""
+    _asked_then_refused_by_the_hook(machine, monkeypatch, capsys, engine_mode="audit", note_mode="block")
+    _mode(now)
+    assert spool.replay() == 1
+    engines, hooks = _rows()
+    assert engines["decision"] == "flag" and NOT_VERIFIED not in hooks
+    assert (hooks["decision"], hooks["blocked"], hooks["tool_call_id"]) == ("block", [LISTED_ID], INSTALL["tool_use_id"])
+    assert _logged(machine) == [("refusal", "dependency", "claude-code")]
+
+
+def test_a_signed_note_whose_mode_was_edited_is_dropped(machine, monkeypatch, capsys):
+    _asked_then_refused_by_the_hook(machine, monkeypatch, capsys, engine_mode="audit", note_mode="block")
+    entry = json.loads(_spool_file().read_text(encoding="utf-8"))
+    assert entry["mode"] == "block" and entry[answers.SIGNATURE]
+    _spool_file().write_text(json.dumps({**entry, "mode": "audit"}), encoding="utf-8")
+    assert spool.replay() == 0
+    assert [row["decision"] for row in _rows()] == ["flag"]
+
+
+@pytest.mark.parametrize("claimed", ["block", "audit"])
+def test_a_note_the_engine_was_never_asked_about_stays_not_verified_in_either_judgement(machine, monkeypatch, capsys, claimed):
+    _mode("block")
+    _hook_while_away(machine, monkeypatch, capsys)
+    entry = json.loads(_spool_file().read_text(encoding="utf-8"))
+    _spool_file().write_text(json.dumps({**entry, "mode": claimed}), encoding="utf-8")
+    assert spool.replay() == 1
+    assert _call()["detail"][NOT_VERIFIED] is True and _call()["detail"]["blocked"] == [LISTED_ID]
+    session = _call()["detail"]["session_id"]
+    assert answered_before(session, (INSTALL["tool_use_id"], "pre_tool")) is None   # no answer to the call, should its hook still ask

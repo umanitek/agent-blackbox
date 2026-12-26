@@ -264,6 +264,9 @@ def cmd_detach(args: argparse.Namespace) -> int:
         if choice != "yes":
             return 1 if choice == "no-terminal" else 0
     report = attach.detach_all(remove_files=args.remove_files, dry_run=args.dry_run, **kinds)
+    note = getattr(args, "note_detached", None)   # audit.protection_log's, handed in by the CLI: attach may not import it
+    if note and not args.dry_run:
+        note([str(row.get("kind")) for row in _detached(report)], asked=not getattr(args, "yes", False))
     _print_detach_rows(report, dry_run=args.dry_run)
     if args.dry_run:
         print("\nDry run: nothing was detached. Nothing was written.")

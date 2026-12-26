@@ -89,9 +89,10 @@ or "hooks only", and which ways of starting an agent are covered:
 | How the agent is started | Inside the sandbox? |
 |---|---|
 | a terminal window (interactive zsh or bash) | yes |
-| zsh without a terminal (`zsh -c`, a zsh script, an SSH command, cron with zsh) | yes |
+| zsh without a terminal (`zsh -c`, a zsh script, an SSH command) | yes |
 | a program started from one of those (an IDE's terminal, a script run from a terminal) | yes |
 | `/bin/sh` or bash scripts started outside a terminal, launchd jobs, apps that start an agent with their own PATH, a full path to the agent's program | no: hooks only |
+| cron with zsh | do not rely on it: on Linux the agent starts in the sandbox but has no network, so it can not reach its model. Start it from a login session |
 
 Cursor and Windsurf can be opened inside the sandbox from File Shield's page ("Open protected"; quit
 the editor first).
@@ -535,7 +536,7 @@ applies at once.
 | Stopping your programs | ask | stop a stray dev server or a program holding a port | a wrong process id stops a program you use |
 | Editing your shell startup files | allow | edit `~/.zshrc`, `~/.bashrc`, `~/.profile` and the like; every edit the hooks see is recorded, Blackbox's own lines in them stay protected | what it adds runs in your next terminal, outside the sandbox |
 | Docker | ask | `docker` and `colima`: the engine's socket | a container can mount any folder, protected ones too |
-| Services on this computer | allow | connect to databases and dev servers listening locally | on a Mac, while the agent's internet is limited (the default), only the ports you list; otherwise anything listening here. Listing a port lets agents reach whatever runs there |
+| Services on this computer | allow | connect to databases and dev servers listening locally | on a Mac, while the agent's internet is limited (the default), only the ports you list and the usual ports of dev servers (3000 to 3010, 4200, 4321, 5173 to 5199, 8000, 8080 and 8081) that no other program holds when the agent starts; otherwise anything listening here. A program that starts later on one of those ports can be reached, and a proxy there would get around the internet limit. Listing a port lets agents reach whatever runs there |
 | Clipboard | allow | `pbpaste`, reading what you last copied | what you copied may be a password |
 
 **An agent running without its internet limit (macOS).** `blackbox status` and File Shield's page name

@@ -11,6 +11,10 @@ someone who rewrote both the log and the head.
 A confirmed change that stops protecting the agents added later is an entry too:
 ``{"kind": "setting", "what": "new-agents-off", "agent": "person"}`` (:func:`noting_new_agents`, BB-288).
 
+So is each agent switched off by ``blackbox detach``: ``{"kind": "agent-off", "what": "hermes" | "openclaw", "agent":
+"person"`` (they said yes at the terminal) ``| "yes-option"`` (``--yes``: nobody was asked)``, "via": "terminal"}``
+(:func:`note_detached`).
+
 Entries hold no prompt, command, path or file content: a kind (``tamper``), a category, the agent's
 catalogue id and a time (the details stay in the audit log, which is redacted and size-capped).
 A switch is ``{"kind": "protection", "what": "stopped" | "started", "agent": <who: "person" for a
@@ -49,7 +53,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 from ..kernel import constants, protection_stop
 from ..kernel.bounded_files import (
@@ -79,6 +83,8 @@ PERSON = "person"
 SWITCH_KIND, STOPPED, STARTED = "protection", "stopped", "started"
 #: A person's confirmed "do not protect the agents added later": the entry's kind, and what.
 SETTING_KIND, NEW_AGENTS_OFF = "setting", "new-agents-off"
+#: An agent switched off by ``blackbox detach``: the entry's kind, and who when ``--yes`` answered for the person.
+AGENT_OFF_KIND, YES_OPTION = "agent-off", "yes-option"
 #: The mode switched: the entry's kind, and who a switch nobody had to confirm is by (whoever holds the owner's key).
 MODE_KIND, OWNER = "mode", "owner"
 
@@ -221,6 +227,16 @@ def noting_new_agents() -> Iterator[None]:
         except OSError as exc:
             logger.warning("blackbox: new agents are no longer protected automatically, but that could not enter the "
                            "protection log: %s", exc)
+
+
+def note_detached(kinds: Iterable[str], *, asked: bool) -> None:
+    """One entry per agent ``blackbox detach`` switched off (*kinds*: ``hermes`` | ``openclaw``); *asked*: the person said
+    yes, not ``--yes``. After the detach and never raising, as :func:`noting_new_agents`."""
+    for kind in kinds:
+        try:
+            append(AGENT_OFF_KIND, kind, agent=PERSON if asked else YES_OPTION, via="terminal")
+        except OSError as exc:
+            logger.warning("blackbox: %s was detached, but that could not enter the protection log: %s", kind, exc)
 
 
 def stop_protection() -> None:

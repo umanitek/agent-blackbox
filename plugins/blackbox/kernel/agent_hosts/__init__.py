@@ -82,6 +82,9 @@ PROTECTION_LABELS = {"sandboxed": PROTECTION_SANDBOXED, "shells": PROTECTION_SHE
 #: the agent's hook only after the hook's limit — the agent was NOT stopped (fail-open), so it is
 #: never counted or announced as "stopped" (KI-PENDING-f5765e, 2026-11-22).
 DECISION_TOO_LATE = "too-late"
+#: The mark (audit detail, finding row) and the words on what is known only from a note no hook proved it wrote.
+NOT_VERIFIED = "not_verified"
+NOT_VERIFIED_SAID = "Not verified: this comes from a note left while Blackbox did not answer, and another program could have written it."
 EVENTS = ("session_start", "prompt", "pre_tool", "post_tool", "turn_end", "stop", "subagent_start", "subagent_stop",
           "config_change", "attention")
 #: The kinds a ``nested`` group's tool matcher applies to. WHY: Gemini CLI compares a lifecycle
@@ -356,5 +359,5 @@ _PACKAGES = tuple(package for one in HOSTS for package in one.packages)
 _COMMANDS = tuple(program for one in HOSTS for program in one.programs if program.islower())
 
 
-__all__ = ["BY_ID", "DECISION_TOO_LATE", "EVENTS", "HERMES_ID", "HERMES_NAME", "HOOK_WAIT_SECONDS", "HOSTS", "PLACEHOLDER_MARK", "PROTECTION_HOOKS", "PROTECTION_LABELS", "PROTECTION_SANDBOXED", "PROTECTION_SHELLS", "TOOL_KINDS", "UNKNOWN_AGENT", "USER_BIN_DIRS",
+__all__ = ["BY_ID", "DECISION_TOO_LATE", "EVENTS", "HERMES_ID", "HERMES_NAME", "HOOK_WAIT_SECONDS", "HOSTS", "NOT_VERIFIED", "NOT_VERIFIED_SAID", "PLACEHOLDER_MARK", "PROTECTION_HOOKS", "PROTECTION_LABELS", "PROTECTION_SANDBOXED", "PROTECTION_SHELLS", "TOOL_KINDS", "UNKNOWN_AGENT", "USER_BIN_DIRS",
            "HookTimeout", "Host", "agent_installs", "hermes_catalog", "hook_callers", "hook_switches", "host", "installs", "instance_key", "is_agents_program", "keychain_items", "not_protected", "other_homes", "product_name", "runner_record", "session_key"]

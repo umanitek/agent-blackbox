@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Callable, Generic, Hashable, Iterator, TypeVar
 
 from ...kernel import action_context, addons as guarded_extra, agent_hosts, config, constants, path_spelling, persistence_places, protected_defaults, shell_path, system_helper
-from ..command_line.globs import overlaps
+from ..command_line import globs, unread
 from .shell_words import _home_as_tilde
 
 #: The plugin folder this code runs from: an installed copy, or a source checkout.
@@ -86,6 +86,8 @@ def scope() -> str:
     return _SCOPE.get()
 
 
+#: Decorates a reader of the places: worked out once per place set and arguments in one judgement (BB-259).
+once_a_judgement = unread.once_a_judgement(scope)
 Value = TypeVar("Value")
 #: How long a reading of the machine (the places, the real files, the ports) is kept.
 _KEEP_SECONDS = 5.0
@@ -280,10 +282,9 @@ def reaches(word: str) -> bool:
     places, real_files, within = _current()
     if within.match(path):
         return True
-    parent, wildcard = path.rstrip(os.sep) + os.sep, any(char in path for char in _GLOB_CHARS)
-    if wildcard:
-        return any(overlaps(path, place, scope() == OWN) for place in (*places, *real_files))   # above it: Blackbox's own only, as ``holds``
-    return any(real.lower().startswith(parent.lower()) for real in real_files)   # a parent folder of one, in any case
+    if any(char in path for char in _GLOB_CHARS):   # above it: Blackbox's own only, as ``holds``
+        return any(globs.overlaps(path, place, scope() == OWN) for place in dict.fromkeys((*places, *real_files)))
+    return (path.rstrip(os.sep).lower() or os.sep) in _names_by_folder(real_files)   # a parent folder of one, in any case
 
 
 # Every place set but OWN is kept with its record, no time window (BB-147). OWN, the places Blackbox guards itself,
@@ -308,6 +309,7 @@ def holds(word: str) -> bool:
     return reaches(word) and not _current()[2].match(path)
 
 
+@once_a_judgement
 def inside(folder: str) -> bool:
     """True when *folder* is a guarded place or lies inside one (never for a mere parent of one:
     the home folder holds Blackbox, and working there is ordinary)."""
@@ -327,7 +329,7 @@ def names_an_entry_of(line: str, folder: str) -> bool:
     return bool(names) and any(not names.isdisjoint(_FIRST_PART.findall(text)) for text in {line, re.sub(r"['\"\\]", "", line)})
 
 
-@functools.lru_cache(maxsize=8)
+@functools.lru_cache(maxsize=16)
 def _names_by_folder(real_files: tuple[str, ...]) -> dict[str, frozenset[str]]:
     """Each folder on the way to one of *real_files* with its entries that lead there, in lower case: built once per reading."""
     by_folder: dict[str, set[str]] = {}

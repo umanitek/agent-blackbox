@@ -221,11 +221,20 @@ def _judge_in_time(event: str, body: dict, deadline: float) -> Verdict:
     return (judge_apart if possible() else judge_on_a_thread)(event, body, deadline)
 
 
+def _answers():
+    if __package__:
+        from . import answers
+    else:   # the copied runner's sibling
+        import answers
+    return answers
+
+
 def answer_in_time(url: str, event: str, body: dict, started: float = 0.0) -> Verdict:
     """The dashboard's answer, or — when it does not answer in time and the event can stop the
     action — the same judgement made here (:func:`judge_here`) inside the hook's budget; an empty
     answer when neither can be had (fail open)."""
     started = started or time.time()
+    body[_answers().NOTE_KEY] = os.urandom(16).hex()   # in the caller's body too: keep() signs its note with it
     try:
         return Verdict(ask(url, body, min(started + TIMEOUT_SECONDS, started + BUDGET_SECONDS)))
     except Exception as down:   # health: allow BLE001 -- the dashboard is down or slow: judge locally instead
@@ -302,11 +311,15 @@ def _spooled(folder: str, body: dict, decided: str, late: bool, mode: str) -> st
     judged); its name, "" when not written."""
     import secrets
     body = {**body, "text": ""} if body.get("event") in _PERSONS_WORDS else body
-    entry = {"body": body, "decided": decided, "late": late, "mode": mode, "at": time.time()}
-    raw = json.dumps(entry, default=str)
-    if len(raw) > MAX_SPOOLED_BYTES:
+    answers = _answers()
+    key = str(body.get(answers.NOTE_KEY) or "")
+    body = {name: value for name, value in body.items() if name != answers.NOTE_KEY}   # the agent can read the spool
+    entry = {"body": body, "decided": decided, "late": late, "mode": mode, "at": time.time()}   # signed whole, the mode too
+    if len(json.dumps(entry, default=str)) > MAX_SPOOLED_BYTES - answers.SIGNATURE_BYTES:
         entry["body"] = {**body, "text": "", "args": {"dropped": "too long to keep"}}
-        raw = json.dumps(entry, default=str)
+    if key:
+        entry[answers.SIGNATURE] = answers.note_signature(key, entry)
+    raw = json.dumps(entry, default=str)
     try:
         os.makedirs(folder, mode=0o700, exist_ok=True)
         if len(os.listdir(folder)) >= MAX_SPOOLED:
@@ -373,28 +386,8 @@ def record_detached(record) -> None:
 
 
 __all__ = [
-    "BLOCKING_EVENTS",
-    "BUDGET_SECONDS",
-    "DEFAULT_PAYLOAD_LIMIT_MB", "EVENT_ROUTE",
-    "JOURNAL_SOCKET",
-    "JOURNAL_TAG",
-    "JUDGE_HERE_FILE",
-    "LIMIT_KEY",
-    "MAX_SPOOLED",
-    "NOT_CHECKED_IN_TIME",
-    "NOT_READ", "OLD_EVENT_ROUTE",
-    "PAYLOAD_LIMITS_MB",
-    "RECORD_SECONDS",
-    "SPOOL_KEY",
-    "TIMEOUT_SECONDS",
-    "UNSPOOLED",
-    "Verdict",
-    "answer_in_time",
-    "ask",
-    "judge_here", "judged_with",
-    "keep",
-    "load_events",
-    "payload_limit_bytes",
-    "record_detached",
-    "records_here",
+    "BLOCKING_EVENTS", "BUDGET_SECONDS", "DEFAULT_PAYLOAD_LIMIT_MB", "EVENT_ROUTE", "JOURNAL_SOCKET", "JOURNAL_TAG",
+    "JUDGE_HERE_FILE", "LIMIT_KEY", "MAX_SPOOLED", "NOT_CHECKED_IN_TIME", "NOT_READ", "OLD_EVENT_ROUTE",
+    "PAYLOAD_LIMITS_MB", "RECORD_SECONDS", "SPOOL_KEY", "TIMEOUT_SECONDS", "UNSPOOLED", "Verdict", "answer_in_time", "ask",
+    "judge_here", "judged_with", "keep", "load_events", "payload_limit_bytes", "record_detached", "records_here",
 ]

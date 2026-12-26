@@ -136,7 +136,7 @@ pub struct Filter {
     pub ssh_allow: Option<Vec<String>>,
     /// Lock remote access: the remote-access ports closed to everyone but this machine.
     pub remote_lock: bool,
-    /// Addresses refused inbound entirely (blocked by the user or for repeated failed logins).
+    /// Addresses refused entirely (blocked by the user or for repeated failed logins): nothing gets in; on macOS nothing is sent either.
     pub remote_block: Option<Vec<IpAddr>>,
     /// Exact address-and-port pairs refused outbound (the verified graph's endpoints); an OS whose
     /// firewall can not hold them says so in its status, never silently drops them (LES-160).

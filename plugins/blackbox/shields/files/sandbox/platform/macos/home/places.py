@@ -58,7 +58,7 @@ KIND = PERMISSION
 #: dashboard lookup, where the plugin is, and the running dashboard's record. By NAME, never the folder: the agents'
 #: timelines and state lie beside them. A test holds this equal to what an install writes.
 HOOK_FILES = ("python", "runner.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py",
-              "dashboard_lookup.py", "judge-here.json", "dashboard.json")
+              "verdict_here.py", "dashboard_lookup.py", "judge-here.json", "dashboard.json")
 #: Blackbox's own copy of its saved settings, in its home (``kernel.config_values.entry_snapshot``; never the AI reviewer's key).
 SETTINGS_COPY = "settings-snapshot.json"
 

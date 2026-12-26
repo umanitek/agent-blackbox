@@ -20,7 +20,12 @@ How:
   call is reached from the next (same profile id). A port the agent opens later is not in the list
   at all, so it is reached.
 
+- The internet limit closes every local port, the agent's own servers' too. The profile then names the usual dev-server ports
+  (:data:`DEV_MARK`, DEC-457), and the launcher opens those no other program holds, over TCP, as the last rule. Only from a
+  whole list written within :data:`STALE_SECONDS`: without one nobody knows what else holds them, and none opens (said).
+
 What can not be told apart:
+- A program that starts later on an opened dev-server port is reached by the agents already running.
 - The dashboard port stays reachable, because the agent's hooks run inside the same sandbox.
 - Two profiles whose names give the same id (1 in 65,536) reach each other's servers.
 - Without the helper (no root-owned list) local services stay reachable and the terminal says so
@@ -35,7 +40,9 @@ Usage::
 
 from __future__ import annotations
 
-from ....permissions import Allowances
+from typing import AbstractSet as Set
+
+from ....permissions import Allowances, dev_ports
 from ..profile import PORTS_MARK
 from ..sbpl import REFUSAL_TAG
 
@@ -56,6 +63,10 @@ UNAVAILABLE = "smart local ports need system protection: local services stay rea
 STALE = "the list of running services is old (is system protection running?): services started since are reachable"
 #: What the terminal is told when the helper cut the list at its cap.
 CUT = "more services are listening than smart local ports can refuse: some stay reachable"
+#: The marker line of the usual dev-server ports a limited agent may reach (``permissions/dev_ports.py``).
+DEV_MARK = "; dev-ports"
+#: What the terminal is told when none of them could be opened.
+DEV_CLOSED = "the usual dev-server ports stay closed for this start: Blackbox has no up-to-date list of the running services"
 KIND = "local-ports"
 
 
@@ -65,6 +76,11 @@ def smart_lines(allowances: Allowances) -> list[str]:
         return []
     keep = sorted({*allowances.ports, *([allowances.dashboard_port] if allowances.dashboard_port else [])})
     return [" ".join([SMART_MARK, *map(str, keep)])]
+
+
+def dev_port_lines(closed: Set[int]) -> list[str]:
+    """The marker naming the dev-server ports a limited agent may get, less the ones *closed* to it whoever holds them."""
+    return [" ".join([DEV_MARK, *(str(port) for port in dev_ports.DEV_PORTS if port not in closed)])]
 
 
 def agent_id_shell() -> str:
@@ -109,7 +125,29 @@ if printf '%s\n' "$t" | /usr/bin/grep -q '^{SMART_MARK}'; then
     echo "blackbox: {UNAVAILABLE}" >&2
   fi
 fi
+""" + _dev_ports_script(listening, owner)
+
+
+def _dev_ports_script(listening: str, owner: int) -> str:
+    """The last step of :func:`smart_ports_script`: while the profile carries :data:`DEV_MARK`, the dev-server ports no other
+    program holds are allowed after every other line."""
+    return f"""bb_dev=$(printf '%s\n' "$t" | /usr/bin/sed -n 's/^{DEV_MARK} *//p' | /usr/bin/head -n 1)
+if [ -n "$bb_dev" ]; then
+  bb_s='{listening}'; bb_open=""
+  if [ -f "$bb_s" ] && [ "$(/usr/bin/stat -f %u "$bb_s")" = {owner} ]; then
+    bb_age=$(( $(/bin/date +%s) - $(/usr/bin/stat -f %m "$bb_s") ))
+    [ $bb_age -ge 0 ] && [ $bb_age -le {STALE_SECONDS} ] && bb_open=$(/usr/bin/awk -v me="$bb_id" -v dev="$bb_dev" '
+      $1 == "cut" {{ whole = 0; exit }}
+      $1 ~ /^[1-9][0-9]*$/ {{ whole = 1; if (NF != 2 || $2 != me) other[$1] = 1 }}
+      END {{ if (!whole) exit
+        printf "; dev-server ports no other program held"; n = split(dev, d, " ")
+        for (i = 1; i <= n; i++) if (!(d[i] in other)) printf "\\n(allow network-outbound (remote tcp \\"localhost:%s\\"))", d[i] }}' "$bb_s")
+  fi
+  if [ -n "$bb_open" ]; then t="$t
+$bb_open"
+  else echo "blackbox: {DEV_CLOSED}" >&2; fi
+fi
 """
 
 
-__all__ = ["AGENT_ID_BITS", "AGENT_MARK", "CUT", "LISTENING", "SMART_MARK", "STALE", "STALE_SECONDS", "UNAVAILABLE", "agent_id_shell", "smart_lines", "smart_ports_script"]
+__all__ = ["AGENT_ID_BITS", "AGENT_MARK", "CUT", "DEV_CLOSED", "DEV_MARK", "LISTENING", "SMART_MARK", "STALE", "STALE_SECONDS", "UNAVAILABLE", "agent_id_shell", "dev_port_lines", "smart_lines", "smart_ports_script"]

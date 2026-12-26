@@ -12,17 +12,19 @@ detach asks first, and names what it detached and what Blackbox still checks.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import hermes_yaml as yaml
 import pytest
 
 import plugins.blackbox as plugin
-from plugins.blackbox import attach, guard
+from plugins.blackbox import attach, audit, cli, guard
 from plugins.blackbox.attach import command
 from plugins.blackbox.guard import startup
 from plugins.blackbox.kernel.protection_stop import command_only
@@ -171,4 +173,38 @@ def test_a_yes_detaches_and_a_dry_run_asks_nothing(machine, monkeypatch, capsys)
     assert attach.is_attached("hermes", machine.hermes) and "Nothing was written" in capsys.readouterr().out
     monkeypatch.setattr(command, "_ask_terminal", lambda _prompt: "y")
     assert command.cmd_detach(_detach(yes=False)) == 0
+    assert not attach.is_attached("hermes", machine.hermes)
+
+
+def _log_entries(machine) -> list:
+    log = machine.hermes / "blackbox" / "protection-log.jsonl"
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    return [(row["kind"], row["what"], row["agent"], row["via"]) for row in rows]
+
+
+def _command_line(*words: str) -> int:
+    """``blackbox <words>`` through the CLI's own parser, so what the CLI hands the command is part of the test."""
+    parser = argparse.ArgumentParser()
+    cli.setup_cli(parser)
+    args = parser.parse_args(words)
+    return args.func(args)
+
+
+@pytest.mark.parametrize("words, who", [(["detach"], "person"), (["detach", "--yes"], "yes-option")])
+def test_a_detach_is_written_on_the_protection_log_once_for_each_agent(machine, monkeypatch, words, who):
+    """CLI-07: the person was asked, two agents were switched off, and no record said so."""
+    monkeypatch.setattr(command, "_ask_terminal", lambda _question: "y")
+    assert _command_line("detach", "--dry-run") == 0
+    assert _log_entries(machine) == []
+    assert _command_line(*words) == 0
+    assert _log_entries(machine) == [("agent-off", "hermes", who, "terminal")] * 2
+    assert _command_line(*words) == 0   # nothing left to detach
+    assert len(_log_entries(machine)) == 2
+
+
+def test_a_detach_the_person_refused_or_a_log_that_can_not_be_written_changes_nothing_else(machine, monkeypatch):
+    monkeypatch.setattr(command, "_ask_terminal", lambda _question: "n")
+    assert _command_line("detach") == 0 and _log_entries(machine) == []
+    monkeypatch.setattr(audit.protection_log, "append", Mock(side_effect=OSError("disk full")))
+    assert _command_line("detach", "--yes") == 0
     assert not attach.is_attached("hermes", machine.hermes)

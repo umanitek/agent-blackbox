@@ -234,11 +234,16 @@ confirmed with your system password instead.
 - **Network Shield says remote access is locked only while it is.** The page read the saved switch and said "locked" while
   the rules were not in force and another machine could still connect. It now says "Locking…" until the system protection
   helper reports the rules in force, and "Could not lock" with the reason when they can not be.
+- **macOS: blocking an address also stops what your Mac is still sending it.** An SSH session already open from that
+  address went on receiving output for about 20 seconds. The session now ends the next time your Mac sends it anything.
 - **Linux: Blackbox no longer says it ended a remote session when it did not.** Ending one is not built for Linux yet: the
   request was accepted and nothing happened. It is now refused with the reason, and the page offers "Block this address
   for 24 hours" instead. The page also says that only SSH sessions are listed on Linux.
 - **macOS: a connection to an address the Threat Firewall blocks fails at once.** It was blocked, but the program waited
   until its own time limit ran out. The same goes for an address you cut, and for a connection already open to one.
+- **macOS: OpenCode 2 starts inside Blackbox's sandbox.** It runs its tools in a shared server outside the sandbox, which
+  the sandbox refuses reaching, so it did not start. Blackbox now starts it with a server of its own inside the sandbox
+  each time, and stops that server when you close OpenCode.
 - **macOS: agents work in Block mode with "System services Blackbox has not listed" blocked.** Blackbox took such an
   agent for one outside its sandbox and refused everything it did, and Codex could not reach its model. **That
   setting no longer closes your keychain by itself:** the setting "Keychain" decides, and it is allowed unless you
@@ -359,6 +364,8 @@ confirmed with your system password instead.
   threat graph lists could be installed in Block mode. It now waits, and asks again if the check is stuck. If the check
   still has no answer, the action is refused in Block mode; in Audit it goes on and a finding says Blackbox did not
   check it.
+- **OpenClaw gets Blackbox's full check while the dashboard is not running.** The Blackbox on your computer now
+  judges each action itself then, as it already did for the coding agents. An action it can not check in time is refused.
 - **OpenClaw follows a settings change within seconds.** OpenClaw keeps its own copy of the mode, the block level and the
   protected paths. After a switch from Audit to Block that copy could say Audit for up to a minute.
 - **OpenClaw is no longer called protected when it loads no Blackbox.** An install from the Hermes
@@ -473,6 +480,11 @@ confirmed with your system password instead.
   version it could install, and a lockfile is no longer refused for a version such a rule does not list.
   Your settings count: with vulnerable packages on Block, or one rule switched off, any other rule that blocks
   still refuses the install, also when a lockfile holds more than ten listed packages.
+- **On a busy computer, an action that was refused is recorded as refused.** When Blackbox's answer came after an agent's hook
+  had stopped waiting and refused the action, the audit kept the late answer, often "allow". It now keeps what the agent was
+  told. Such an action can show up a few seconds later than others.
+  A note about an action counts only when the agent's own hook wrote it. One Blackbox can not check, such as a refusal while
+  its dashboard was not running, is kept and marked "not verified".
 - **An install is read in every spelling its manager accepts.** `gem i name`, `cargo +nightly install name`, a
   shortened npm or gem command (`npm upd`, `gem ins`), `npm link name`, and an option with a value in front
   (`pip --proxy URL install name`) were not read as installs, so a listed package went through in Block mode with no
@@ -537,6 +549,8 @@ confirmed with your system password instead.
 - **Stopping and starting protection is written down.** `blackbox stop` and `blackbox start`, and the same from the
   dashboard or an app, now add an entry to the protection log and tell you with a notification: when, and that a
   person confirmed the stop. Before, nothing showed later that Blackbox had been off.
+- **`blackbox detach` is written down.** The protection log gets an entry for each agent it switches off, and says
+  whether you were asked or `--yes` answered.
 - **Switching between Audit and Block is written down.** The protection log now gets an entry when the mode is
   switched from the dashboard, Hermes Desktop or an app: the new mode, whether a person confirmed it, and where it
   came from. A mode changed by editing the config file by hand or by the installer is not in it.
@@ -552,6 +566,12 @@ confirmed with your system password instead.
   On Linux, a place the sandbox could not keep closed to an agent is said as exactly that.
 - **Blackbox's own hook no longer adds refusals to the record.** Run inside the sandbox, it tried to save
   Python's cache in a folder the sandbox keeps closed, and each try was recorded as a refusal.
+- **macOS: an agent reaches the dev server it started.** The internet limit, on by default, closes your Mac's own ports too,
+  so an agent could not open the page it was building or test against its own server. It now reaches the usual dev-server
+  ports: 3000 to 3010, 4200, 4321, 5173 to 5199, 8000, 8080 and 8081. One that another program holds when the agent starts
+  stays closed, and all of them do while Blackbox's system protection is not running. Known limits: a server on another port,
+  as many test tools pick at random, is reached only once you list that port; and a program that starts later on one of these
+  ports can be reached by agents already running. A proxy started there would let them around the internet limit.
 - **Playground tests say they are tests.** A Playground test's shield event says so in its title and
   its story, so it no longer reads as a real agent's action.
 - **SSH access can be raised to strict or maximum while an intruder is logged in as you.** When the change was made

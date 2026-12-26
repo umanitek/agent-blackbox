@@ -7,6 +7,7 @@
  *   lookupInstalled(home)               // -> whether there is a lookup to ask at all
  *   runLookup(home, ["9700"])           // -> its answer (the last JSON line it printed), null when it could not tell
  *   await runLookupInTime(home, ["9700"], 5000)   // the same without blocking; TIMED_OUT when none answered by then
+ *   await askRunner(home, "verdict_here.py", ["…"], "{…}", 6500)   // another of the runner's files, given its input
  *
  * Never `/usr/bin/python3`: on a Mac without the developer tools that one opens an install dialog. null means could
  * not tell (no lookup, no answer in time, or an answer that is not JSON): the caller trusts nothing.
@@ -43,3 +44,11 @@ export declare function runLookup(home: string, args: string[]): unknown;
  * fails (null) decides only when no other is still running: the other may yet answer, or run out of time.
  */
 export declare function runLookupInTime(home: string, args: string[], timeoutMs: number): Promise<unknown>;
+/**
+ * Runs *file*, one of the hook runner's own files in this home, on *input* and gives back all it printed; `TIMED_OUT`
+ * when it had not ended within *timeoutMs* (it is then killed), null when it is not installed as `lookupInstalled`
+ * requires or could not be started. The event loop keeps running. An early end is not told apart: read what it printed.
+ * WHY this process's own environment and folder, where a lookup gets none: the file judges what THIS process is about
+ * to do, and a hooked agent's runner has the agent's too (`$VARIABLES` in a command, a relative path).
+ */
+export declare function askRunner(home: string, file: string, args: string[], input: string, timeoutMs: number): Promise<string | typeof TIMED_OUT | null>;

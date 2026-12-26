@@ -16,7 +16,8 @@
 //!   itself and, for SSH, the sources SSH lockdown allows. Sessions already open stay open (LES-208:
 //!   the person who locks may be on one); ending one is an action of its own.
 //! - **Blocked addresses** — `<bb_remote_block>`: addresses the user blocked, or that kept failing
-//!   to log in (brute-force auto-block), refused inbound entirely.
+//!   to log in (brute-force auto-block): dropped inbound, and refused what this Mac sends them, so a
+//!   session already open ends at the next thing it sends (BB-376).
 //!
 //! pf is enabled with a reference token and released with that same token when nothing is on,
 //! so another program's use of pf is never switched off. Nothing here decides what is malicious:
@@ -42,14 +43,16 @@ pub fn rules(filter: &Filter) -> String {
     let mut text = format!("table <{THREATS}> persist\ntable <{CUT}> persist\ntable <{SSH_ALLOW}> persist\ntable <{REMOTE_BLOCK}> persist\n");
     // First: a turned packet comes in on loopback, where the lock and SSH lockdown below pass their ports.
     if filter.threats.is_some() {
-        text.push_str(&refused_at_once(THREATS));
+        text.push_str(&refused_at_once(THREATS, "any"));
     }
     if filter.cut.is_some() {
-        text.push_str(&refused_at_once(CUT));
+        text.push_str(&refused_at_once(CUT, "any"));
     }
     if filter.remote_block.is_some() {
-        // Off loopback: another machine never comes in there, but the refusal of an address also listed above does.
-        text.push_str(&format!("block drop in quick on ! lo0 from <{REMOTE_BLOCK}>\n"));
+        // Outbound too (BB-376): dropped inbound only, a session already open went on sending until it timed out, about 20 s.
+        // Not from the table itself: this Mac's own network address can be on it (its own failed logins), and what the Mac
+        // sends itself goes over loopback from that address to that address.
+        text.push_str(&refused_at_once(REMOTE_BLOCK, &format!("! <{REMOTE_BLOCK}>")));
     }
     // SSH's own rules before the lock: the addresses the person allowed keep SSH under it. `no state`: a pass that keeps
     // state matches a connection's first packet only, so an open session would meet the refusal below (LES-208).
@@ -71,7 +74,8 @@ pub fn rules(filter: &Filter) -> String {
     text
 }
 
-/// The rules that refuse this Mac's traffic to *table* at once and drop what comes from it.
+/// The rules that refuse this Mac's traffic to *table* at once and drop what comes from it. *sender* is whose packets
+/// are refused on loopback, in pf's words (`any`, `! <table>`).
 ///
 /// WHY the turn (BB-349, LES-156): on macOS `block return out` answers UDP at once, but a TCP connect gets no answer and
 /// hangs until it times out (measured on macOS 26.6.2; so do `return-rst` and `return-icmp`). Turned to this Mac's own
@@ -82,11 +86,11 @@ pub fn rules(filter: &Filter) -> String {
 ///
 /// Known limit (BB-359, accepted): over IPv6 the connect fails after 1 s. The reset answers the first SYN within 0.1 ms,
 /// but macOS ignores one that answers its ECN-setup SYN there, and takes the second. Only the system-wide ECN setting ends it.
-fn refused_at_once(table: &str) -> String {
+fn refused_at_once(table: &str, sender: &str) -> String {
     format!(
         "pass out quick on ! lo0 route-to (lo0 127.0.0.1) inet proto tcp from any to <{table}> no state\n\
          pass out quick on ! lo0 route-to (lo0 ::1) inet6 proto tcp from any to <{table}> no state\n\
-         block return in quick on lo0 from any to <{table}>\n\
+         block return in quick on lo0 from {sender} to <{table}>\n\
          block return out quick on ! lo0 to <{table}>\n\
          block drop in quick on ! lo0 from <{table}>\n"
     )
@@ -350,6 +354,24 @@ mod tests {
         assert!(!rules(&Filter::default()).contains("port { 22"), "off: no lock rules");
     }
 
+    /// BB-376: a blocked address was refused inbound only, so an SSH session already open kept sending to it for about 20 s
+    /// (measured on a macOS VM). What this Mac sends it is turned to loopback and refused there, which resets the session.
+    #[test]
+    fn a_blocked_address_is_sent_nothing_more_and_its_open_sessions_are_reset() {
+        let text = rules(&Filter { remote_block: Some(vec![]), ssh_allow: Some(vec![]), remote_lock: true, ..Default::default() });
+        let at = |rule: &str| text.find(rule).unwrap_or_else(|| panic!("{rule}\n{text}"));
+        // `no state`: a rule that keeps state matches a connection's first packet only, never one already open.
+        let v4 = at("pass out quick on ! lo0 route-to (lo0 127.0.0.1) inet proto tcp from any to <bb_remote_block> no state\n");
+        let v6 = at("pass out quick on ! lo0 route-to (lo0 ::1) inet6 proto tcp from any to <bb_remote_block> no state\n");
+        let rest = at("block return out quick on ! lo0 to <bb_remote_block>\n");
+        // Not from the table itself: this Mac's own network address can be on it (its own failed logins), and what the Mac
+        // sends itself goes over loopback from that address to that address.
+        let refused = at("block return in quick on lo0 from ! <bb_remote_block> to <bb_remote_block>\n");
+        assert!(v4 < rest && v6 < rest, "{text}");
+        assert!(refused < at("pass in quick on lo0"), "before every rule that passes loopback: {text}");
+        at("block drop in quick on ! lo0 from <bb_remote_block>\n");
+    }
+
     /// The addresses the person allowed for SSH stay allowed under the lock, on port 22 only, and their open sessions too: a
     /// pass that keeps state matches a connection's first packet only, so an open session would meet the refusal.
     #[test]
@@ -410,10 +432,11 @@ mod tests {
         let all = rules(&Filter { threats: Some(vec![]), cut: Some(vec![]), ssh_allow: Some(vec![]), remote_lock: true,
                                   remote_block: Some(vec![]), ..Default::default() });
         for line in all.lines().filter(|line| line.starts_with("pass") && !line.starts_with("pass in ")) {
-            let table = ["<bb_threats>", "<bb_cut>"].into_iter().find(|table| line.ends_with(&format!(" to {table} no state")));
+            let table = ["<bb_threats>", "<bb_cut>", "<bb_remote_block>"].into_iter().find(|table| line.ends_with(&format!(" to {table} no state")));
             assert!(line.contains(" route-to (lo0 "), "{line}");
             let table = table.unwrap_or_else(|| panic!("an outbound pass to more than a refused list: {line}"));
-            assert!(all.contains(&format!("block return in quick on lo0 from any to {table}\n")), "{line}");
+            let sender = if table == "<bb_remote_block>" { "! <bb_remote_block>" } else { "any" };
+            assert!(all.contains(&format!("block return in quick on lo0 from {sender} to {table}\n")), "{line}");
         }
     }
 }

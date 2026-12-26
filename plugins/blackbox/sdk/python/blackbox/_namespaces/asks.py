@@ -4,7 +4,7 @@ person's programs answer them and see the ones held back (:class:`Asks`).
 
 Usage::
 
-    ask = bb.permissions.asks.request("network", what="api.example.com", reason="fetch the docs")   # an agent
+    ask = bb.permissions.asks.request("open-apps", what="open report.pdf")   # code an agent runs
     change = bb.permissions.asks.answer(ask.id, "agent")         # the person's allow: it waits for them
     if not change.applied:
         change = change.wait(timeout=120)

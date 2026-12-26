@@ -11,7 +11,7 @@ A broken Blackbox still lets the agent work: the fork says so, after it failed o
 loaded. It says ``ready`` or ``broken`` before it reads the call. A thread would not do: one inside a single long
 operation of the interpreter keeps its whole process from answering (a 6.5 s budget answered after 29.7 s).
 
-Every process here ends by itself (:func:`_ends_by`) even when the agent stops the hook early. After its answer a
+Every process here ends by itself (:func:`ends_by`) even when the agent stops the hook early. After its answer a
 process lets go of the agent's pipes and records, so recording never delays an answer.
 
 Usage::
@@ -91,7 +91,7 @@ def possible() -> bool:
     return not __package__ and os.name == "posix" and bool(sys.executable)
 
 
-def _ends_by(deadline: float) -> None:
+def ends_by(deadline: float) -> None:
     """Let the system end this process a little after *deadline*, whatever it is doing then (the default action of the
     alarm needs no turn of the interpreter): the agent may have stopped the hook, with nobody left to end this one."""
     signal.signal(signal.SIGALRM, signal.SIG_DFL)   # windows-footgun: ok -- POSIX only (possible())
@@ -134,13 +134,13 @@ def framed(argv: list, started: float, decide, keep, refusal, rerun=None) -> Non
     except BaseException as exc:   # health: allow BLE001 -- no fork, no memory, no stdin: the refusal stands
         trouble = f"Blackbox: its hook could not check this ({type(exc).__name__}).\n"
     code, out, err = said
-    _send(1, out.encode("utf-8", "replace"))
-    _send(2, (trouble + err).encode("utf-8", "replace"))
+    send(1, out.encode("utf-8", "replace"))
+    send(2, (trouble + err).encode("utf-8", "replace"))
     if not answered:
         try:   # on record without the call's text: the dashboard shows that a call was refused unchecked
             keep(Verdict({"decision": "block"}, late=True, unrecorded=True), {"agent": argv[1], "event": "pre_tool", "tool_name": "unread", "args": {}})
         except BaseException as exc:   # health: allow BLE001 -- the answer was given
-            _send(2, f"Blackbox: this refusal could not be recorded ({type(exc).__name__}).\n".encode())
+            send(2, f"Blackbox: this refusal could not be recorded ({type(exc).__name__}).\n".encode())
     os._exit(code)
 
 
@@ -191,7 +191,7 @@ def again(argv: list, raw: bytes, deadline: float, tell=None) -> tuple[int, str,
         if not (tell and tell(argv, BROKEN_HERE, min(deadline, time.time() + TELL_SECONDS))):
             keep_broken(str(argv[1]) if len(argv) > 1 else "", BROKEN_HERE)
     except Exception as exc:   # health: allow BLE001 -- the agent is told below either way
-        _send(2, f"Blackbox: this could not be recorded ({type(exc).__name__}).\n".encode())
+        send(2, f"Blackbox: this could not be recorded ({type(exc).__name__}).\n".encode())
     return 0, "", f"Blackbox: {BROKEN_HERE}; this was not checked.\n"
 
 
@@ -238,7 +238,7 @@ def _told_directly(here, why: str) -> bool:
     return os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
 
 
-def _send(stream: int, data: bytes) -> None:
+def send(stream: int, data: bytes) -> None:
     while data:
         try:
             data = data[os.write(stream, data):]
@@ -250,10 +250,10 @@ def _worked(writer: int, argv: list, raw: bytes, started: float, decide, keep) -
     """The fork: the answer to the frame in one piece, then what is left to record."""
     try:
         from judge_here import BUDGET_SECONDS, RECORD_SECONDS
-        _ends_by(started + BUDGET_SECONDS)
+        ends_by(started + BUDGET_SECONDS)
         said = decide(argv, raw, started)
         out, err = said.out.encode("utf-8", "replace"), said.err.encode("utf-8", "replace")
-        _send(writer, _HEAD.pack(said.code, len(out), len(err)) + out + err)
+        send(writer, _HEAD.pack(said.code, len(out), len(err)) + out + err)
         os.close(writer)
         _let_go(RECORD_SECONDS)
         if said.body:
@@ -367,7 +367,7 @@ def _judge_here_module():
 
 def _main() -> None:
     """The judgement's process: load the plugin and say so, then read the event, judge it, answer in one line, record."""
-    _ends_by(float(sys.argv[1]) if len(sys.argv) > 1 else time.time())
+    ends_by(float(sys.argv[1]) if len(sys.argv) > 1 else time.time())
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     sys.dont_write_bytecode = not os.access(sys.path[0], os.W_OK)   # as in runner.py; the sandbox closes the plugin's folder with it
     import judge_here
@@ -384,10 +384,10 @@ def _main() -> None:
     try:
         answer, record = judge_here.judged_with(events, body)
     except Exception as broken:   # health: allow BLE001 -- it raises only when a plain call fails too (events.judge)
-        _send(out, json.dumps({"answer": {}, "broken": type(broken).__name__}).encode() + b"\n")
+        send(out, json.dumps({"answer": {}, "broken": type(broken).__name__}).encode() + b"\n")
         return
     records = record is not None and judge_here.records_here()
-    _send(out, json.dumps({"answer": answer, "recorded": records}, default=str).encode() + b"\n")
+    send(out, json.dumps({"answer": answer, "recorded": records}, default=str).encode() + b"\n")
     os.close(out)
     _let_go(judge_here.RECORD_SECONDS)
     if records:

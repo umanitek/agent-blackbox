@@ -531,7 +531,8 @@ interface Judged {
  * graph, shields, local overrides). A call it did not answer in time, or could not read, is refused. One it was not
  * asked about, because this busy computer could not prove in time that it is Blackbox (BB-208), is refused in Block
  * mode; in Audit the plugin's own checks decide and a finding says Blackbox did not check it. When the service is not
- * running or broken, the plugin's own checks decide, and the log says so.
+ * running or broken, the plugin Blackbox installed judges the call here (localVerdict.ts); only when that can not run
+ * either do this plugin's own checks decide, and the log says so.
  */
 async function judgeToolCall(rt: BlackboxRuntime, toolName: string, params: Record<string, unknown>, ruleset: Ruleset): Promise<Judged> {
   const remote = await rt.verdicts.ask(toolName, params);
@@ -846,7 +847,7 @@ function buildRuntime(api: OpenClawPluginApi): BlackboxRuntime {
   return {
     cfg,
     client,
-    verdicts: new VerdictClient(cfg.dashboardUrl),
+    verdicts: new VerdictClient(cfg.dashboardUrl, { home: cfg.blackboxHome }),
     ruleset,
     log,
     dailyReports: { date: today(), count: 0 },

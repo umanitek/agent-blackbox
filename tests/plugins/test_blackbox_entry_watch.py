@@ -127,6 +127,16 @@ def test_an_entry_taken_out_is_put_back_at_the_next_look_and_said_once(machine, 
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_an_attach_says_whether_it_put_the_entry_in(machine, kind):
+    """The report of a removal an attach finds (``WATCH.attach_again``) rests on this one key of the attach's row (BB-369)."""
+    attach_one = {"hermes": attach.attach_hermes, "openclaw": attach.attach_openclaw}[kind]
+    assert not attach_one(machine.homes[kind]).get("enabled"), "it was in place"
+    machine.take_out(kind)
+    assert attach_one(machine.homes[kind])["enabled"] is True
+    assert not attach_one(machine.homes[kind]).get("enabled"), "it is in place again"
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_notice_says_what_happened_and_what_to_do(machine, kind):
     machine.take_out(kind)
     machine.sweep.once()

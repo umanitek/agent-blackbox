@@ -207,3 +207,20 @@ def test_a_home_whose_command_was_taken_out_on_purpose_is_left_alone(home):
     before = home.config.read_text(encoding="utf-8")
     assert home.run(sys.executable, "-P", str(CHECK)).returncode == 0
     assert home.config.read_text(encoding="utf-8") == before and home.losses() == []
+
+
+@pytest.mark.parametrize("start", ["launcher", "command"])
+def test_a_check_an_older_version_does_not_have_is_passed_over_without_a_word(home, start):
+    """A failed upgrade puts the older code back, not the command written in between: it named a file that is gone."""
+    code, folder = home.folder / "code", home.folder / ".local" / "bin"
+    check = code / CHECK.relative_to(ROOT)
+    for program in (check, folder / "hermes", home.folder / "venv/bin/hermes"):
+        program.parent.mkdir(parents=True, exist_ok=True)
+        program.write_text('#!/bin/sh\necho "reached $*"\n', encoding="utf-8")
+        program.chmod(0o755)
+    _install(home, "Darwin", f'REPO_DIR="{code}"', "register_dashboard_service", f'install_blackbox_shim "{folder}"')
+    written = {"launcher": (home.state / "bin" / "Blackbox", "blackbox", "status"), "command": (folder / "blackbox", "status")}[start]
+    assert str(check) in written[0].read_text(encoding="utf-8")
+    check.unlink()
+    done = home.run(*map(str, written))
+    assert (done.returncode, done.stdout, done.stderr) == (0, "reached blackbox status\n", "")
