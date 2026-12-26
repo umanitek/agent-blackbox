@@ -38,6 +38,10 @@ SEVERITY = {"ssh_unapproved_session": "high", "ssh_unapproved_key": "high", "ssh
             "ssh_log_unreadable": "medium"}
 #: The events whose outcome is something refused (the rest flag what was seen).
 BLOCKED_KINDS = ("ssh_session_ended", "freeze_release_refused", "organisation_statement_refused")
+#: How the helper's words for a removal that took no key out begin (its ``daemon/access.rs`` ``removal_said``): change both.
+REMOVAL_FAILED = "could not be removed: "
+#: How its words for a removal that found no line begin. A helper from before BB-235 says the second, as if it had worked.
+NO_LINE_FOUND = (REMOVAL_FAILED + "no line", "removed 0 line")
 MAX_EVENTS = 300
 _lock = threading.Lock()
 
@@ -62,6 +66,35 @@ def note(event: Mapping[str, Any]) -> None:
     keep([event])
 
 
+def _removal(event: Mapping[str, Any]) -> bool:
+    """Whether this is the answer to a key removal the person asked: sshd's own files changing names no account and no key."""
+    return event.get("kind") == "ssh_config_changed" and bool(event.get("user")) and bool(event.get("fingerprint"))
+
+
+def _removal_failed(what: str) -> bool:
+    """Whether the helper's words for a removal (*what*) say that it took no key out."""
+    return what.startswith((REMOVAL_FAILED, *NO_LINE_FOUND))
+
+
+def _removal_text(event: Mapping[str, Any]) -> str:
+    what, key = str(event.get("what") or ""), f"the key {event['fingerprint']}"
+    if not _removal_failed(what):
+        return f"Blackbox took {key} out of {event['user']}'s authorized_keys, as you asked."
+    if what.startswith(NO_LINE_FOUND):   # it may be gone already, or be in a file Blackbox does not read
+        why, then = "no line holding it was found", "Check that file, and delete the key's line by hand if it is there."
+    else:
+        why, then = what[len(REMOVAL_FAILED):], "The key is still there: delete its line from that file by hand."
+    return (f"Blackbox could not remove {key} from {event['user']}'s authorized_keys ({why}). {then} "
+            "At the Flag level a key that is not approved can still log in.")
+
+
+def severity_of(event: Mapping[str, Any]) -> str:
+    """One event's severity: its kind's, but a removal that did what the person asked is no alarm."""
+    if _removal(event) and not _removal_failed(str(event.get("what") or "")):
+        return "info"
+    return SEVERITY.get(str(event.get("kind")), "info")
+
+
 def text_of(event: Mapping[str, Any]) -> str:
     """One event as a sentence for a person."""
     kind = event.get("kind")
@@ -73,6 +106,8 @@ def text_of(event: Mapping[str, Any]) -> str:
         return f"Someone logged in over SSH{who}{where}{how} with a key that is not approved{key}."
     if kind == "ssh_unapproved_key":
         return f"A key that is not approved was added for {event.get('user') or 'an account'}{key}. It can not log in while SSH access is strict."
+    if _removal(event):
+        return _removal_text(event)
     if kind == "ssh_config_changed":
         return f"Something other than Blackbox changed SSH's configuration ({event.get('what') or 'sshd'})."
     if kind == "ssh_session_ended":
@@ -101,7 +136,7 @@ def text_of(event: Mapping[str, Any]) -> str:
 def recent(limit: int = 20) -> list[dict[str, Any]]:
     """The latest events (kind, ts, severity, sentence and their fields), newest first."""
     state = read_json_object(_path()) or {}
-    return [{**event, "severity": SEVERITY.get(str(event.get("kind")), "info"), "text": text_of(event)}
+    return [{**event, "severity": severity_of(event), "text": text_of(event)}
             for event in list(state.get("events", []))[:max(0, limit)]]
 
 

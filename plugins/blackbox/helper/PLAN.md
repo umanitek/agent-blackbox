@@ -265,6 +265,10 @@ plugin that predates it ignores it; `supported: false` on a firewall that can no
 The helper saves the exact bytes of each new plan it applies (verified first when paired) in its
 root-only folder as `last-plan.json`, and applies that plan again the moment it starts — before
 the first poll — so a restart or an upgrade leaves no gap without DNS Shield or the firewall.
+A plan that says `keep_verified` is saved beside it (`last-plan-newest.json`) and applied over its graph lists, so the
+person's own blocks survive a restart while the graph downloads. The lists are loaded before the resolver answers.
+A resolver slow to start keeps the system's DNS pointed at it (no name resolves meanwhile); the system's own DNS comes back
+when its port is held, or when it has not answered 30 s after the start.
 End requests (`remote.end`) are never carried over a restart. While the plan holds one it is tried after every remote look until the session ends (a refusal is reported once per reason), and the processes the session started are ended with it, each only while it is still that process (same start).
 
 An upgrade is a hand-over (`src/handover.rs`, KI-537): `blackbox-netd install` writes a short-lived

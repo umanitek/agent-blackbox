@@ -984,12 +984,12 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,146 Python files, 172,148 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
+1,147 Python files, 172,335 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 217 | 31,064 | `████████████████████` |
-| `kernel/` | 155 | 20,848 | `█████████████` |
+| `shields/` | 217 | 31,101 | `████████████████████` |
+| `kernel/` | 155 | 20,921 | `█████████████` |
 | `detection/` | 90 | 15,649 | `██████████` |
 | `curate/` | 88 | 14,848 | `██████████` |
 | `agent_hooks/` | 67 | 13,379 | `█████████` |
@@ -1000,7 +1000,7 @@ plugins/blackbox/
 | `sdk/` | 70 | 8,561 | `██████` |
 | `sync/` | 43 | 7,541 | `█████` |
 | `setup/` | 23 | 3,229 | `██` |
-| `attach/` | 17 | 3,133 | `██` |
+| `attach/` | 18 | 3,210 | `██` |
 | `guard/` | 20 | 2,883 | `██` |
 | `audit/` | 15 | 2,565 | `██` |
 | `approvals/` | 15 | 2,027 | `█` |
@@ -1204,7 +1204,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 217 files · 31,064 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 217 files · 31,101 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1663,7 +1663,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>attach/</code></b> · 17 files · 3,133 lines · Finds every local agent and wires protection into it.</summary>
+<summary><b><code>attach/</code></b> · 18 files · 3,210 lines · Finds every local agent and wires protection into it.</summary>
 
 | File | What it does |
 |---|---|
@@ -1675,6 +1675,7 @@ Click a module to open its file list.
 | `declined.py` | The agents the operator switched protection OFF for — so no automatic sweep switches it back on |
 | `entry_record/__init__.py` | What the entry watch keeps on disk: the agents Blackbox's entry was put into, and the losses not yet said |
 | `entry_watch/__init__.py` | Blackbox's entry in Hermes's and OpenClaw's settings, watched: one that disappears without Blackbox's own switch-off |
+| `entry_watch/before_start.py` | Puts Blackbox's lost entry back in Hermes's settings BEFORE Hermes is asked for ``hermes blackbox …`` |
 | `hermes_homes.py` | Protecting Hermes agents: discover homes, enable/disable Blackbox in each |
 | `openclaw_bridge.py` | Protecting OpenClaw workspaces through the bundled JS bridge plugin |
 | `openclaw_discovery.py` | Finding OpenClaw workspaces and reading their config and version |
@@ -1819,7 +1820,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 155 files · 20,848 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 155 files · 20,921 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|

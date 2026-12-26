@@ -115,6 +115,8 @@ pub struct Resolver {
     /// here only while this is true AND a [`self_test`] answers (security finding: DNS used to be
     /// switched even when binding :53 had failed, taking the Mac offline).
     pub alive: std::sync::atomic::AtomicBool,
+    /// True once serving ended, or never began because its port is held: `alive` alone also reads false while it starts.
+    pub stopped: std::sync::atomic::AtomicBool,
 }
 
 /// A name the resolver answers itself (NXDOMAIN, never forwarded): `.invalid` can never resolve
@@ -137,6 +139,7 @@ impl Resolver {
             pending: Mutex::new(PendingBlocks::new()),
             resolved: Mutex::new(PendingResolved::new()),
             alive: Default::default(),
+            stopped: Default::default(),
         })
     }
 
@@ -216,6 +219,7 @@ pub fn serve(resolver: Arc<Resolver>) -> std::io::Result<()> {
 pub fn serve_on(resolver: Arc<Resolver>, address: &str) -> std::io::Result<()> {
     let result = serve_bound(resolver.clone(), address);
     resolver.alive.store(false, std::sync::atomic::Ordering::SeqCst);
+    resolver.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
     result
 }
 

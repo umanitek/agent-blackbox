@@ -103,6 +103,7 @@ heading() {{ :; }}
 ok() {{ echo "OK $*"; }}
 warn() {{ echo "WARN $*"; }}
 err() {{ echo "ERR $*"; }}
+entry_check_command() {{ :; }}   # its own tests: test_blackbox_start_without_the_entry.py
 install_blackbox_shim() {{
 {_body("install_blackbox_shim")}
 }}

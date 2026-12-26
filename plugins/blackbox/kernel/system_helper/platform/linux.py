@@ -5,9 +5,42 @@ root-only folder, its program, its systemd unit, its public receipt, and the per
 from __future__ import annotations
 
 import os
+import shutil
 import stat
+import subprocess
 from pathlib import Path
 from typing import Optional
+
+#: How long the read-only `systemctl is-active` query may take (it starts nothing).
+_IS_ACTIVE_SECONDS = 5.0
+#: `systemctl is-active` exit codes that mean the unit is stopped (inactive / failed / not loaded). WHY only these
+#: (measured on real systems in code review): it also exits 1 when it can not reach the system bus — which the agent
+#: sandbox closes — so a non-zero code is NOT "stopped"; reading it so would call a working helper stopped.
+_STOPPED_CODES = (3, 4)
+
+
+def _active_from_code(code: int) -> Optional[bool]:
+    """Read `systemctl is-active`'s exit code: True active (0), False stopped (:data:`_STOPPED_CODES`), None when it
+    can not be told (1 = the system bus could not be reached, or any other code)."""
+    if code == 0:
+        return True
+    if code in _STOPPED_CODES:
+        return False
+    return None
+
+
+def running() -> Optional[bool]:
+    """Whether the helper's systemd unit is active right now, read-only (``systemctl is-active``, which starts
+    nothing): True active, False stopped, None when it can not be told (no ``systemctl``, the query failed, or the
+    system bus was unreachable). For ``blackbox status`` to say "installed, but not running" (BB-225)."""
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        return None
+    try:
+        done = subprocess.run([systemctl, "is-active", "--quiet", LABEL], timeout=_IS_ACTIVE_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _active_from_code(done.returncode)
 
 HOME = Path("/var/lib/blackbox/netd")
 BINARY = Path("/usr/local/libexec/blackbox/blackbox-netd")

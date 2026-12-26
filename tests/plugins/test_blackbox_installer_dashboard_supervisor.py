@@ -108,7 +108,7 @@ class Machine:
             _constant("BLACKBOX_DASHBOARD_RESTART_PENDING"),
             _constant("BLACKBOX_DASHBOARD_UNIT_OWNS"),
             _constant("BLACKBOX_LAUNCHD_GONE_TRIES"),
-            *(_function(name) for name in ("through_engine_link", "blackbox_unit_values_plain", "blackbox_pycache", "write_service_launcher", "blackbox_launchd_wait_gone", "blackbox_launchd_reload", "blackbox_dashboard_supervisor", "blackbox_dashboard_control",
+            *(_function(name) for name in ("through_engine_link", "blackbox_unit_values_plain", "blackbox_pycache", "shell_quoted", "entry_check_command", "write_service_launcher", "blackbox_launchd_wait_gone", "blackbox_launchd_reload", "blackbox_dashboard_supervisor", "blackbox_dashboard_control",
                                            "blackbox_dashboard_answers_within", "start_dashboard",
                                            "blackbox_dashboard_service_path", "linux_dashboard_unit_possible",
                                            "register_dashboard_service", "rollback_restart_dashboard",

@@ -256,6 +256,9 @@ confirmed with your system password instead.
   changed so while it is on, your own DNS comes back.
 - **Every time Blackbox's entry is taken out of Hermes' or OpenClaw's settings, you are told.** An entry removed at the
   moment of Blackbox's once-a-minute refresh of your agents was put back without a finding or a notice.
+- **The dashboard and the `blackbox` command start even when Blackbox was taken out of Hermes's settings** while the dashboard
+  was stopped (macOS and Linux). Hermes then had no `blackbox` command: the dashboard failed at every start, `blackbox status` failed
+  too, and nothing put Blackbox back. It is now put back before the start, and the dashboard reports the removal.
 - **The activity log keeps no tool output.** For Hermes and OpenClaw it kept what each tool printed or read, file
   contents included, cut at 2,000 characters. It now keeps only how the call ended, its exit code and how long the
   output was, as for the other agents. Entries written before this update keep their text until the log drops them.
@@ -555,9 +558,22 @@ confirmed with your system password instead.
   through `/api/v1` or the SDK, Blackbox took the intruder's session for your own, refused, and told you to approve that
   key. It now sees which connection asked. When it still can't tell (a browser through an SSH tunnel), it refuses, but says
   not to approve a login you don't know and how to raise the level.
+- **Linux: removing an SSH key takes it out of the account's `authorized_keys`.** The system protection helper could not write
+  to home folders, so the key stayed. It now opens that one home for that one write. When a key can't be removed, Blackbox
+  says why and what to do by hand, and never that it worked when it found no key; before, it said something else had changed SSH.
+- **A site you blocked stays blocked when the system protection helper restarts while the threat graph downloads.** The helper
+  started with an empty list and waited for the dashboard's next plan, so the site opened, for up to a minute on a slow machine.
+  It now keeps your blocks from before the restart and loads them before it answers any name, and the page hears from it at once.
+  On a busy machine it waits for its own name service to start instead of handing names back to the system meanwhile.
 - **Linux: "Lock remote access" no longer cuts the sessions already open.** Turning it on over SSH locked you out of your own
   machine. It now refuses new connections only, and the addresses you allow for SSH keep SSH. End an open session yourself if
   it is not yours.
+- **Listing a local port for agents now waits for your yes.** Opening a port on this machine to agents (a database,
+  a dev server) is a change that turns protection down, so it is held for you — before, it was held only when local
+  services were blocked, but the setting starts open, so listing a port went straight through.
+- **`blackbox status` says when the system protection helper is installed but stopped.** It read "installed" whether
+  or not the helper was running; it now says "installed, but not running" when the service is in place but stopped,
+  so you can tell protection is off.
 
 ### Security
 

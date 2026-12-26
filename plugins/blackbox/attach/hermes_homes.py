@@ -169,6 +169,19 @@ def _switch_on(home: Path, data: dict[str, Any]) -> None:
 
 
 @serial.serialized
+@yaml_files.edits_config
+def keep_command(home: Path) -> None:
+    """Load the plugin again in a *home* kept for the ``blackbox`` command alone, when its settings stopped naming it: the
+    dashboard starts through that command (BB-379). Blackbox's hooks stay off there; any other home is left alone."""
+    if not command_only.holds(home):
+        return
+    data = yaml_files.load_for_edit(home / "config.yaml")
+    if not loads_blackbox(data):
+        _enable_in(data)
+        yaml_files.dump_yaml(home / "config.yaml", data)
+
+
+@serial.serialized
 @declined.remembers("hermes", switched_off=False)
 @yaml_files.edits_config
 def attach_hermes(home: Path, *, dry_run: bool = False) -> AttachReport:

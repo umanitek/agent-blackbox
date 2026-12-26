@@ -319,15 +319,23 @@ fn control(enforcer: &impl AccessControl, access: &mut Access, state: &mut State
     changed
 }
 
+/// What a removal's event says. The dashboard tells a failed one by its first words
+/// (`ssh_access/events.py` REMOVAL_FAILED, NO_LINE_FOUND): change both together. No line found is a failure:
+/// nothing was taken out, and the key may be in a file Blackbox does not read.
+fn removal_said(result: Result<usize, String>) -> String {
+    match result {
+        Ok(0) => "could not be removed: no line holding it was found in the account's own keys files".into(),
+        Ok(count) => format!("removed {count} line(s) at the person's request"),
+        Err(error) => format!("could not be removed: {error}"),
+    }
+}
+
 /// The keys the person asked removed (each request once).
 fn removals(enforcer: &impl AccessControl, access: &mut Access, now: u64) {
     let asked: Vec<_> = access.plan.remove.iter().filter(|request| !access.handled.contains(&request.request_id)).cloned().collect();
     for request in asked {
         access.answer(&request.request_id);
-        let what = match enforcer.ssh_remove_key(&request.user, &request.fingerprint) {
-            Ok(count) => format!("removed {count} line(s) at the person's request"),
-            Err(error) => format!("could not be removed: {error}"),
-        };
+        let what = removal_said(enforcer.ssh_remove_key(&request.user, &request.fingerprint));
         access.note(event("ssh_config_changed", now, &[("user", &request.user), ("fingerprint", &request.fingerprint), ("what", &what)]));
     }
 }

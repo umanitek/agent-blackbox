@@ -128,6 +128,8 @@ blackbox_launchd_wait_gone() {{ :; }}
 blackbox_pycache() {{ echo {shlex.quote(str(setup['tmp'] / 'pycache'))}; }}
 {_function("xml_escape")}
 {_function("blackbox_launchd_reload")}
+{_function("shell_quoted")}
+{_function("entry_check_command")}
 {_function("write_service_launcher")}
 {_assignment("BLACKBOX_READ_FRONT_LAUNCHD_LABEL")}
 BLACKBOX_READ_FRONT_PORT={port}
@@ -256,6 +258,8 @@ blackbox_launchd_wait_gone() {{ :; }}
 blackbox_pycache() {{ echo {shlex.quote(str(tmp_path / 'pycache'))}; }}
 {_function("xml_escape")}
 {_function("blackbox_launchd_reload")}
+{_function("shell_quoted")}
+{_function("entry_check_command")}
 {_function("write_service_launcher")}
 {_function("register_read_front_service")}
 {_assignment("BLACKBOX_READ_FRONT_LAUNCHD_LABEL")}

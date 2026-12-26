@@ -200,6 +200,8 @@ blackbox_launchd_wait_gone() {{ :; }}
 blackbox_pycache() {{ echo {shlex.quote(str(machine['tmp'] / 'pycache'))}; }}
 {_function("xml_escape")}
 {_function("blackbox_launchd_reload")}
+{_function("shell_quoted")}
+{_function("entry_check_command")}
 {_function("write_service_launcher")}
 {_function("register_read_front_unit")}
 {_assignment("BLACKBOX_READ_FRONT_LAUNCHD_LABEL")}

@@ -136,6 +136,7 @@ def test_unix_installer_creates_global_blackbox_launcher(tmp_path: Path) -> None
     command = f"""
 ok() {{ :; }}
 warn() {{ :; }}
+entry_check_command() {{ :; }}   # its own tests: test_blackbox_start_without_the_entry.py
 install_blackbox_shim() {{
 {shim_body}
 }}
@@ -189,6 +190,7 @@ def test_unix_installer_does_not_replace_unmanaged_blackbox_command(tmp_path: Pa
     command = f"""
 ok() {{ :; }}
 warn() {{ :; }}
+entry_check_command() {{ :; }}   # its own tests: test_blackbox_start_without_the_entry.py
 install_blackbox_shim() {{
 {shim_body}
 }}

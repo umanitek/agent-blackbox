@@ -21,6 +21,7 @@ use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
 use crate::command;
+use crate::platform::linux::home_write;
 use crate::platform::linux::inspect::account;
 use crate::platform::linux::observe::ssh_sessions::{auth_log_tail, system_sshd};
 use crate::platform::linux::procfs;
@@ -352,7 +353,7 @@ pub fn remove_key(user: &str, fingerprint: &str) -> Result<usize, String> {
     let mut gone = 0;
     for pattern in ssh_keys::DEFAULT_FILES {
         if let Some(path) = ssh_keys::expand(pattern, &account) {
-            gone += ssh_keys::remove_key(&account, &path, fingerprint)?;
+            gone += home_write::writable(&account.home, || ssh_keys::remove_key(&account, &path, fingerprint))?;
         }
     }
     Ok(gone)

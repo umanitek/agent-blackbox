@@ -10,6 +10,7 @@ pub mod agent_guard;
 pub mod egress_ports;
 pub mod enforce;
 mod enforcer;
+pub mod home_write;
 pub mod inspect;
 pub mod install;
 pub mod polkit_action;

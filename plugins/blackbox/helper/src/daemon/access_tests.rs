@@ -740,3 +740,11 @@ fn a_refusal_is_said_once_while_it_stands_however_often_sshd_is_rewritten() {
     cycle(&fake, &mut access, &mut state, 1005);
     assert_eq!(kinds(&access).iter().filter(|kind| *kind == "ssh_control_refused").count(), 2, "{:?}", access.events);
 }
+
+/// BB-235: a removal that took nothing out was reported as done.
+#[test]
+fn a_removal_that_took_no_line_out_is_said_as_a_failure() {
+    assert!(removal_said(Ok(0)).starts_with("could not be removed: "));
+    assert!(removal_said(Err("Read-only file system".into())).starts_with("could not be removed: Read-only"));
+    assert_eq!(removal_said(Ok(1)), "removed 1 line(s) at the person's request");
+}

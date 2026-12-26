@@ -12,6 +12,7 @@ mod apply;
 mod filter_keeper;
 mod look;
 mod reporting;
+mod start;
 mod plan_read;
 
 #[allow(unused_imports)]
@@ -79,6 +80,7 @@ struct Helper {
     /// The engine's incident collection asked and answered ([`incident`]).
     incident: Mutex<incident::Incident>,
     wake: Wake,
+    resolver_start: start::ResolverStart,
 }
 
 static STOPPING: AtomicBool = AtomicBool::new(false);
@@ -148,8 +150,6 @@ fn endpoints(state: &State, failures: &Failures, in_effect: InEffect, supported:
 /// Why the endpoint list is not refused on this OS.
 const ENDPOINTS_NOT_SUPPORTED: &str = "address-and-port refusal is not supported on this system yet";
 
-/// Why the helper is stopping.
-
 /// How long the resolver has to answer its self-test.
 const DNS_SELF_TEST_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long the forwarding proof waits: two upstreams tried in turn, each for the resolver's own
@@ -206,8 +206,10 @@ pub fn run() -> Result<(), String> {
         access: Mutex::new(access::Access::default()),
         incident: Mutex::new(incident::Incident::default()),
         wake: Wake::default(),
+        resolver_start: start::ResolverStart::default(),
     });
 
+    let saved = helper.load_saved_lists();   // before the resolver answers anything ([`start`])
     let resolver = helper.resolver.clone();
     named("blackbox-netd-dns", move || {
         if let Err(error) = dns::serve(resolver) {
@@ -268,9 +270,9 @@ pub fn run() -> Result<(), String> {
         thread::sleep(<SystemObserver as Observer>::REMOTE_EVERY);
     });
 
-    helper.apply_saved_plan();   // no gap after a restart or an upgrade (last_plan)
+    helper.apply_saved(saved);   // no gap after a restart or an upgrade
     crate::handover::clear(Path::new(HOME));   // taken over: the next ordinary stop puts the Mac back
-    let mut reader_deaths = plan_read::ReaderDeaths::default();
+    let (mut told, mut reader_deaths) = (false, plan_read::ReaderDeaths::default());
     loop {
         if STOPPING.load(Ordering::SeqCst) {
             helper.stop();
@@ -298,7 +300,10 @@ pub fn run() -> Result<(), String> {
                                plan_read::DEATHS_BEFORE_EXIT));
         }
         if let plan_read::Outcome::Answered(read) = read {
-            helper.take_plan(read);
+            // The first plan read: only now does the link take a report, and the page still shows the one from before the restart.
+            if helper.take_plan(read) && !std::mem::replace(&mut told, true) {
+                helper.wake.now();
+            }
         }
         helper.keep_access();
         let every = if helper.watching.load(Ordering::SeqCst) { PLAN_EVERY_WATCHING } else { PLAN_EVERY };

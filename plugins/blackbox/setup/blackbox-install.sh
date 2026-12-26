@@ -2548,9 +2548,35 @@ minimal_python_env() {
     ok "Blackbox installed (editable, with dashboard extras)"
 }
 
+# ── Blackbox's entry in Hermes's settings, checked before a start (BB-379) ───
+# $1 as one word of a POSIX shell script.
+shell_quoted() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# The command that puts a lost entry back before `hermes blackbox …` runs (attach/entry_watch/before_start.py),
+# with Hermes's own Python and its bytecode in Blackbox's home. Prints nothing when it can not run here.
+#   entry_check_command shell   a line for a shell script, which goes on whatever the check does
+#   entry_check_command unit    the bare command, only when a systemd unit reads its paths as plain
+entry_check_command() {
+    local python script cache="$BLACKBOX_HOME/pycache"   # blackbox_pycache's folder
+    python="$(through_engine_link "${VENV_DIR:-}/bin")/python"
+    script="$(through_engine_link "${BLACKBOX_PLUGIN_DIR:-${REPO_DIR:-}/plugins/blackbox}")/attach/entry_watch/before_start.py"
+    [ -x "$python" ] && [ -f "$script" ] || return 0
+    if [ "$1" = unit ]; then
+        blackbox_unit_values_plain "$python" "$cache" "$script" >/dev/null || return 0
+        printf '%s -X pycache_prefix=%s -P %s\n' "$python" "$cache" "$script"
+    else
+        printf '[ ! -x %s ] || %s -X pycache_prefix=%s -P %s </dev/null || :\n' "$(shell_quoted "$python")" \
+            "$(shell_quoted "$python")" "$(shell_quoted "$cache")" "$(shell_quoted "$script")"
+    fi
+}
+
 # ── hermes + blackbox commands on PATH (~/.local/bin) ────────────────────────
 # The `blackbox` command: a small script beside `hermes` that runs `hermes blackbox`.
 # An existing `blackbox` that this installer did not write is left alone.
+# WHY the check first (BB-379): with Blackbox's entry gone from Hermes's settings, Hermes has no
+# `blackbox` command, so `blackbox status` failed too. The check puts the entry back.
 install_blackbox_shim() {
     local link_dir="$1"
     local blackbox_bin="$link_dir/blackbox"
@@ -2558,12 +2584,14 @@ install_blackbox_shim() {
        ! grep -q 'managed-by: agent-blackbox-installer' "$blackbox_bin" 2>/dev/null; then
         warn "Not replacing existing command at $blackbox_bin; remove or rename it, then re-run the installer."
     else
-        cat > "$blackbox_bin" <<'SH'
-#!/bin/sh
-# managed-by: agent-blackbox-installer
+        {
+            printf '#!/bin/sh\n# managed-by: agent-blackbox-installer\n'
+            entry_check_command shell
+            cat <<'SH'
 bin_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 exec "$bin_dir/hermes" blackbox "$@"
 SH
+        } > "$blackbox_bin"
         chmod 755 "$blackbox_bin"
         ok "Installed blackbox → hermes blackbox ($blackbox_bin)"
     fi
@@ -5837,8 +5865,11 @@ write_service_launcher() {
     launcher="$dir/$name"
     {
         printf '#!/bin/sh\n# %s: started by launchd for Agent Blackbox. Rewritten by the installer.\n' "$name"
-        printf 'for program in'
-        for program in "$@"; do printf " '%s'" "$(printf '%s' "$program" | sed "s/'/'\\\\''/g")"; done
+        # Hermes has the `blackbox` command only while its settings name Blackbox: checked first (BB-379).
+        printf 'if [ "$1" = blackbox ]; then\n    :\n'
+        entry_check_command shell
+        printf 'fi\nfor program in'
+        for program in "$@"; do printf ' %s' "$(shell_quoted "$program")"; done
         printf '; do\n    [ -x "$program" ] && exec "$program" "$@"\ndone\n'
         printf 'echo "%s: no program to start was found" >&2\nexit 1\n' "$name"
     } > "$launcher.tmp"
@@ -5899,6 +5930,11 @@ register_dashboard_service() {
                 mkdir -p "$(dirname "$unit")"
                 private_umask="UMask=0077"
             fi
+            # Before the dashboard, a lost entry goes back into Hermes's settings (BB-379): without it
+            # Hermes has no `blackbox` command and the unit failed every 10 s for good. "-": its
+            # failure never stops the start.
+            local entry_check
+            entry_check="$(entry_check_command unit)"
             [ -f "$unit" ] && before="$(cat "$unit")"
             cat > "$unit" <<DASHUNIT
 [Unit]
@@ -5912,6 +5948,7 @@ Environment=HOME=$HOME
 Environment=HERMES_HOME=$HERMES_HOME
 Environment=PYTHONPYCACHEPREFIX=$(blackbox_pycache)
 Environment=PATH=$dashboard_path
+${entry_check:+ExecStartPre=-$entry_check}
 ExecStart=$HERMES_BIN blackbox dashboard
 $private_umask
 # always, not on-failure: a SIGTERM (kill's default) is a clean exit for systemd, and Linux round

@@ -108,7 +108,9 @@ def _dashboard_function() -> str:
     match = re.search(r"^register_dashboard_service\(\) \{.*?\n\}", _src(), re.DOTALL | re.MULTILINE)
     assert match is not None
     # With the function that works out the service's PATH, which it calls (BB-LINUX-093 review).
-    return _top_level_function("blackbox_dashboard_service_path") + "\n" + match.group(0)
+    # and the check it runs before the dashboard (BB-379).
+    return "\n".join([*(_top_level_function(name) for name in ("blackbox_dashboard_service_path", "shell_quoted", "entry_check_command")),
+                      match.group(0)])
 
 
 def test_dashboard_service_is_registered_after_the_node_in_main():
@@ -152,7 +154,7 @@ def _register_dashboard_as_a_user(tmp_path):
         "ok() { echo \"OK $*\"; }", "warn() { echo \"WARN $*\"; }", "step() { :; }",
         "id() { echo 1000; }",           # a non-root user: the unit goes under $HOME
         f'ensure_user_lingering() {{ echo "linger" >> "{calls}"; }}',   # its own tests: test_blackbox_install_user_linger.py
-        f"HOME={tmp_path}", f"HERMES_HOME={tmp_path}/.hermes", f"HERMES_BIN={stubs}/hermes",
+        f"HOME={tmp_path}", f"HERMES_HOME={tmp_path}/.hermes", f"BLACKBOX_HOME={tmp_path}/.hermes/blackbox", f"HERMES_BIN={stubs}/hermes",
         "BLACKBOX_AUTO_DASHBOARD=1", "BLACKBOX_DASHBOARD_RESTART_PENDING=false",
         _installer_constant("BLACKBOX_SERVICE_SYSTEM_PATH"),
         _top_level_function("through_engine_link"), _top_level_function("blackbox_unit_values_plain"), _dashboard_function(),

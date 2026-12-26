@@ -4,8 +4,43 @@ domain), its public receipt, and the person's key folder (``~/Library/Applicatio
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 from typing import Optional
+
+#: How long the read-only `launchctl print` query may take (it starts nothing).
+_PRINT_SECONDS = 5.0
+#: `launchctl print`'s exit when the service is not loaded — a shut-down helper ("Could not find service").
+#: WHY it means stopped (measured on real systems in code review): status asks this only when the helper is installed, so a
+#: definition in place with nothing loaded IS "installed, but not running" (BB-225), never "can not tell".
+_NOT_LOADED = 113
+
+
+def _running_from_print(code: int, text: str) -> Optional[bool]:
+    """Read `launchctl print system/<label>`'s exit code and output: True when it names a running state or a pid,
+    False when the service is not loaded (:data:`_NOT_LOADED`) or is loaded but not running, None when it can not be
+    told (any other non-zero: the read was refused, e.g. needs root, or the answer is not understood)."""
+    if code == _NOT_LOADED:
+        return False
+    if code != 0:
+        return None
+    if "state = running" in text or "\tpid = " in text or "\tpid =" in text:
+        return True
+    if "state = " in text:   # loaded, a state named, but not running
+        return False
+    return None
+
+
+def running() -> Optional[bool]:
+    """Whether the helper's LaunchDaemon is loaded and its process up right now, read-only (``launchctl print``,
+    which starts nothing); for ``blackbox status`` to say "installed, but not running" (BB-225). Only a confident
+    reading answers False (:func:`_running_from_print`), so an uncertain one leaves the line at "installed"."""
+    try:
+        done = subprocess.run(["launchctl", "print", f"system/{LABEL}"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=_PRINT_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _running_from_print(done.returncode, done.stdout)
 
 HOME = Path("/Library/Application Support/Blackbox/netd")
 BINARY = HOME / "blackbox-netd"
