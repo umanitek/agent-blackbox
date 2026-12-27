@@ -182,7 +182,7 @@ class Collector:
                             self._digest_at[str(session.get("key"))] = now
                             notices.append(wording.digest(session, now, final=False))
         self._instances = current
-        notices += [wording.unprotected(row, now) for row in tree.get("unprotected") or []]
+        notices += [wording.unprotected(row, now) for row in tracking.unseen_runs(tree)]
         for profile in tree.get("profiles") or []:
             notices += [wording.hooks_off(problem, str(profile.get("agent") or ""), now) for problem in profile.get("problems") or []
                         if problem.get("kind") in ("hooks-off", "managed-only", "hooks-missing")]

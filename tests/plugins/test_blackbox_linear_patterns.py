@@ -60,7 +60,7 @@ NOT_ALONE = {
 }
 #: Functions that build a pattern from their own values: measured by :data:`CALLERS`, or never run on an agent's text.
 BUILT_IN_FUNCTIONS = {
-    "agent_hooks/observe/__init__.py:_profile", "agent_hooks/protect/config_edit.py:_hook_problem",
+    "agent_hooks/observe/skipped.py:config_home", "agent_hooks/protect/config_edit.py:_hook_problem",
     "agent_hooks/protect/event_fields/own_prompt.py:_patterns", "agent_hooks/protect/sandbox_errors.py:_installer",
     "detection/command_line/dependency_installs.py:_package", "detection/hook_switches/__init__.py:_switch_spelling",
     "detection/paths/guard_commands.py:_names_port", "detection/paths/guard_commands.py:uses_control_api",

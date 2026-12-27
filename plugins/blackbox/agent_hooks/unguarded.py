@@ -19,7 +19,7 @@ tells such a run from an unseen one, and the live view leaves it out (BB-358).
 Usage::
 
     awaits_first_action(proc, home)   # an idle OpenCode that loaded Blackbox's plugin: not an unseen run
-    report(tree["unprotected"])       # -> how many findings were recorded
+    report(unseen_runs(tree))         # -> how many findings were recorded
 """
 
 from __future__ import annotations
@@ -108,12 +108,19 @@ def _reportable(row: Mapping[str, Any]) -> bool:
     return str(row.get("launch") or "") in _STARTS_HOOKED or (bool(reason) and "no hook event" not in reason)
 
 
+def unseen_runs(tree: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The runs of the live view *tree* (``tracking.live()``) to tell the person about: its ``unprotected`` rows without the
+    idle ones (an open editor, a helper an agent leaves running). The finding (:func:`report`) and the notice
+    (``notify.sources``) both read this, so they name the same runs; the agents page lists every row."""
+    return [row for row in tree.get("unprotected") or () if row.get("agent") and _reportable(row)]
+
+
 def report(rows: Iterable[Mapping[str, Any]]) -> int:
-    """Record one HIGH finding for each run in *rows* (the live view's ``unprotected``) not yet
+    """Record one HIGH finding for each run in *rows* (:func:`unseen_runs`) not yet
     reported; how many were recorded. Fail-open: 0 on any error."""
     from .. import audit   # late: only the live view asks
     try:
-        fresh = [row for row in rows if row.get("agent") and _call_id(row) not in _reported and _reportable(row)]
+        fresh = [row for row in rows if _call_id(row) not in _reported]
         if not fresh:
             return 0
         known = {str(found.get("tool_call_id") or "") for found in audit.read_findings(limit=RECENT_SCANNED)}
@@ -137,4 +144,4 @@ def report(rows: Iterable[Mapping[str, Any]]) -> int:
         return 0
 
 
-__all__ = ["MATCHED", "UNGUARDED_ID", "awaits_first_action", "report"]
+__all__ = ["MATCHED", "UNGUARDED_ID", "awaits_first_action", "report", "unseen_runs"]

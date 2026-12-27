@@ -31,15 +31,15 @@ from functools import lru_cache
 from pathlib import Path, PurePath
 from typing import Mapping, Optional
 
-from ...kernel.agent_hosts import HOSTS, Host, is_agents_program
+from ...kernel.agent_hosts import HOSTS, Host, installs, is_agents_program
 from .. import permission_risks
 from ..instances.model import Running
-from .. import profiles
-from . import hook_trust, platform
+from . import platform
 from .hook_program import acting_event, hook_program
 from .hooks_off import hooks_switched_off
 from .launched import launched_by_blackbox
 from .sender import Sender, checked_chain
+from .skipped import config_home, run_reason
 
 __all__ = ["Origin", "Proc", "Sender", "acting_event", "agent_of", "ancestry", "classify", "descendants", "hook_program", "hooks_switched_off", "host_pid", "launch_of", "origin_of", "reached_the_top", "read_table",
            "read_users", "running", "sent_by_runner", "why_not_sent_by_runner"]
@@ -56,7 +56,10 @@ _HEADLESS = {"claude-code": ("-p", "--print"), "gemini-cli": ("-p", "--prompt"),
 _MODEL_OPTIONS = {"claude-code": ("--model",), "gemini-cli": ("-m", "--model"), "codex": ("-m", "--model"),
                   "copilot-cli": ("--model",), "cursor": ("--model",), "opencode": ("-m", "--model"), "cline": ("-m", "--model"),
                   "devin": ("--model",)}
-_SERVER = {"codex": ("app-server", "mcp-server", "mcp"), "opencode": ("serve",), "claude-code": ("mcp",)}
+#: Claude Code's helpers that it starts from its own program and leaves idle (2.1.358): Chrome's side of its extension, its
+#: background sessions' daemon, terminal and the spare one kept ready. A session one of them takes runs its hooks.
+_CLAUDE_HELPERS = ("--chrome-native-host", "--daemon-worker", "--bg-pty-host", "--bg-spare")
+_SERVER = {"codex": ("app-server", "mcp-server", "mcp"), "opencode": ("serve",), "claude-code": ("mcp", *_CLAUDE_HELPERS)}
 #: The flag of a server an agent starts for its own sessions and leaves running after they end
 #: (``background``), and the words that name it. WHY (Linux round L8, BB-LINUX-PENDING-d53bcb):
 #: Codex 0.172's TUI starts ``~/.codex/packages/app-server-daemon/…/codex app-server --listen unix://
@@ -65,7 +68,9 @@ _SERVER = {"codex": ("app-server", "mcp-server", "mcp"), "opencode": ("serve",),
 #: Blackbox". Every turn the daemon serves runs Codex's hooks, so idle it is like an open editor: it
 #: is named unseen only for a reason its hooks would not run — trust missing, hooks switched off —
 #: which is read from Codex's own config, never from these words (a run that names them gains nothing).
-_DAEMON_WORDS = {"codex": ("--managed-daemon", "daemon")}
+_DAEMON_WORDS = {"codex": ("--managed-daemon", "daemon"), "claude-code": _CLAUDE_HELPERS}
+#: The first words of the service an agent keeps running for its background sessions, idle between them (BB-423).
+_SERVICE = {"claude-code": ["daemon", "run"]}
 #: An agent's own setup commands, run as the FIRST word: they install, update or check the agent and
 #: never start a session, so no hook event ever comes from them (``maintenance``). WHY (FIX-0613, BB-001, clean
 #: VM 2026-11-26): Claude Code's installer runs ``claude install``, which was reported HIGH "running
@@ -73,9 +78,6 @@ _DAEMON_WORDS = {"codex": ("--managed-daemon", "daemon")}
 #: switched off is still named unseen with its reason (``unguarded._reportable``).
 _MAINTENANCE = {"claude-code": ("install", "update", "upgrade", "doctor", "config", "migrate-installer", "setup-token",
                                 "--version", "-v", "--help", "-h")}
-#: Runs whose hooks the agent itself skips (documented): the reason shown to the person.
-_SKIPS = {("claude-code", "--bare"): "started with --bare, which skips every hook",
-          ("opencode", "--pure"): "started with --pure, which loads no plugin, Blackbox's included"}
 #: Runtimes that run an agent's script — the script (or ``-m`` module) is then the program. Any
 #: spelling a runtime is installed under: ``python3.14``, macOS's framework ``Python``, ``nodejs``.
 _RUNTIME = re.compile(r"^(?:node(?:js)?|bun|deno|tsx|pypy3?|[Pp]ython(?:\d+(?:\.\d+)*)?)$")
@@ -189,15 +191,16 @@ def classify(command: str) -> Optional[Host]:
     """The agent a command line is, judged by its PROGRAM (:func:`_split`: argv[0], or the script
     or module a runtime runs): its file name — as run and as its real file — against each
     agent's ``programs``, and its real path against each agent's ``packages`` (an npm-installed
-    agent's ``…/node_modules/@openai/codex/bin/codex.js``). Never a substring of the line, so
+    agent's ``…/node_modules/@openai/codex/bin/codex.js``), or a version file of its native install (BB-368). Never a substring of the line, so
     ``vim claude.md`` is not Claude Code."""
     program, _args = _split(_words(command))
     if not program:
         return None
     real = _real_path(program)
     names = {PurePath(program).name, PurePath(real).name if real else ""} - {""}
+    versioned = installs.version_file_agent(real)
     for host in HOSTS:
-        if names & set(host.programs) or any(f"/node_modules/{package}/" in real for package in host.packages):
+        if names & set(host.programs) or host.id == versioned or any(f"/node_modules/{package}/" in real for package in host.packages):
             return host
     return None
 
@@ -206,6 +209,8 @@ def _launch(host: Host, words: list[str]) -> str:
     program, rest = _split(words)
     if rest[:1] and rest[0] in _MAINTENANCE.get(host.id, ()):
         return "maintenance"
+    if rest[:2] == _SERVICE.get(host.id):
+        return "background"
     if any(word in _SERVER.get(host.id, ()) for word in rest[:2]):
         return "background" if any(word in _DAEMON_WORDS.get(host.id, ()) for word in rest[:3] + rest[-1:]) else "sdk"
     if any(word in _HEADLESS.get(host.id, ()) for word in rest):
@@ -272,37 +277,33 @@ def launch_of(table: Mapping[int, Proc], pid: int) -> str:
     return _launch(host, _words(proc.command)) if host is not None and proc is not None else ""
 
 
-def _profile(host: Host, pid: int) -> str:
-    """The config home *pid* was started with (``Host.home_env``), "" for the default one. The
-    kernel's own record is asked first (a path with a space stays whole); ``ps``'s words are the
-    fallback."""
-    if not host.home_env:
-        return ""
-    exact = platform.process_variable(pid, host.home_env)
-    if exact:
-        return exact[:500]
-    match = re.search(rf"(?:^|\s){re.escape(host.home_env)}=(\S+)", platform.process_environment(pid))
-    return match.group(1)[:500] if match else ""
+def _reason(host: Host, proc: Proc) -> str:
+    words = _argv(proc)
+    return run_reason(host, proc.pid, proc.command, words, _split(words)[1])
+
+
+def _part_of_another(table: Mapping[int, Proc], proc: Proc, host: Host) -> bool:
+    """Whether the same agent's process above *proc* stands for it (:func:`running`). Not an idle helper, for a run with a reason
+    of its own (BB-423); a reason one above has too is told there: a terminal's helper repeats its session's words."""
+    above, child = [], proc
+    while len(above) < MAX_ANCESTORS and (parent := table.get(child.ppid)) is not None and classify(parent.command) is host:
+        above.append(child := parent)
+    if not above or _launch(host, _argv(above[0])) != "background":
+        return bool(above)
+    reason = _reason(host, proc)
+    return not reason or any(_reason(host, parent) == reason for parent in above)
 
 
 def running(table: Mapping[int, Proc]) -> list[Running]:
     """One :class:`Running` per agent process whose parent is not the same agent (an agent's own
-    helper processes are part of it, not more instances)."""
+    helper processes are part of it, not more instances) — or is its idle helper, when this one's own hooks are off."""
     out = []
     for proc in table.values():
         host = classify(proc.command)
-        if host is None:
-            continue
-        parent = table.get(proc.ppid)
-        if parent is not None and classify(parent.command) is host:
+        if host is None or _part_of_another(table, proc, host):
             continue
         words = _argv(proc)
-        skipped = next((reason for (agent, flag), reason in _SKIPS.items() if agent == host.id and flag in words), "")
-        skipped = skipped or hooks_switched_off(host, _split(words)[1], proc.pid, proc.command)
-        profile = _profile(host, proc.pid)
-        # Hooks the agent itself will not run until the person trusts them (Codex, L7): this run is unseen.
-        skipped = skipped or hook_trust.run_reason(profiles.variant(host, Path(profile), default=not profile), words, Path.home())
-        out.append(Running(proc.pid, proc.ppid, host.id, _launch(host, words), profile, skipped, proc.started,
+        out.append(Running(proc.pid, proc.ppid, host.id, _launch(host, words), config_home(host, proc.pid), _reason(host, proc), proc.started,
                            tuple(permission_risks.from_command(host.id, _split(words)[1])), platform.process_cwd(proc.pid)[:500],
                            launched_by_blackbox(proc.pid)))
     return out

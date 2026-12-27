@@ -248,9 +248,9 @@ def test_codexs_idle_managed_daemon_is_not_an_unseen_run_while_its_hooks_would_r
     _trust_all(_protect())
     [row] = observe.running({5151: observe.Proc(5151, 1, 0.0, _DAEMON)})
     assert row.launch == "background" and row.hooks_skipped == ""
-    assert unguarded.report(views.live([row])["unprotected"]) == 0
+    assert unguarded.report(unguarded.unseen_runs(views.live([row]))) == 0
     (agent_hooks._home() / ".codex" / "config.toml").unlink()           # the trust taken away
     [row] = observe.running({5151: observe.Proc(5151, 1, 0.0, _DAEMON)})
     assert "/hooks" in row.hooks_skipped
-    assert unguarded.report(views.live([row])["unprotected"]) == 1      # its turns would run unseen: reported
+    assert unguarded.report(unguarded.unseen_runs(views.live([row]))) == 1      # its turns would run unseen: reported
 

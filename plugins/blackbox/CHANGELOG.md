@@ -264,6 +264,11 @@ confirmed with your system password instead.
   by a port you list, no longer through its default socket file. A tool that used the file needs the port listed and `127.0.0.1` as
   its host. The page now says what listing a database's port can mean. A database an agent starts for its own tests needs a
   socket folder of its own (Postgres' `-k`) or a port.
+- **Claude Code started by its version file is seen.** Started from its `versions` folder instead of by the name `claude`, its
+  actions left no history and no notice, and Block mode did not refuse it outside the sandbox.
+- **An idle agent program is no longer called "running without Blackbox".** An open editor, or a helper an agent leaves
+  running (Claude Code's background service, its side of the Chrome extension), does nothing Blackbox could see, but a
+  notification said so after 20 seconds. A background session whose own hooks are switched off is still named.
 - **macOS: a connection to an address the Threat Firewall blocks fails at once.** It was blocked, but the program waited
   until its own time limit ran out. The same goes for an address you cut, and for a connection already open to one.
 - **macOS: an agent's first sessions are no longer refused as outside the sandbox.** Blackbox rewrites an agent's sandbox
@@ -631,6 +636,10 @@ confirmed with your system password instead.
   other refusal of its kind, so a refused read of an SSH key right after it left no record. The read itself was always refused.
   Repeats now have a limit of their own, and different refusals a far higher one; past a limit they are counted.
   When more arrive than can be written down, the program with the most waiting loses its oldest, never another program's one.
+- **Linux: an agent no longer reaches a local database through its socket file.** The default sockets of Postgres, MySQL,
+  MariaDB and MongoDB are closed in the sandbox. Connect to the database's port on `127.0.0.1` instead. A database an agent
+  starts for its own tests needs a socket folder of its own (Postgres' `-k`) or a port. Start the database before the agent:
+  the sandbox closes what is there when the agent starts, so one first started later can be reached until the agent's next start.
 - **Linux: "Lock remote access" no longer cuts the sessions already open.** Turning it on over SSH locked you out of your own
   machine. It now refuses new connections only, and the addresses you allow for SSH keep SSH. End an open session yourself if
   it is not yours.

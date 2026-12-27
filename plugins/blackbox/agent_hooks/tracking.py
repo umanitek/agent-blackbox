@@ -29,12 +29,13 @@ from .instances.views import WAITING_FOR
 from .instances.model import OWN_END_REASONS, Instance, Profile, Running
 from .protect import config_edit, own_files, spool
 from .protect.events import session_key as key_of_session
+from .unguarded import unseen_runs
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["EXPORT_ACTIONS", "HISTORY_OUTCOMES", "OWN_END_REASONS", "WAITING_FOR", "Captured", "attribute_kernel_refusals",
            "capture", "detail", "export", "export_keys", "history", "kept_prompt", "kept_prompts", "known", "live",
-           "new_profiles", "observe_now", "process_table", "profile", "profile_rows", "prompt_text", "track", "wait"]
+           "new_profiles", "observe_now", "process_table", "profile", "profile_rows", "prompt_text", "track", "unseen_runs", "wait"]
 
 #: How long one reading of the process list is reused.
 TABLE_SECONDS = 1.5
@@ -258,7 +259,7 @@ def live() -> dict[str, Any]:
     prompt_text.expire()
     running = [proc for proc in running if not unguarded.awaits_first_action(proc, Path.home())]   # BB-358
     tree = views.live(running, [asdict(row) for row in profile_rows()])
-    unguarded.report(tree["unprotected"])   # each agent run with no Blackbox session: one HIGH finding (R8)
+    unguarded.report(unseen_runs(tree))   # each agent run with no Blackbox session: one HIGH finding (R8)
     tree["prompt_text"] = asdict(prompt_text.status())
     return tree
 

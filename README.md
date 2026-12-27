@@ -988,15 +988,15 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,161 Python files, 173,944 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
+1,162 Python files, 174,022 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 220 | 31,587 | `████████████████████` |
-| `kernel/` | 155 | 20,924 | `█████████████` |
+| `shields/` | 220 | 31,602 | `████████████████████` |
+| `kernel/` | 155 | 20,931 | `█████████████` |
 | `detection/` | 96 | 16,371 | `██████████` |
 | `curate/` | 88 | 14,848 | `█████████` |
-| `agent_hooks/` | 72 | 13,730 | `█████████` |
+| `agent_hooks/` | 73 | 13,786 | `█████████` |
 | `community/` | 73 | 11,032 | `███████` |
 | `engine/` | 66 | 9,836 | `██████` |
 | `ruleset/` | 49 | 9,240 | `██████` |
@@ -1214,7 +1214,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 220 files · 31,587 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 220 files · 31,602 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1833,7 +1833,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 155 files · 20,924 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 155 files · 20,931 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -1996,7 +1996,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>agent_hooks/</code></b> · 72 files · 13,730 lines</summary>
+<summary><b><code>agent_hooks/</code></b> · 73 files · 13,786 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2034,6 +2034,7 @@ Click a module to open its file list.
 | `observe/platform/unsupported.py` | An operating system without a port yet: no process can be read, so nothing is observed |
 | `observe/sender.py` | Whether a hook event reaching the dashboard was sent by Blackbox's hook runner, run by that agent |
 | `observe/session_start.py` | An agent session's start, told to whoever listens (the PATH-block guard, the sandbox check), and the refusal of a |
+| `observe/skipped.py` | Why an agent runs none of its hooks: an option it was started with, its settings, or a trust the person has not given |
 | `owners.py` | Which agent instance owns something: a recorded finding, or a running process |
 | `permission_risks.py` | Which settings and command-line flags make a coding agent act WITHOUT asking its person |
 | `process_facts.py` | What a running process IS: its program, who signed it (verified) and whether it runs sandboxed |

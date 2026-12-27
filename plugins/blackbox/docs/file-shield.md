@@ -261,6 +261,13 @@ stricter choice made in that session. To keep Codex's writes to the project as w
 *Your whole home folder* for Codex; on Linux use folder rules. On Linux, allowing *Sandboxes of the
 agent's own* does not make Codex's sandbox work.
 
+**Databases on this computer (Linux).** An agent reaches a local Postgres, MySQL, MariaDB or MongoDB by its port, never by
+its default socket file, whatever the permissions say: connect to `127.0.0.1` (`psql -h 127.0.0.1`). A
+database first started while the agent runs can be reached by its socket file until the agent is started again: start the
+database before the agent. The reason: the sandbox closes the folders that are there when the agent starts, and some
+databases' folder is there only while they run (Ubuntu's MySQL). One that restarts while the agent runs stays closed. A
+database set up to keep its socket somewhere else is not covered.
+
 **Folder rules** keep a folder out of reach (`none`: no read, no write) or read-only (`read`) for
 every agent, one agent or one project — they only ever tighten. Mounting a protected item (or a
 folder holding one) into a container is refused by the hooks too (`docker run -v …`).

@@ -336,7 +336,7 @@ def render(places: Places, digest_line: str = "", allowances: Allowances = Allow
     lines += permission_lines(allowances, home, runtime) + own_sandbox_lines(allowances, "#") + [NEVER_MARK]
     whole = closing.read_only_folders(home)
     lines += closing.apart(_never(places, home, runtime), whole, places.startup_folders)
-    lines += [_line(directive, path) for directive, path in closing.whole(home)]
+    lines += [_line(directive, path) for directive, path in (*closing.whole(home), *closing.local_databases())]
     from .probe import probe   # lazy: probe reads this module's SANDBOX
     if probe().get("placeholders") is True:   # an older launcher refuses a line it does not know
         lines += placeholder_lines(places, home)
