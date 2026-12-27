@@ -24,6 +24,7 @@ import os
 import re
 
 from . import guard_landing, guard_places, shell_files, shell_words
+from .. import ssh_words
 from ...kernel import action_context, agent_hosts, path_spelling, remote_hosts
 
 START_FOLDER = "~"   #: where a command is taken to start when its caller did not say
@@ -356,10 +357,8 @@ def _awk_writes_a_place(rest: list[str], folder: str) -> bool:
 
 
 def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], folder: str, line: str) -> bool:
-    """True when one simple command (*name* with words *rest*) changes a guarded place.
-    Judging a persistence place (``guard_places.STARTS`` / ``PROGRAMS``) the program run is not
-    one of the places it names (``/opt/homebrew/bin/git status``), and a folder that only HOLDS
-    one is not reached (deleting ``~/.ssh`` leaves nothing that starts by itself)."""
+    """True when one simple command (*name* with words *rest*) changes a guarded place. Judging a persistence place (``STARTS`` / ``PROGRAMS``)
+    the program run is none it names (``/opt/homebrew/bin/git status``), and a folder that only HOLDS one is not reached (``rm -r ~/.ssh``)."""
     if name == "git" and _git_rewrites_a_checkout(rest, folder):
         return True
     if name in AWKS and _awk_writes_a_place(rest, folder):
@@ -372,6 +371,7 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
         destination, remote_at = shell_words.ssh_destination(rest)
         if remote_at > 0 and remote_hosts.is_remote(destination):   # its redirections still act here
             rest = rest[:remote_at] + shell_words.local_redirections(rest[remote_at:])
+    rest = ssh_words.without_read(name, rest) if guard_places.scope() == guard_places.STARTS else rest
     segment = segment[:_program_at(segment) + 1] + rest
     named = _named_places(_without_a_run_folder(segment, folder) if own else rest, folder)
     if guard_places.inside(folder) and rest:

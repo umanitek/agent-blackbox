@@ -38,7 +38,7 @@ from ...kernel import action_context, constants
 from ...kernel.persistence_places import one_snapshot
 from ...kernel.config import load_blackbox_config, one_entry_read
 from ...kernel.bounded_files import read_json_object, write_json_object
-from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, NOT_VERIFIED, NOT_VERIFIED_SAID, session_key   # session_key: moved to the kernel, still named here
+from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, NOT_VERIFIED, NOT_VERIFIED_SAID, RECORDED_LATE, session_key   # session_key: moved to the kernel, still named here
 from ..observe import Sender, acting_event, origin_of
 from ..observe import session_start
 from . import late_calls, recorder, sandbox_errors, unverified
@@ -290,7 +290,7 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
 def bookkeep(judged: Judged) -> None:
     """Record a judged event: the agent's audit log, its per-agent state and its instance."""
     event, session, verdict, decision = judged.event, judged.session, judged.verdict, judged.decision
-    detail: dict[str, Any] = {"session_id": session, **{mark: True for mark in (unplaced.FIELD, NOT_VERIFIED) if mark in event}}
+    detail: dict[str, Any] = {"session_id": session, **{mark: True for mark in (unplaced.FIELD, NOT_VERIFIED, RECORDED_LATE) if mark in event}}
     if event["event"] in ("pre_tool", "post_tool"):
         detail.update(tool_name=event["tool_name"], tool_call_id=event["tool_call_id"] or f"{session}:{time.time()}")
     if event["event"] == "pre_tool":

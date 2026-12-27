@@ -56,6 +56,7 @@ from ..shield_api import ShieldApi, ShieldApiError, ShieldContext
 from . import alert_words, helper, mode as mode_module, monitor, system, system_api
 from .incident import api as incident_api
 from .ssh_access import api as ssh_api
+from .ssh_access import events as ssh_events
 from .. import helper_link
 from .addresses import public_only
 from .monitor import remote_access, resolved, watch
@@ -93,8 +94,10 @@ def _public_ips(lists: Any) -> frozenset[str]:
 
 
 def alerts(limit: int = MAX_ALERTS) -> list[dict[str, Any]]:
-    """The shield's latest alerts — SSH and login files, remote access, the system watch — newest first."""
-    merged = watch.alerts(limit) + remote_access.alerts(limit) + system_alerts.alerts(limit)
+    """The shield's latest alerts — SSH and login files, remote access, the system watch, a freeze (its start, end
+    and tampering) — newest first."""
+    merged = (watch.alerts(limit) + remote_access.alerts(limit) + system_alerts.alerts(limit)
+              + ssh_events.freeze_alerts(limit))   # the freeze, its end and tampering reach the notifier, not only the page (BB-411)
     # Each row carries its headline (``title``), the words the person's notification shows for it: lock-screen safe.
     return [{**alert, "title": alert_words.headline(alert)[0]}
             for alert in sorted(merged, key=lambda alert: -float(alert["ts"]))[:limit]]

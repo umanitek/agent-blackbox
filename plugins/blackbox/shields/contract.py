@@ -353,7 +353,12 @@ class Shield:
     #: built from the shield's name.
     describe_change: Optional[Callable[[str, list[str], bool], str]] = None
     #: ``alerts() -> [ShieldAlert]``, newest first: what the notifier may tell the person. None = none.
+    #: Read only while the shield is engaged.
     alerts: Optional[Callable[[], list[ShieldAlert]]] = None
+    #: ``always_alerts() -> [ShieldAlert]``: alerts offered to the notifier WHATEVER the shield's switch, for a
+    #: protection that can be in force with the shield off (Network Shield's freeze on an organisation's machine;
+    #: BB-411). Kept apart from :attr:`alerts` so the rest stay behind the switch. None = none.
+    always_alerts: Optional[Callable[[], list[ShieldAlert]]] = None
     #: ``stored_lists() -> StoredLists``: its list options as stored, with how each is saved — Settings
     #: lists each entry out of force with a Remove button, and approvals fold two spellings of one entry.
     stored_lists: Optional[Callable[[], StoredLists]] = None

@@ -52,7 +52,7 @@ _IN_PIECES = re.compile(
     r"|\.openclaw[\w-]*\b[^\n]{0,40}?openclaw\.json|ai\.umanitek\.blackbox|integrations\W{1,6}openclaw", re.IGNORECASE)
 #: Text that spells a place something starts from, in pieces (``Path.home() / '.ssh' / 'authorized_keys'``).
 _STARTS_IN_PIECES = re.compile(
-    r"\.ssh\b[^\n]{0,60}?(?:authorized_keys|\benvironment\b|['\"/]rc\b)|Launch(?:Agents|Daemons)\b|com\.apple\.loginitems"
+    r"\.ssh\b[^\n]{0,60}?(?:authorized_keys|\benvironment\b|['\"/](?:rc|config(?:\.d)?)\b|\.pub\b)|Launch(?:Agents|Daemons)\b|com\.apple\.loginitems"
     r"|backgroundtaskmanagement", re.IGNORECASE)
 #: Text that spells an agent's hooks-off switch file in pieces (``Path(".claude") / "settings.json"``).
 _HOOKS_IN_PIECES = re.compile("|".join(

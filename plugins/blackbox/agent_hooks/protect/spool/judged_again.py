@@ -35,7 +35,7 @@ def _mode(entry: dict[str, Any], refused: bool) -> str:
     return Mode.BLOCK.value if refused else ""
 
 
-def judged_again(entry: dict[str, Any], refused: bool) -> Optional[events.Judged]:
+def judged_again(entry: dict[str, Any], refused: bool, waited: bool = False) -> Optional[events.Judged]:
     """The judgement to record a spooled note with, in the mode it was decided in; None when there is nothing to record.
 
     The engine was asked about the call: only the hook's own note counts (``late_calls.signed``: whole, its mode too). It settles
@@ -44,6 +44,10 @@ def judged_again(entry: dict[str, Any], refused: bool) -> Optional[events.Judged
     judgement is no answer to the call itself, should its hook still ask: another program could have left the note under its id.
     For the same reason it is marked ``NOT_VERIFIED``.
 
+    One that *waited* for its call's key (:mod:`.waiting`) and that key does not prove is recorded too, marked, and settles nothing:
+    the engine's own answer is recorded beside it. WHY not dropped: a hook run again under the call's id may have brought another
+    key, and the note may be a real refusal (DEC-459).
+
     WHY a *refused* one that its mode lets pass is judged once more in Block: an unsigned note is the agent's to write, and one word
     changed in it ("block" to "audit") would take its refusal off the protection log. No mode refuses less than Audit, so the
     note's mode was not the one it was refused in."""
@@ -51,6 +55,10 @@ def judged_again(entry: dict[str, Any], refused: bool) -> Optional[events.Judged
     body, mode = entry["body"], _mode(entry, refused)
     event, _reported = events.acting_event(events.validate(body))
     own = late_calls.signed(event, entry)
+    if own is False and waited:
+        late_calls.settle(event, own=False)
+        judged = _judged_apart(mode, body, event)
+        return judged and _not_verified(_refusing(judged, mode, body, event) if refused else judged)
     if own is False:
         logger.warning("blackbox: a spooled note about a call of %s was dropped: its hook did not write it", event["agent"])
         return None
@@ -64,9 +72,20 @@ def judged_again(entry: dict[str, Any], refused: bool) -> Optional[events.Judged
         forget_answer(judged.session, (event["tool_call_id"], event["event"]))
     if judged is None and own and refused and answer.get("decision") != "block":
         judged = _judged_apart(mode, body, event)
-    if judged is not None and refused and not judged.blocked and mode != Mode.BLOCK.value:
-        judged = _judged_apart(Mode.BLOCK.value, body, event) or judged
-    return judged if own or judged is None else replace(judged, event={**judged.event, NOT_VERIFIED: True})
+    if judged is not None and refused:
+        judged = _refusing(judged, mode, body, event)
+    return judged if own or judged is None else _not_verified(judged)
+
+
+def _refusing(judged: events.Judged, mode: str, body: dict[str, Any], event: dict[str, Any]) -> events.Judged:
+    """*judged*, or the call judged in Block when *mode* let a refused one pass."""
+    if judged.blocked or mode == Mode.BLOCK.value:
+        return judged
+    return _judged_apart(Mode.BLOCK.value, body, event) or judged
+
+
+def _not_verified(judged: events.Judged) -> events.Judged:
+    return replace(judged, event={**judged.event, NOT_VERIFIED: True})
 
 
 def _judged_in(mode: str, body: dict[str, Any]) -> tuple[dict[str, Any], Optional[events.Judged]]:

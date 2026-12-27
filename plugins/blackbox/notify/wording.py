@@ -166,8 +166,8 @@ def ask(waiting: Any, now: float = 0.0) -> Notice:
 SWITCH_KINDS = ("protection-stopped", "protection-started")
 #: The kinds of :func:`graph_paused` and :func:`graph_resumed`.
 PAUSE_KINDS = ("graph-checks-paused", "graph-checks-resumed")
-#: What a dashboard that starts tells although it began before: each can happen while none runs.
-TOLD_AT_START = SWITCH_KINDS + PAUSE_KINDS
+#: What a dashboard that starts tells though it began before none ran: switches, graph pauses, and a freeze still in force (``shield:freeze-started``, keyed on the freeze id, told once, outlasting an upgrade — BB-411).
+TOLD_AT_START = SWITCH_KINDS + PAUSE_KINDS + ("shield:freeze-started",)
 #: The findings Blackbox makes about itself as it starts, before the notifier's first look (BB-398): told when recent.
 FOUND_AT_START = ("agent-entry", "own-hook")
 #: Where a start came from (``audit.protection_log.start_protection``), in the person's words.

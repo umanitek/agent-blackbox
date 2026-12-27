@@ -13,7 +13,8 @@ dashboard's observer look every few seconds, records them.
 Security, said plainly: the spool folder is one the sandbox leaves writable, so the agent can
 write, change or delete files in it. Therefore:
 
-* a note about a call the dashboard was asked about counts only when that call's own hook signed it (:mod:`..late_calls`);
+* a note about a call the dashboard was asked about counts only when that call's own hook signed it (:mod:`..late_calls`); a
+  signed one that comes before that question waits for it (:mod:`.waiting`);
 * any other is marked ``NOT_VERIFIED`` wherever a person reads it, and nothing in it is trusted: each event is judged again here by the same checks
   (``events.judge_here``) and only the decision the agent was TOLD and the mode it was made in are kept from the file — a refusal
   stays a refusal ("allowed then, refused now" is recorded as too late: the action ran), the mode of NOW changes neither what
@@ -49,9 +50,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ....kernel import constants
-from ....kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
+from ....kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, NOT_VERIFIED, RECORDED_LATE
 from ....kernel.bounded_files import read_json_object, write_json_object
 from .. import late_calls
+from . import waiting
 from ..judge_here import JOURNAL_TAG, MAX_SPOOLED, MAX_SPOOLED_BYTES, NOT_CHECKED_IN_TIME, UNSPOOLED
 from .judged_again import judged_again
 
@@ -178,6 +180,8 @@ def _record_due() -> None:
     written = {(row.get("framework"), row.get("event"), (row.get("detail") or {}).get("tool_call_id")) for row in rows}
     for judged in waited:
         event = judged.event
+        if waiting.about(event):
+            continue   # its hook's note may prove to be the record of this call: held until that note is settled
         # A row of an unsigned note is no record of this call: another program could have left it to hide this one.
         unsigned = late_calls.settled(event, own=False) and not late_calls.settled(event, own=True)
         if unsigned or (event["agent"], events.AUDIT_EVENT[event["event"]], event["tool_call_id"]) not in written:
@@ -185,8 +189,9 @@ def _record_due() -> None:
         late_calls.done(judged)
 
 
-def _record(entry: dict[str, Any]) -> bool:
-    """Judge a spooled event again, in the mode it was decided in, and record it with the decision the agent was told."""
+def _record(entry: dict[str, Any], waited: bool = False) -> bool:
+    """Judge a spooled event again, in the mode it was decided in, and record it with the decision the agent was told.
+    *waited*: it came before its call's question (:mod:`.waiting`)."""
     from .. import events   # late: events imports the guard
     if "broken" in entry:   # WHY dropped: any process that can write the spool can write one, and the HIGH it would raise
         # mutes that hour's real alert for the same cause. The hook's own news comes over its proven connection instead.
@@ -194,7 +199,7 @@ def _record(entry: dict[str, Any]) -> bool:
         return False
     refused = entry.get("late") is True or entry.get("decided") == "block"   # what the agent was told
     try:
-        judged = judged_again(entry, refused)
+        judged = judged_again(entry, refused, waited)
     except ValueError:
         return False   # not an event: nothing to record
     if judged is None:
@@ -204,8 +209,21 @@ def _record(entry: dict[str, Any]) -> bool:
         judged = replace(judged, verdict={**judged.verdict, "decision": "block", "message": message}, blocked=True, decision="block")
     elif judged.blocked:   # allowed then (the judgement did not refuse it), refused now: the action ran
         judged = replace(judged, decision=DECISION_TOO_LATE)
+    if entry.get("late") is not True and NOT_VERIFIED not in judged.event:   # the hook answered its agent; only this row is late
+        judged = replace(judged, event={**judged.event, RECORDED_LATE: True})
     events.bookkeep(judged)
     return True
+
+
+def _record_waited() -> int:
+    """Record the notes that waited and can be checked now, or waited long enough; how many."""
+    recorded = 0
+    for entry in waiting.ready():
+        try:   # one bad note never costs another
+            recorded += _record(entry, waited=True)
+        except Exception:   # health: allow BLE001 -- fail open: the other notes are still recorded
+            logger.warning("blackbox: a note that waited could not be recorded whole", exc_info=True)
+    return recorded
 
 
 def _removed_finding(mark: dict[str, str]) -> dict[str, Any]:
@@ -305,6 +323,10 @@ def replay() -> int:
             recorded = _replay()
         except Exception:   # health: allow BLE001 -- fail open: the observer's look goes on without the spool
             logger.warning("blackbox: the hook spool could not be replayed", exc_info=True)
+        try:   # its own step, before the held calls: the notes may be the record of those
+            recorded += _record_waited()
+        except Exception:   # health: allow BLE001 -- fail open: they wait for the next look
+            logger.warning("blackbox: the notes that wait to be checked could not be read", exc_info=True)
         try:   # its own step: a spool that can not be read never keeps a held call waiting
             _record_due()
         except Exception:   # health: allow BLE001 -- fail open: they stay held for the next look
@@ -324,7 +346,7 @@ def _replay() -> int:
             for name in names:
                 try:   # one bad note never ends the look: the marks read above are read only once
                     entry = _take(where, name)
-                    recorded += bool(entry and _record(entry))
+                    recorded += bool(entry and not waiting.wait(name, entry) and _record(entry))
                 except Exception:   # health: allow BLE001 -- fail open: the other notes and the marks are still recorded
                     logger.warning("blackbox: a spooled note could not be recorded whole", exc_info=True)
         finally:

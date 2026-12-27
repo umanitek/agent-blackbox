@@ -7154,6 +7154,7 @@
       if (f.severity) bits.push(esc(f.severity));
       if (f.tool_name || detail.tool_name) bits.push('via ' + esc(f.tool_name || detail.tool_name));
       if (detail.not_verified) bits.push("not verified");   // from a note no hook proved it wrote
+      if (detail.recorded_late) bits.push("decided in time, recorded late");
       meta = bits.join(" · ");
     } else if (ev === "pre_tool_call" || ev === "post_tool_call") {
       // post_tool_call carries no args; fall back to its paired pre_tool_call's
@@ -7174,6 +7175,7 @@
       if (detail.duration_ms != null) bits2.push(fmtDuration(detail.duration_ms));
       if (entry.findingCount) bits2.push(entry.findingCount + ' finding' + (entry.findingCount === 1 ? '' : 's'));
       if (detail.not_verified) bits2.push("not verified");
+      if (detail.recorded_late) bits2.push("decided in time, recorded late");
       if (entry.sandbox) bits2.push('sandbox test');   // the Playground's session id, not a real session
       else if (detail.session_id) bits2.push('session ' + esc(String(detail.session_id).slice(-6)));
       meta = bits2.join(" · ");

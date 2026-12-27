@@ -47,7 +47,7 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1"})
 MAX_ANSWER_BYTES = 4 * 1024 * 1024
 #: The status of a change the engine holds for the person (returned, never raised).
 HELD = 428
-#: This client's version (pyproject.toml's and ``blackbox.__version__``; a test keeps them equal), and how it names
+#: This client's version (setup.cfg's and ``blackbox.__version__``; a test keeps them equal), and how it names
 #: itself on EVERY request, the connection proof's included: ``Blackbox-Client`` (``python/<version>``) is what the
 #: engine reads and records; ``User-Agent`` (``blackbox-python/<version>``) the same for any HTTP tool between.
 VERSION = "0.1.0"

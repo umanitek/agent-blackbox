@@ -12,8 +12,7 @@ installs go through Blackbox's broker (``packages``), which runs brew outside.
 
 * :data:`PERSISTENCE_FOLDERS` — launchd jobs (the person's and the system's), the background-task
   and login-item stores, the cron and ``at`` spools, the old StartupItems;
-* :data:`PERSISTENCE_FILES` — what OpenSSH runs or trusts at a login into this Mac
-  (``~/.ssh/rc``, ``environment``, ``authorized_keys``);
+* :data:`PERSISTENCE_FILES` — OpenSSH's login files and settings, with all the settings include (:mod:`.ssh_files`);
 * :data:`PERSISTENCE_GLOBS` — the login-items and login-window preference files (``LoginHook``,
   ``AutoLaunchedApplicationDictionary`` start a program at login);
 * :func:`homebrew_folders` — the folders Homebrew owns in its prefix (Apple silicon
@@ -72,7 +71,7 @@ import sys
 from dataclasses import dataclass
 
 from .. import agent_hosts, shell_path
-from . import editors, hermes_plugins, package_settings, tool_start
+from . import editors, hermes_plugins, package_settings, ssh_files, tool_start
 from .xdg_homes import moved
 from .real_places import Consulted, KeptReading, automounted, hook_key, one_snapshot, record_hook_inputs, with_real_spellings
 from .schedules import git_settings, schedules
@@ -82,11 +81,10 @@ from .run_later import FLAG, LINUX, MACOS, REFUSE, RUN_LATER_SETTINGS, RunLaterS
 #: The places every OS has (OpenSSH's login files, the system cron table, XDG autostart, and fish's
 #: start files — every fish shell runs ``config.fish`` and ``conf.d/*.fish``; Linux round L1: an
 #: agent's line there passed the hooks).
-SHARED_FOLDERS = ("{home}/.config/autostart", "{home}/.config/fish/conf.d", *editors.EXTENSION_FOLDERS,
+SHARED_FOLDERS = ("{home}/.config/autostart", "{home}/.config/fish/conf.d", *editors.EXTENSION_FOLDERS, *ssh_files.FOLDERS,
                   package_settings.BUILD_FOLDER)   # Gradle's init.d (N11)
 
-SHARED_FILES = (*decided(REFUSE, globbed=False), "{home}/.ssh/rc", "{home}/.ssh/environment", "{home}/.ssh/authorized_keys", "{home}/.ssh/authorized_keys2",
-                "{home}/.ssh/config", "/etc/crontab", "{home}/.config/fish/config.fish")
+SHARED_FILES = (*decided(REFUSE, globbed=False), *ssh_files.LOGIN_FILES, *ssh_files.FILES, "/etc/crontab", "{home}/.config/fish/config.fish")
 #: macOS's places (with the shared ones: the Seatbelt profile's whole list, unchanged in order).
 PERSISTENCE_FOLDERS = (
     "{home}/Library/LaunchAgents", "{home}/Library/LaunchDaemons", "/Library/LaunchAgents", "/Library/LaunchDaemons",
@@ -181,13 +179,15 @@ def agent_code_folders(home: str) -> list[str]:
 
 
 def startup_places(home: str, prefixes: tuple[str, ...] = HOMEBREW_PREFIXES,
-                   system: str | None = None) -> tuple[list[str], list[str], list[str]]:
-    """``(folders, files, globs)`` closed to writes inside the sandbox for the person at *home*, on
-    *system* (default this machine's; see :func:`places_of`), the agents' code folders among them."""
+                   system: str | None = None, seen: Consulted | None = None) -> tuple[list[str], list[str], list[str]]:
+    """``(folders, files, globs)`` closed to writes inside the sandbox for the person at *home*, on *system* (default this
+    machine's; :func:`places_of`), the agents' code folders and what ssh's settings include among them (*seen* records those)."""
     def fill(paths: tuple[str, ...]) -> list[str]:
         return [path.replace("{home}", home.rstrip("/")) for path in paths]
     folders, files, globs = places_of(system)
-    return fill(folders) + homebrew_folders(prefixes, home) + agent_code_folders(home), fill(files), fill(globs)
+    ssh = ssh_files.included(home, seen)
+    return (fill(folders) + homebrew_folders(prefixes, home) + agent_code_folders(home) + list(ssh.folders),
+            fill(files) + list(ssh.files), fill(globs) + list(ssh.globs))
 
 
 #: The program folders the person owns that are commonly on PATH: a program an agent leaves there
@@ -277,7 +277,7 @@ def hook_places(home: str, prefixes: tuple[str, ...] = HOMEBREW_PREFIXES, seen: 
 
 def _hook_places_now(home: str, prefixes: tuple[str, ...], seen) -> HookPlaces:
     record_hook_inputs(home, prefixes, seen)   # before anything is read
-    folders, files, globs = startup_places(home, prefixes, EVERY_SYSTEM)
+    folders, files, globs = startup_places(home, prefixes, EVERY_SYSTEM, seen)
     programs = tuple(homebrew_folders(prefixes, home))
     starts = with_real_spellings([place for place in folders if place not in programs] + files + globs + shell_startup_files(home)
                                   + hermes_plugins.folders() + hermes_plugins.globs(), seen) + git_settings.REPOSITORY_HOOKS   # hooks only
@@ -313,7 +313,7 @@ def is_startup_item(identifier: str) -> bool:
 
 #: What each place is, for the words of a refusal (the first match wins).
 _KINDS = (
-    ("/.ssh/", "an SSH login file"),
+    ("/.ssh/", "an SSH login file"), ("/.orbstack/ssh/", "an SSH login file"), ("/.colima/ssh_config", "an SSH login file"),
     ("LaunchAgents", "a launchd job"), ("LaunchDaemons", "a launchd job"),
     ("backgroundtaskmanagement", "a login item"), ("com.apple.loginitems", "a login item"),
     ("LSSharedFileList", "a login item"), ("StartupItems", "a startup item"),
@@ -394,7 +394,7 @@ __all__ = [
     "schedules",
     "shadowing_paths",
     "shell_startup_files",
-    "startup_places",
+    "ssh_files", "startup_places",
     "suspicious_shell_lines",
     "user_path_folders",
 ]

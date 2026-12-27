@@ -86,12 +86,15 @@ EQUIVALENT_FILES = {
 TOOL_START_REASON = ("an empty one changes the tool: it hides another config the tool reads instead "
                      "(~/.emacs hides ~/.emacs.d/init.el, ~/.tmux.conf the XDG one, ~/.vimrc defaults.vim)")
 #: Why a build tool's settings file gets none (DOM-006 N11; :func:`_no_form`).
-BUILD_SETTINGS_REASON = ("an empty one changes the build: ~/.cargo/config shadows ~/.cargo/config.toml, and a "
-                         "placeholder makes ~/.cargo or ~/.gradle on a machine with neither tool; the hooks refuse an agent's write")
+BUILD_SETTINGS_REASON = ("an empty one changes the build: ~/.cargo/config shadows ~/.cargo/config.toml, and a placeholder makes "
+                         "~/.cargo or ~/.gradle on a machine with neither tool; the hooks refuse an agent's write")
+#: OrbStack's and Colima's ssh files; one the person's settings include does get a placeholder (:func:`every`).
+SSH_TOOL_REASON = "a placeholder makes the tool's folder on a machine without it, and ssh reads the file only once it is included"
 NO_PLACEHOLDER: dict[str, str] = {**session_placeholders.NO_SAFE_FORM,
                                   **{name: TOOL_START_REASON for name in persistence_places.tool_start.FILES},
                                   **{place.removeprefix("{home}/"): BUILD_SETTINGS_REASON
-                                     for place in persistence_places.package_settings.BUILD_SETTINGS}}
+                                     for place in persistence_places.package_settings.BUILD_SETTINGS},
+                                  **{place.removeprefix("{home}/"): SSH_TOOL_REASON for place in persistence_places.ssh_files.FILES}}
 MAX_MANIFEST_BYTES = 256 * 1024
 #: ``agent_placeholders.forms(home)``: each closed agent and Hermes file's placeholder, by path.
 Forms = dict[str, agent_placeholders.Placeholder]
@@ -118,9 +121,9 @@ def every(places: Places, home: str) -> tuple[list[str], list[str]]:
                and not persistence_places.tool_start.is_start(path) and persistence_places.editors.present(path, home)
                and path not in _no_form(home)]
     noop = {os.path.join(home.rstrip("/"), name) for name in (*NOOP_FILES, *EQUIVALENT_FILES)} | _refused_settings_files(home)
-    # Every closed agent hook file and Hermes settings file too, in its "no hooks" form, for the
-    # agents on this machine (security finding, HIGH: :mod:`.agent_placeholders`).
+    # Every closed agent hook file and Hermes settings file too, in its "no hooks" form (security finding, HIGH: :mod:`.agent_placeholders`).
     noop |= set(agent_placeholders.wanted(home))
+    noop |= set(persistence_places.ssh_files.included(home).files)   # an included file that is missing: an empty one sets nothing
     files = [path for path in (*places.startup_files, *places.no_write_files) if path in noop and path not in twins
              and persistence_places.editors.present(path, home)]
     return list(dict.fromkeys(folders)), list(dict.fromkeys(files))

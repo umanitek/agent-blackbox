@@ -230,6 +230,15 @@ confirmed with your system password instead.
   could lift it: a local unfreeze never drops an organisation's full freeze. A freeze lifted while the helper was
   away is remembered, so if the helper comes back still holding it the unfreeze is sent again until it lifts; and the
   agents' pause is never left off while any freeze still stands.
+- **A freeze now tells you when it starts and ends.** Freezing this computer cut the network and paused AI agents
+  as it should, but you were told only on Network Shield's page — no notification when it began, ended, or when
+  something tampered with it. These now reach the notifier with a lock-screen-safe message (the trigger, the
+  released-by and the changed rule stay inside Blackbox), whether or not Network Shield is switched on — a freeze
+  runs either way. A freeze that is only being applied says the network is not yet confirmed closed, until the helper
+  confirms it. On a Mac, where freezing pauses AI agents but does not close the network, the notice and the Network
+  Shield record say that — the agents are paused and the network stays open — instead of waiting to confirm a close
+  that never comes. A freeze that began while the dashboard was not running is told when it starts; one older than 10
+  minutes is kept in the history only.
 - **Locking remote access works while the threat graph is still downloading.** On a new install, or after an
   upgrade that brought the graph up to date, the system protection helper could wait minutes for its next
   instructions: a remote lock, a blocked address or SSH lockdown was accepted by the page and not in force until
@@ -527,7 +536,8 @@ confirmed with your system password instead.
   still refuses the install, also when a lockfile holds more than ten listed packages.
 - **On a busy computer, an action that was refused is recorded as refused.** When Blackbox's answer came after an agent's hook
   had stopped waiting and refused the action, the audit kept the late answer, often "allow". It now keeps what the agent was
-  told. Such an action can show up a few seconds later than others.
+  told, once. Such an action can show up some seconds later than others; one its hook decided in time then says "decided in
+  time, recorded late".
   A note about an action counts only when the agent's own hook wrote it. One Blackbox can not check, such as a refusal while
   its dashboard was not running, is kept and marked "not verified".
 - **An install is read in every spelling its manager accepts.** `gem i name`, `cargo +nightly install name`, a
@@ -659,6 +669,12 @@ confirmed with your system password instead.
 
 ### Security
 
+- **SSH settings your own settings include are kept from agents too.** An agent can read, but no longer change, the files your
+  `~/.ssh/config` includes, wherever they are, and the public keys you have (`~/.ssh/*.pub`), as it already could not change
+  `~/.ssh/config`. Making a new key, reading them, `ssh -F`, `ssh-keygen -l` and choosing a signing key in git work as before.
+  If your settings include a file of Lima's (`~/.lima/<name>/ssh.config`), an agent's `limactl start` now fails, because Lima
+  writes that file at every start: start the machine yourself, or take the `Include` line out. Colima still starts for an
+  agent; if `ssh colima` then points at an old port, start Colima once yourself.
 - **Blackbox's entry in Hermes's and OpenClaw's settings is watched.** When it disappears other than through Blackbox's own
   switch, Blackbox puts it back within seconds (also with "protect every agent" off), records a HIGH finding and tells you
   to restart the sessions started in between. Settings it can't read are reported and never written.

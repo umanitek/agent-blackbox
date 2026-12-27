@@ -185,6 +185,14 @@ def record(part: Optional[dict[str, Any]], now: float) -> None:
         state = read_json_object(_path()) or {}
         state.update({key: part[key] for key in ("level", "control", "inventory", "freeze", "organisation")}, at=now)
         write_json_object(_path(), state, what="SSH access's helper report")
+    # BB-425: stamp a freeze-start record with whether the network was closed, from the helper's own word
+    # (``freeze.supported`` False on a system that can not close it, e.g. macOS), so the record reads true
+    # for this machine instead of always "the network is cut" (:func:`events.text_of`).
+    freeze_status = part.get("freeze") or {}
+    network_open = freeze_status.get("supported") is False
+    for event in part["events"]:
+        if event.get("kind") == "freeze_started":
+            event["network_open"] = network_open
     keep(part["events"])
     for request_id in part["answered"]:
         requests.answered(request_id)

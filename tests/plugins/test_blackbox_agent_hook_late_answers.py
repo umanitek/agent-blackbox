@@ -16,6 +16,7 @@ from plugins.blackbox import agent_hooks, audit, guard
 from plugins.blackbox.agent_hooks import observe, tracking
 from plugins.blackbox.agent_hooks.instances import store
 from plugins.blackbox.agent_hooks.protect import events, judge_here, late_calls, recorder, runner, spool
+from plugins.blackbox.agent_hooks.protect.spool import waiting
 from plugins.blackbox.agent_hooks.protect.answers import SIGNATURE, note_signature
 from plugins.blackbox.kernel.agent_hosts import DECISION_TOO_LATE, NOT_VERIFIED, NOT_VERIFIED_SAID
 from plugins.blackbox.notify import wording
@@ -37,6 +38,7 @@ def engine(monkeypatch, tmp_path):
     store.reset()
     events._answered.clear()
     late_calls.reset()
+    waiting.reset()
     monkeypatch.setattr(observe.platform, "process_table", lambda: "")
     monkeypatch.setattr(observe.platform, "process_ancestry", lambda pid, limit: [])
     monkeypatch.setattr(agent_hooks, "_home", lambda: tmp_path)
@@ -46,6 +48,8 @@ def engine(monkeypatch, tmp_path):
         monkeypatch.setattr(guard, "tool_call_verdict", lambda **_: {key: list(value) if isinstance(value, list) else value
                                                                       for key, value in VERDICTS[answer].items()})
     says("allow")
+    # Never this machine's own journal: a slow or used one adds a finding of its own (BB-421: seen once on GitHub's Linux).
+    monkeypatch.setattr(spool, "_journal", list)
     # The connection these events come in on is the agent's own hook runner's (proven in test_blackbox_agent_hook_sender_check).
     monkeypatch.setattr(events, "_from_sender", lambda event, sender: (event, ""))
     yield says
@@ -238,6 +242,11 @@ def test_a_note_changed_after_the_hook_wrote_it_is_not_taken(engine, changed):
     assert _audit() == ["allow"]
 
 
+def _no_question_comes(monkeypatch) -> None:
+    """No signed note waits for its call's key (that wait: test_blackbox_refusal_recorded_once)."""
+    monkeypatch.setattr(waiting, "WAIT_SECONDS", 0.0)
+
+
 def test_a_note_left_before_the_call_never_answers_for_it(engine):
     """A harmless command under the real call's id, spooled first: the real call was given that one's "allow"."""
     _agent_forges(decided="allow", late=False)
@@ -303,7 +312,8 @@ def test_a_session_that_reads_as_the_same_one_is_the_same_session(engine):
 
 
 @pytest.mark.parametrize("note", [{"event": "post_tool"}, {"call": ""}, {"call": "invented"}, {"session": "other"}])
-def test_a_note_the_engine_can_not_place_is_marked_not_verified(engine, note):
+def test_a_note_the_engine_can_not_place_is_marked_not_verified(engine, monkeypatch, note):
+    _no_question_comes(monkeypatch)
     _engine_answers(late_by=-3.0)
     _agent_forges(**note)
     spool.replay()
@@ -312,7 +322,8 @@ def test_a_note_the_engine_can_not_place_is_marked_not_verified(engine, note):
     assert (left["decision"], left[NOT_VERIFIED]) == ("block", True)
 
 
-def test_a_refusal_while_the_engine_was_away_is_kept_and_marked_where_the_person_reads_it(engine):
+def test_a_refusal_while_the_engine_was_away_is_kept_and_marked_where_the_person_reads_it(engine, monkeypatch):
+    _no_question_comes(monkeypatch)
     engine("block")
     _hook_records()   # signed, but the engine never got the key
     spool.replay()
@@ -361,6 +372,7 @@ def test_two_hook_forms_that_ask_together_can_both_sign(engine, monkeypatch):
 
 def test_one_bad_note_never_ends_the_look(engine, monkeypatch):
     """The journal names a refusal whose note is gone; a note with a character UTF-8 can not write is read in the same look."""
+    _no_question_comes(monkeypatch)
     marks = [{"BLACKBOX_SPOOL_ID": "1-1-deadbeef", "BLACKBOX_AGENT": "claude-code", "BLACKBOX_EVENT": "pre_tool", "BLACKBOX_TOOL": "Bash"}]
     monkeypatch.setattr(spool, "_journal", lambda: [marks.pop()] if marks else [])
     _agent_forges(call="bad", args={"command": "x\ud800y"})

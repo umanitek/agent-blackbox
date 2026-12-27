@@ -26,6 +26,7 @@ from plugins.blackbox import agent_hooks, audit
 from plugins.blackbox import ruleset as ruleset_mod
 from plugins.blackbox.agent_hooks.protect import answers, events, judge_here, late_calls, recorder, runner, spool
 from plugins.blackbox.agent_hooks.protect.late_calls.answered import answered_before
+from plugins.blackbox.agent_hooks.protect.spool import waiting
 from plugins.blackbox.guard import background as guard_background
 from plugins.blackbox.guard import graph_rules
 from plugins.blackbox.kernel import settings
@@ -61,6 +62,8 @@ def machine(tmp_path, monkeypatch):
     monkeypatch.setattr(judge_here, "JOURNAL_SOCKET", str(tmp_path / "no-journal"))
     events._answered.clear()
     late_calls.reset()
+    waiting.reset()
+    monkeypatch.setattr(waiting, "WAIT_SECONDS", 0.0)   # no question comes later: that wait is test_blackbox_refusal_recorded_once's
     yield tmp_path
     recorder.settle(5.0)
     late_calls.reset()

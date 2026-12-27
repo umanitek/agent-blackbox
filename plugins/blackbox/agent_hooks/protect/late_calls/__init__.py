@@ -8,7 +8,7 @@ A note in the spool is any program's to write, so a note about a call the engine
 with the one-time key that call's hook sent over its own proven connection (``answers.note_signature``): a forged "refused"
 neither replaces nor joins what the engine recorded. An agent can run its own hook again for a call that already ran, and that
 hook signs too: so a key counts only when it came before the first hook's question was answered (:func:`asked`). A note about a
-call the engine was never asked about is recorded marked ``NOT_VERIFIED`` (``spool``).
+call the engine was not asked about waits for that question (``spool.waiting``), then is recorded marked ``NOT_VERIFIED``.
 
 So such an answer is HELD, not recorded. The hook's record settles the call when it comes (``spool.replay``). When none comes
 by :data:`SETTLE_SECONDS` after the hook's limit, no agent waits any more, and the engine's own outcome is recorded: an
@@ -65,6 +65,11 @@ def _key(event: Mapping[str, Any]) -> _Key:
     """The call as the audit writes it (its session's key, its id cleaned), so two spellings of one row are one call."""
     session = session_key(event["agent"], unplaced.own_session(event), str(event.get("cwd") or ""))
     return event["agent"], session, audit.redact({"id": event["tool_call_id"]})["id"], event["event"]
+
+
+def same_call(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
+    """Whether two events are of one call."""
+    return _key(one) == _key(other)
 
 
 def asked(event: Mapping[str, Any], key: Any) -> None:
@@ -150,4 +155,4 @@ def reset() -> None:
         _keys.clear()
 
 
-__all__ = ["HOLD_MARGIN_SECONDS", "MAX_CALLS", "SETTLE_SECONDS", "asked", "done", "due", "hold", "reset", "settle", "settled", "signed"]
+__all__ = ["HOLD_MARGIN_SECONDS", "MAX_CALLS", "SETTLE_SECONDS", "asked", "done", "due", "hold", "reset", "same_call", "settle", "settled", "signed"]

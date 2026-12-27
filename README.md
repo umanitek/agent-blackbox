@@ -988,15 +988,15 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,163 Python files, 174,135 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
+1,166 Python files, 174,620 lines, counted from the code on 2026-12-27 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 221 | 31,709 | `████████████████████` |
-| `kernel/` | 155 | 20,937 | `█████████████` |
-| `detection/` | 96 | 16,371 | `██████████` |
+| `shields/` | 221 | 31,811 | `████████████████████` |
+| `kernel/` | 156 | 21,109 | `█████████████` |
+| `detection/` | 97 | 16,438 | `██████████` |
 | `curate/` | 88 | 14,848 | `█████████` |
-| `agent_hooks/` | 73 | 13,786 | `█████████` |
+| `agent_hooks/` | 74 | 13,930 | `█████████` |
 | `community/` | 73 | 11,032 | `███████` |
 | `engine/` | 66 | 9,836 | `██████` |
 | `ruleset/` | 49 | 9,240 | `██████` |
@@ -1053,7 +1053,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>detection/</code></b> · 96 files · 16,371 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
+<summary><b><code>detection/</code></b> · 97 files · 16,438 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
 
 | File | What it does |
 |---|---|
@@ -1143,6 +1143,7 @@ Click a module to open its file list.
 | `secrets_handled/sending.py` | How a secret leaves the machine: commands that send, web addresses, network-calling scripts |
 | `shell_shapes.py` | Escalation shapes: turn a shell tool call into a stable arg-shape signature |
 | `skill_detection.py` | Skill detection: known-bad skill versions from the graph, and dangerous |
+| `ssh_words/__init__.py` | The words of a command that name a file it only READS, for the tools people hand their ssh files to |
 | `transactions/__init__.py` | What a transaction the agent is about to send would do (:mod:`.approvals`, which |
 | `transactions/amounts.py` | How much an approval gives away: "unlimited" in every spelling an agent writes it |
 | `transactions/approval_calls.py` | What an approval is, and the contract calls that make one — shared by every form parser |
@@ -1214,7 +1215,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 221 files · 31,709 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 221 files · 31,811 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1834,7 +1835,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 155 files · 20,937 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 156 files · 21,109 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -1935,6 +1936,7 @@ Click a module to open its file list.
 | `persistence_places/run_later.py` | The settings files the person's tools run code from later, and what DEC-080 decided for each group |
 | `persistence_places/schedules.py` | The commands that leave a job in a persistence place without naming its file — the half of |
 | `persistence_places/shell_lines.py` | Which lines written into a shell startup file deserve a second look |
+| `persistence_places/ssh_files.py` | OpenSSH's files in a person's home that an agent may read and never change: the login files, the settings, every file |
 | `persistence_places/tool_start.py` | The person's tool start files: Vim, Neovim and Emacs run theirs as code each |
 | `persistence_places/xdg_homes.py` | The person's moved config and data folders: systemd's user |
 | `process_guard/__init__.py` | Blackbox's own long-running processes kept out of reach of other programs of the same user |
@@ -1997,7 +1999,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>agent_hooks/</code></b> · 73 files · 13,786 lines</summary>
+<summary><b><code>agent_hooks/</code></b> · 74 files · 13,930 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2066,6 +2068,7 @@ Click a module to open its file list.
 | `protect/sandbox_run.py` | What is known of the sandboxed run a tool's output came from, for judging its refusals OUTSIDE |
 | `protect/spool/__init__.py` | The hook spool: events a coding agent's hook could not hand to the dashboard, recorded once the |
 | `protect/spool/judged_again.py` | A spooled note's call judged again, in the mode it was decided in: what:mod:`..spool` records it with |
+| `protect/spool/waiting.py` | Signed notes that came before the engine was asked about their call: they wait until they can be checked |
 | `protect/tool_shapes.py` | Tool calls that need more than a rename to become the guard's — the runner's sibling |
 | `protect/unverified/__init__.py` | Hook events no hook runner was proven to send: answered, never recorded, only counted |
 | `protect/unverified/unplaced.py` | A copy of an agent Blackbox can not place: the hook runner that sent the event is Blackbox's and an agent process ran it |
