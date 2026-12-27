@@ -1,7 +1,7 @@
 """A live findings monitor: prints every finding Blackbox makes, as it happens.
 
-    pip install plugins/blackbox/sdk/python        # or: pip install agent-blackbox, once published
-    python findings_monitor.py                     # Ctrl-C to stop; --max N stops after N findings
+    python3 -m pip install plugins/blackbox/sdk/python   # in a virtual environment (python3 -m venv)
+    python3 findings_monitor.py                    # Ctrl-C to stop; --max N stops after N findings
 
 It follows the engine's events from "now", fetches each new finding and prints one line. If the engine
 goes away it waits and resumes from the same place; if events were lost meanwhile it says so (a gap).

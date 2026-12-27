@@ -22,7 +22,7 @@ import pytest
 from plugins.blackbox.kernel import system_helper
 from plugins.blackbox.shields.network import mode as network_mode
 from plugins.blackbox.shields.shield_api import ShieldApiError
-from plugins.blackbox.shields.network import api
+from plugins.blackbox.shields.network import api, notices as network_notices
 from plugins.blackbox.shields.network.monitor import remote_access
 from plugins.blackbox.shields.network.monitor.platform import linux, macos, unsupported
 from plugins.blackbox.shields.network.monitor.remote_access import catalog, names, records
@@ -131,6 +131,26 @@ def test_an_unblocked_address_is_blocked_again_only_for_new_failures():
     enforcement.record_report(_report(_remote(events=[_failed("203.0.113.9", later - i) for i in range(5)])), now=later)
     # Storing the report runs the auto-block check itself.
     assert [b["ip"] for b in remote_lock.settings(later)["blocked"]] == ["203.0.113.9"], "five new failures block it again"
+
+
+def test_a_block_that_ended_comes_back_only_for_new_failures():
+    """BB-232: a block shorter than the counting window ended while the failures behind it were still inside the window,
+    so the next check blocked the address again with no new failed login."""
+    remote_lock.update({"brute_force": {"enabled": True, "failures": 5, "window_minutes": 10, "block_minutes": 5}})
+    enforcement.record_report(_report(_remote(events=[_failed("203.0.113.9", NOW - i) for i in range(5)])), now=NOW)
+    assert [b["ip"] for b in remote_lock.settings(NOW)["blocked"]] == ["203.0.113.9"]
+    ended = NOW + 5 * 60 + 1
+    assert remote_lock.check_failures(ended) == [] and remote_lock.settings(ended)["blocked"] == [], "it ended"
+    enforcement.record_report(_report(_remote(events=[_failed("203.0.113.9", ended + i) for i in range(4)])), now=ended + 4)
+    assert remote_lock.settings(ended + 4)["blocked"] == [], "four new ones are not five"
+    enforcement.record_report(_report(_remote(events=[_failed("203.0.113.9", ended + 5)])), now=ended + 5)
+    assert [b["ip"] for b in remote_lock.settings(ended + 5)["blocked"]] == ["203.0.113.9"], "the fifth new one blocks it again"
+
+
+def test_a_flood_of_addresses_can_not_grow_the_stored_state_without_end():
+    many = {f"2001:db8::{i:x}": NOW - i for i in range(1, remote_lock.MAX_BLOCKED + 50)}
+    kept = remote_lock._prune({"blocked": [], "end": [], "forgiven": many}, NOW)["forgiven"]
+    assert len(kept) == remote_lock.MAX_BLOCKED and "2001:db8::1" in kept, "the newest are kept"
 
 
 def test_the_gateway_is_never_auto_blocked_and_the_person_is_told(monkeypatch):
@@ -452,3 +472,71 @@ def test_failed_logins_from_an_ipv6_spelling_of_the_organisations_server_are_nev
     enforcement.record_report(_report(_remote(events=[_failed(spelling, NOW - i) for i in range(6)])), now=NOW)
     remote_lock.update({"brute_force": {"enabled": True, "failures": 3}})
     assert remote_lock.check_failures(now=NOW) == [] and remote_lock.settings(NOW)["blocked"] == []
+
+
+# ------------------------------------------------------------------ a connection is not a login (BB-428)
+
+SSHD = [{"pid": 814, "name": "sshd-session", "path": "/usr/libexec/sshd-session"}, {"pid": 815, "name": "sshd-auth", "path": "/usr/libexec/sshd-auth"}]
+WAITING = {**SESSION, "user": "", "method": "", "fingerprint": "", "processes": SSHD}
+
+
+def _news(kind="remote-session-new", session=WAITING, ts=NOW):
+    return {"kind": kind, "ts": int(ts), "session_id": session["id"], "reason": "closed" if kind.endswith("ended") else "",
+            **{key: session[key] for key in ("how", "method", "user", "remote_ip", "remote_port")}}
+
+
+def _told():
+    return [(alert["kind"], alert["severity"], alert["text"]) for alert in remote_access.alerts()]
+
+
+LOGIN = ("remote-session-new", "high", "Someone logged in over SSH as admin from 192.168.64.1 with a key.")
+CONNECTED = ("remote-connection-new", "info", "Something connected to SSH from 192.168.64.1 and has not signed in.")
+
+
+@pytest.fixture
+def on_a_mac(monkeypatch):
+    monkeypatch.setattr(remote_access.platform, "NEWS_BEFORE_SIGN_IN", macos.NEWS_BEFORE_SIGN_IN)
+
+
+def test_a_connection_nobody_signs_in_on_is_not_a_login(on_a_mac):
+    """Live on a Mac: a bare connection to port 22, held open for 5 seconds, raised a HIGH "Someone logged in over SSH"."""
+    enforcement.record_report(_report(_remote(sessions=[WAITING], events=[_news()])), now=NOW)
+    assert _told() == [CONNECTED]
+    enforcement.record_report(_report(_remote(sessions=[], events=[_news("remote-session-ended", ts=NOW + 9)])), now=NOW + 9)
+    assert _told() == [("remote-connection-ended", "info", "The SSH connection from 192.168.64.1 closed; nobody signed in."), CONNECTED]
+    notices = {alert.kind: alert.category for alert in network_notices.shield_alerts()}
+    assert notices == {"remote-connection-new": "lifecycle", "remote-connection-ended": "lifecycle"}, "no notice unless asked for"
+
+
+def test_a_slow_sign_in_is_reported_once_as_the_login_it_is(on_a_mac):
+    """A person who types a password takes longer than the helper waits, and the helper announces a connection only once."""
+    enforcement.record_report(_report(_remote(sessions=[WAITING], events=[_news()])), now=NOW)
+    for later in (20, 50):
+        enforcement.record_report(_report(_remote(sessions=[SESSION])), now=NOW + later)
+    assert _told() == [LOGIN, CONNECTED]
+    enforcement.record_report(_report(_remote(sessions=[], events=[_news("remote-session-ended", SESSION, NOW + 60)])), now=NOW + 60)
+    assert _told() == [("remote-session-ended", "info", "The SSH session from 192.168.64.1 ended."), LOGIN, CONNECTED]
+
+
+def test_a_slow_sign_in_that_ended_before_the_next_report_is_still_reported(on_a_mac):
+    enforcement.record_report(_report(_remote(sessions=[WAITING], events=[_news()])), now=NOW)
+    enforcement.record_report(_report(_remote(sessions=[], events=[_news("remote-session-ended", SESSION, NOW + 9)])), now=NOW + 9)
+    assert [told[0] for told in _told()] == ["remote-session-ended", "remote-session-new", "remote-connection-new"]
+    assert LOGIN in _told()
+
+
+@pytest.mark.parametrize("session, sentence", [
+    (SESSION, LOGIN[2]),   # signed in between the announcement and the report
+    ({**WAITING, "processes": [*SSHD, {"pid": 816, "name": "sh", "path": "/bin/sh"}]}, "Someone logged in over SSH from 192.168.64.1."),
+    ({**WAITING, "id": "screen-sharing-812-192.168.64.1-52344", "how": "screen-sharing"}, "Someone logged in over Screen Sharing from 192.168.64.1."),
+])
+def test_a_login_the_helper_could_not_name_is_never_called_a_bare_connection(on_a_mac, session, sentence):
+    """A program running under sshd proves a sign-in when the login line was not read (root's has no name either)."""
+    enforcement.record_report(_report(_remote(sessions=[session], events=[_news(session={**session, "user": "", "method": ""})])), now=NOW)
+    assert _told() == [("remote-session-new", "high", sentence)]
+
+
+def test_where_the_helper_reads_logins_every_new_session_stays_one(monkeypatch):
+    monkeypatch.setattr(remote_access.platform, "NEWS_BEFORE_SIGN_IN", linux.NEWS_BEFORE_SIGN_IN)
+    enforcement.record_report(_report(_remote(sessions=[WAITING], events=[_news()])), now=NOW)
+    assert _told() == [("remote-session-new", "high", "Someone logged in over SSH from 192.168.64.1.")]

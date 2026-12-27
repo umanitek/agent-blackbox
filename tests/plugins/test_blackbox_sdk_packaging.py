@@ -2,13 +2,15 @@
 PYTHONPATH and no tsx (the docs review's DX finding 2; the founder's SDK gap list item 4).
 
 Contracts:
-- the Python package's version (pyproject.toml) is ``blackbox.__version__``; the TypeScript package's
+- the Python package's version (setup.cfg) is ``blackbox.__version__``; the TypeScript package's
   (package.json) is its ``VERSION``; the SDK changelog's newest entry is that version;
 - the committed TypeScript build (``dist/``: JavaScript and type declarations) is exactly what the sources
   build to — a drift test, like the OpenClaw bridge's bundle;
 - a wheel built from ``sdk/python`` installs into a fresh environment and, run isolated (``python -I``, no
   PYTHONPATH), connects to a running engine and gets a verdict; it carries ``py.typed`` (PEP 561), so type
   checkers read the client's annotations;
+- the same package comes out of a setuptools older than 61, the one macOS's own ``pip3`` builds with: it reads no
+  ``[project]`` in pyproject.toml, and installed an empty ``UNKNOWN-0.0.0`` that said success (BB-426);
 - ``npm install`` of ``sdk/typescript`` into a fresh project gives a package plain ``node`` imports (no tsx),
   and it too connects and gets a verdict; its ``/testing`` entry gives the TypeScript FakeEngine;
 - both packages stay unpublishable ("Private :: Do Not Upload"; ``"private": true``): publishing is the
@@ -17,6 +19,7 @@ Contracts:
 
 from __future__ import annotations
 
+import configparser
 import filecmp
 import json
 import os
@@ -24,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -50,9 +54,12 @@ def _clean_env(tmp_path: Path, **extra: str) -> dict:
 
 
 def test_the_python_package_version_is_the_clients():
-    project = tomllib.loads((PY_SDK / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["version"] == blackbox.__version__
-    assert "Private :: Do Not Upload" in project["classifiers"] and project["dependencies"] == []
+    package = configparser.ConfigParser()
+    package.read(PY_SDK / "setup.cfg", encoding="utf-8")
+    assert package["metadata"]["version"] == blackbox.__version__
+    assert "Private :: Do Not Upload" in package["metadata"]["classifiers"].splitlines()
+    assert "install_requires" not in package["options"]
+    assert set(tomllib.loads((PY_SDK / "pyproject.toml").read_text(encoding="utf-8"))) == {"build-system"}, "one place: setup.cfg"
 
 
 def test_the_changelogs_newest_entry_is_the_packages_version():
@@ -68,7 +75,7 @@ def test_the_public_package_files_name_no_internal_record():
     """The open-source review: the changelog and the package files are read by people outside the team; internal record
     numbers (decisions, lessons, fixes, issues) stay out of them."""
     import re
-    for path in (SDK / "CHANGELOG.md", PY_SDK / "pyproject.toml", TS_SDK / "package.json"):
+    for path in (SDK / "CHANGELOG.md", PY_SDK / "pyproject.toml", PY_SDK / "setup.cfg", TS_SDK / "package.json"):
         assert not re.search(r"\b(DEC|LES|FIX|BB|KI)-[A-Z0-9-]*\d", path.read_text(encoding="utf-8")), path.name
 
 
@@ -155,12 +162,58 @@ def test_the_python_package_installs_and_works_without_pythonpath(tmp_path):
 
 def test_the_python_wheel_says_its_package_is_typed(tmp_path):
     """Without the marker mypy and pyright treat every call into the client as untyped (the code-quality review)."""
-    import zipfile
     source = tmp_path / "source"
     shutil.copytree(PY_SDK, source, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build"))
     wheel = subprocess.run([sys.executable, "-c", "import setuptools.build_meta as b; print(b.build_wheel('wheels'))"],
                            cwd=source, check=True, capture_output=True, text=True, timeout=RUN_SECONDS).stdout.split()[-1]
     assert "blackbox/py.typed" in zipfile.ZipFile(source / "wheels" / wheel).namelist()
+
+
+#: Builds the wheel as a setuptools older than 61 does: what pyproject.toml says of the package is not read.
+_OLD_SETUPTOOLS = """
+import setuptools.build_meta as build
+from setuptools.config import pyprojecttoml
+pyprojecttoml.apply_configuration = lambda dist, *args, **kwargs: dist
+build.build_wheel("wheels")
+"""
+#: macOS's own Python, there once Apple's developer tools are.
+APPLES_PYTHON = "/usr/bin/python3"
+
+
+def _wheel_built_by(source: Path, script: str) -> zipfile.ZipFile:
+    shutil.copytree(PY_SDK, source, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build"))
+    subprocess.run([sys.executable, "-c", script], cwd=source, check=True, capture_output=True, text=True, timeout=RUN_SECONDS)
+    [wheel] = (source / "wheels").iterdir()
+    return zipfile.ZipFile(wheel)
+
+
+def test_an_old_setuptools_builds_the_same_package(tmp_path):
+    old = _wheel_built_by(tmp_path / "old", _OLD_SETUPTOOLS)
+    new = _wheel_built_by(tmp_path / "new", "import setuptools.build_meta as build; build.build_wheel('wheels')")
+    assert Path(old.filename).name == Path(new.filename).name == f"agent_blackbox-{blackbox.__version__}-py3-none-any.whl"
+    assert sorted(old.namelist()) == sorted(new.namelist())
+    on_disk = {path.relative_to(PY_SDK).as_posix() for path in (PY_SDK / "blackbox").rglob("*.py*") if path.suffix != ".pyc"}
+    assert on_disk <= set(old.namelist()), "a package missing from setup.cfg's list"
+
+
+def _apples_python_is_here() -> bool:
+    """WHY xcode-select first: without the developer tools, starting ``/usr/bin/python3`` opens Apple's install dialog."""
+    return sys.platform == "darwin" and subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, timeout=30,
+                                                       check=False).returncode == 0 and os.access(APPLES_PYTHON, os.X_OK)
+
+
+@pytest.mark.skipif(not _apples_python_is_here(), reason="macOS's own Python needs a Mac with Apple's developer tools")
+def test_macoss_own_pip_installs_the_client(tmp_path):
+    """The real case, offline: ``--no-build-isolation`` builds with the setuptools Apple ships, as its pip does anyway."""
+    source, site = tmp_path / "source", tmp_path / "site"
+    shutil.copytree(PY_SDK, source, ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "build"))
+    env = {**_clean_env(tmp_path), "PATH": "/usr/bin:/bin", "PIP_CONFIG_FILE": os.devnull, "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+    done = subprocess.run([APPLES_PYTHON, "-m", "pip", "install", "--no-index", "--no-build-isolation", "--target", str(site),
+                           str(source)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=RUN_SECONDS, check=False)
+    assert f"Successfully installed agent-blackbox-{blackbox.__version__}" in done.stdout, done.stdout + done.stderr
+    ran = subprocess.run([APPLES_PYTHON, "-c", "import blackbox; print(blackbox.__version__)"], cwd=tmp_path,
+                         env={**env, "PYTHONPATH": str(site)}, capture_output=True, text=True, timeout=RUN_SECONDS, check=False)
+    assert ran.stdout.strip() == blackbox.__version__, ran.stderr
 
 
 @pytest.mark.skipif(NPM is None or NODE is None, reason="npm/node not installed")

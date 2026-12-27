@@ -18,6 +18,9 @@ Both packages are not yet published to PyPI or npm.
 Needs Blackbox 1.10.0 or newer (API v1): the version of the Blackbox tree it ships in, raised with it at
 each release.
 
+- **The Python client installs with macOS's own `pip3`.** It said "Successfully installed UNKNOWN-0.0.0" and `import blackbox`
+  failed: Apple's older setuptools does not read a package's details in `pyproject.toml`. They are in `setup.cfg` now. If you
+  have that empty package, remove it with `python3 -m pip uninstall UNKNOWN`.
 - **`bb.shields.network.remote.get()` says what this system can list and end:** `listed_kinds` and `endable_kinds`, the
   kinds of remote session the helper lists here and those `end_session` can end. On Linux it ends none yet, so
   `end_session` is refused there (409) with the reason; it answered `requested: true` and nothing ended. Block the
@@ -317,4 +320,4 @@ each release.
 - `bb.events`: `read`, `stream` (iterable, resumable by `cursor`, `async for` in Python) and `on(kind, handler)`.
   A trimmed or reset log gives one `gap` event first, never a silent loss. Blackbox and both test engines
   serve `/api/v1/events`.
-- Python `AsyncClient`. Packages: `sdk/python/pyproject.toml` and the built `sdk/typescript/dist/`.
+- Python `AsyncClient`. Packages: `sdk/python/setup.cfg` and the built `sdk/typescript/dist/`.

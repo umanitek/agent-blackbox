@@ -8,6 +8,7 @@ from typing import Optional
 #: No helper here: no remote session is listed, and none can be ended.
 LISTED_SESSIONS: tuple[str, ...] = ()
 ENDABLE_SESSIONS: tuple[str, ...] = ()
+NEWS_BEFORE_SIGN_IN: tuple[str, ...] = ()
 
 TIMEOUT_SECONDS = 5.0
 

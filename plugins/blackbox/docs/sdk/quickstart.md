@@ -21,7 +21,9 @@ The commands below use the repository's path; use the installed one in its place
 **Python** (the package is called `agent-blackbox`; you import it as `blackbox`):
 
 ```sh
-pip install plugins/blackbox/sdk/python
+python3 -m venv ~/blackbox-env             # an environment of its own
+source ~/blackbox-env/bin/activate         # in each new terminal
+python3 -m pip install plugins/blackbox/sdk/python
 ```
 
 **TypeScript** (the package is called `@umanitek/blackbox`):
@@ -62,7 +64,7 @@ for (const finding of verdict.findings ?? []) console.log(`${finding.severity}: 
 ## 3. Run it
 
 ```sh
-python quickstart.py      # or: node quickstart.ts
+python3 quickstart.py      # or: node quickstart.ts
 ```
 
 Node 22.18 or newer runs a `.ts` file directly. With an older Node, compile it first with `tsc`.

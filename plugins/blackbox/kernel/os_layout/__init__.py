@@ -45,6 +45,11 @@ def machine_words(sys_platform: Optional[str] = None) -> str:
     return "this Mac" if os_folder(sys_platform) == "macos" else "this computer"
 
 
+def system_words(sys_platform: Optional[str] = None) -> str:
+    """How a sentence for a person names this operating system: "macOS", "Linux", else "this system"."""
+    return {"macos": "macOS", "linux": "Linux"}.get(os_folder(sys_platform), "this system")
+
+
 def _other_os_folders(sys_platform: Optional[str]) -> list[str]:
     here = os_folder(sys_platform)
     return [name for name in OS_FOLDERS.values() if name != here]
@@ -71,4 +76,5 @@ def other_os_patterns(root: str, sys_platform: Optional[str] = None) -> list[str
             for name in _other_os_folders(sys_platform) for suffix in ("", ".*")]
 
 
-__all__ = ["OS_FOLDERS", "PLATFORM_FOLDER", "machine_words", "os_folder", "other_os_entries", "other_os_patterns"]
+__all__ = ["OS_FOLDERS", "PLATFORM_FOLDER", "machine_words", "os_folder", "other_os_entries", "other_os_patterns",
+           "system_words"]

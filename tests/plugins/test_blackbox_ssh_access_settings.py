@@ -21,12 +21,14 @@ import time
 
 import pytest
 
+from plugins.blackbox.kernel.os_layout import system_words
 from plugins.blackbox.shields.network import mode as network_mode
 from plugins.blackbox.shields.network.ssh_access import (ApprovedEntry, OrganisationAccess, Session, SettingsRefused,
                                                        clear_organisation_access, effective,
                                                        register_organisation_access, save_settings, settings)
-from plugins.blackbox.shields.network.ssh_access import keys, logins
+from plugins.blackbox.shields.network.ssh_access import api as ssh_api, keys, logins, report_part
 from plugins.blackbox.shields.network.ssh_access.settings import read_settings
+from plugins.blackbox.shields.shield_api import ShieldApiError
 
 #: Made with ssh-keygen; the fingerprints are what ``ssh-keygen -lf`` printed for them.
 LAPTOP = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL06HzReaXIJpmjhfpz2hVDqGVjsTsAGJ41BcfiSHFvA laptop"
@@ -293,3 +295,44 @@ def test_the_asking_session_is_its_privileged_sshd_process():
     asker = _Process(700, "python", ["/usr/bin/python3", "bb.py"], child)
     assert logins.session_of_process(asker) == 500
     assert logins.session_of_process(_Process(800, "python3", ["python3"], _Process(2, "systemd", ["/sbin/init"]))) == 0
+
+
+# ------------------------------------------------------------------ a system whose helper can not control sshd (BB-430)
+
+NOT_YET = {"level": "flag", "control": {"supported": False, "error": "SSH access control is not supported on this system yet"}}
+NOT_SUPPORTED = f"controlling who logs in over SSH is not supported on {system_words()} yet. Nothing was changed."
+
+
+def _reported(part):
+    report_part.record(report_part.validate(part, time.time()), time.time())
+
+
+@pytest.mark.parametrize("level", ["strict", "maximum"])
+@pytest.mark.parametrize("entries", [(), ({"public_key": LAPTOP, "kind": "key", "users": ["me"]},)])
+def test_a_level_this_system_can_not_hold_is_refused_as_not_supported(level, entries):
+    """Live on a Mac: strict said "approve a key first", which a Mac can not do. With a key given whole it was saved, holding nothing."""
+    _reported(NOT_YET)
+    with pytest.raises(SettingsRefused) as refused:
+        save_settings(level, entries)
+    assert str(refused.value) == f"SSH access can not be {level} here: {NOT_SUPPORTED}"
+    assert save_settings("flag", ()).level == "flag"
+
+
+def test_a_sentence_names_the_system_as_a_person_does():
+    assert [system_words(name) for name in ("darwin", "linux", "win32", "sunos5")] == ["macOS", "Linux", "this system", "this system"]
+
+
+def test_approving_a_key_there_says_not_supported_and_never_that_it_can_not_log_in():
+    _reported(NOT_YET)
+    with pytest.raises(ShieldApiError) as refused:
+        ssh_api.WRITES["ssh-key-approve"](None, {"fingerprint": LAPTOP_FP})
+    assert (refused.value.status, str(refused.value)) == (
+        400, f"Keys can not be approved here: {NOT_SUPPORTED}")
+
+
+def test_where_the_helper_controls_sshd_the_sentences_stay():
+    _reported({"level": "flag", "control": {"supported": True}})
+    with pytest.raises(SettingsRefused, match="Approve at least one first"):
+        save_settings("strict", ())
+    with pytest.raises(ShieldApiError, match="No key with that fingerprint can log in here"):
+        ssh_api.WRITES["ssh-key-approve"](None, {"fingerprint": LAPTOP_FP})

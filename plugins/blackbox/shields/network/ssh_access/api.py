@@ -41,7 +41,7 @@ from .logins import caller_session, inventory, sessions
 from .keys import entry_json, normalise_fingerprint, read_entry
 from .model import LEVELS, FreezeState, rank
 from .organisation import effective
-from .settings import SettingsRefused, lockout_reason, save_settings, settings, unread_approved
+from .settings import SettingsRefused, lockout_reason, not_supported, save_settings, settings, unread_approved
 
 MAX_EVENTS_SHOWN = 30
 
@@ -87,6 +87,9 @@ def _approve(body: Mapping[str, Any]) -> dict[str, Any]:
     fingerprint = normalise_fingerprint(body.get("fingerprint"))
     if fingerprint is None:
         raise ShieldApiError(400, "fingerprint must be a SHA256 key fingerprint")
+    unsupported = not_supported()
+    if unsupported:
+        raise ShieldApiError(400, f"Keys can not be approved here: {unsupported}")
     found = [key for key in inventory().keys if key.fingerprint == fingerprint]
     if not found:
         raise ShieldApiError(404, "No key with that fingerprint can log in here.")

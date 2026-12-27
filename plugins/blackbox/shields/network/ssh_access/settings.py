@@ -11,6 +11,9 @@ SSH access endpoint, which asks the person first (``api``).
 organisation's together) is refused at write time with why — sshd would let nobody in. The root
 helper refuses the same plan again on its side.
 
+**Not-supported guard:** where the helper says it can not control sshd (macOS for now), raising the
+level is refused with that reason and no advice to approve a key, which can not help there (BB-430).
+
 **Cut-off guard:** raising the level to strict or maximum is refused while the person asking is
 in over SSH with a key the new list does not approve, naming that session's key (``caller``,
 :func:`cut_off_reason`). WHY (live round 1): at strict and above the helper ends unapproved
@@ -32,6 +35,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
+from ....kernel.os_layout import system_words
 from ...setting_lists import ListRule, Unread, full, saved, unreadable
 from .. import mode as mode_module
 from .keys import INSPECT_USER, entry_json, read_entry
@@ -157,6 +161,14 @@ def lockout_reason(level: str, approved: Iterable[ApprovedEntry], now: Optional[
     return None if any(_writes_for_a_person(entry, found) for entry in alive) else LOCKOUT
 
 
+def not_supported() -> Optional[str]:
+    """Why SSH access can not be controlled on this system, as a clause; None when the helper can, or has not said."""
+    from .report_part import state   # lazy, as in _keys_found
+    if (state().get("control") or {}).get("supported") is not False:
+        return None
+    return f"controlling who logs in over SSH is not supported on {system_words()} yet. Nothing was changed."
+
+
 def cut_off_reason(raised: Any, caller: Optional[int] = None) -> Optional[str]:
     """Why raising the level to *raised* (an ``Effective``) would cut the person asking off, None
     when it would not. *caller* is the asking request's SSH session (its privileged sshd pid, as
@@ -194,6 +206,9 @@ def save_settings(level: str, local_entries: Iterable[ApprovedEntry | Mapping[st
     one valid entry at a controlled level. Raises :class:`SettingsRefused` (nothing stored)."""
     if level not in LEVELS:
         raise SettingsRefused(f"the level must be one of: {', '.join(LEVELS)}")
+    unsupported = not_supported()
+    if unsupported and level in CONTROLLED_LEVELS and rank(level) > rank(settings().level):
+        raise SettingsRefused(f"SSH access can not be {level} here: {unsupported}")
     entries = _strict_entries(local_entries)
     from .organisation import effective_for   # lazy: organisation reads this module's settings()
     effective = effective_for(SshSettings(level, entries, ()))

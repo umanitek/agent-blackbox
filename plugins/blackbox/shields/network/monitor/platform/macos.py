@@ -12,6 +12,9 @@ from typing import Optional
 #: The kinds of remote session the helper lists here, and those it can end (each has a process of its own).
 LISTED_SESSIONS = ("ssh", "tailscale-ssh", "screen-sharing", "remote-desktop", "smb", "remote-apple-events")
 ENDABLE_SESSIONS = ("ssh", "screen-sharing", "remote-desktop")
+#: Reported as new once the connection is 5 seconds old, signed in or not (the helper reads sockets, and waits that
+#: long for the login line): ``monitor.remote_access.sign_ins`` tells the two apart.
+NEWS_BEFORE_SIGN_IN = ("ssh", "tailscale-ssh")
 
 NETTOP = "/usr/bin/nettop"
 NETTOP_ARGS = ("-L", "1", "-x", "-n", "-J", "state,bytes_in,bytes_out")

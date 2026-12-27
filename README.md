@@ -693,7 +693,7 @@ package of either name is not ours.
 
 | Client | Install it | Then |
 |---|---|---|
-| Python 3.9 or newer | `pip install plugins/blackbox/sdk/python` | `import blackbox` |
+| Python 3.9 or newer | `python3 -m pip install plugins/blackbox/sdk/python`, in a virtual environment (`python3 -m venv`) | `import blackbox` |
 | TypeScript, Node 20 or newer | `npm install plugins/blackbox/sdk/typescript` | `import * as blackbox from "@umanitek/blackbox"` |
 
 The paths are the checkout's: run the commands in it, or put the checkout's path in front of them
@@ -988,12 +988,12 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,162 Python files, 174,022 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
+1,163 Python files, 174,135 lines, counted from the code on 2026-12-26 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 220 | 31,602 | `████████████████████` |
-| `kernel/` | 155 | 20,931 | `█████████████` |
+| `shields/` | 221 | 31,709 | `████████████████████` |
+| `kernel/` | 155 | 20,937 | `█████████████` |
 | `detection/` | 96 | 16,371 | `██████████` |
 | `curate/` | 88 | 14,848 | `█████████` |
 | `agent_hooks/` | 73 | 13,786 | `█████████` |
@@ -1214,7 +1214,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 220 files · 31,602 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 221 files · 31,709 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1383,6 +1383,7 @@ Click a module to open its file list.
 | `network/monitor/remote_access/catalog.py` | Remote-control apps and tunnels on this machine — the ways in that do NOT arrive on a port |
 | `network/monitor/remote_access/names.py` | Names for the addresses people come in from: the Tailscale machine name of a tailnet address |
 | `network/monitor/remote_access/records.py` | What the root helper reports about remote access — validated strictly, kept bounded, read back |
+| `network/monitor/remote_access/sign_ins.py` | A connection to SSH is not a login: tells the two apart in what the helper reports |
 | `network/monitor/resolved.py` | Which name a remote address was looked up as — from DNS Shield's own resolver |
 | `network/monitor/signature.py` | Who signed a program, and which app it belongs to — read from the program itself |
 | `network/monitor/system_report.py` | The root helper's system report — exposure, persistence, tampering and posture — validated and |
@@ -1833,7 +1834,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 155 files · 20,931 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 155 files · 20,937 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|

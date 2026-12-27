@@ -16,7 +16,8 @@ In the enforcer report, under its own key (so an older add-on ignores it)::
 One bad item refuses the whole report (a confused helper is noticed, not half-believed). Never a
 command's arguments or anything typed: processes are names and executable paths only. Kept in
 Blackbox's folder (``network-shield/remote.json``): the latest snapshot, events (newest first),
-and the failed logins of the last day (for the window that brute-force auto-block reads).
+the failed logins of the last day (for the window that brute-force auto-block reads), and the
+connections nobody has signed in on yet (:mod:`.sign_ins`).
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from typing import Any, Mapping, Optional
 from .....kernel import constants
 from .....kernel.bounded_files import read_json_object, write_json_object
 from .....shields.shield_api import ShieldApiError
+from . import sign_ins
 
 HOWS = ("ssh", "tailscale-ssh", "screen-sharing", "remote-desktop", "smb", "remote-apple-events")
 METHODS = ("", "publickey", "password", "keyboard-interactive")
@@ -163,7 +165,9 @@ def record(part: Optional[dict[str, Any]], now: float) -> None:
     with _lock:
         state = read_json_object(_path()) or {}
         state["snapshot"] = {"sessions": part["sessions"], "services": part["services"], "lock_active": part["lock_active"], "at": now}
-        events = sorted(part["events"], key=lambda e: -e["ts"])
+        told, state["waiting"] = sign_ins.settle(part["events"], part["sessions"], state.get("waiting", []), now)
+        events = sorted(told, key=lambda e: e["ts"])
+        events.reverse()   # newest first, the later of two in the same second too
         state["events"] = (events + list(state.get("events", [])))[:MAX_EVENTS]
         failures = [{"ts": e["ts"], "ip": e.get("remote_ip"), "user": e.get("user", ""), "how": e.get("how", "")}
                     for e in events if e["kind"] == "remote-auth-failed" and e.get("remote_ip")]
@@ -212,7 +216,8 @@ LABELS = {"ssh": "SSH", "tailscale-ssh": "Tailscale SSH", "screen-sharing": "Scr
           "remote-desktop": "Remote Management", "smb": "file sharing", "remote-apple-events": "Remote Apple Events"}
 SERVICE_LABELS = {"remote_login": "Remote Login (SSH)", "screen_sharing": "Screen Sharing", "remote_management": "Remote Management",
                   "file_sharing": "File Sharing", "remote_apple_events": "Remote Apple Events"}
-SEVERITY = {"remote-session-new": "high", "remote-session-ended": "info", "remote-auth-failed": "medium",
+SEVERITY = {"remote-session-new": "high", "remote-session-ended": "info", sign_ins.CONNECTED: "info", sign_ins.CLOSED: "info",
+            "remote-auth-failed": "medium",
             "remote-service-changed": "medium", "remote-end-refused": "medium", "remote-auto-blocked": "high",
             "remote-gateway-not-blocked": "high", "remote-organisation-not-blocked": "high"}
 
@@ -225,6 +230,10 @@ def text_of(event: Mapping[str, Any]) -> str:
     if kind == "remote-session-new":
         key = " with a key" if event.get("method") == "publickey" else " with a password" if event.get("method") in ("password", "keyboard-interactive") else ""
         return f"Someone logged in over {how}{who}{where}{key}."
+    if kind == sign_ins.CONNECTED:
+        return f"Something connected to {how}{where} and has not signed in."
+    if kind == sign_ins.CLOSED:
+        return f"The {how} connection{where} closed; nobody signed in."
     if kind == "remote-session-ended":
         return f"The {how} session{where} was ended by you." if event.get("reason") == "ended" else f"The {how} session{where} ended."
     if kind == "remote-auth-failed":

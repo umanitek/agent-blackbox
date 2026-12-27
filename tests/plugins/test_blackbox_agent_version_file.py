@@ -122,3 +122,22 @@ def test_a_background_session_whose_hooks_are_off_is_named_once(version_file, mo
 def test_an_agent_a_session_starts_is_still_part_of_it(version_file):
     table = {20: observe.Proc(20, 1, 0.0, f"{version_file} -p hi"), 21: observe.Proc(21, 20, 0.0, f"{version_file} --bare -p sub")}
     assert [run.pid for run in observe.running(table)] == [20]
+
+
+#: Read on a macOS test machine running Claude Code 2.1.358, folders shortened: the service `claude --bg` starts, whose parent is
+#: launchd, the helper that holds the next session's terminal, and the spare waiting in it. The helpers name themselves "claude".
+LIVE_SERVICE = 'daemon run --origin transient --spawned-by {"label":"claude --bg","cwd":"/Users/me/site","pid":4021}'
+LIVE_SOCKETS = "/tmp/cc-daemon-501/a1b2c3d4/spare/0f9e8d7c"
+
+
+@pytest.mark.parametrize("gone, idle", [((), {10, 11, 12}), ((10,), {11, 12}), ((10, 11), {12})])
+def test_the_background_service_as_a_mac_shows_it_is_idle(version_file, gone, idle):
+    """Whole, and with the service or its helper ended first: whichever process is left then has launchd as its parent."""
+    lines = {10: (1, f"{version_file} {LIVE_SERVICE}"),
+             11: (10, f"claude bg-pty-host --bg-pty-host {LIVE_SOCKETS}.pty.sock 200 50 -- {version_file} --bg-spare {LIVE_SOCKETS}.claim.sock"),
+             12: (11, f"claude bg-spare --bg-spare {LIVE_SOCKETS}.claim.sock")}
+    table = {pid: observe.Proc(pid, 1 if parent in gone else parent, 0.0, command)
+             for pid, (parent, command) in lines.items() if pid not in gone}
+    runs = observe.running(table)
+    assert {run.pid for run in runs} <= idle and all(run.launch == "background" for run in runs) and runs
+    assert not [run.pid for run in runs if unguarded._reportable({"launch": run.launch, "reason": run.hooks_skipped})]

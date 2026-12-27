@@ -31,6 +31,8 @@ from typing import Iterable, Optional
 #: ``Observer::verify_end`` refuses every request; BB-237). Blocking the address stops one.
 LISTED_SESSIONS = ("ssh",)
 ENDABLE_SESSIONS: tuple[str, ...] = ()
+#: None: the helper reads the logins themselves, so each new session is one.
+NEWS_BEFORE_SIGN_IN: tuple[str, ...] = ()
 
 #: Where each tool lives across distributions (usrmerge or not, Fedora's sbin).
 SS_COMMANDS = ("/usr/bin/ss", "/usr/sbin/ss", "/bin/ss", "/sbin/ss")

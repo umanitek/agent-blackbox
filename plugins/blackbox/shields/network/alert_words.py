@@ -24,6 +24,8 @@ WORDS: dict[str, tuple[str, str]] = {
     "remote-session-new": ("Someone connected remotely", f"A new remote session started on {HERE}. Open Blackbox to see who."),
     "ssh-session-ended": ("A remote session ended", SEE),
     "remote-session-ended": ("A remote session ended", SEE),
+    "remote-connection-new": ("Something connected to SSH", "Nobody has signed in on that connection. " + SEE),
+    "remote-connection-ended": ("A connection to SSH closed", "Nobody signed in on it. " + SEE),
     "remote-auth-failed": ("Failed sign-in attempt", "Someone failed to sign in remotely. Open Blackbox to see from where."),
     "remote-auto-blocked": ("Password guessing blocked", "Blackbox blocked an address that kept failing to sign in. " + SEE),
     "remote-service-changed": ("Remote access setting changed", SEE),

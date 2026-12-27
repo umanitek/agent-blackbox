@@ -46,8 +46,9 @@ MAX_BLOCKED = 1000
 DEFAULT_BLOCK_MINUTES = 24 * 60
 #: An end request the helper has not acted on within this is dropped (the session changed).
 END_EXPIRES_SECONDS = 120
-#: An unblocked address's earlier failures stop counting: ``forgiven`` {ip: when} is kept this long
-#: (the longest window failures are counted over), then dropped.
+#: Failures that already counted stop counting: ``forgiven`` {ip: when} (an unblock, or an automatic block) is kept
+#: this long (the longest window failures are counted over), then dropped. At most :data:`MAX_BLOCKED`, the newest: a
+#: flood of addresses never grows the file past what is read back; one dropped early can only be blocked again.
 FORGIVEN_SECONDS = LIMITS["window_minutes"][1] * 60
 #: Kinds of session the helper can end on this system: those with a process of their own; none on Linux yet.
 ENDABLE = platform.ENDABLE_SESSIONS
@@ -75,7 +76,8 @@ def _write(state: dict[str, Any]) -> None:
 def _prune(state: dict[str, Any], now: float) -> dict[str, Any]:
     state["blocked"] = [b for b in state["blocked"] if float(b.get("until") or 0) > now][-MAX_BLOCKED:]
     state["end"] = [e for e in state["end"] if now - float(e.get("at") or 0) < END_EXPIRES_SECONDS]
-    state["forgiven"] = {ip: at for ip, at in state["forgiven"].items() if now - float(at or 0) < FORGIVEN_SECONDS}
+    recent = [(ip, at) for ip, at in state["forgiven"].items() if now - float(at or 0) < FORGIVEN_SECONDS]
+    state["forgiven"] = dict(sorted(recent, key=lambda item: float(item[1]))[-MAX_BLOCKED:])
     return state
 
 
@@ -124,7 +126,8 @@ def _address(value: Any) -> str:
     return str(address)
 
 
-def block(value: Any, minutes: int = DEFAULT_BLOCK_MINUTES, reason: str = "blocked by you", now: Optional[float] = None) -> dict[str, Any]:
+def block(value: Any, minutes: int = DEFAULT_BLOCK_MINUTES, reason: str = "blocked by you", now: Optional[float] = None,
+          *, automatic: bool = False) -> dict[str, Any]:
     """Refuses *value* inbound for *minutes* (5 minutes to 7 days), or longer when it is already blocked for longer:
     blocking again never shortens a block (only :func:`unblock`, the person's own control, ends one early). Never an
     address inside the organisation's server
@@ -145,6 +148,8 @@ def block(value: Any, minutes: int = DEFAULT_BLOCK_MINUTES, reason: str = "block
         current = next((b for b in state["blocked"] if b["ip"] == address), None)
         if current is None or float(current.get("until") or 0) < wanted["until"]:
             state["blocked"] = [b for b in state["blocked"] if b["ip"] != address] + [wanted]
+            if automatic:   # its failures are spent: a block shorter than their window came back by itself (BB-232)
+                state["forgiven"][address] = now
             _write(state)
     return settings(now)
 
@@ -277,7 +282,7 @@ def check_failures(now: Optional[float] = None) -> list[str]:
             continue
         if count >= rules["failures"] and address not in already and address not in allowed:
             try:
-                block(address, rules["block_minutes"], f"{count} failed logins", now)
+                block(address, rules["block_minutes"], f"{count} failed logins", now, automatic=True)
             except ShieldApiError:
                 continue
             remote_access.note({"kind": "remote-auto-blocked", "ts": now, "remote_ip": address, "how": "ssh", "method": "", "user": ""})
