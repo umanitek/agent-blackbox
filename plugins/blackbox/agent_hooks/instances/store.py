@@ -46,6 +46,11 @@ _lock = threading.RLock()
 _changed = threading.Condition(_lock)
 _state: dict[str, object] = {"loaded": False, "instances": {}, "cursor": 0, "dirty": False, "flushed": 0.0}
 _days: dict[str, float] = {"at": 0.0, "days": float(HISTORY_DAYS), "quiet": QUIET_SECONDS}
+#: How many entries of each timeline file hold a prompt's text (:func:`count_text`); every write that changes one forgets it
+#: (:func:`_text_changed`). ``_texts_lock`` guards the two for a moment, ``_counting`` lets one count read the files at a time.
+_texts: dict[Path, int] = {}
+_text_writes = [0]
+_texts_lock, _counting = threading.Lock(), threading.Lock()
 _FIELDS = {item.name for item in fields(Instance)}
 
 
@@ -102,6 +107,8 @@ def reset() -> None:
     with _lock:
         _state.update(loaded=False, instances={}, cursor=0, dirty=False, flushed=0.0)
         _days.update(at=0.0, days=float(HISTORY_DAYS), quiet=QUIET_SECONDS)
+    with _texts_lock:
+        _texts.clear()
 
 
 def get(key: str) -> Optional[Instance]:
@@ -215,6 +222,8 @@ def append_action(key: str, action: Action, count: int) -> None:
             handle.write(json.dumps(asdict(action), ensure_ascii=False) + "\n")
     except OSError:
         return
+    if action.text:
+        _text_changed(path)
 
 
 def actions(key: str, *, offset: int = 0, limit: int = 200) -> list[Action]:
@@ -264,30 +273,58 @@ def _rows_of(path: Path) -> list[dict]:
     return rows
 
 
+def _text_changed(path: Path) -> None:
+    """*path*'s kept texts are not what they were: counted again when asked."""
+    with _texts_lock:
+        _text_writes[0] += 1
+        _texts.pop(path, None)
+
+
 def count_text() -> int:
-    """How many timeline entries hold a prompt's text now."""
-    with _lock:
-        return sum(bool(row.get("text")) for path in _timeline_files() for row in _rows_of(path))
+    """How many timeline entries hold a prompt's text now. A file is read once, and again only after its kept texts changed.
+
+    WHY never under the store's lock (BB-422): every hook's answer takes that lock, and the live view asks this every few
+    seconds. Reading 1,220 past sessions' files took a busy dashboard up to ten seconds, longer than a hook may wait, and
+    harmless calls were refused as not checked in time."""
+    counts: dict[Path, int] = {}
+    with _counting:
+        for path in _timeline_files():
+            with _texts_lock:
+                known, writes = _texts.get(path), _text_writes[0]
+            counts[path] = sum(bool(row.get("text")) for row in _rows_of(path)) if known is None else known
+            with _texts_lock:
+                if _text_writes[0] == writes:   # else a write came while it was read: read again at the next count
+                    _texts[path] = counts[path]
+        with _texts_lock:
+            for gone in _texts.keys() - counts.keys():   # pruned
+                del _texts[gone]
+    return sum(counts.values())
 
 
 def strip_text(older_than: Optional[float] = None) -> int:
     """Remove the prompt text from every timeline entry (or only those before *older_than*, a
     time); the entries themselves stay. Returns how many entries held text."""
     removed = 0
-    with _lock:
-        for path in _timeline_files():
+    for path in _timeline_files():
+        if not _with_text(_rows_of(path), older_than):
+            continue
+        with _lock:   # only for a file it changes, read again: hooks wait for this lock (count_text), and a pruned file stays gone
             rows = _rows_of(path)
-            hit = [row for row in rows if row.get("text") and (older_than is None or float(row.get("ts") or 0) < older_than)]
-            if not hit:
-                continue
+            hit = _with_text(rows, older_than)
             for row in hit:
                 row.pop("text", None)
             try:
-                atomic_write(path, "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+                if hit:
+                    atomic_write(path, "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
             except OSError:
                 continue
             removed += len(hit)
+            _text_changed(path)
     return removed
+
+
+def _with_text(rows: list[dict], older_than: Optional[float]) -> list[dict]:
+    return [row for row in rows if row.get("text") and (older_than is None or float(row.get("ts") or 0) < older_than)]
 
 
 def replace_all(instances: Iterable[Instance]) -> None:

@@ -534,6 +534,9 @@ confirmed with your system password instead.
   version it could install, and a lockfile is no longer refused for a version such a rule does not list.
   Your settings count: with vulnerable packages on Block, or one rule switched off, any other rule that blocks
   still refuses the install, also when a lockfile holds more than ten listed packages.
+- **An agent's action no longer waits while Blackbox reads its history.** On a computer with many past sessions, harmless
+  actions could be refused with "could not check this action in time", because each check waited while Blackbox read every past
+  session.
 - **On a busy computer, an action that was refused is recorded as refused.** When Blackbox's answer came after an agent's hook
   had stopped waiting and refused the action, the audit kept the late answer, often "allow". It now keeps what the agent was
   told, once. Such an action can show up some seconds later than others; one its hook decided in time then says "decided in

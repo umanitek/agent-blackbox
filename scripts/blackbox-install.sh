@@ -6919,10 +6919,10 @@ BLACKBOX_HELPER_SYSTEMS="macos linux"   # each needs its files in the values bel
 # (a test keeps them equal). WHY here too: a first install has no checkout yet when the helper must be
 # checked, and this script already is what the person trusts; nothing else is fetched to learn them.
 BLACKBOX_HELPER_RELEASE="version 0.3.0
-189713aed38d82d5a66ff73e4b9a3e94f2b1019c7acdea1b3cf89e1f0bdc9c71  blackbox-netd-darwin-arm64
-e7d258d55b60329eb29fc193718f54da760c7d2aaf46b3deeeacb5cd490e0438  blackbox-netd-darwin-x86_64
-bc34dd2c04dd7f9bf8e63f5dbbd9a70f39652689f25c72a4e66662a7b6217737  blackbox-netd-linux-arm64
-55a80efa54671d77a3606a64e99e56d4af7748e65305f8c0d30f33dd8dbef428  blackbox-netd-linux-x86_64"
+631f5521127b252ea10b54bbd31dc2f383ce74310f8b2fc5b8f037810b954733  blackbox-netd-darwin-arm64
+67b460626c2c65e141d82b289d11a478d3d79e9cb512b264932cf32dec69c61c  blackbox-netd-darwin-x86_64
+6db632745f2206b215e0b50c061b0bbf271ddece9fa36295397c22f4331367b4  blackbox-netd-linux-arm64
+cff979cd063f33caf4ef01a9b44baf044869b34e0c0f1496089821050a215558  blackbox-netd-linux-x86_64"
 BLACKBOX_HELPER_PATH="${BLACKBOX_HELPER_PATH:-}"
 BLACKBOX_HELPER_SHA256="${BLACKBOX_HELPER_SHA256:-}"
 # Where the helper lives, per OS (the plugin's kernel/system_helper/platform/<os>.py names the same):
