@@ -3,12 +3,12 @@
  "version": "Beta · 2026-11-21",
  "can": [
   [
-   "Keep AI agents to the hosts you allow",
-   "agent network lockdown: Blackbox refuses an agent's tool call that would reach anywhere else; this machine and the local network are always allowed"
+   "Refuse an agent's call to a host you haven't allowed",
+   "agent network lockdown: in Block mode, Blackbox refuses an agent's tool call that names any other host; this machine and the local network are always allowed. It does not stop a script or program that builds the address itself, or reads the site's name from somewhere else, such as a file"
   ],
   [
-   "Keep agents away from hosts you block",
-   "your block list, for every AI agent's tool calls"
+   "Refuse an agent's call to a host you block",
+   "your block list: in Block mode, a tool call that names a host on it is refused, with the same limit. DNS Shield, while on, also refuses its names for every app that uses this machine's DNS settings; the Threat Firewall, while on, its addresses"
   ],
   [
    "Show this machine's system status",

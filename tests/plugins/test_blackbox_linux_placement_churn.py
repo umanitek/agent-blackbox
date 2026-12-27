@@ -21,6 +21,7 @@ skip into a failure on a bench (LES-257).
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -179,6 +180,32 @@ def test_a_child_holding_the_socket_is_the_holders_copy_only_while_it_has_not_ex
     (tmp_path / str(CHILD) / "environ").write_bytes(environ)
     (tmp_path / "sys" / "kernel").mkdir(parents=True)
     (tmp_path / "sys" / "kernel" / "randomize_va_space").write_text(randomised + "\n", encoding="ascii")
+    assert connections.connection_owner(40001, 9700, proc_root=str(tmp_path), uid=UID) == named
+
+
+@pytest.mark.parametrize("became, named", [("exec'd", HOLDER), ("exited", HOLDER), ("unreadable", None), ("still holding", None)])
+def test_a_child_seen_between_its_fork_and_its_exec_is_judged_by_what_it_is_now(tmp_path, monkeypatch, became, named):
+    """BB-305: the scan saw the child with its parent's socket, and before it was judged its exec closed the socket: it was
+    counted as a second holder. A child that no longer holds the socket is none. One that can not be read now (a program
+    that made itself undumpable), or holds it still, keeps the answer could-not-tell."""
+    _fake(tmp_path, child_listed_again=True, monkeypatch=monkeypatch)
+    child, held = tmp_path / str(CHILD), tmp_path / str(CHILD) / "fd" / "3"
+    held.parent.mkdir()
+    os.symlink(f"socket:[{INODE}]", held)
+    real_forks, real_holds = connections._without_own_forks, connections._holds_socket
+
+    def forks(found, proc_root):   # the change lands after the scan, before the holders are judged
+        if became == "exec'd":
+            held.unlink(missing_ok=True)
+        elif became == "exited" and child.is_dir():
+            shutil.rmtree(child)
+            (tmp_path / str(HOLDER) / "task" / str(HOLDER) / "children").write_text("", encoding="ascii")
+        elif became == "unreadable":
+            monkeypatch.setattr(connections, "_holds_socket", lambda folder, *rest: None if str(child) in folder else real_holds(folder, *rest))
+        return real_forks(found, proc_root)
+
+    monkeypatch.setattr(connections, "_without_own_forks", forks)
+    monkeypatch.setattr(connections, "PLACEMENT_READS", 1)   # one read must get it right: a later one meets the next child
     assert connections.connection_owner(40001, 9700, proc_root=str(tmp_path), uid=UID) == named
 
 

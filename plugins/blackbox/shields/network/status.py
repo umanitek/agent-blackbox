@@ -45,7 +45,8 @@ def _row(protection: str, mode: ShieldMode, applied: Mapping[str, Any]) -> Statu
         if not on:
             return StatusRow(icon="○", state="off", text=f"{name} is off", sub="AI agents may reach any host.")
         return StatusRow(icon="●", state="active", text=f"{name} is active",
-                         sub=f"AI agents may reach {len(mode_module.agent_hosts(mode))} hosts you allow, and this machine.")
+                         sub=f"In Block mode, an agent's tool call may name only the {len(mode_module.agent_hosts(mode))} hosts you allow, "
+                             f"this machine and the local network. {mode_module.CHECK_LIMIT}")
     if mode_module.needs_helper(protection):
         return StatusRow(icon="↓", state=mode_module.NEEDS_HELPER, text=f"{name} needs the system protection helper",
                          sub=f"{WHAT[protection]} {HELPER_HOW}")

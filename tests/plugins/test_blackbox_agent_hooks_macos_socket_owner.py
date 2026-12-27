@@ -198,3 +198,24 @@ def test_the_lookups_command_names_this_listener_and_when_it_started(capsys):
     answer = json.loads(capsys.readouterr().out)
     assert answer["pid"] == os.getpid() and answer["start"] == lookup_macos.started(os.getpid())
     assert 0 < answer["start"] <= time.time()
+
+
+def test_a_process_with_many_files_costs_one_copy_of_its_list(monkeypatch):
+    """Every request to the dashboard asks who sent it, of every process: a copy per open file kept the hooks waiting (BB-422)."""
+    from types import SimpleNamespace
+
+    from plugins.blackbox.agent_hooks.protect.platform import macos
+    copies = []
+
+    class Listed:
+        def __len__(self) -> int:
+            return macos._PROC_FDINFO_SIZE * macos.MAX_FDS
+
+        @property
+        def raw(self) -> bytes:
+            copies.append(1)
+            return bytes(len(self))   # 4096 descriptors, none a socket
+
+    monkeypatch.setattr(macos.ctypes, "create_string_buffer", lambda _size: Listed())
+    libc = SimpleNamespace(proc_pidinfo=lambda *_asked: macos._PROC_FDINFO_SIZE * 2000)
+    assert list(macos._tcp_sockets(libc, 1)) == [] and len(copies) == 1

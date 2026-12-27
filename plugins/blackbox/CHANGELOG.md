@@ -219,6 +219,13 @@ confirmed with your system password instead.
 
 ### Fixed
 
+- **Linux: fewer false alerts about your paired browser.** A browser that was starting a helper process at the moment Blackbox
+  looked could read as "could not be placed", with a HIGH alert. Blackbox now looks at the helper again before it judges.
+- **Network Shield says exactly what the agent network lockdown and your block list check.** In Block mode they refuse an
+  agent's tool call that names a host you haven't allowed, or one you block. They don't stop a script or program that builds
+  the address itself, or reads the site's name from somewhere else, such as a file. The texts said agents were kept to the
+  hosts you allow. While DNS Shield is on, it also refuses your blocked names for every program that uses this machine's
+  DNS settings; while the Threat Firewall is on, it refuses your blocked addresses.
 - **File Shield off: your own items say so, instead of reading as protected.** With File Shield off, the list and
   its page showed the files and folders you added as refused in Audit and Block mode, while nothing in fact refused
   them. Each now reads "Not protected while File Shield is off", the page says File Shield is off whenever it is, and
@@ -370,6 +377,8 @@ confirmed with your system password instead.
   the wrapper was called a change to Blackbox's settings. The wrapped command is now judged as the command it is.
 - **Adding a line to `~/.zshrc` and checking it in one command is no longer refused.** `echo … >> ~/.zshrc && ls` was called a
   change to Blackbox's settings; the line is now judged by itself, and everything else on it as before.
+- **An open dashboard page takes less from your agents' checks.** The list of connected agents looked up the folder of every
+  line in the logs again each time a page asked. It now looks up each folder once, so the dashboard is freer to answer.
 - **A check that ran out of time says what to do.** The refusal named a busy computer first and said to try again, which can not
   help when the action itself takes too long to read. It now says so, and to run it in smaller steps if it is refused again.
 - **A `*` in ordinary work is no longer called a startup item.** `git add *`, `rm *` or `chmod +x *` in a project, and a script

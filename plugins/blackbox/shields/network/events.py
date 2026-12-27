@@ -15,6 +15,7 @@ from ... import audit
 from ...kernel.agent_hosts import UNKNOWN_AGENT
 from ..contract import EventFact, SessionSummary, ShieldEvent
 from .lockdown import BLOCKED_ID, LOCKDOWN_ID
+from .mode import AGENT_HOSTS_LABEL
 
 #: Findings scanned for the shield's own (the log holds every finding of every shield).
 FINDINGS_SCANNED = 500
@@ -27,7 +28,7 @@ def _finding_event(row: dict[str, Any]) -> ShieldEvent:
     lockdown = row.get("identifier") == LOCKDOWN_ID
     blocked = row.get("decision") == "block"
     agent = str(row.get("framework") or UNKNOWN_AGENT)
-    reason = "is not on the hosts AI agents may reach" if lockdown else "is on your block list"
+    reason = "is not on the hosts you allow" if lockdown else "is on your block list"
     return ShieldEvent(
         ts=float(row.get("ts") or 0), identifier=str(row.get("identifier") or ""),
         title=f"{'Stopped' if blocked else 'Flagged'} an AI agent reaching {host}", severity=str(row.get("severity") or "critical"),
@@ -35,7 +36,7 @@ def _finding_event(row: dict[str, Any]) -> ShieldEvent:
         logo="", session=NO_SESSION,
         story=f"<b>{escape(agent)}</b> tried to reach <b>{escape(host)}</b>, which {reason}. "
               + ("Blackbox refused the tool call." if blocked else "Blackbox is in Audit mode, so it only flagged it."),
-        what_to_do=(f"If {host} is fine, add it to the hosts AI agents may reach in Network Shield's settings.",),
+        what_to_do=(f"If {host} is fine, add it to “{AGENT_HOSTS_LABEL}” in Network Shield's settings.",),
         facts=(EventFact("Host", host, mono=True), EventFact("Agent", agent, identity=True)),
     )
 

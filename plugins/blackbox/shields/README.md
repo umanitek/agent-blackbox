@@ -2,8 +2,8 @@
 
 A **shield** is a named, opt-in protection pack: one kind of user (a crypto trader, say) switches
 it on and gets a set of extra rules made for them. **Trader Shield** is the first. It keeps an AI
-agent away from crypto wallets, seed phrases and keys. **Network Shield** is the second: it keeps
-AI agents to the hosts the user allows, shows what talks to the internet, and — through the system
+agent away from crypto wallets, seed phrases and keys. **Network Shield** is the second: it refuses
+an agent's tool call that names a host the user has not allowed, shows what talks to the internet, and — through the system
 protection helper (`blackbox-netd`, a small root daemon) — refuses malicious addresses for every app
 and malicious domains for every app that uses this machine's DNS settings, cuts connections, locks SSH
 and watches who is in the machine. An add-on may

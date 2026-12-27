@@ -19,8 +19,8 @@ Config, under ``plugins.entries.blackbox``::
         protections: [dns, firewall, lockdown]   # which protections run (default: [dns])
         lists: [hagezi-multi]                    # public block lists (packs) to add to DNS
         allow: [example.com, 203.0.113.4]        # never blocked by Network Shield
-        block: [tracker.example]                 # always refused by DNS (and agent lockdown)
-        agent_hosts: [github.com, pypi.org]      # under lockdown, what an AI agent may reach
+        block: [tracker.example]                 # refused in a tool call; names also by DNS Shield, IPs by the firewall, while on
+        agent_hosts: [github.com, pypi.org]      # under lockdown, the hosts a tool call may name
         ssh_allow: [192.168.1.0/24]              # under SSH lockdown, who may SSH in
 
 The protections:
@@ -29,8 +29,9 @@ The protections:
   malicious domains (always), the chosen public lists and the block list;
 * ``firewall`` — Threat Firewall: the enforcer drops traffic to and from the verified graph's
   malicious IP addresses, system-wide;
-* ``lockdown`` — agent network lockdown: an AI agent's tool call that would reach a host not on
-  ``agent_hosts`` (or on ``block``) is a finding — refused in Block mode, by Blackbox's own guard;
+* ``lockdown`` — agent network lockdown: an AI agent's tool call that names a host not on
+  ``agent_hosts`` (or on ``block``) is a finding — refused in Block mode, by Blackbox's own guard. It reads
+  the call only: what a script or program the call starts reaches by itself is not checked (:data:`CHECK_LIMIT`);
 * ``cut`` — cut malicious connections: a connection this machine already has open to one of the
   verified graph's malicious IP addresses is cut by the enforcer, and the address stays blocked
   while this is on (the Threat Firewall stops new ones; this ends the ones already open);
@@ -339,11 +340,21 @@ def stored_lists() -> StoredLists:
         OPT_SSH_ALLOW: ListRule(normalise_source, MAX_SSH_ALLOW, opens=True, what=source)})
 
 
+#: What the lockdown and the block list check, in the person's words: the ONE wording the shield's card, its Settings
+#: and its capabilities use. WHY the limit is always said beside it: both read the tool call, never the traffic.
+LOCKDOWN_CHECKS = "in Block mode, refuses an AI agent's tool call that names a host you haven't allowed"
+BLOCK_LIST_CHECKS = "in Block mode, refuses an AI agent's tool call that names a host you block"
+CHECK_LIMIT = ("It does not stop a script or program that builds the address itself, or reads the site's name from somewhere "
+               "else, such as a file.")
+#: The Settings label of ``agent_hosts``; a finding's advice names the setting by it.
+AGENT_HOSTS_LABEL = "Hosts an AI agent's tool call may name under lockdown"
+
 #: The engage switch's help, as Trader Shield's (Settings draws a shield's first field as its switch;
 #: every other field is greyed out while it is off).
-ENGAGE_HELP = ("Keep AI agents to the hosts you allow and away from the ones you block, in Blackbox's own "
-               "guard. With the system protection helper it also refuses the verified threat graph's malicious "
-               "addresses for every app and its malicious domains for apps that use this machine's DNS settings, "
+ENGAGE_HELP = ("Checks the hosts an AI agent's tool call names: in Block mode, a call that names one you block, or, under "
+               f"agent lockdown, one you haven't allowed, is refused. {CHECK_LIMIT} "
+               "With the system protection helper it also refuses the verified threat graph's malicious addresses "
+               "for every app and its malicious domains for apps that use this machine's DNS settings, "
                "cuts malicious connections and locks SSH. Off stops all of it.")
 
 
@@ -352,7 +363,7 @@ def fields() -> list[SettingField]:
     return [
         SettingField("enabled", "toggle", "Engage Network Shield", ENGAGE_HELP),
         SettingField(OPT_PROTECTIONS, "multi-pick", "Protections",
-                     "Agent lockdown keeps AI agents to the hosts you allow. DNS Shield, the Threat Firewall, "
+                     f"Agent lockdown: {LOCKDOWN_CHECKS}. {CHECK_LIMIT} DNS Shield, the Threat Firewall, "
                      "cutting connections and SSH lockdown need the system protection helper.",
                      options=tuple(SettingOption(p, PROTECTION_NAMES[p], NEEDS_HELPER if needs_helper(p) else "supported")
                                    for p in PROTECTIONS)),
@@ -360,9 +371,12 @@ def fields() -> list[SettingField]:
                      "Ads, trackers and malware from public lists, on top of the verified threat graph.",
                      options=tuple(SettingOption(pack.id, pack.name, pack.status) for pack in _packs)),
         SettingField(OPT_ALLOW, "lines", "Always allow", "One domain or IP address per line.", pattern=ENTRY_PATTERN),
-        SettingField(OPT_BLOCK, "lines", "Always block", "One domain or IP address per line.", pattern=ENTRY_PATTERN),
-        SettingField(OPT_AGENT_HOSTS, "lines", "Hosts AI agents may reach under lockdown",
-                     "One per line; each includes its subdomains.", pattern=ENTRY_PATTERN),
+        SettingField(OPT_BLOCK, "lines", "Always block",
+                     f"One domain or IP address per line. Your block list: {BLOCK_LIST_CHECKS}. {CHECK_LIMIT} "
+                     "DNS Shield, while on, also refuses the names for every program that uses this machine's DNS "
+                     "settings; the Threat Firewall, while on, the addresses.", pattern=ENTRY_PATTERN),
+        SettingField(OPT_AGENT_HOSTS, "lines", AGENT_HOSTS_LABEL,
+                     f"One per line; each includes its subdomains. Agent lockdown: {LOCKDOWN_CHECKS}. {CHECK_LIMIT}", pattern=ENTRY_PATTERN),
         SettingField(OPT_SSH_ALLOW, "lines", "Who may SSH in under SSH lockdown",
                      "One IP address or network (like 192.168.1.0/24) per line. Everyone else is refused; "
                      "an empty list means nobody may SSH in.", pattern=SOURCE_PATTERN),

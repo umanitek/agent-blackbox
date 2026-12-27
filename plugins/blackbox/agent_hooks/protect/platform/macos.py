@@ -86,8 +86,9 @@ def _tcp_sockets(libc: ctypes.CDLL, pid: int):
         raise _Truncated(pid)
     if size <= 0 and ctypes.get_errno() not in (0, errno.ESRCH):
         raise _Truncated(pid)   # its sockets could not be read (not "it holds none"); a process gone since is fine
-    for at in range(0, max(0, size) - _PROC_FDINFO_SIZE + 1, _PROC_FDINFO_SIZE):
-        fd, kind = struct.unpack_from("<iI", fds.raw, at)
+    listed = fds.raw[:max(0, size)]   # once: ``raw`` copies all 32 KB, and every request asks this of every process (BB-422)
+    for at in range(0, len(listed) - _PROC_FDINFO_SIZE + 1, _PROC_FDINFO_SIZE):
+        fd, kind = struct.unpack_from("<iI", listed, at)
         if kind != _PROX_FDTYPE_SOCKET:
             continue
         info = ctypes.create_string_buffer(_SOCKET_FDINFO_SIZE)

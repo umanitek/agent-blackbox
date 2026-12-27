@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import socket
 import struct
+import time
 
 from .holder_states import ended as _ended, unexeced_fork
 from .login_processes import users_own_manager
@@ -237,6 +238,8 @@ def _holders(wanted: str, proc_root: str, uid: int) -> set[int] | None:
         if holds is True:
             found.add(int(os.path.basename(folder)))
     found = _without_own_forks(found, proc_root)
+    if len(found) > 1:
+        found = _still_holding(found, wanted, proc_root, budget, read)
     if len(found) == 1 and _an_unreadable_relative(next(iter(found)), wanted, proc_root, uid, budget, read):
         return None
     return found
@@ -249,6 +252,23 @@ def _without_own_forks(found: set[int], proc_root: str) -> set[int]:
     see two holders. It runs the holder's own code: its copy. A child that exec'd stays a second holder."""
     return {pid for pid in found if not ((parent := _ppid(pid, proc_root)) in found and parent != pid
                                          and unexeced_fork(pid, parent, proc_root))}
+
+
+def _still_holding(found: set[int], wanted: str, proc_root: str, budget: list[int], read: dict) -> set[int]:
+    """*found* without each child of another holder that a fresh look shows holding the socket no more: its descriptors
+    read whole without it, or it has exited. WHY (BB-305): a helper that a browser starts holds the browser's descriptors
+    until its exec closes them; one read in that instant and exec'd before it was judged counted as a second holder.
+    One that can not be read now stays, as does an exec'd child that was handed the socket (it still holds it). What
+    goes is forgotten in *read* too, so :func:`_an_unreadable_relative` judges the program it became, never the fork."""
+    gone = set()
+    for pid in found:
+        folder, parent = os.path.join(proc_root, str(pid)), _ppid(pid, proc_root)
+        # No parent to read: it was there a moment ago, so it has exited (its status is gone with it).
+        exited = parent is None and _real_uid(folder) is None
+        if exited or (parent in found and parent != pid and _looks_through(folder, wanted, budget) is False):
+            gone.add(pid)
+            read.pop(pid, None)
+    return found - gone
 
 
 def _ppid(pid: int, proc_root: str) -> int | None:
@@ -344,7 +364,9 @@ def connection_owner(client_port: int, server_port: int, proc_root: str = PROC_R
     uid = os.getuid() if uid is None else uid   # windows-footgun: ok (Linux only)
     if found is None or found[1] != uid:
         return None
-    for _ in range(PLACEMENT_READS):
+    for attempt in range(PLACEMENT_READS):
+        if attempt:
+            time.sleep(PLACEMENT_PAUSE_SECONDS)
         holders = _holders(f"socket:[{found[0]}]", proc_root, uid)
         if holders is not None and len(holders) == 1:
             return next(iter(holders))
@@ -356,4 +378,7 @@ def connection_owner(client_port: int, server_port: int, proc_root: str = PROC_R
 #: changes while it is read: a child between its fork and its exec still holds the parent's socket (two holders), and
 #: a child ending makes its descriptors unreadable. Each read is the WHOLE check, so a read that names one holder is
 #: as sound as a first one: a copy an agent really holds is there on every read, and every read answers could-not-tell.
-PLACEMENT_READS = 3
+PLACEMENT_READS = 4
+#: The pause before each read after the first. WHY (BB-305): on a loaded machine the child that spoiled a read is often
+#: waiting for a CPU halfway through its exec or its exit, so reads made back to back all met the same child.
+PLACEMENT_PAUSE_SECONDS = 0.005

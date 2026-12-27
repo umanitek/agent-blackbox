@@ -10,6 +10,7 @@ protections that need the system protection helper say so in Settings and on the
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import time
@@ -97,6 +98,27 @@ def test_lockdown_refuses_unlisted_hosts_and_keeps_local_and_subdomains_reachabl
     for command in ("curl http://127.0.0.1:8080/x", "curl http://192.168.1.10/x", "pip download x --index https://files.pythonhosted.org/s",
                     "curl https://api.github.com/repos"):
         assert NETWORK.detect("terminal", {"command": command}, locked) == [], command
+
+
+def test_the_lockdowns_words_say_what_it_checks_and_what_it_does_not(monkeypatch):
+    """The lockdown reads the tool call, not the traffic: a call that names an unlisted host is a finding, one that runs a
+    program which reads the name from a file is not. Every text the person reads says so, never "only the hosts you allow"."""
+    mode = network_mode.build(enabled=True, protections=("lockdown",), agent_hosts=("github.com",), block=("tracker.example",))
+    assert lockdown.detect("terminal", {"command": "curl https://unlisted.example/"}, mode)
+    assert lockdown.detect("terminal", {"command": "xargs curl < sites.txt"}, mode) == []
+
+    monkeypatch.setattr(network_mode, "current", lambda: mode)
+    fields = {field.key: field.help for field in network_mode.fields()}
+    label = next(field.label for field in network_mode.fields() if field.key == "agent_hosts")
+    assert "tool call may name" in label and "reach" not in label
+    [found] = lockdown.detect("terminal", {"command": "curl https://unlisted.example/"}, mode)
+    row = {"identifier": found.identifier, "fields": {"host": "unlisted.example"}, "decision": "block"}
+    assert label in events._finding_event(row).what_to_do[0], "the advice names the setting as Settings does"
+    card = [row.sub for section in status.build(mode).sections for row in section.rows if row.text == "Agent network lockdown is active"]
+    page = json.loads((pathlib.Path(network_mode.__file__).parent / "page" / "content.json").read_text(encoding="utf-8"))
+    for text in (fields["enabled"], fields["protections"], fields["block"], fields["agent_hosts"], *card, page["can"][0][1]):
+        assert "tool call" in text and "Block mode" in text and "reads the site's name from somewhere else, such as a file" in text, text
+    assert card and "DNS Shield, while on" in fields["block"] and "DNS Shield, while on" in page["can"][1][1]
 
 
 def test_the_block_list_needs_no_lockdown_and_allow_wins():

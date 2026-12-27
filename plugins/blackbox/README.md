@@ -726,8 +726,8 @@ It is off until you switch it on in Settings → Shields.
 
 | Part | What it does | Needs |
 |---|---|---|
-| Agent network lockdown | keeps AI agents to the hosts you allow; this machine and the local network are always allowed | Blackbox alone |
-| Your block list | keeps every agent's tool calls away from hosts you block | Blackbox alone |
+| Agent network lockdown | in Block mode, refuses an agent's tool call that names a host you haven't allowed; this machine and the local network are always allowed. It checks what the call names. It does not stop a script or program that builds the address itself, or reads the site's name from somewhere else, such as a file | Blackbox alone |
+| Your block list | in Block mode, refuses an agent's tool call that names a host you block, with the same limit. While DNS Shield is on it also refuses the names on the list for every program that uses this machine's DNS settings, and while the Threat Firewall is on it refuses the addresses on it machine-wide | Blackbox alone |
 | System status | CPU per core, memory, disks, each network interface, live | Blackbox alone |
 | What talks to the internet | download and upload, the apps online and their connections, each checked against the verified graph | Blackbox alone |
 | **DNS Shield** | refuses the verified graph's malicious domains, and the public block lists you choose, for every program that looks names up through this machine's own DNS settings, as most do. Not covered: a program that looks names up its own way, such as a browser with secure DNS (DNS over HTTPS) switched on, some VPNs, or a tool that asks another DNS server directly | the helper |

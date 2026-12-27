@@ -64,8 +64,8 @@
 <body>
 <main>
   <div><div class="mono muted" id="version">Network Shield</div><h1>Network Shield</h1>
-    <p class="muted">See what every app and AI agent talks to, stop the malicious ones, and keep AI agents to
-      the hosts you allow.</p></div>
+    <p class="muted">See what every app and AI agent talks to, stop the malicious ones, and refuse an
+      agent's tool call that names a host you haven't allowed.</p></div>
   <section class="card">
     <h2>System status</h2>
     <div id="system" class="muted">Switch Network Shield on to see this machine's system status.</div>
@@ -114,8 +114,10 @@
   <section class="card">
     <h2>Works here, with Blackbox alone</h2>
     <ul>
-      <li><b>Agent network lockdown</b> — an AI agent's tool call that would reach a host you have not allowed is refused.</li>
-      <li><b>Your block list</b> — names and addresses you never want an agent to reach.</li>
+      <li><b>Agent network lockdown</b> — in Block mode, an AI agent's tool call that names a host you haven't allowed is refused.
+        It does not stop a script or program that builds the address itself, or reads the site's name from somewhere else, such as a file.</li>
+      <li><b>Your block list</b> — in Block mode, a tool call that names a host on it is refused, with the same limit. DNS Shield, while on, also
+        refuses its names for every app that uses this machine's DNS settings; the Threat Firewall, while on, its addresses.</li>
     </ul>
   </section>
   <section class="card">
