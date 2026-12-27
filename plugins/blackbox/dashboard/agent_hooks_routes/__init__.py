@@ -116,6 +116,7 @@ class _Sweeper:
         swept = False
         if agent_hooks.tracking.new_profiles() or should_sweep(present, self.seen, time.monotonic() - self.last):
             agent_hooks.sweep()
+            _sandbox_what_is_new()
             self.seen, self.last = present, time.monotonic()
             swept = True
         # Every look, whatever "Protect new agents automatically" says: a hook of Blackbox's that was
@@ -126,6 +127,14 @@ class _Sweeper:
         from .. import sync_meter
         sync_meter.lookup_alarm.check()
         return swept
+
+
+def _sandbox_what_is_new() -> None:
+    """An agent installed since is sandboxed from its next start (BB-363): the sweep has just hooked it. One already running
+    stays as it started."""
+    from ... import shields
+    if added := shields.sandbox_new_agents():
+        logger.info("blackbox dashboard: %s will start inside the agent sandbox", ", ".join(added))
 
 
 def _sweep_forever() -> None:

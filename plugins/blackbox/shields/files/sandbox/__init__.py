@@ -37,6 +37,7 @@ import errno
 import logging
 import os
 import stat
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -117,6 +118,8 @@ def unavailable() -> Optional[str]:
 CANARY_TEXT = "Blackbox agent sandbox canary — a sandboxed agent can not read this file.\n"
 _PLUGIN = Path(__file__).resolve().parents[3]
 logger = logging.getLogger(__name__)
+#: One sync at a time: a save, a permission and the dashboard's agent sweep each run one, on threads of their own.
+_SYNC_LOCK = threading.RLock()
 
 
 def policy(mode: ShieldMode) -> Places:
@@ -179,13 +182,17 @@ def remove_placeholders() -> list[str]:
 
 def sync(mode: Optional[ShieldMode] = None) -> dict[str, Any]:
     """Makes the profile, the canary and the launchers match *mode* (the current setting when
-    None); writes only what changed. Answers :func:`status`. Fail-open: nothing here may stop an
-    agent or the dashboard."""
-    mode = mode or mode_module.current()
+    None, read once it is this sync's turn); writes only what changed. Answers :func:`status`. Fail-open: nothing here may
+    stop an agent or the dashboard."""
+    with _SYNC_LOCK:
+        return _sync(mode or mode_module.current())
+
+
+def _sync(mode: ShieldMode) -> dict[str, Any]:
     if platform.unavailable() is None and mode.enabled:
         rules = policy(mode)
         settings = permissions.current()
-        write_if_changed(profile_path(), profiles.render_signed(rules, permissions.allowances(settings)), 0o644)
+        profiles.write(profile_path(), profiles.render_signed(rules, permissions.allowances(settings)))
         permissions.egress_ports.release(chosen(mode))   # ports of agents no longer sandboxed (BB-048)
         profiles.sync(rules, chosen(mode), settings)   # each agent's own permissions on top (sandbox permissions)
         write_if_changed(canary_path(), CANARY_TEXT, 0o644)

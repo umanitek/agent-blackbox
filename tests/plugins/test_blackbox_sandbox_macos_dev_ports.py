@@ -174,8 +174,9 @@ def test_no_closed_port_is_ever_asked_for(monkeypatch):
 
 def test_the_list_is_the_reviewed_one_and_the_page_names_it():
     """Drift (LES-137): one list, and what the person reads is made from it."""
-    assert dev_ports.DEV_PORTS == (*range(3000, 3011), 4200, 4321, *range(5173, 5200), 8000, 8080, 8081)
-    assert dev_ports.words() == "3000 to 3010, 4200, 4321, 5173 to 5199, 8000, 8080 and 8081"
+    assert dev_ports.DEV_PORTS == (*range(3000, 3011), 4200, 4321, *range(5173, 5200), 8000)
+    assert not {8080, 8081} & set(dev_ports.DEV_PORTS), "the usual ports of proxies: one started there later gets around the limit"
+    assert dev_ports.words() == "3000 to 3010, 4200, 4321, 5173 to 5199 and 8000"
     folder = Path(plugin.__file__).parent
     for page in ("README.md", "docs/file-shield.md"):
         assert dev_ports.words() in (folder / page).read_text(encoding="utf-8"), page

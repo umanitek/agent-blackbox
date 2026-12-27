@@ -16,21 +16,25 @@ Usage::
 
     sync(places, ("claude-code", "hermes"), settings)   # profiles/claude-code.sb, profiles/claude-code/…
     render_signed(places, allowances)                   # profile text with its digest line
+    known_digests("claude-code")                        # {digest: until when a launch could run it}
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 from dataclasses import replace
 import os
 import time
 import shutil
 from pathlib import Path
+from typing import Iterable
 
 from ....kernel import protected_defaults
-from ....kernel.bounded_files import read_small_text
+from ....kernel.bounded_files import atomic_write, read_small_text
 from . import platform
-from .layout import agent_profile, profile_path, profiles_dir, write_if_changed
+from .layout import agent_profile, home, profile_path, profiles_dir, write_if_changed
 from .permissions import Allowances, Mode, PermissionRequest, Rule, Scope, Settings, allowances
 from .places import Places, canonical
 
@@ -40,6 +44,10 @@ DIGEST_CHARS = 16
 MAX_PROFILE_BYTES = 1024 * 1024
 #: The index of an agent's project profiles: ``<canonical folder>\t<file>`` per line.
 INDEX = platform.PROJECT_INDEX
+#: The profiles Blackbox replaced, newest last (``[agent, digest, when]``), in its own folder, closed to sandboxed agents;
+#: and how many are kept.
+REPLACED, MAX_REPLACED = "replaced-profiles.json", 256
+logger = logging.getLogger(__name__)
 
 
 def digest(text: str) -> str:
@@ -69,6 +77,44 @@ def digests_for(agent: str) -> frozenset[str]:
     if projects_dir(agent).is_dir():
         files += [(entry, agent) for entry in projects_dir(agent).iterdir() if entry.is_file() and entry.name != INDEX]
     return frozenset(found for path, owner in files if (found := verified_digest(str(path), owner)))
+
+
+def known_digests(agent: str) -> dict[str, float]:
+    """:func:`digests_for` *agent* and the ones Blackbox replaced since, each with until when a launch could run it (no end
+    for one on disk now). WHY (BB-399): a profile is rewritten whenever what it holds changes, an agent's own first run
+    included, and an agent started just before keeps running, sandboxed, on the replaced one."""
+    ended = {digest: when for owner, digest, when in _replaced() if owner in ("", agent)}
+    return {**ended, **dict.fromkeys(digests_for(agent), float("inf"))}
+
+
+def _replaced() -> list[tuple[str, str, float]]:
+    """The replaced profiles remembered; a row that can not be read is left out."""
+    try:
+        rows = json.loads(read_small_text(str(home() / REPLACED), MAX_PROFILE_BYTES) or "[]")
+    except ValueError:
+        return []
+    return [(row[0], row[1], float(row[2])) for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, list) and [type(each) for each in row[:2]] == [str, str] and len(row) == 3 and type(row[2]) in (int, float)]
+
+
+def _remember(paths: Iterable[Path], agent: str) -> None:
+    """Notes that the profiles at *paths*, *agent*'s ("" for the shared policy), are replaced or removed now. Only a text
+    Blackbox rendered is noted (:func:`verified_digest`). Called before the change, so no check falls in between."""
+    ended = [digest for path in paths if (digest := verified_digest(str(path), agent))]
+    if not ended:
+        return
+    kept = [row for row in _replaced() if (row[0], row[1]) not in {(agent, digest) for digest in ended}]
+    try:
+        atomic_write(home() / REPLACED, json.dumps([*kept, *((agent, digest, time.time()) for digest in ended)][-MAX_REPLACED:]), mode=0o600)
+    except OSError as error:   # the new profile matters more than this note
+        logger.warning("blackbox: a replaced sandbox profile could not be noted (%s): an agent running on it may read as outside", error)
+
+
+def write(path: Path, text: str, agent: str = "") -> None:
+    """Writes the profile *text* at *path* when it changed, noting the one it replaces (:func:`known_digests`)."""
+    if read_profile(str(path)) != text:
+        _remember((path,), agent)
+    write_if_changed(path, text, 0o644)
 
 
 def verified_digest(path: str, agent: str = "") -> str:
@@ -175,15 +221,17 @@ def write_once(places: Places, request: PermissionRequest, settings: Settings) -
 def _sync_projects(places: Places, agent: str, settings: Settings) -> None:
     folder, projects = projects_dir(agent), projects_for(settings, agent)
     if not projects:
+        _remember(folder.glob("*" + platform.PROFILE_SUFFIX), agent)
         shutil.rmtree(folder, ignore_errors=True)
         return
     wanted = {project_file(project) for project in projects} | {INDEX}
     for project in projects:
-        write_if_changed(folder / project_file(project), render_signed(places, allowances(settings, agent, project), agent), 0o644)
+        write(folder / project_file(project), render_signed(places, allowances(settings, agent, project), agent), agent)
     write_if_changed(folder / INDEX, "".join(f"{project}\t{project_file(project)}\n" for project in projects), 0o644)
     now = time.time()
     for entry in folder.iterdir():
         if entry.is_file() and entry.name not in wanted and not _transient(entry, now):
+            _remember((entry,), agent)
             entry.unlink()
 
 
@@ -191,7 +239,7 @@ def sync(places: Places, agents: tuple[str, ...], settings: Settings) -> None:
     """Writes each of *agents*' own profile and project profiles (only what changed) and removes
     every other agent's."""
     for agent in agents:
-        write_if_changed(agent_profile(agent), render_signed(places, allowances(settings, agent), agent), 0o644)
+        write(agent_profile(agent), render_signed(places, allowances(settings, agent), agent), agent)
         _sync_projects(places, agent, settings)
     folder = profiles_dir()
     if not folder.is_dir():
@@ -201,8 +249,10 @@ def sync(places: Places, agents: tuple[str, ...], settings: Settings) -> None:
         if entry.name in keep or (entry.is_file() and _transient(entry, now)):
             continue
         if entry.is_dir():
+            _remember(entry.glob("*" + platform.PROFILE_SUFFIX), entry.name)
             shutil.rmtree(entry, ignore_errors=True)
         elif entry.suffix == platform.PROFILE_SUFFIX:
+            _remember((entry,), entry.name.split(".", 1)[0])
             entry.unlink()
 
 
@@ -236,6 +286,7 @@ __all__ = [
     "digest",
     "digest_of",
     "digests_for",
+    "known_digests",
     "network_rules",
     "project_file",
     "projects_dir",
@@ -244,5 +295,6 @@ __all__ = [
     "render_signed",
     "sync",
     "verified_digest",
+    "write",
     "write_once",
 ]

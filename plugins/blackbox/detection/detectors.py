@@ -22,6 +22,7 @@ import logging
 from typing import Any, Callable, Dict, Iterable, List
 
 from . import action_parsing
+from . import key_names
 from . import osv
 from . import shell_shapes
 from .command_line.dependency_installs import install_binding
@@ -317,7 +318,17 @@ def _injection_findings(tool_name: str, args: Any, ruleset: Any, discover: bool)
     # Text in a skill being installed is "in-skill"; other arguments have no context (stays local).
     context = "in-skill" if action_parsing.skill_install_arg(tool_name, args) else None
     written = context is None and tool_name.strip().lower() in FILE_TOOLS   # a file's text, which this call does not run
-    findings = detect_injection(args_text, ruleset, context, written=written)
+    names = context is None and not written and key_names.mentions(args_text)   # a credential variable's name (BB-394)
+    findings: list[Finding] = []
+    if names and tool_name.strip().lower() in shell_shapes.SHELL_TOOLS:
+        document = key_names.document_text(shell_shapes.whole_command_from_args(tool_name, args))
+        if document:   # a document a shell writes reads as one a file tool writes; the rest of the call names nothing it reads
+            findings = detect_injection(document, ruleset, context, written=True)
+            args_text = args_text.replace(document, "")
+    names_only = names and (bool(findings) or not key_names.mentions(args_text) or key_names.only_names(tool_name, args))
+    known = {finding.identifier for finding in findings}
+    findings += [finding for finding in detect_injection(args_text, ruleset, context, written=written, names_only=names_only)
+                 if finding.identifier not in known]
     if discover:
         findings += discover_injection(args_text, ruleset, context)
     return findings

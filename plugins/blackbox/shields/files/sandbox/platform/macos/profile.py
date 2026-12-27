@@ -21,7 +21,7 @@ from .ipc import posix_ipc_lines
 from .devices import hid_lines, mount_lines, screen_lines
 from .on_request_agents import on_request_lines
 from .vendor_daemons import vendor_daemon_lines
-from .session_servers import session_server_lines
+from .session_servers import database_socket_lines, session_server_lines
 from .strict import strict_lines
 from .home import SHELL_STARTUP_PERMISSION, home_lines, without_shell_startup
 from .settings import settings_lines
@@ -332,6 +332,7 @@ def _never(places: Places, ends: store.StoreEndpoints | None = None, allowances:
     # reads once the agent exits. Probed on macOS 27.2 (LOOP-001 cycle 7): refused with EPERM; its other controls work.
     lines.append("(deny file-ioctl (ioctl-command TIOCSTI))")
     lines += session_server_lines(os.path.realpath(os.path.expanduser("~")))   # tmux / screen / editor servers run what they are sent outside it
+    lines += database_socket_lines()   # a local database is reached by a port the person lists, not by its file
     lines.append(f"(deny network-outbound (remote ip {LOCAL_SSH[0]}))")   # ssh back into this Mac
     lines += store_lines(ends)
     # No signal to a process outside this sandbox (Blackbox's dashboard, its helper, the person's

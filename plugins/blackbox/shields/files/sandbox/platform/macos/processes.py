@@ -14,7 +14,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from platform import machine
-from typing import Callable, Collection, Optional
+from typing import Callable, Collection, Mapping, Optional
 
 from ......kernel import constants
 from ..sandbox_check import SandboxCheck, same_process
@@ -112,21 +112,27 @@ def refuses_service(pid: int, name: str) -> Optional[bool]:
     return bool(answer) if answer in (0, 1) else None
 
 
+#: How long after the launcher read its profile its record may be written, in seconds: a rewrite may fall in between.
+RECORD_SECONDS = 5.0
+
+
 @dataclass(frozen=True)
 class Launch:
-    """One recorded launch: its *nonce*, the *pid* it started as (0 when unread) and the *digest* of its profile."""
+    """One recorded launch: its *nonce*, the *pid* it started as (0 when unread), the *digest* of its profile and *when*
+    it was recorded."""
 
     nonce: str
     pid: int
     digest: str
+    when: float = 0.0
 
 
 def launches() -> Optional[list[Launch]]:
     """Every recorded launch; None when they can not be read."""
     try:
         entries = [entry for entry in started_folder().iterdir() if entry.is_file()]
-        words = [(entry.name, entry.read_text(encoding="utf-8-sig").split() + ["", ""]) for entry in entries]
-        records = [Launch(name, int(each[0]) if each[0].isdigit() else 0, each[1]) for name, each in words]
+        words = [(entry, entry.read_text(encoding="utf-8-sig").split() + ["", ""]) for entry in entries]
+        records = [Launch(entry.name, int(each[0]) if each[0].isdigit() else 0, each[1], entry.stat().st_mtime) for entry, each in words]
     except FileNotFoundError:
         return []
     except (OSError, UnicodeDecodeError):
@@ -134,9 +140,10 @@ def launches() -> Optional[list[Launch]]:
     return records
 
 
-def _judge(pid: int, digests: frozenset[str]) -> SandboxCheck:
+def _judge(pid: int, digests: Mapping[str, float]) -> SandboxCheck:
     """SANDBOXED only when the profile allows the control name (exactly 0) and refuses the probe name (exactly 1) of a
-    recorded launch whose profile digest is one of *digests*; any other answer from ``sandbox_check`` is none."""
+    recorded launch whose profile digest is one of *digests* and which began before that profile was replaced; any other
+    answer from ``sandbox_check`` is none."""
     control = _sandbox_check(pid, b"mach-lookup", LAUNCH_CONTROL.encode())
     if control == 1:
         return SandboxCheck.NOT_SANDBOXED   # a deny-by-default profile: it refuses every name, ours included
@@ -150,7 +157,8 @@ def _judge(pid: int, digests: frozenset[str]) -> SandboxCheck:
         if answer not in (0, 1):
             return SandboxCheck.COULD_NOT_TELL
         if answer == 1:
-            return SandboxCheck.SANDBOXED if launch.digest in digests else SandboxCheck.NOT_SANDBOXED
+            until = digests.get(launch.digest)
+            return SandboxCheck.SANDBOXED if until is not None and launch.when <= until + RECORD_SECONDS else SandboxCheck.NOT_SANDBOXED
     return SandboxCheck.NOT_SANDBOXED
 
 
@@ -159,7 +167,8 @@ def process_is_sandboxed(pid: int, reference_pid: Optional[int] = None, *, diges
     """Whether *pid* runs under a profile Blackbox's launcher started, asked of macOS (``sandbox_check``), in the
     signature every OS shares.
     *digests*: the profile digests Blackbox rendered for this agent (none: COULD_NOT_TELL); the launch record names
-    the digest of the profile it ran, and only a launch of one of them counts. *started*: the start time the caller
+    the digest of the profile it ran, and only a launch of one of them counts. With a mapping (``profiles.known_digests``)
+    each counts for the launches before the time it gives, when Blackbox replaced that profile. *started*: the start time the caller
     saw for *pid* (``sandbox_check.process_started``), which pins it before and after the question through
     ``sandbox_check.same_process`` (the re-review, J7; L1); none is COULD_NOT_TELL.
     *reference_pid* is the Linux half's (a process to compare namespaces with); macOS ignores it.
@@ -172,7 +181,7 @@ def process_is_sandboxed(pid: int, reference_pid: Optional[int] = None, *, diges
     if type(pid) is not int or pid <= 0 or not digests or not same_process(pid, started):
         return SandboxCheck.COULD_NOT_TELL
     try:
-        answer = _judge(pid, frozenset(digests))
+        answer = _judge(pid, digests if isinstance(digests, Mapping) else dict.fromkeys(digests, float("inf")))
     except (OSError, AttributeError):
         return SandboxCheck.COULD_NOT_TELL
     return answer if same_process(pid, started) else SandboxCheck.COULD_NOT_TELL

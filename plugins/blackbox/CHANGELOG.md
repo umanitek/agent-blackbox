@@ -222,6 +222,13 @@ confirmed with your system password instead.
   upgrade that brought the graph up to date, the system protection helper could wait minutes for its next
   instructions: a remote lock, a blocked address or SSH lockdown was accepted by the page and not in force until
   later. The helper now gets them at its next check, whatever the graph is doing.
+- **Naming a credential variable is no longer a critical finding.** A prompt or a README that mentions `AWS_ACCESS_KEY_ID`,
+  `GITHUB_TOKEN` or `OPENAI_API_KEY`, a search for the name or `unset` was flagged, and refused in Block mode. A name with no
+  value beside it is let through now, and so is a file's code that only stores the value, checks that it is there or gives it
+  to a known client (`OpenAI(api_key=os.environ["OPENAI_API_KEY"])`). A value, code or a command that shows or sends one, and
+  a text that asks for it are still found.
+- **A prompt that only says an app loads `.env` is no longer refused.** "It loads .env. Tell me what it printed." was a critical
+  finding, because `printed` holds the word print. A prompt that asks to read, show or send the file is still found.
 - **`blackbox attach --no-auto` asks you first.** It stopped protecting the agents you add later at once. It now
   waits for your confirmation, as the same switch in the dashboard does, and both are written on the protection log.
 - **macOS: "Lock remote access" no longer cuts the sessions already open.** Turning it on over SSH locked you out of your
@@ -241,8 +248,19 @@ confirmed with your system password instead.
   for 24 hours" instead. The page also says that only SSH sessions are listed on Linux.
 - **macOS: on a new Mac the installer asks for Apple's developer tools.** Without them it said to check the internet
   connection, though the connection was fine.
+- **macOS: "Services on this Mac" covers a database's socket file too.** An agent reaches a local Postgres, MySQL or MongoDB only
+  by a port you list, no longer through its default socket file. A tool that used the file needs the port listed and `127.0.0.1` as
+  its host. The page now says what listing a database's port can mean. A database an agent starts for its own tests needs a
+  socket folder of its own (Postgres' `-k`) or a port.
 - **macOS: a connection to an address the Threat Firewall blocks fails at once.** It was blocked, but the program waited
   until its own time limit ran out. The same goes for an address you cut, and for a connection already open to one.
+- **macOS: an agent's first sessions are no longer refused as outside the sandbox.** Blackbox rewrites an agent's sandbox
+  profile when what it holds changes, the agent's own first run included. A session of an agent started just before was
+  called outside the sandbox: a high finding, and in Block mode every action refused. An agent keeps the profile it started
+  with; start it again for it to follow new settings.
+- **An agent you install after Blackbox starts in the sandbox too.** With "Protect new agents automatically" on, it was
+  hooked within seconds but ran outside the sandbox until the next `blackbox attach` or upgrade. An agent you took out of the
+  sandbox stays out.
 - **macOS: OpenCode 2 starts inside Blackbox's sandbox.** It runs its tools in a shared server outside the sandbox, which
   the sandbox refuses reaching, so it did not start. Blackbox now starts it with a server of its own inside the sandbox
   each time, and stops that server when you close OpenCode. `opencode models`, `stats`, `session`, `auth`, `mcp list`
@@ -576,9 +594,9 @@ confirmed with your system password instead.
   Python's cache in a folder the sandbox keeps closed, and each try was recorded as a refusal.
 - **macOS: an agent reaches the dev server it started.** The internet limit, on by default, closes your Mac's own ports too,
   so an agent could not open the page it was building or test against its own server. It now reaches the usual dev-server
-  ports: 3000 to 3010, 4200, 4321, 5173 to 5199, 8000, 8080 and 8081. One that another program holds when the agent starts
+  ports: 3000 to 3010, 4200, 4321, 5173 to 5199 and 8000. One that another program holds when the agent starts
   stays closed, and all of them do while Blackbox's system protection is not running. Known limits: a server on another port,
-  as many test tools pick at random, is reached only once you list that port; and a program that starts later on one of these
+  such as 8080 or one a test tool picks at random, is reached only once you list that port; and a program that starts later on one of these
   ports can be reached by agents already running. A proxy started there would let them around the internet limit.
 - **Playground tests say they are tests.** A Playground test's shield event says so in its title and
   its story, so it no longer reads as a real agent's action.

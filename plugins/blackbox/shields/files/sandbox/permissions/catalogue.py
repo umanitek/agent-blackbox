@@ -42,13 +42,16 @@ MACOS = sys.platform == "darwin"
 INTERNET_ELSEWHERE = "this system limits each agent's network its own way"
 #: "this Mac" / "this computer".
 THIS_MACHINE = machine_words()
+#: What a listed port can mean, said wherever a port is listed: a database works with its own rights, not the agent's.
+DATABASE_REACH = "a database can run programs and open files outside the sandbox"
 #: What an agent reaches while local services are allowed. WHY per OS: macOS's internet limit, on by default, closes every
 #: local port but the listed ones and a few dev-server ports too (``platform/macos/egress_profile``); the Linux limit leaves them open (BB-341).
 LOCAL_SERVICES_COST = ("while the agent's internet is limited (the default) it reaches only the ports you list, Blackbox's "
                        f"dashboard and the usual ports of dev servers ({dev_ports.words()}). A dev-server port that another program holds "
-                       "when the agent starts stays closed; a program that starts there later can be reached. Without that limit "
-                       "the agent can reach other programs listening on this Mac too. Listing a port lets agents reach whatever "
-                       "runs there" if MACOS else f"the agent can talk to anything listening on {THIS_MACHINE}")
+                       "when the agent starts stays closed; a program that starts there later can be reached, "
+                       "and a proxy there gets around the internet limit. Without that limit the agent can reach other programs "
+                       "listening on this Mac too. Listing a port lets agents reach "
+                       f"whatever runs there: {DATABASE_REACH}" if MACOS else f"the agent can talk to anything listening on {THIS_MACHINE}: {DATABASE_REACH}")
 
 BLOCK_ASK_ALLOW = (Mode.BLOCK, Mode.ASK, Mode.ALLOW)
 BLOCK_ALLOW = (Mode.BLOCK, Mode.ALLOW)
@@ -145,7 +148,7 @@ PERMISSIONS: tuple[Permission, ...] = (
                LOCAL_SERVICES_COST, Route.PROFILE, Mode.ALLOW, BLOCK_ALLOW,
                refusal_kinds=(KIND_LOCAL_PORT,), ports=True,
                when_blocked="connections to databases and dev servers on this machine fail, except the ports you list. "
-                            "Listing a port lets agents reach whatever runs there"),
+                            f"Listing a port lets agents reach whatever runs there: {DATABASE_REACH}"),
     Permission("internet", "Internet without Blackbox's check", "connecting to any address on the internet directly, "
                "not through Blackbox's proxy",
                "the agent can reach any server, known-bad ones too, and send out what it can read",

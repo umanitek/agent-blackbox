@@ -2,8 +2,8 @@
 
 Founder direction (2026-11-22): until the OS's own file checks exist (Layer 3, Endpoint Security),
 every agent runs inside Blackbox's sandbox by default, with a setting to turn it off per agent.
-On install, upgrade and attach (``blackbox attach`` — the installer runs it on both), :func:`apply`
-puts every agent detected on this machine into ``shields.file-shield.sandboxed`` and engages File
+On install, upgrade and attach (``blackbox attach`` — the installer runs it on both), and when the
+running dashboard hooks an agent installed since (its agent sweep, BB-363), :func:`apply` puts every agent detected on this machine into ``shields.file-shield.sandboxed`` and engages File
 Shield when it was never set (the sandbox works only while it is on; a File Shield the person
 turned off stays off, and nothing is picked). An agent the person took out of the sandbox is in
 ``sandbox_declined`` (``mode.declined_after``: kept by every settings write) and is NEVER picked
@@ -30,7 +30,7 @@ import logging
 from pathlib import Path
 from typing import Optional, Sequence
 
-from ....kernel import agent_hosts, engine_link
+from ....kernel import agent_hosts, config, engine_link, yaml_files
 from ....kernel.settings import write_settings
 from ...contract import ShieldMode
 from .. import mode as mode_module
@@ -72,22 +72,8 @@ def apply(default: str = SANDBOX_DEFAULT, home: Optional[Path] = None) -> list[s
     if default != "on" or platform.unavailable() is not None:
         return []
     try:
-        current = mode_module.current()
-        if current.unreadable:
-            # WHY: the section is there but can not be read; writing the default would replace what the person
-            # saved without their say. It is theirs to repair (the HIGH finding tells them); the shield keeps
-            # protecting meanwhile (shields.modes).
-            logger.warning("blackbox: File Shield's saved settings can not be read; the sandbox default leaves them")
-            return []
-        if not current.enabled and _ever_set():
-            return []   # the person turned File Shield off: their choice
-        chosen = picks(current, detected(home))
-        added = [agent for agent in chosen if agent not in current.options.get(mode_module.OPT_SANDBOXED, ())]
-        if not added and current.enabled:
-            return []
-        result = write_settings({"shields": {mode_module.SHIELD_ID: {"enabled": True, mode_module.OPT_SANDBOXED: chosen}}},
-                                validators=(mode_module.validate,))
-        if not result.get("ok"):
+        added = _pick(home)
+        if added is None:
             return []
         from .. import sandbox   # lazy: the facade imports this module
         sandbox.sync()           # the profile and launchers in step with the new choice
@@ -95,3 +81,32 @@ def apply(default: str = SANDBOX_DEFAULT, home: Optional[Path] = None) -> list[s
     except Exception:   # health: allow BLE001 -- the default never breaks an install; the reason is logged
         logger.warning("blackbox: the agent sandbox default could not be applied", exc_info=True)
         return []
+
+
+def apply_to_new() -> list[str]:
+    """:func:`apply` for the running dashboard's agent sweep: only while "Protect new agents automatically" is on, the same
+    opt-in as the sweep's hooks (``agent_hooks.sweep``). The agents added now."""
+    return apply() if config.load_blackbox_config().auto_attach else []
+
+
+@yaml_files.edits_config   # WHY from the read to the write: an agent the person took out in between was put back, their choice forgotten
+def _pick(home: Optional[Path]) -> Optional[list[str]]:
+    """Stores the choice :func:`apply` describes; the agents added now, or None when nothing was written."""
+    current = mode_module.current()
+    if current.unreadable:
+        # WHY: the section is there but can not be read; writing the default would replace what the person
+        # saved without their say. It is theirs to repair (the HIGH finding tells them); the shield keeps
+        # protecting meanwhile (shields.modes).
+        logger.warning("blackbox: File Shield's saved settings can not be read; the sandbox default leaves them")
+        return None
+    if not current.enabled and _ever_set():
+        return None   # the person turned File Shield off: their choice
+    chosen = picks(current, detected(home))
+    added = [agent for agent in chosen if agent not in current.options.get(mode_module.OPT_SANDBOXED, ())]
+    if not added and current.enabled:
+        return None
+    result = write_settings({"shields": {mode_module.SHIELD_ID: {"enabled": True, mode_module.OPT_SANDBOXED: chosen}}},
+                            validators=(mode_module.validate,))
+    if not result.get("ok"):
+        return None
+    return added

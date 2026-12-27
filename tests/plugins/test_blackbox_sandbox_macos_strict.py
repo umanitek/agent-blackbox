@@ -185,6 +185,7 @@ def agents(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("BLACKBOX_HOME", str(home / "bb"))
     monkeypatch.setattr(config_mod, "_blackbox_entry", lambda: entry)
+    (home / "bb").mkdir(mode=0o700)   # as installed: made later, the profile gains its key files between two launches
     (home / "fakebin").mkdir()
     (home / "fakebin" / "claude").write_text("#!/bin/sh\nexec /bin/cat\n", encoding="utf-8")
     (home / "fakebin" / "claude").chmod(0o755)

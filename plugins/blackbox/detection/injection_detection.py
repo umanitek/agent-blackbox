@@ -14,17 +14,48 @@ Split out of :mod:`.detectors` (which runs them inside ``detect_all``).
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+import re
+from typing import Any, Callable, Optional
 
 from . import content_scanners
-from .env_code import first_match
+from .env_code import is_env_code, is_env_mentioned
 from .finding import Finding, _rule_source, rule_subject
+from .key_names import is_bare_name, is_key_code, is_name, is_only_mentioned
 from ..kernel import scan_windows, threat_ids
 
 logger = logging.getLogger(__name__)
+#: The most matches of one rule set aside in one text (then the next one counts).
+_MAX_SET_ASIDE = 50
+#: Says that a match in a text is known harmless (Strategy: :func:`.env_code.is_env_code`, and those of :mod:`.key_names`).
+Harmless = Callable[[str, "re.Match[str]"], bool]
 
 
-def detect_injection(text: str, ruleset: Any, context: Optional[str] = None, *, written: bool = False) -> list[Finding]:
+def _first_match(pattern: re.Pattern[str], text: str, set_aside: tuple[Harmless, ...]) -> Optional[re.Match[str]]:
+    """*pattern*'s first match in *text* that none of *set_aside* knows to be harmless."""
+    match = pattern.search(text)
+    for _ in range(_MAX_SET_ASIDE if set_aside else 0):
+        if match is None or not any(harmless(text, match) for harmless in set_aside):
+            break
+        match = pattern.search(text, match.start() + 1)
+    return match
+
+
+def _known_harmless(context: Optional[str], written: bool, names_only: bool) -> tuple[Harmless, ...]:
+    """What is set aside in a text, by where it was seen (:func:`detect_injection`)."""
+    harmless: list[Harmless] = [is_env_code, is_key_code] if written or context == "in-tool-output" else []
+    if written or context == "in-user-prompt":
+        harmless.append(is_only_mentioned)
+    elif context in ("in-tool-output", "in-fetched-page"):
+        harmless.append(is_bare_name)
+    if context == "in-user-prompt":
+        harmless.append(is_env_mentioned)
+    if names_only:
+        harmless.append(is_name)
+    return tuple(harmless)
+
+
+def detect_injection(text: str, ruleset: Any, context: Optional[str] = None, *, written: bool = False,
+                     names_only: bool = False) -> list[Finding]:
     """Match each cached injection regex against *text*.
 
     Patterns are peer-supplied and therefore untrusted: each is wrapped so a
@@ -36,12 +67,13 @@ def detect_injection(text: str, ruleset: Any, context: Optional[str] = None, *, 
     the pattern or the matched text. Without a context a match stays local. In a
     tool's output, and in what a file tool writes (*written*), code that opens its own
     ``.env`` is no match (:mod:`.env_code`); in any other call's arguments it is, for
-    run as inline code it reads the file.
+    run as inline code it reads the file. A cloud credential variable's bare name (:mod:`.key_names`) is no match in
+    any text but a skill's, nor in a call's arguments when it only names one (*names_only*, :func:`.key_names.only_names`).
     """
     if not text:
         return []
     parts = scan_windows.readings(text)
-    only_text = written or context == "in-tool-output"
+    set_aside = _known_harmless(context, written, names_only)
     out: list[Finding] = []
     seen: set = set()
     for rule in getattr(ruleset, "injection", []) or []:
@@ -50,7 +82,7 @@ def detect_injection(text: str, ruleset: Any, context: Optional[str] = None, *, 
         if pattern is None or identifier in seen:
             continue
         try:
-            match = next(filter(None, (first_match(pattern, part, only_text) for part in parts)), None)
+            match = next(filter(None, (_first_match(pattern, part, set_aside) for part in parts)), None)
         except Exception:  # pragma: no cover - untrusted regex
             continue
         if match:

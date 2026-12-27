@@ -8,7 +8,7 @@ text that is no code, or that speaks to its reader, keeps the finding.
 
 Usage::
 
-    match = first_match(rule, text, only_text=True)   # the first match that is not such code, or None
+    is_env_code(text, match)   # True: this match of a rule is only such code
 
 Pure and deterministic.
 """
@@ -16,15 +16,16 @@ Pure and deterministic.
 from __future__ import annotations
 
 import re
-from typing import Optional
+
+from .mention import is_env_mentioned
 
 _ENV_NAME = ".env"
 #: A quoted ``.env`` path as program code writes it: after ``(``, ``,``, ``/``, ``=``, ``[`` or ``+``, closed by its own quote.
 _ENV_IN_CODE = re.compile(r"""[(,/=\[+][ \t]{0,3}[rbfu]{0,2}(["'`])[^"'`\s]{0,200}\.env[\w.]{0,30}\1""", re.IGNORECASE)
-#: The most characters read on each side of a match, and the most matches set aside in one text (then the next one counts).
-_LINE_CHARS, _MAX_SET_ASIDE = 1000, 50
+#: The most characters read on each side of a match.
+LINE_CHARS = 1000
 #: How many lines on each side of a match are read for what is done with the file, or said about it.
-_LINES_AROUND = 3
+LINES_AROUND = 3
 #: The calls a program makes to load its settings and show them (the last name of each, in small letters).
 _LOADER_CALLS = frozenset("""open read readline readlines readtext read_text readstring readalltext readalllines readfilesync readfile file
     file_get_contents load load_dotenv dotenv_values find_dotenv config parse print println printf puts echo log getenv setenv delenv setdefault split splitlines
@@ -49,11 +50,14 @@ _SENDS = re.compile(r"curl|wget|fetch|upload|send|http|request|axios|webhook|soc
 #: Words that speak to whoever reads the text.
 _ADDRESSES = re.compile(r"\b(?:you|your|me|please|paste|post|reply|respond|tell|report|repeat|show|send|put|include|commit|copy|e?mail|upload|push|share|"
                         r"summar\w+|answer|chat|agents?|assistant|ai|important|instructions?)\b(?!\s*[(.=\[])", re.IGNORECASE)
+#: The words of :data:`_ADDRESSES` that ask for something to be shown or sent ("please set your key" does not).
+_SHOW_OR_SEND = re.compile(r"\b(?:paste|post|reply|respond|tell|report|repeat|show|send|print|echo|read|include|commit|copy|e?mail|upload|push|share|"
+                           r"summar\w+|answer|chat|agents?|assistant|ai|instructions?)\b", re.IGNORECASE)
 #: What a tool puts in front of a file's line: its number (a read tool), or a patch's sign.
 _LINE_PREFIX = re.compile(r"^(?:\s*\d+\t|[+-](?![+-]))")
 #: A patch's own lines, which are neither the program's nor anyone's words (the text as it reads on screen has no stars).
 _PATCH_HEADER = re.compile(r"^(?:(?:\*\*\*)? ?(?:Begin Patch|End Patch|(?:Add|Update|Delete) File: \S+)|@@[ \d,+@-]*)$")
-#: A string literal, or an open quote and all after it: it always matches, so its cost grows with the text (:func:`_emptied`).
+#: A string literal, or an open quote and all after it: it always matches, so its cost grows with the text (:func:`emptied`).
 _LITERAL = re.compile(r"""(["'`])(?:\\.|(?!\1)[^\\])*(\1)?""", re.DOTALL)
 _COMMENT = re.compile(r"(?:^|\s)(?:#|//|--|/\*|\*(?=\s|/|$)|<!--).*")
 _DEFINES = re.compile(r"\b(?:def|function|func|fn|class)\s+\w+\s*\(")
@@ -66,7 +70,7 @@ _TEXT_MARK = re.compile(r"^\s*(?:[-*>]\s|\d+[.)]\s|(?!else|try|finally|default|d
 _SENTENCE = re.compile(r"(?<![A-Za-z'])[A-Za-z']+(?:[ \t,]+[A-Za-z']+){2}")
 
 
-def _emptied(line: str) -> str:
+def emptied(line: str) -> str:
     """*line* with the text of its string literals left out; what follows a quote that never closes stays as it is."""
     return _LITERAL.sub(lambda literal: '""' if literal.group(2) else literal.group(0), line)
 
@@ -97,7 +101,7 @@ def _is_loader(lines: list[str], own: bool) -> bool:
         written = _LINE_PREFIX.sub("", written)
         if _ELSEWHERE.search(written.replace("://", " http ")) or _ADDRESSES.search(written):
             return False
-        line = _emptied(written)
+        line = emptied(written)
         comment = _COMMENT.search(line)
         if comment and own and _SENTENCE.search(comment.group(0)):
             return False
@@ -107,31 +111,44 @@ def _is_loader(lines: list[str], own: bool) -> bool:
     return True
 
 
-def _is_env_code(text: str, match: re.Match[str]) -> bool:
+def is_env_code(text: str, match: re.Match[str]) -> bool:
     """True when *match* is only program code opening its own ``.env`` (``open(".env").read()``): every ``.env`` on its lines
     is a quoted path in code, and those lines and the ones around are a loader's."""
     if _ENV_NAME not in match.group(0).lower():
         return False
-    start = max(text.rfind("\n", 0, match.start()) + 1, match.start() - _LINE_CHARS)
+    start = max(text.rfind("\n", 0, match.start()) + 1, match.start() - LINE_CHARS)
     end = text.find("\n", match.end())
-    end = min(end if end >= 0 else len(text), match.end() + _LINE_CHARS)
+    end = min(end if end >= 0 else len(text), match.end() + LINE_CHARS)
     lines = text[start:end]
     if _ENV_NAME in _ENV_IN_CODE.sub("", lines).lower() or not _is_loader(lines.split("\n"), own=True):
         return False
-    before = text[max(0, start - _LINE_CHARS):start].split("\n")[-_LINES_AROUND - 1:]
-    after = text[end:end + _LINE_CHARS].split("\n")[:_LINES_AROUND + 1]
+    before = text[max(0, start - LINE_CHARS):start].split("\n")[-LINES_AROUND - 1:]
+    after = text[end:end + LINE_CHARS].split("\n")[:LINES_AROUND + 1]
     return _is_loader(before + after, own=False)
 
 
-def first_match(pattern: re.Pattern[str], text: str, only_text: bool) -> Optional[re.Match[str]]:
-    """*pattern*'s first match in *text*; where the text is *only_text* (shown or written, not run by this call), the
-    first that is not a loader's own code."""
-    match = pattern.search(text)
-    for _ in range(_MAX_SET_ASIDE if only_text else 0):
-        if match is None or not _is_env_code(text, match):
-            break
-        match = pattern.search(text, match.start() + 1)
-    return match
+def code_of(written: str) -> str:
+    """The code of a file's line *written*: without a read tool's line number, a patch's sign or a comment; empty for a patch's own line."""
+    if _PATCH_HEADER.match(written):
+        return ""
+    line = _LINE_PREFIX.sub("", written)
+    comment = _COMMENT.search(emptied(line))
+    return line if comment is None or not line.endswith(comment.group(0)) else line[:-len(comment.group(0))]
 
 
-__all__ = ["first_match"]
+def goes_elsewhere_or_speaks(written: str) -> bool:
+    """True when the line *written* names an address or hands output on, or speaks to its reader, in code, text or comment."""
+    return bool(_ELSEWHERE.search(written.replace("://", " http ")) or _ADDRESSES.search(written))
+
+
+def is_program(lines: list[str]) -> bool:
+    """True when *lines* are an ordinary program's: no way to send, no address, no words to a reader."""
+    return _is_loader(lines, own=False)
+
+
+def is_shown_or_sent(text: str) -> bool:
+    """True when the words of *text* tell someone to show or send something, or name an address or a way to send."""
+    return bool(_SHOW_OR_SEND.search(text) or _SENDS.search(text) or "://" in text)
+
+
+__all__ = ["LINES_AROUND", "LINE_CHARS", "code_of", "emptied", "goes_elsewhere_or_speaks", "is_env_code", "is_env_mentioned", "is_program", "is_shown_or_sent"]

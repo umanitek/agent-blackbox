@@ -2,7 +2,8 @@
 
 WHY a short list: macOS's internet limit closes this Mac's own ports too, and Seatbelt has no rule for "every local port but
 these" that holds. WHY no wider: a program that starts later on a listed port is reachable by the agents already running, and
-whole ranges take in the usual ports of databases and proxies.
+whole ranges take in the usual ports of databases and proxies. 8080 and 8081 are left out for that: they are the usual ports of
+proxies, and a proxy gets the agent around the limit.
 
 The launcher opens a port of the list only while no other program holds it (``platform/macos/launch/smart_ports.py``).
 
@@ -14,7 +15,7 @@ Usage::
 
 from __future__ import annotations
 
-DEV_PORTS = (*range(3000, 3011), 4200, 4321, *range(5173, 5200), 8000, 8080, 8081)
+DEV_PORTS = (*range(3000, 3011), 4200, 4321, *range(5173, 5200), 8000)
 
 
 def words() -> str:

@@ -51,11 +51,11 @@ def check(agent: str, session: str, pid: int, started: Optional[float] = None) -
     None when the person does not sandbox *agent* (or the sandbox is unavailable here)."""
     if not agent or agent not in chosen(mode_module.current()) or platform.unavailable() is not None:
         return None
-    # The OS is asked with every profile digest rendered for this agent and the start time it saw (BB-110: without
+    # The OS is asked with every profile digest rendered for this agent, the replaced ones too (BB-399), and the start time it saw (BB-110: without
     # them every answer is COULD_NOT_TELL, which Block mode refuses); a process whose start can not be read is not asked.
     started = started if started is not None else (platform.process_started(pid) if pid > 0 else None)
     answer = SandboxCheck.COULD_NOT_TELL if started is None else \
-        platform.process_is_sandboxed(pid, digests=profiles.digests_for(agent), started=started)
+        platform.process_is_sandboxed(pid, digests=profiles.known_digests(agent), started=started)
     with _lock:
         _inside.pop((agent, pid), None)
         if answer.sandboxed and started is not None:
