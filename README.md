@@ -988,22 +988,22 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,166 Python files, 174,796 lines, counted from the code on 2026-12-27 (`scripts/blackbox-readme-inventory.py`).
+1,167 Python files, 174,868 lines, counted from the code on 2026-12-27 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 221 | 31,898 | `████████████████████` |
-| `kernel/` | 156 | 21,119 | `█████████████` |
-| `detection/` | 97 | 16,438 | `██████████` |
+| `shields/` | 221 | 31,897 | `████████████████████` |
+| `kernel/` | 157 | 21,157 | `█████████████` |
+| `detection/` | 97 | 16,445 | `██████████` |
 | `curate/` | 88 | 14,848 | `█████████` |
 | `agent_hooks/` | 74 | 13,993 | `█████████` |
 | `community/` | 73 | 11,032 | `███████` |
 | `engine/` | 66 | 9,836 | `██████` |
-| `ruleset/` | 49 | 9,240 | `██████` |
-| `dashboard/` | 71 | 8,789 | `██████` |
+| `ruleset/` | 49 | 9,239 | `██████` |
+| `dashboard/` | 71 | 8,791 | `██████` |
 | `sdk/` | 70 | 8,561 | `█████` |
-| `sync/` | 43 | 7,541 | `█████` |
-| `setup/` | 23 | 3,229 | `██` |
+| `sync/` | 43 | 7,540 | `█████` |
+| `setup/` | 23 | 3,254 | `██` |
 | `attach/` | 18 | 3,213 | `██` |
 | `guard/` | 20 | 2,883 | `██` |
 | `audit/` | 15 | 2,582 | `██` |
@@ -1013,10 +1013,10 @@ plugins/blackbox/
 | `desktop/` | 4 | 923 | `█` |
 | `playground/` | 5 | 608 | `█` |
 | `killlist/` | 5 | 574 | `█` |
-| `chat/` | 3 | 497 | `█` |
+| `chat/` | 3 | 501 | `█` |
 | `watch/` | 3 | 422 | `█` |
 | `docs/` | 19 | 396 | `█` |
-| `model_connect/` | 3 | 393 | `█` |
+| `model_connect/` | 3 | 392 | `█` |
 | `semantic/` | 4 | 278 | `█` |
 | `overrides/` | 3 | 188 | `█` |
 
@@ -1053,7 +1053,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>detection/</code></b> · 97 files · 16,438 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
+<summary><b><code>detection/</code></b> · 97 files · 16,445 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
 
 | File | What it does |
 |---|---|
@@ -1158,7 +1158,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>ruleset/</code></b> · 49 files · 9,240 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
+<summary><b><code>ruleset/</code></b> · 49 files · 9,239 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
 
 | File | What it does |
 |---|---|
@@ -1215,7 +1215,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 221 files · 31,898 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 221 files · 31,897 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1525,7 +1525,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sync/</code></b> · 43 files · 7,541 lines · Runs the local DKG node and catches up the verified graph.</summary>
+<summary><b><code>sync/</code></b> · 43 files · 7,540 lines · Runs the local DKG node and catches up the verified graph.</summary>
 
 | File | What it does |
 |---|---|
@@ -1599,7 +1599,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>dashboard/</code></b> · 71 files · 8,789 lines · The loopback web UI and its API.</summary>
+<summary><b><code>dashboard/</code></b> · 71 files · 8,791 lines · The loopback web UI and its API.</summary>
 
 | File | What it does |
 |---|---|
@@ -1824,7 +1824,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>chat/</code></b> · 3 files · 497 lines · The Blackbox operator chat.</summary>
+<summary><b><code>chat/</code></b> · 3 files · 501 lines · The Blackbox operator chat.</summary>
 
 | File | What it does |
 |---|---|
@@ -1835,7 +1835,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 156 files · 21,119 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 157 files · 21,157 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -1882,6 +1882,7 @@ Click a module to open its file list.
 | `config_values/schema.py` | What a Blackbox setting may hold — one schema, used when config is READ and when it is SAVED |
 | `config_values/semantic.py` | Opt-in, local-only semantic review settings |
 | `constants.py` | Static constants for the Agent Blackbox plugin |
+| `context_thread/__init__.py` | A thread that keeps its caller's context: the profile Hermes serves and its secret scope live in ContextVars, which a |
 | `crypto_secrets/__init__.py` | Crypto secrets — wallet secrets recognised in text by their own structure |
 | `crypto_secrets/base58.py` | Base58 — the Bitcoin alphabet many wallets write keys in (Solana keys, Bitcoin WIF, xprv) |
 | `crypto_secrets/bitcoin_key.py` | Bitcoin private keys — WIF keys and BIP-32 extended private keys — proven by their checksum |
@@ -2229,7 +2230,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>model_connect/</code></b> · 3 files · 393 lines</summary>
+<summary><b><code>model_connect/</code></b> · 3 files · 392 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2363,7 +2364,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>setup/</code></b> · 23 files · 3,229 lines</summary>
+<summary><b><code>setup/</code></b> · 23 files · 3,254 lines</summary>
 
 | File | What it does |
 |---|---|

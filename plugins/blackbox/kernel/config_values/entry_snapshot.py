@@ -61,10 +61,10 @@ def signature(config_path: Path) -> Optional[list[int]]:
     try:
         from hermes_cli import managed_scope   # light: Hermes's own seam for the managed folder
         from utils import file_signature
-    except Exception:   # health: allow BLE001 -- standalone: read the config the slow way
+        managed = managed_scope.get_managed_dir()
+    except Exception:   # health: allow BLE001 -- standalone, or a Hermes that moved them: read the config the slow way
         return None
     key: list[int] = []
-    managed = managed_scope.get_managed_dir()
     for path in (config_path, managed / "config.yaml" if managed else None):
         try:
             key += list(file_signature(path.stat())) if path else [0, 0, 0, 0]

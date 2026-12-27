@@ -61,17 +61,16 @@ def test_live_residency_warmup_eviction_and_digest_change(tmp_path):
 
 def test_startup_preparation_uses_owning_profile_a_b_a(tmp_path, monkeypatch):
     from hermes_constants import set_hermes_home_override, reset_hermes_home_override, get_hermes_home
-    from agent import memory_provider
     worker = load_blackbox('guard.semantic_review'); hooks = load_blackbox('guard.hooks')
     cfg, _ = fixture(); observed = []; threads = []
     monkeypatch.setattr(hooks, '_config', lambda: cfg)
     monkeypatch.setattr(hooks.background, '_spawn_auto_attach', lambda _: None)
     monkeypatch.setattr(worker.semantic, 'prepare', lambda _: observed.append(str(get_hermes_home())) or {'state': 'ready'})
     monkeypatch.setattr(worker.audit, 'record', lambda **_: None)
-    factory = memory_provider.spawn_context_thread
+    factory = worker.spawn_context_thread
     def tracked(*args, **kwargs):
         thread = factory(*args, **kwargs); threads.append(thread); return thread
-    monkeypatch.setattr(memory_provider, 'spawn_context_thread', tracked)
+    monkeypatch.setattr(worker, 'spawn_context_thread', tracked)
     for name in ('A', 'B', 'A'):
         home = tmp_path / name; home.mkdir(exist_ok=True)
         token = set_hermes_home_override(str(home))

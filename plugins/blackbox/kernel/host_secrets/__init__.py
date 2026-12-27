@@ -55,3 +55,6 @@ def read_host_secret(name: str) -> str:
     except UnscopedSecretError:
         logger.warning("blackbox: Hermes gave no profile scope for %s; the LLM reviewer runs without a key", name)
         return ""
+    except Exception as exc:   # health: allow BLE001 -- every settings read asks for the optional reviewer's key: it never stops the guard
+        logger.warning("blackbox: Hermes could not answer for %s (%s); the LLM reviewer runs without a key", name, type(exc).__name__)
+        return ""

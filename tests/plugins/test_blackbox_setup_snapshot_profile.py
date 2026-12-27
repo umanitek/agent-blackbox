@@ -20,6 +20,7 @@ def test_setup_writes_explicit_snapshot_scope_before_install_without_losing_sett
     path = tmp_path / "config.yaml"
     yaml_files.dump_yaml(path, {"model": "kept", "plugins": {"entries": {"blackbox": {"mode": "audit", "report": False, "community_graph_id": ""}}}})
     monkeypatch.setattr(setup, "_hermes_bin", lambda: "hermes")
+    monkeypatch.setattr(setup, "_environment_folder", lambda: "/x/venv")   # it starts Pythons; the installer is a stand-in here
     def install(command, **kwargs):
         cfg = config.load_blackbox_config()
         assert cfg.snapshot_sync.on_chain_id == "14"

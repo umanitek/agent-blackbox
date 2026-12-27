@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ..kernel import yaml_files
+from ..kernel import constants, yaml_files
 from ..kernel.host_command import hermes_argv
 from ..kernel.redaction import redact_secret_values
 
@@ -71,8 +71,7 @@ class HermesRun:
 
 
 def _hermes_home() -> Path:
-    from hermes_cli.config import get_hermes_home
-    return Path(get_hermes_home())
+    return constants.hermes_home()
 
 
 def _model_config() -> dict[str, Any]:

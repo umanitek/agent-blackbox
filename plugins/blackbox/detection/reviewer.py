@@ -26,8 +26,6 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Optional
 
-from utils import model_forces_max_completion_tokens
-
 from ..kernel import constants, redaction
 
 logger = logging.getLogger(__name__)
@@ -192,6 +190,16 @@ def _text(read: Callable[[], Any], cut_off: bool) -> str:
                         "the model's answer held no text where Blackbox reads it")
 
 
+#: OpenAI's model families that refuse ``max_tokens`` and want ``max_completion_tokens``. WHY Blackbox's own list: this module
+#: is loaded with the whole of detection, and importing Hermes's took the guard down when a new Hermes moved it.
+_MAX_COMPLETION_TOKENS_FAMILIES = ("gpt-4o", "gpt-4.1", "gpt-5", "o1", "o3", "o4")
+
+
+def _token_limit_key(model: str) -> str:
+    name = (model or "").strip().lower().rsplit("/", 1)[-1]
+    return "max_completion_tokens" if name.startswith(_MAX_COMPLETION_TOKENS_FAMILIES) else "max_tokens"
+
+
 def _call_openai(cfg: Any, text: str) -> str:
     body: dict[str, Any] = {
         "model": cfg.llm_model,
@@ -202,8 +210,7 @@ def _call_openai(cfg: Any, text: str) -> str:
             {"role": "user", "content": text},
         ],
     }
-    token_limit_key = "max_completion_tokens" if model_forces_max_completion_tokens(cfg.llm_model) else "max_tokens"
-    body[token_limit_key] = 180
+    body[_token_limit_key(cfg.llm_model)] = 180
     result = _post(
         "https://api.openai.com/v1/chat/completions",
         {"Authorization": f"Bearer {cfg.llm_api_key}"},

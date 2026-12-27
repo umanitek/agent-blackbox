@@ -53,7 +53,10 @@ def _start_skeleton(entry: Path) -> bool:
     if entry.is_symlink():
         return False
     if entry.name == "SOUL.md" and entry.is_file():
-        from hermes_cli.default_soul import DEFAULT_SOUL_MD, is_legacy_template_soul
+        try:
+            from hermes_cli.default_soul import DEFAULT_SOUL_MD, is_legacy_template_soul
+        except ImportError:   # a Hermes that keeps it elsewhere: could not tell, so it counts as the person's
+            return False
         try:
             text = entry.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError):

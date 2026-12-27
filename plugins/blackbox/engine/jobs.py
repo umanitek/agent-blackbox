@@ -22,6 +22,7 @@ import threading
 import time
 from typing import Callable, Optional
 
+from ..kernel.context_thread import spawn_context_thread
 from . import models
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,6 @@ class JobBook:
             self._forget_old()
         # WHY spawn_context_thread: a job reads the config and credentials under the caller's profile scope
         # (ContextVars do not cross a bare Thread); it is still a daemon thread of its own (module doc).
-        from agent.memory_provider import spawn_context_thread
         spawn_context_thread(self._run, name=f"blackbox-job-{kind}", daemon=True, args=(job.id, work)).start()
         return job
 

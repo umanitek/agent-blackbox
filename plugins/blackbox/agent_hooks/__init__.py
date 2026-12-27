@@ -54,7 +54,7 @@ from .protect.events import answer_event, note_error, read_state, record_event, 
 from .observe.session_start import SessionStart, on_session_start, refuse_sessions_with
 from ..kernel.agent_hosts import BY_ID, HOSTS, Host, agent_installs, runner_record
 
-__all__ = ["KINDS", "AgentRow", "Asker", "RefusalSeen", "SandboxedProcess", "Sender", "SessionStart", "answer_event", "answer_hidden_sockets_with", "answer_retry_with", "entry_id", "hermes_sessions", "hooked_agents", "install_runner", "instance_of", "keep_hooks", "launch_folder", "name_folder_rules_with", "note_error", "on_sandbox_refusal", "on_session_start", "owners", "present", "process_asker", "process_facts", "process_started", "prompt_text", "record_event", "refuse_sessions_with", "remove_all", "rows", "set_protection", "settle", "spool_folder", "still_sandboxed", "sweep", "tracking", "unverified", "versions", "who_asks"]
+__all__ = ["KINDS", "AgentRow", "Asker", "RefusalSeen", "SandboxedProcess", "Sender", "SessionStart", "answer_event", "answer_hidden_sockets_with", "answer_retry_with", "entry_id", "hermes_sessions", "hooked_agents", "install_runner", "instance_of", "judge_python", "keep_hooks", "launch_folder", "name_folder_rules_with", "note_error", "on_sandbox_refusal", "on_session_start", "owners", "present", "process_asker", "process_facts", "process_started", "prompt_text", "record_event", "refuse_sessions_with", "remove_all", "rows", "set_protection", "settle", "spool_folder", "still_sandboxed", "sweep", "tracking", "unverified", "versions", "who_asks"]
 
 logger = logging.getLogger(__name__)
 

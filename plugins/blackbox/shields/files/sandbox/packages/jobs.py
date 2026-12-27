@@ -38,10 +38,9 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from agent.memory_provider import spawn_context_thread
-
 from .....kernel import shell_path
 from .....kernel.bounded_files import read_small_text
+from .....kernel.context_thread import spawn_context_thread
 from .. import platform
 from .managers import InstallRequest
 from .request import BrewRequest

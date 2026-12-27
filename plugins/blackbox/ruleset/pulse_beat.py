@@ -20,10 +20,9 @@ import threading
 import time
 from typing import Optional
 
-from agent.memory_provider import spawn_context_thread
-
 from .. import community
 from ..kernel import heavy_job
+from ..kernel.context_thread import spawn_context_thread
 from ..kernel.config import BlackboxConfig, load_blackbox_config, reads_graph_directly
 from ..kernel.dkg_client import DkgClient
 from . import community_tier, curator_tier, disk_cache, live, locks

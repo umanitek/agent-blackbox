@@ -38,7 +38,7 @@ that the two version fields agree.
 
 ## [Unreleased]
 
-## [1.10.0] - 2026-12-25
+## [1.10.0] - 2026-12-27
 
 A feature release. Blackbox becomes an engine other programs can build on: a versioned local API
 (`/api/v1`) with official Python and TypeScript clients, and the dashboard's own screens now run on
@@ -219,6 +219,9 @@ confirmed with your system password instead.
 
 ### Fixed
 
+- **Blackbox protects again in the newest Hermes.** A Hermes update removed something Blackbox's optional AI reviewer used, and
+  the whole guard then failed to load: agents' actions were not checked and `hermes blackbox` had no commands. The guard no
+  longer needs any of Hermes's own code to load, so a change like that can not switch it off again.
 - **Linux: fewer false alerts about your paired browser.** A browser that was starting a helper process at the moment Blackbox
   looked could read as "could not be placed", with a HIGH alert. Blackbox now looks at the helper again before it judges.
 - **Network Shield says exactly what the agent network lockdown and your block list check.** In Block mode they refuse an

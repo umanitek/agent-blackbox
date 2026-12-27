@@ -39,9 +39,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from agent.memory_provider import spawn_context_thread
-
 from ... import ruleset
+from ...kernel.context_thread import spawn_context_thread
 from ...kernel.dkg_client import DkgClient
 
 logger = logging.getLogger(__name__)

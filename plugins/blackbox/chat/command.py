@@ -128,11 +128,15 @@ def add_blackbox_chat_args(parser: argparse.ArgumentParser) -> None:
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
-    profile = _ensure_blackbox_chat_profile()
-    if not _chat_profile_has_model(profile):
-        print(NO_MODEL_MESSAGE, file=sys.stderr)
-        return NO_MODEL_EXIT
-    argv = _blackbox_chat_argv(_blackbox_chat_args(args), profile=profile)
+    try:
+        profile = _ensure_blackbox_chat_profile()
+        if not _chat_profile_has_model(profile):
+            print(NO_MODEL_MESSAGE, file=sys.stderr)
+            return NO_MODEL_EXIT
+        argv = _blackbox_chat_argv(_blackbox_chat_args(args), profile=profile)
+    except ImportError as exc:   # the chat is built on Hermes's profiles; the protection is not
+        print(f"Blackbox's chat does not work with this version of Hermes ({exc}). Your protection is not affected.", file=sys.stderr)
+        return 1
     cwd = _blackbox_chat_cwd()
     if cwd is not None:
         os.chdir(cwd)

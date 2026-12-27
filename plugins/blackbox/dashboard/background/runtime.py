@@ -68,8 +68,10 @@ class BlackboxRuntime:
         self._state: dict[str, Any] = {"process": None, "thread": None, "ready": False, "error": "", "lock": threading.Lock()}
 
     def profile_dir(self) -> Path:
-        from hermes_cli.profiles import get_profile_dir
-
+        try:
+            from hermes_cli.profiles import get_profile_dir
+        except ImportError:   # a Hermes that keeps it elsewhere: where every Hermes has put a named profile
+            return constants.hermes_root() / "profiles" / _BLACKBOX_PROFILE
         return get_profile_dir(_BLACKBOX_PROFILE)
 
     def _set(self, **updates: Any) -> None:

@@ -69,6 +69,7 @@ class Machine:
         monkeypatch.setattr(linux, "SYSTEM_UNIT_DIR", self.system_units)
         self.monkeypatch = monkeypatch
         monkeypatch.setattr(setup, "_hermes_bin", lambda: "/x/hermes")
+        monkeypatch.setattr(setup, "_environment_folder", lambda: "/x/venv")   # it starts Pythons; the installer is a stand-in here
         monkeypatch.setattr("plugins.blackbox.setup.sync_profile.configure", lambda args: None)
         monkeypatch.setattr(setup.subprocess, "run",
                             lambda command, env, **kw: self.env.update(env) or SimpleNamespace(returncode=0))

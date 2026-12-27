@@ -37,6 +37,7 @@ def run_setup(tmp_path, monkeypatch):
     monkeypatch.setenv("BLACKBOX_HOME", str(home / "blackbox"))
     monkeypatch.setenv("BLACKBOX_ENGINE_LINK", str(link))
     monkeypatch.setattr(setup, "_hermes_bin", lambda: "/x/hermes")
+    monkeypatch.setattr(setup, "_environment_folder", lambda: "/x/venv")   # it starts Pythons; the installer is a stand-in here
     monkeypatch.setattr("plugins.blackbox.setup.sync_profile.configure", lambda args: None)
     handed = {}
     monkeypatch.setattr(setup.subprocess, "run",

@@ -125,12 +125,11 @@ def test_worker_inherits_profile_a_b_a_and_advisory_cannot_block_or_share(tmp_pa
     def record(cfg,event,findings,detail):
         homes.append(str(get_hermes_home())); seen.extend(findings); done.set()
     monkeypatch.setattr(worker.reporting, '_report_and_audit', record)
-    from agent import memory_provider
-    factory = memory_provider.spawn_context_thread
+    factory = worker.spawn_context_thread
     threads = []
     def tracked(*args, **kwargs):
         thread = factory(*args, **kwargs); threads.append(thread); return thread
-    monkeypatch.setattr(memory_provider, 'spawn_context_thread', tracked)
+    monkeypatch.setattr(worker, 'spawn_context_thread', tracked)
     for label in ('A','B','A'):
         home=tmp_path/label; home.mkdir(exist_ok=True); token=set_hermes_home_override(str(home)); done.clear()
         try:

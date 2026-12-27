@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from .. import action_context, constants, yaml_files
@@ -87,16 +88,21 @@ def _failed(error: object) -> None:
     _last["reason"] = unreadable_reason(error)
 
 
+def _file_entry(path: Path) -> Optional[dict[str, Any]]:
+    """The entry read from the file *path* itself, without Hermes; None when it can not be read (why: :func:`problem`)."""
+    try:
+        return yaml_files.blackbox_entry(yaml_files.load_for_edit(path))
+    except yaml_files.UnreadableYaml as exc:
+        logger.debug("blackbox: %s", exc)
+        _failed(exc)
+        return None
+
+
 def _read_now() -> Optional[dict[str, Any]]:
     """The entry as saved now, or None when the config cannot be read (why: :func:`problem`)."""
     root = constants.hermes_root()
     if root != constants.hermes_home():
-        try:
-            return yaml_files.blackbox_entry(yaml_files.load_for_edit(root / "config.yaml"))
-        except yaml_files.UnreadableYaml as exc:
-            logger.debug("blackbox: %s", exc)
-            _failed(exc)
-            return None
+        return _file_entry(root / "config.yaml")
     config_path = root / "config.yaml"
     kept = entry_snapshot.read(config_path)   # a hook's own process: Hermes's merge, without its import (L8)
     if kept is not None:
@@ -104,6 +110,10 @@ def _read_now() -> Optional[dict[str, Any]]:
     key = entry_snapshot.signature(config_path)
     try:
         cfg = _hermes_config()
+    except (ImportError, AttributeError, TypeError) as exc:
+        # Hermes's reader is not there, or not as Blackbox knows it: the person's own file is, and it says whether they chose Block.
+        logger.debug("blackbox: this Hermes has no config reader Blackbox knows (%s); reading config.yaml directly", exc)
+        return _file_entry(config_path)
     except Exception as exc:  # health: allow BLE001 -- an unreadable config is answered below, never raised
         logger.debug("blackbox: config load failed (%s)", exc)
         _failed(exc)
