@@ -122,7 +122,8 @@ sandbox with real agents).
   installers write them. Set the permission "Editing your shell startup files" to ask or block and
   the sandbox closes them to writes.
 - Inside it, nothing the agent starts — a script, a program it compiled, Python, a shell — can
-  open, copy, list, change, move, link or delete a protected item, or rename a folder above one,
+  open, copy, list, change, move, link or delete a protected item, or rename a folder above one
+  (the same for the existing folders above a settings or startup file it keeps closed),
   or change Blackbox itself. The kernel refuses it; no hook is needed and none can be skipped.
   Each refusal is shown with the program's name and counts as a File Shield hit.
 - **Virtual machine tools and your ssh settings.** Lima writes `~/.lima/<name>/ssh.config` at every start and stops when it
@@ -161,6 +162,9 @@ sandbox with real agents).
   restarts. Reading them, and
   running a program from Homebrew's folders, stays allowed. If you meant it, add the job, key or
   line yourself in your own terminal.
+- **Your editors' settings, tasks and MCP files are on that list too**, in the main folder and in every profile (VS Code,
+  VSCodium, Cursor, Windsurf). On Linux a file an existing profile doesn't have gets an empty one, so an agent can't add it.
+  Not covered there: a profile made while an agent runs, until that agent starts again.
 - **Your own program folders are closed to writes** (`~/.local/bin`, `~/.cargo/bin`, `~/go/bin`,
   `~/bin`, `~/.npm-global`, `~/Library/Python/*/bin` and every PATH folder inside your home that you
   own): a program an agent left there would run outside the sandbox the next time you type its
@@ -265,6 +269,10 @@ says why. A resumed session needs `--sandbox workspace-write` with it, because C
 stricter choice made in that session. To keep Codex's writes to the project as well, on macOS block
 *Your whole home folder* for Codex; on Linux use folder rules. On Linux, allowing *Sandboxes of the
 agent's own* does not make Codex's sandbox work.
+
+**Moving files with `git mv` (Linux).** Inside the sandbox, `git mv` into or out of a folder Blackbox keeps in place (one
+above a protected item or a closed settings file) fails with "Invalid cross-device link"; within the folder it works. Plain
+`mv` works both ways, followed by `git add -A`; so do `git checkout`, `git commit` and `git stash`.
 
 **Databases on this computer (Linux).** An agent reaches a local Postgres, MySQL, MariaDB or MongoDB by its port, never by
 its default socket file, whatever the permissions say: connect to `127.0.0.1` (`psql -h 127.0.0.1`). A

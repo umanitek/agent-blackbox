@@ -9,13 +9,15 @@ Contracts:
   where no profile asks for them (macOS: Seatbelt refuses them itself);
 * Hermes' execute_code RPC listens on a unix socket (a path, never a local TCP port), in a folder
   the Linux policy neither hides nor makes read-only — so the local-ports block can not cut
-  Hermes' own tools off (§1.5).
+  Hermes' own tools off (§1.5). A folder only kept in place (``pin``: not renamed or removed) is not
+  closed: the real launcher proves the socket answers in one.
 """
 
 from __future__ import annotations
 
 import os
 import socket
+import subprocess
 import sys
 
 import pytest
@@ -24,6 +26,7 @@ from plugins.blackbox.shields.files.sandbox import profiles
 from plugins.blackbox.shields.files.sandbox.permissions import Allowances
 from plugins.blackbox.shields.files.sandbox.places import build
 from plugins.blackbox.shields.files.sandbox.platform.linux import network, profile
+from tests.plugins._blackbox_linux_live import live_launcher
 
 
 def _rendered(allowances: Allowances, tmp_path) -> str:
@@ -74,9 +77,41 @@ def test_hermes_execute_code_rpc_is_a_unix_socket_the_policy_leaves_usable(tmp_p
         text = profile.render(places, allowances=Allowances(refused=frozenset({"local-ports", "docker", "clipboard"})),
                               home=str(tmp_path), runtime="/run/user/1000")
         closed = [line.split(" ", 1)[1] for line in text.splitlines()
-                  if line.split(" ", 1)[0] in ("hide-dir", "hide-file", "ro", "ro-file", "startup-ro", "pin")]
+                  if line.split(" ", 1)[0] in ("hide-dir", "hide-file", "ro", "ro-file", "startup-ro")]   # not "pin": kept in place, not closed (the next test)
         assert not any(folder == place or folder.startswith(place.rstrip("/") + "/") for place in closed), (folder, closed)
     finally:
         kernel.server_sock.close()
         if kernel.sock_path:
             os.unlink(kernel.sock_path)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a real Linux sandbox needs Linux")
+def test_hermes_execute_code_rpc_answers_in_a_folder_the_real_sandbox_keeps_in_place(tmp_path_factory, monkeypatch):
+    launcher = live_launcher()
+    from tools import code_kernel
+    home = tmp_path_factory.mktemp("home")
+    folder = home / "run"
+    (folder / "closed").mkdir(parents=True)
+    monkeypatch.setattr("hermes_constants.socket_safe_tmpdir", lambda: str(folder))
+    kernel = code_kernel.SessionKernel(("test", "rpc"))
+    endpoint = code_kernel._bind_rpc_socket(kernel)
+    try:
+        places = build([], [], [str(folder / "closed")], str(home / "canary"))
+        policy = home / "blackbox" / "sandbox" / "agent.policy"   # the launcher takes a policy only from such a folder
+        policy.parent.mkdir(parents=True, mode=0o700)
+        text = profile.render(places, "sha256:" + "0" * 64, Allowances(refused=frozenset({"local-ports"})), home=str(home), runtime="/run/user/1000")
+        policy.write_text(text, encoding="utf-8")
+        assert f"pin {folder}" in text.splitlines(), "the socket's own folder is one kept in place"
+
+        def inside(code: str, *args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([launcher, "run", "--policy", str(policy), "--", sys.executable, "-c", code, *args], capture_output=True,
+                                  text=True, timeout=60, check=False)
+        connected = inside("import socket,sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1]); print('connected')", endpoint)
+        assert connected.stdout.endswith("connected\n"), connected
+        moved = inside("import os,sys; os.rename(sys.argv[1], sys.argv[1] + '-moved')", str(folder))
+        assert moved.returncode != 0 and folder.is_dir(), moved
+        closed = inside("import sys; open(sys.argv[1], 'w')", str(folder / "closed" / "new"))
+        assert closed.returncode != 0 and not (folder / "closed" / "new").exists(), closed
+    finally:
+        kernel.server_sock.close()
+        os.unlink(endpoint)

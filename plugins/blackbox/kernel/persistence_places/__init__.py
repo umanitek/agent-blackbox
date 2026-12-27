@@ -95,7 +95,7 @@ PERSISTENCE_FILES = (*SHARED_FILES, *decided(REFUSE, globbed=False, system=MACOS
 PERSISTENCE_GLOBS = ("{home}/Library/Preferences/com.apple.loginitems*", "{home}/Library/Preferences/com.apple.LSSharedFileList*",
                      "{home}/Library/Preferences/com.apple.loginwindow*", "{home}/Library/Preferences/loginwindow*",
                      *decided(REFUSE, globbed=True), *decided(REFUSE, globbed=True, system=MACOS))
-#: Linux's wildcard places (an editor's profiles): judged by the hooks; Linux's sandbox renders no wildcards.
+#: Linux's wildcard places (an editor's profiles): the hooks and the sandbox read the same ones (LES-137).
 LINUX_PERSISTENCE_GLOBS = decided(REFUSE, globbed=True, system=LINUX)
 #: sudo's rules. WHY spelled in two parts: Hermes' plugin security scan (tools/skills_guard.py,
 #: pattern ``sudoers_mod``) reads the whole path in a plugin's source as "modifies sudoers",
@@ -157,9 +157,9 @@ def places_of(system: str | None = None) -> tuple[tuple[str, ...], tuple[str, ..
     macOS's, as before Linux had one."""
     here = sys.platform if system is None else system
     if here == EVERY_SYSTEM:   # a moved $XDG_CONFIG_HOME / $XDG_DATA_HOME too (xdg_homes, audit #1); the tools' folders follow it too
-        return moved(PERSISTENCE_FOLDERS + LINUX_PERSISTENCE_FOLDERS + tool_start.FOLDER_TEMPLATES), moved(PERSISTENCE_FILES + LINUX_PERSISTENCE_FILES), PERSISTENCE_GLOBS + LINUX_PERSISTENCE_GLOBS
+        return moved(PERSISTENCE_FOLDERS + LINUX_PERSISTENCE_FOLDERS + tool_start.FOLDER_TEMPLATES), moved(PERSISTENCE_FILES + LINUX_PERSISTENCE_FILES), PERSISTENCE_GLOBS + moved(LINUX_PERSISTENCE_GLOBS)
     if here.startswith("linux"):
-        return moved(LINUX_PERSISTENCE_FOLDERS + SHARED_FOLDERS + tool_start.FOLDER_TEMPLATES), moved(SHARED_FILES + LINUX_PERSISTENCE_FILES), ()
+        return moved(LINUX_PERSISTENCE_FOLDERS + SHARED_FOLDERS + tool_start.FOLDER_TEMPLATES), moved(SHARED_FILES + LINUX_PERSISTENCE_FILES), moved(LINUX_PERSISTENCE_GLOBS)
     return PERSISTENCE_FOLDERS + tool_start.FOLDER_TEMPLATES, PERSISTENCE_FILES, PERSISTENCE_GLOBS   # macOS too: the tools' start folders
 
 

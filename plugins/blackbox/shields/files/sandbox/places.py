@@ -20,6 +20,9 @@ resolved, ``..`` folded), because a kernel sandbox matches the path the kernel s
   items, cron, OpenSSH's login files, Homebrew's prefix — named by the platform module,
   ``platform.startup_places``) — never written: a job an agent left there would run OUTSIDE the
   sandbox (security round 4);
+* every EXISTING folder and link on the way to a file or folder closed to writes, the real ones behind a link
+  included — never renamed, removed or pointed elsewhere: a file is closed by its path, so each of them is part of
+  what closes it (:func:`_on_the_way`). One still missing when the rules are written is not kept;
 * the canary — a file only a sandboxed process can not read: the proof a session really is
   inside (an agent can not fake it by setting a variable).
 
@@ -31,6 +34,7 @@ Usage::
 
 from __future__ import annotations
 
+import glob
 import os
 from dataclasses import dataclass
 from typing import Iterable
@@ -72,6 +76,65 @@ def _ancestors(path: str) -> list[str]:
         out.append(parent)
         parent = os.path.dirname(parent)
     return out
+
+
+#: The most links followed to one file (the kernels' own limits are 32 and 40), and folders kept of one pattern.
+MAX_LINKS, MAX_MATCHED = 40, 200
+
+
+def _on_the_way(path: str) -> tuple[list[str], list[str]]:
+    """What the kernel passes to reach *path*, as far as it exists: ``(folders and links to one, links to a file)``.
+    *path* itself is among them only when it is a link."""
+    folders: list[str] = []
+    links: list[str] = []
+    followed = 0
+    here, left = os.sep, [part for part in os.path.normpath(os.path.expanduser(path)).split(os.sep) if part]
+    while left:
+        part = left.pop(0)
+        if part == os.pardir:
+            here = os.path.dirname(here)
+            continue
+        step = os.path.join(here, part)
+        if os.path.islink(step):
+            followed += 1
+            if followed > MAX_LINKS:   # it leads to itself: there is no file
+                break
+            (folders if os.path.isdir(step) else links).append(step)
+            target = os.readlink(step)
+            here = os.sep if os.path.isabs(target) else here
+            left = [name for name in target.split(os.sep) if name not in ("", os.curdir)] + left
+        elif left and os.path.isdir(step):
+            folders.append(step)
+            here = step
+        else:
+            break   # the file itself, or nothing there
+    return folders, links
+
+
+def _only_root_moves(folder: str) -> bool:
+    """True when *folder* stands in a folder of root's that this account can not write: no agent can move it."""
+    above = os.path.dirname(folder)
+    try:
+        return os.stat(above).st_uid == 0 and not os.access(above, os.W_OK)
+    except OSError:
+        return False
+
+
+def _held(paths: Iterable[str], patterns: Iterable[str]) -> tuple[list[str], list[str]]:
+    """``(folders, links)`` kept in place for the closed *paths* and ``*`` *patterns*, :func:`_on_the_way` to each. A pattern
+    with a wildcard folder (an editor's ``profiles/*/settings.json``) counts for each folder it matches now."""
+    wanted = list(paths)
+    for pattern in patterns:
+        above, name = os.path.split(pattern)
+        matched = glob.glob(above)[:MAX_MATCHED] if any(mark in above for mark in "*?[") else [above]
+        wanted += [os.path.join(folder, name) for folder in matched]
+    folders: list[str] = []
+    links: list[str] = []
+    for path in dict.fromkeys(wanted):
+        passed = _on_the_way(path)
+        folders += [folder for folder in passed[0] if folder not in folders]
+        links += passed[1]
+    return [folder for folder in folders if not _only_root_moves(folder)], links
 
 
 def _unique(values: Iterable[str]) -> tuple[str, ...]:
@@ -118,12 +181,16 @@ def build(items: Iterable[str], key_patterns: Iterable[str], own: Iterable[str],
     canary_path = canonical(canary)
     refused = folders + files + [os.path.dirname(glob) for glob in globs]
     above = [parent for place in refused for parent in _ancestors(place)]
+    own, startup_files, no_write_globs = list(own), list(startup_files), [os.path.expanduser(each) for each in no_write_globs]
+    startup_folders, startup_paths, startup_globs = list(startup_folders), list(startup_paths), list(startup_globs)
+    held, links = _held([*startup_files, *startup_folders, *startup_paths, *own], [*no_write_globs, *startup_globs])
     startup = [form for path in startup_files for form in (os.path.normpath(os.path.expanduser(path)), canonical(path))]
     return Places(denied_folders=_unique(folders), denied_files=_unique(files + [canary_path]), denied_globs=_unique(globs),
                   no_write=_unique(canonical(place) for place in own),
                   no_rename=_unique(above + [form for path in keep_in_place for form in (os.path.normpath(os.path.expanduser(path)),
-                                                                                         canonical(path))]), canary=canary_path,
-                  no_write_files=_unique(startup), no_write_globs=_unique(_canonical_glob(os.path.expanduser(g)) for g in no_write_globs),
+                                                                                         canonical(path))] + held), canary=canary_path,
+                  no_write_files=_unique(startup + links),   # a link half way: closed as the file it leads to is
+                   no_write_globs=_unique(_canonical_glob(each) for each in no_write_globs),
                   startup_folders=_unique(form for path in startup_folders for form in (os.path.normpath(path), canonical(path))),
                   startup_files=_unique(form for path in startup_paths for form in (os.path.normpath(path), canonical(path))),
                   startup_globs=_unique(_canonical_glob(glob) for glob in startup_globs), denied_names=_unique(closed_names))

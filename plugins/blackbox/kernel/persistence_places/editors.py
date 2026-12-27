@@ -19,6 +19,7 @@ Usage::
 
 from __future__ import annotations
 
+import glob as glob_module
 import os
 from dataclasses import dataclass
 
@@ -66,6 +67,15 @@ def profile_globs(system: str) -> tuple[str, ...]:
     return tuple(f"{root}/User/profiles/*/{name}" for editor in EDITORS for root in getattr(editor, system) for name in USER_FILES)
 
 
+def existing_profile_files(home: str, closed: tuple[str, ...]) -> list[str]:
+    """Every file of the wildcards *closed* names (:func:`profile_globs` of Linux, filled for *home*), there or not, in each
+    profile folder there now: a wildcard closes only what exists, so a file a profile lacks needs a placeholder. A linked
+    folder is left out: a placeholder is never made through a link."""
+    wanted = [pattern for template in profile_globs("linux") if (pattern := template.replace("{home}", home.rstrip("/"))) in closed]
+    return [os.path.join(folder, os.path.basename(pattern)) for pattern in wanted
+            for folder in sorted(glob_module.glob(os.path.dirname(pattern))) if os.path.isdir(folder) and not os.path.islink(folder)]
+
+
 def mcp_files() -> tuple[str, ...]:
     """The editors' own MCP files (every OS)."""
     return tuple(path for editor in EDITORS for path in editor.mcp)
@@ -97,5 +107,5 @@ def present(path: str, home: str) -> bool:
     return True
 
 
-__all__ = ["COMMANDS", "EDITORS", "EXTENSION_FOLDERS", "USER_FILES", "Editor", "files", "installs_extension", "mcp_files",
+__all__ = ["COMMANDS", "EDITORS", "EXTENSION_FOLDERS", "USER_FILES", "Editor", "existing_profile_files", "files", "installs_extension", "mcp_files",
            "present", "profile_globs"]

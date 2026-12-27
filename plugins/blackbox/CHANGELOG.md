@@ -687,6 +687,13 @@ confirmed with your system password instead.
   If your settings include a file of Lima's (`~/.lima/<name>/ssh.config`), an agent's `limactl start` now fails, because Lima
   writes that file at every start: start the machine yourself, or take the `Include` line out. Colima still starts for an
   agent; if `ssh colima` then points at an old port, start Colima once yourself.
+- **The folders that hold your closed settings files stay in place.** In the sandbox an agent can no longer rename or remove
+  the existing folders above a settings or startup file that is closed to it, also when the file is a link into another
+  folder, such as your dotfiles. Working in those folders goes on as before: other files can be added, changed and removed.
+- **Linux: an editor profile's settings are closed to agents in the sandbox, like the main ones.** VS Code, VSCodium, Cursor and
+  Windsurf run what a profile's settings, tasks and MCP files name, and a program an agent started could write them. Each
+  existing profile also gets an empty file for the ones it doesn't have. A profile made while an agent runs is closed at the
+  agent's next start.
 - **Blackbox's entry in Hermes's and OpenClaw's settings is watched.** When it disappears other than through Blackbox's own
   switch, Blackbox puts it back within seconds (also with "protect every agent" off), records a HIGH finding and tells you
   to restart the sessions started in between. Settings it can't read are reported and never written.
