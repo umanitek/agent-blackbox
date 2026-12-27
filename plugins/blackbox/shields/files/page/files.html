@@ -134,13 +134,20 @@
   function refusal(error, fallback) { return error && typeof error.code === "string" && error.message ? String(error.message) : fallback; }
   function when(at) { try { return new Date(Number(at) * 1000).toLocaleString(); } catch (_) { return ""; } }
   function say(text) { document.getElementById("add-note").textContent = text; }
+  // Whether File Shield is in force, from the last list read. The person's own items are protected only while it is on
+  // (BB-410); the add message and each own row's words follow it.
+  var shieldOn = true;
   function readItems() {
     shields().then(function (all) { return Promise.all([all.files.list(), all.get(SHIELD)]); }).then(function (read) {
       var rows = read[0].items || [], enabled = !!(read[1] && read[1].enabled);
+      shieldOn = enabled;
       var host = document.getElementById("items"); host.textContent = ""; host.className = "";
       var own = rows.filter(function (row) { return !row.built_in; });
       if (!rows.length) { host.className = "muted"; host.textContent = enabled ? "Nothing protected yet." : "File Shield is off."; return; }
-      if (!own.length) host.appendChild(el("div", "muted", enabled ? "Nothing added yet. Protected by default:" : "File Shield is off. Still protected by default:"));
+      // Say the shield is off whenever it is off, not only when the list is empty (BB-410).
+      if (!enabled) host.appendChild(el("div", "muted", own.length ? "File Shield is off. Your protected items are not protected while it is off."
+        : "File Shield is off. Still protected by default:"));
+      else if (!own.length) host.appendChild(el("div", "muted", "Nothing added yet. Protected by default:"));
       rows.forEach(function (row) {
         var line = el("div", "row"), left = el("div");
         left.appendChild(el("div", "item", String(row.item)));
@@ -148,8 +155,10 @@
           left.appendChild(el("div", "muted", "Protected by default" + (row.enforcement ? " · " + row.enforcement : "")));
           line.appendChild(left); host.appendChild(line); return;
         }
-        left.appendChild(el("div", "muted", (row.kind === "folder" ? "Folder" : "File") + (row.exists ? "" : " · not there yet") +
-          " · " + (row.hits ? row.hits + " refused" : "no agent has tried")));
+        // While the shield is off an own item is not protected: show its words (row.enforcement), not the file/hits line (BB-410).
+        left.appendChild(el("div", "muted", enabled
+          ? (row.kind === "folder" ? "Folder" : "File") + (row.exists ? "" : " · not there yet") + " · " + (row.hits ? row.hits + " refused" : "no agent has tried")
+          : (row.enforcement || "Not protected while File Shield is off")));
         var remove = el("button", null, "Stop protecting");
         remove.addEventListener("click", function () {
           say("Asking you first — stopping protection turns it down…");
@@ -168,7 +177,8 @@
     var input = document.getElementById("add-path"), path = input.value.trim();
     if (!path) return;
     files().then(function (shield) { return shield.add(path); }).then(function (change) {
-      if (change.applied) { input.value = ""; say("Protected. No AI agent may touch it now."); readItems(); }
+      // Added while the shield is off: it is on the list but nothing refuses it yet (BB-410).
+      if (change.applied) { input.value = ""; say(shieldOn ? "Protected. No AI agent may touch it now." : "Added. It isn't protected while File Shield is off."); readItems(); }
       else { say("That could not be protected."); }
     }).catch(function (error) { say(refusal(error, "That could not be protected.")); });
   });

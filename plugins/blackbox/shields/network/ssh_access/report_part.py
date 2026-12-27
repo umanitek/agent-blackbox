@@ -193,6 +193,19 @@ def record(part: Optional[dict[str, Any]], now: float) -> None:
     held = part["freeze"]
     if held and held.get("freeze_id"):
         requests.taken(held["freeze_id"])
+    # BB-412: a freeze lifted here while the helper was away is remembered; if the helper comes back still holding it
+    # AT THE SAME LEVEL, send the unfreeze again (one request id, so the helper acts on it once). Forget it once the
+    # helper answered that request (and still holds the freeze: a refused lift), or holds the freeze no longer, or an
+    # order raised it to another level keeping its id (a local lift can not lift that) — so it is never sent on and on.
+    held_id = str(held["freeze_id"]) if held and held.get("frozen") and held.get("freeze_id") else ""
+    resend = requests.remembered_lift(held_id) if held_id else None
+    if resend is not None and resend.get("level") == str(held.get("level") or "") and resend.get("request_id") not in part["answered"]:
+        requests.ask_unfreeze(resend["freeze_id"], str(resend.get("by") or ""), str(resend.get("signature_hex") or ""),
+                              str(resend.get("release_code") or ""),
+                              {key: resend[key] for key in ("command_id", "expires_at", "machine_id") if key in resend},
+                              request_id=str(resend.get("request_id") or "") or None)
+    else:
+        requests.forget_lift()
     frozen_mark.sync(freeze(now) or requests.pending_freeze(now))
 
 

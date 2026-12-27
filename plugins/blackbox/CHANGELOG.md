@@ -166,9 +166,10 @@ confirmed with your system password instead.
   Blackbox's own sentence and the project first, then the agent's text marked as its own words that
   Blackbox did not check. Limits on asks count across all of an agent's sessions.
 - **Protected items and sandboxed agents say how they are protected.** Each protected item says how
-  it is enforced (refused in every mode, or refused in Block mode and flagged in Audit), and a
-  sandboxed agent shows its protection level in words. An agent Blackbox can not name is called
-  "An AI agent" everywhere.
+  it is enforced — your own items refused in every mode while File Shield is on (and "Not protected
+  while File Shield is off" when it is off), the ones protected by default refused in Block mode and
+  flagged in Audit — and a sandboxed agent shows its protection level in words. An agent Blackbox can
+  not name is called "An AI agent" everywhere.
 - **Raising the reporting floor asks first.** Raising `report_min_severity` now waits for your yes
   ("Flag heuristic findings only at <severity> and above"), because it also stops lower heuristic
   findings being flagged. Lowering it applies at once.
@@ -218,6 +219,17 @@ confirmed with your system password instead.
 
 ### Fixed
 
+- **File Shield off: your own items say so, instead of reading as protected.** With File Shield off, the list and
+  its page showed the files and folders you added as refused in Audit and Block mode, while nothing in fact refused
+  them. Each now reads "Not protected while File Shield is off", the page says File Shield is off whenever it is, and
+  adding one says it was added but is not protected until the shield is on. The files Blackbox protects by default
+  are refused with the shield off, as before, and still say so.
+- **One unfreeze is enough, and lifting a freeze sticks.** After the system protection helper had been away, lifting
+  the freeze it held could leave a second freeze still waiting for the helper, which took it the moment it returned —
+  so the computer froze again. Now one unfreeze also drops a freeze still waiting, but only when the same release
+  could lift it: a local unfreeze never drops an organisation's full freeze. A freeze lifted while the helper was
+  away is remembered, so if the helper comes back still holding it the unfreeze is sent again until it lifts; and the
+  agents' pause is never left off while any freeze still stands.
 - **Locking remote access works while the threat graph is still downloading.** On a new install, or after an
   upgrade that brought the graph up to date, the system protection helper could wait minutes for its next
   instructions: a remote lock, a blocked address or SSH lockdown was accepted by the page and not in force until

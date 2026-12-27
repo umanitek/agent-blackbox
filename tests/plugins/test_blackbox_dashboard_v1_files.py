@@ -5,7 +5,8 @@ endpoints, the real approvals judge and the real store. Contracts:
   values most; refusals and changes name their paths);
 * ``protected`` lists the person's items, then the built-in ones; ``protect`` adds one at once and answers the list; a
   path File Shield will not protect is refused 400 with its own words; each row says in words how it is enforced
-  (``enforcement``), and ``enforced`` is True only for a row Audit mode refuses too (the person's own);
+  (``enforcement``), and ``enforced`` is True only for a row Audit mode refuses too — the person's own, and only while
+  File Shield is in force (BB-410: off, an own row reads not protected);
 * ``protected/remove`` turns protection down: held 428 for the person (the item stays protected), then applied once
   after the person's confirmation;
 * ``refusals`` maps File Shield's rows, hands it the agent-instance resolver (KI-588) and keeps its 200 cap;
@@ -61,6 +62,13 @@ def _items(v1):
     return [row["item"] for row in _send(v1, "GET", "/api/v1/shields/file-shield/protected").json()["items"]]
 
 
+def _file_shield_on(v1):
+    """Turn File Shield on. An own item is enforced only while the shield is in force (BB-410); these tests check the
+    enforced-words contract, so they set the realistic state."""
+    settings = load_blackbox("kernel.settings")
+    assert settings._persist({"shields": {"file-shield": {"enabled": True}}})
+
+
 def test_an_agent_is_refused_every_file_shield_route(v1):
     for method, path, body in ROUTES:
         as_agent(v1)
@@ -70,6 +78,7 @@ def test_an_agent_is_refused_every_file_shield_route(v1):
 
 
 def test_protecting_applies_at_once_and_a_path_it_will_not_protect_keeps_its_words(v1):
+    _file_shield_on(v1)
     before = _items(v1)
     added = _send(v1, "POST", "/api/v1/shields/file-shield/protected", {"path": "~/Documents/Taxes"})
     assert added.status_code == 200
@@ -92,6 +101,7 @@ def test_each_row_says_how_it_is_enforced_in_words_and_whether_audit_mode_refuse
     Audit mode only flags and False for the person's own, which Audit mode refuses. Each row now carries the words it
     is enforced by (``enforcement``) and ``enforced`` says what its contract says: refused, not only flagged, in Audit
     mode."""
+    _file_shield_on(v1)
     _send(v1, "POST", "/api/v1/shields/file-shield/protected", {"path": "~/Documents/Taxes"})
     rows = {row["item"]: row for row in _send(v1, "GET", "/api/v1/shields/file-shield/protected").json()["items"]}
     own, built_in = rows["~/Documents/Taxes"], next(row for row in rows.values() if row["built_in"])

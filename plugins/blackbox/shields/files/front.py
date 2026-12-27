@@ -125,13 +125,23 @@ def _get(name: str, params: dict[str, str], context: Any = None) -> dict[str, An
 
 def protected_items() -> tuple[ProtectedItem, ...]:
     """The person's protected items, then the built-in ones (File Shield's ``protected`` read). WHY ``enforced`` and
-    the words are worked out here from ``built_in``: the old read keeps its shape (a built-in row's ``enforced`` is
-    its words) for an installed companion app the engine does not update; v1 gives the bool and the words apart."""
-    return tuple(ProtectedItem(item=str(row["item"]), kind=str(row["kind"]), exists=bool(row.get("exists")),
-                               hits=int(row.get("hits") or 0), built_in=bool(row.get("built_in")),
-                               enforced=not row.get("built_in"),
-                               enforcement=status.DEFAULTS_ENFORCED if row.get("built_in") else status.OWN_ENFORCED)
-                 for row in _get("protected", {}).get("items") or ())
+    the words are worked out here from ``built_in`` and the shield's switch: the old read keeps its shape (a built-in
+    row's ``enforced`` is its words) for an installed companion app the engine does not update; v1 gives the bool and
+    the words apart. A person's own item is refused inside Blackbox's guard, which the switch turns off, so while File
+    Shield is OFF it is not protected and reads ``enforced`` false with :data:`.status.OWN_OFF` — the state the guard
+    is really in, never read back from the saved list (BB-410, LES-166). The built-in items are enforced from install
+    whatever the switch says, so they are left exactly as they are."""
+    answer = _get("protected", {})
+    on = bool(answer.get("enabled"))
+    own = (True, status.OWN_ENFORCED) if on else (False, status.OWN_OFF)
+    items = []
+    for row in answer.get("items") or ():
+        built_in = bool(row.get("built_in"))
+        enforced, enforcement = (False, status.DEFAULTS_ENFORCED) if built_in else own
+        items.append(ProtectedItem(item=str(row["item"]), kind=str(row["kind"]), exists=bool(row.get("exists")),
+                                   hits=int(row.get("hits") or 0), built_in=built_in,
+                                   enforced=enforced, enforcement=enforcement))
+    return tuple(items)
 
 
 def file_refusals(limit: int = 50, owner_of: Optional[Callable[[], OwnerOf]] = None) -> tuple[FileRefusal, ...]:

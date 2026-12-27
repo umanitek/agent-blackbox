@@ -43,6 +43,10 @@ def _items_section(mode: ShieldMode) -> StatusSection:
 DEFAULTS_ENFORCED = "Refused in Block mode, flagged in Audit mode"
 #: How a path on File Shield's own list (the person's) is enforced: refused in every mode.
 OWN_ENFORCED = "Refused in Audit and Block mode, by any route an agent's tools take"
+#: What the person's own items read while File Shield is OFF. WHY: their refusal runs inside Blackbox's guard, which
+#: the switch turns off, so with the shield off nothing refuses them — the list must say so, never read "enforced"
+#: back from the saved list (BB-410, LES-166). The built-in items are enforced from install whatever the switch says.
+OWN_OFF = "Not protected while File Shield is off"
 
 
 def _defaults_section() -> StatusSection:

@@ -96,12 +96,14 @@ def release_material(freeze_id: str) -> ReleaseMaterial:
     return ReleaseMaterial(str(raw.get("release_code_hash") or ""), str(raw.get("release_public_key") or ""))
 
 
-def ask_unfreeze(freeze_id: str, by: str, signature_hex: str, release_code: str, release: Optional[Mapping[str, Any]] = None) -> None:
+def ask_unfreeze(freeze_id: str, by: str, signature_hex: str, release_code: str, release: Optional[Mapping[str, Any]] = None,
+                 request_id: Optional[str] = None) -> None:
     """Records a one-shot unfreeze request for the helper. *release*: what a v2 release is bound to
-    (``command_id``, ``expires_at``, ``machine_id``)."""
+    (``command_id``, ``expires_at``, ``machine_id``). *request_id*: a remembered lift re-sends with its OWN id so the
+    helper acts on it once and ``answered`` names it (BB-412); a fresh ask gets a new id."""
     with _lock:
         held = _read()
-        held["unfreeze"] = {"request_id": secrets.token_hex(8), "freeze_id": freeze_id, "by": by,
+        held["unfreeze"] = {"request_id": request_id or secrets.token_hex(8), "freeze_id": freeze_id, "by": by,
                             "signature_hex": signature_hex, "release_code": release_code, "at": time.time(), **dict(release or {})}
         _write(held)
 
@@ -132,6 +134,34 @@ def clear(freeze_id: str) -> None:
             if isinstance(held.get(key), dict) and held[key].get("freeze_id") == freeze_id:
                 held.pop(key)
         _write(held)
+
+
+def remember_lift(freeze_id: str, level: str, by: str, signature_hex: str, release_code: str,
+                  release: Optional[Mapping[str, Any]] = None) -> None:
+    """Remembers a freeze lifted HERE while no helper held it, so the unfreeze is sent again if the helper comes back
+    still holding it (BB-412). *level*: the level lifted, so the re-send stops if an organisation's order raised the
+    held freeze to another level keeping its id. One request id, so the helper acts on it once; :func:`forget_lift`
+    drops it once the helper answered it or holds that freeze no longer. The release material lives in this 0600 file
+    only until then (as a one-shot unfreeze request already does)."""
+    with _lock:
+        held = _read()
+        held["lifted"] = {"freeze_id": freeze_id, "level": level, "request_id": secrets.token_hex(8), "by": by,
+                          "signature_hex": signature_hex, "release_code": release_code, "at": time.time(), **dict(release or {})}
+        _write(held)
+
+
+def remembered_lift(freeze_id: str) -> Optional[dict[str, Any]]:
+    """The remembered lift for *freeze_id* (its release material, to send the unfreeze again), or None."""
+    raw = _read().get("lifted")
+    return dict(raw) if isinstance(raw, dict) and raw.get("freeze_id") == freeze_id else None
+
+
+def forget_lift() -> None:
+    """Drops the remembered lift: the helper holds that freeze no longer, so the lift is done."""
+    with _lock:
+        held = _read()
+        if held.pop("lifted", None) is not None:
+            _write(held)
 
 
 def note_refused(freeze_id: str, by: str) -> None:

@@ -129,6 +129,33 @@ def test_with_the_shield_off_the_built_in_items_say_it_is_off(v1, tmp_path):
     assert "Protected by default · Refused in Block mode, flagged in Audit mode" in items
 
 
+#: The words an own item shows while File Shield is off (front.status.OWN_OFF, carried as its enforcement).
+OWN_OFF = "Not protected while File Shield is off"
+
+
+def test_with_the_shield_off_an_own_item_says_it_is_not_protected(v1, tmp_path):
+    """BB-410: with the shield off, each of the person's own items shows its enforcement words (not "File · no agent
+    has tried"), and the page says File Shield is off even though the list is not empty. The built-in items keep
+    their default words."""
+    _with_taxes(v1)   # the shield stays off (protecting adds to the list; it does not switch the shield on)
+    items = _text(_render(tmp_path, {"answers": _answers(v1, enabled=False)}), "items")
+    assert "File Shield is off" in items
+    assert OWN_OFF in items and TAXES in items and "button Stop protecting" in items
+    assert "no agent has tried" not in items   # the on-only operational line is gone while off
+    assert "Protected by default · Refused in Block mode, flagged in Audit mode" in items   # built-ins unchanged
+
+
+def test_adding_an_item_while_the_shield_is_off_says_it_is_not_protected_yet(v1, tmp_path):
+    """BB-410: adding an item with the shield off says it was added but is not protected while File Shield is off,
+    not "No AI agent may touch it now"."""
+    added = _send(v1, "POST", BASE + "/protected", {"path": TAXES})
+    assert added[0] == 200
+    drawn = _render(tmp_path, {"answers": _answers(v1, enabled=False), "post": {BASE + "/protected": list(added)},
+                               "type": [["add-path", TAXES]], "submit": ["add-form"]})
+    assert drawn["posts"] == [[BASE + "/protected", {"path": TAXES}]]
+    assert _said(drawn, "add-note") == "Added. It isn't protected while File Shield is off."
+
+
 def test_protecting_sends_the_v1_change_and_a_refusal_shows_the_engines_words(v1, tmp_path):
     added = _send(v1, "POST", BASE + "/protected", {"path": TAXES})
     drawn = _render(tmp_path, {"answers": _answers(v1), "post": {BASE + "/protected": list(added)},

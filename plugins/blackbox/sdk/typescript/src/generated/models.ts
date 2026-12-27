@@ -1117,7 +1117,7 @@ export interface ShieldEvent {
   sandbox?: boolean;
 }
 
-/** One protected item as the person wrote it: a file, a folder or (built in only) a pattern; whether it exists and how many times an agent was refused it lately. ``built_in``: protected from install by the engine's own list (not removable here); ``enforced``: refused, not only flagged, in Audit mode (the person's own items; a built-in one is flagged there); ``enforcement``: the words it is enforced by, as File Shield's card shows them. */
+/** One protected item as the person wrote it: a file, a folder or (built in only) a pattern; whether it exists and how many times an agent was refused it lately. ``built_in``: protected from install by the engine's own list (not removable here); ``enforced``: refused, not only flagged, in Audit mode — the person's own items while File Shield is on (with it off they read false and "Not protected while File Shield is off"), a built-in one flagged there and enforced from install whatever the switch; ``enforcement``: the words it is enforced by, as File Shield's card shows them. */
 export interface ProtectedItem {
   item: string;
   kind: "file" | "folder" | "pattern" | (string & {});

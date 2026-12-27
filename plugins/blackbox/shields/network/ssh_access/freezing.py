@@ -42,7 +42,6 @@ import re
 import secrets
 import socket
 import time
-from dataclasses import replace
 from typing import Iterable, Optional
 
 from ....kernel.secret_compare import same_secret
@@ -225,6 +224,16 @@ def _verified_here(state: FreezeState, by: str, signature_hex: str, release_code
     return False
 
 
+def _could_lift(state: FreezeState, by: str, signature_hex: str, release_code: str, release: dict[str, object]) -> bool:
+    """Whether this SAME release could also lift *state* — a freeze still only waiting for the helper, that one
+    unfreeze should drop with the one it lifts (BB-412). A local unfreeze never lifts a full freeze; otherwise the
+    release must verify against that freeze's own material, so a local unfreeze can not drop an organisation's full
+    freeze."""
+    if state.level == "full" and by == "local":
+        return False
+    return _verified_here(state, by, signature_hex, release_code, release)
+
+
 def _release(by: str, command_id: str, expires_at: int, machine_id: str) -> dict[str, object]:
     if by != "organisation":
         return {}
@@ -247,12 +256,18 @@ def unfreeze(*, by: str, signature_hex: str = "", release_code: str = "", comman
     if len(release_code) > MAX_RELEASE_CODE:
         raise _refuse(f"a release code is at most {MAX_RELEASE_CODE} characters")
     release = _release(by, command_id, expires_at, machine_id)
-    state = freeze_state()
+    now = time.time()
+    state = freeze_state(now)
     if not state.frozen:
         return state
     if state.level == "full" and by == "local":
         raise ShieldApiError(403, "This freeze can only be lifted by your organisation or with its release code.")
-    if report_part.helper_holds(state.freeze_id):
+    # One unfreeze also drops a DIFFERENT freeze still only waiting for the helper, so the Mac does not freeze again
+    # the moment the helper returns (BB-412) — but only if this same release could lift that one too.
+    waiting = requests.pending_freeze(now)
+    if waiting is not None and waiting.freeze_id != state.freeze_id and _could_lift(waiting, by, signature_hex, release_code, release):
+        requests.clear(waiting.freeze_id)
+    if report_part.helper_holds(state.freeze_id, now):
         requests.ask_unfreeze(state.freeze_id, by, signature_hex, release_code, release)
         return state
     if not _verified_here(state, by, signature_hex, release_code, release):
@@ -260,5 +275,10 @@ def unfreeze(*, by: str, signature_hex: str = "", release_code: str = "", comman
         raise ShieldApiError(403, "That release does not lift this freeze.")
     requests.clear(state.freeze_id)
     report_part.lifted_here(state.freeze_id)
-    frozen_mark.remove()
-    return replace(NOT_FROZEN)
+    # Remember the lift: if the helper comes back still holding this freeze AT THIS LEVEL, send it the unfreeze again
+    # (BB-412); an order that raised it to another level keeps the id but no longer takes a local lift.
+    requests.remember_lift(state.freeze_id, state.level, by, signature_hex, release_code, release)
+    # The agents' pause follows what still waits — never off while a freeze remains, so the page is never "frozen"
+    # with the pause off (BB-412).
+    frozen_mark.sync(requests.pending_freeze(now))
+    return freeze_state(now)
