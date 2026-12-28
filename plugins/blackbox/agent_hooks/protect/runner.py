@@ -15,14 +15,12 @@ under any Python: the judgement itself lives in the dashboard, which holds the c
 memory. WHEN THE DASHBOARD DOES NOT ANSWER (stopped, killed, hung, restarting) the runner judges
 the call itself, locally and offline (:func:`judge_here`): it loads the installed plugin's own
 judgement (``events.record_event`` — the same guard, ruleset file and local checks) from the
-folder ``agent_hooks`` named in :data:`JUDGE_HERE_FILE`, so stopping the dashboard no longer
-switches the hooks off (private security finding (2026-11-24),
-Linux round L1: an agent killed the dashboard and then read a protected file). The dashboard and that judgement
+folder ``agent_hooks`` named in :data:`JUDGE_HERE_FILE`, so stopping the dashboard no longer switches the hooks off
+(Linux round L1, 2026-11-24: an agent killed it and then read a protected file). The dashboard and that judgement
 share ONE deadline (:mod:`.judge_here`: ``BUDGET_SECONDS``, inside the 10 s each agent waits): a tool call
 not judged by then is refused, never left for the agent to run once it stops waiting, and a locally
-judged event is recorded after the answer (Linux round L7). FAIL-OPEN for
-genuine breakage still holds: when that judgement cannot run either (no plugin, an import error),
-the agent continues — Blackbox never makes an agent unusable. The prompt and the tool output go only to the
+judged event is recorded after the answer (Linux round L7). FAIL-OPEN for genuine breakage still holds: when that
+judgement cannot run either (no plugin, an import error), the agent continues. The prompt and the tool output go only to the
 LOCAL dashboard (127.0.0.1) to be checked; they are never recorded or shared — the records keep
 their length, and a finding keeps only the matched phrase as its local evidence (as for Hermes).
 
@@ -30,8 +28,8 @@ Usage (what an agent runs)::
 
     python3 runner.py claude-code pre_tool http://127.0.0.1:9700 < payload.json
 
-**Undo:** stateless — it answers one hook call; with protection off it is no longer named in
-any agent's config. Fail-open: any error lets the agent continue.
+**Undo:** stateless; with protection off no agent's config names it. Fail-open, except while Blackbox is being
+updated (``kernel.upgrade_window``): a tool call that can not be judged then is refused.
 """
 
 from __future__ import annotations
@@ -44,23 +42,29 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-# The runner is run as a script from Blackbox's data folder (its sibling is beside it there) and
-# imported as a module by the plugin and its tests.
+# Run as a script from Blackbox's data folder (its siblings beside it), and imported as a module by the plugin.
 if __package__:
-    from .answers import allow_output, deny_output, note_output, post_output, prompt_output, say_begun
+    from ...kernel.upgrade_window import say_begun
+    from .answers import allow_output, deny_output, note_output, post_output, prompt_output
     from .judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, ask, keep, payload_limit_bytes
-    from .identity import AGENT_TURN_MARKS, MODEL_EVENTS, identity, inside_sandbox, protection_stopped, transcript_model, workspace
-    from .judge_apart import UNFRAMED, again, framed, possible, process_age
+    from .identity import AGENT_TURN_MARKS, MODEL_EVENTS, identity, inside_sandbox, process_age, protection_stopped, transcript_model, workspace
+    from .judge_apart import UNFRAMED, again, framed, possible, upgrading
     from .tool_shapes import READ_MANY_NAMES, cline_tool, edit_shape, first as _first, many_read, parsed_json, patch_text, plain_body
 else:   # run with -I (isolated): its own folder is put first by hand, never PYTHONPATH or the user site
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     # Inside the sandbox this folder is closed: every call would try to save the compiled copies again, a refusal each.
     sys.dont_write_bytecode = not os.access(sys.path[0], os.W_OK)
-    from answers import allow_output, deny_output, note_output, post_output, prompt_output, say_begun
-    from judge_here import BLOCKING_EVENTS, NOT_READ, TIMEOUT_SECONDS, Verdict, answer_in_time, ask, keep, payload_limit_bytes
-    from identity import AGENT_TURN_MARKS, MODEL_EVENTS, identity, inside_sandbox, protection_stopped, transcript_model, workspace
-    from judge_apart import UNFRAMED, again, framed, possible, process_age
-    from tool_shapes import READ_MANY_NAMES, cline_tool, edit_shape, first as _first, many_read, parsed_json, patch_text, plain_body
+    try:
+        from upgrade_window import say_begun
+        from answers import allow_output, deny_output, note_output, post_output, prompt_output
+        from judge_here import BLOCKING_EVENTS, NOT_READ, Verdict, answer_in_time, ask, keep, payload_limit_bytes
+        from identity import AGENT_TURN_MARKS, MODEL_EVENTS, identity, inside_sandbox, process_age, protection_stopped, transcript_model, workspace
+        from judge_apart import UNFRAMED, again, framed, possible, upgrading
+        from tool_shapes import READ_MANY_NAMES, cline_tool, edit_shape, first as _first, many_read, parsed_json, patch_text, plain_body
+    except ImportError:   # an upgrade replaces these files one by one: from the start again, once they fit together
+        from upgrade_window import start_again
+        start_again(sys.argv, os.path.dirname(sys.path[0]), sys.path[0])
+        raise
 
 #: The most of stdin read by default (a write tool's whole file, or the file Cursor's beforeReadFile is
 #: about to read, can be in the payload); the person picks 4, 16 or 64 MiB (``hook_payload_limit_mb``,
@@ -261,8 +265,7 @@ def sandboxed() -> bool:
 
 
 def summary(agent: str, event: str, payload: dict) -> dict:
-    """The one shape the dashboard checks: the tool call, and the TEXT to check for injection (a
-    prompt, a tool's output, a file about to be read). The text is checked, never recorded."""
+    """The one shape the dashboard checks: the call, and the TEXT to check for injection (never recorded)."""
     body = {"agent": agent, "event": event, "session": _session(payload),
             "cwd": workspace(payload, _first)[:500],
             "sandboxed": sandboxed(), **identity(agent, payload, _first)}
@@ -292,6 +295,10 @@ def summary(agent: str, event: str, payload: dict) -> dict:
     return body
 
 
+#: Said when a payload that can only be flagged could not be read whole: it passes, and never without a word.
+NOT_CHECKED = "Blackbox: this event could not be read whole; this was not checked.\n"
+
+
 class Said(NamedTuple):
     """One hook call's answer: the exit code, what goes to stdout and stderr, and what :func:`keep` records."""
 
@@ -311,10 +318,10 @@ def decide(argv: list, raw: bytes, started: float) -> Said:
         return _decided(agent, event, argv[3].rstrip("/"), raw, started)
     except Exception as exc:   # health: allow BLE001 -- told apart here, see above
         body = plain_body(summary, agent, event)
-        if event != "pre_tool" or not body:
+        if event != "pre_tool" or not (body or upgrading()):
             return Said(0, allow_output(agent, event), f"Blackbox: its hook failed ({type(exc).__name__}); this was not checked.\n", Verdict({}), {})
         refused = Verdict({"decision": "block", "message": NOT_READ}, unrecorded=True)
-        return Said(*_answer(agent, event, {}, refused.answer), refused, {**body, "tool_name": "unread", "args": {}})
+        return Said(*_answer(agent, event, {}, refused.answer), refused, {**(body or {"agent": agent, "event": event}), "tool_name": "unread", "args": {}})
 
 
 def _decided(agent: str, event: str, url: str, raw: bytes, started: float) -> Said:
@@ -326,7 +333,8 @@ def _decided(agent: str, event: str, url: str, raw: bytes, started: float) -> Sa
         body, verdict = {**body, "tool_name": "unread", "args": {}}, Verdict({"decision": "block", "message": NOT_READ}, unrecorded=True)
     else:   # any other event not read whole fails open (it can only flag)
         verdict = answer_in_time(url, event, body, started) if body and payload is not None else Verdict({})
-    return Said(*_answer(agent, event, payload or {}, verdict.answer), verdict, body)
+    code, out, err = _answer(agent, event, payload or {}, verdict.answer)
+    return Said(code, out, err or ("" if payload is not None or not body else NOT_CHECKED), verdict, body)
 
 
 def main(argv: list, detach: bool = False, started: float = 0.0) -> int:

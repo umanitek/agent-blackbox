@@ -26,8 +26,10 @@ INSTALL_PS1 = Path(__file__).resolve().parents[1] / "scripts" / "blackbox-instal
 TEXT = INSTALL_PS1.read_text(encoding="utf-8")
 PWSH = os.environ.get("BLACKBOX_TEST_PWSH") or shutil.which("pwsh")
 FUNCTIONS = ("Write-Step", "Write-Ok", "Write-Warn2", "Write-Err2", "Get-InstallCreatedPaths", "Get-InstallRewrittenPaths",
-             "Test-InstallPathRemovable", "Start-InstallRecord", "Complete-InstallRecord", "Undo-Install",
-             "Undo-InstallCheckout", "Get-InstallLeftovers", "Remove-UserPathEntry")
+             "Test-InstallPathRemovable", "Start-InstallRecord", "Complete-InstallRecord", "Restore-InstallPath", "Undo-Install",
+             "Undo-InstallCheckout", "Get-InstallLeftovers", "Remove-UserPathEntry", "Test-WasHere", "Test-PathInside", "Update-InstallLock",
+             "Get-InstallKeptPaths", "Remove-InstallPath", "Test-InstallPathLeft", "Restore-MovedNode",
+             "Get-SettingsDigest", "Get-SettingsRights", "Restore-SettingsRights", "Invoke-OwnSettingsStep", "Test-SettingsSavedMeanwhile")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=main"]
 
 pytestmark = pytest.mark.skipif(PWSH is None, reason="PowerShell (pwsh) is not installed")
@@ -54,7 +56,9 @@ def _run(home: Path, body: str) -> subprocess.CompletedProcess[str]:
         "$DkgDaemonUrl = 'http://127.0.0.1:9'",   # nothing answers: no node was running
         "$BlackboxShimDir = Join-Path $TestHome '.local/bin'",
         "$StartupTaskNames = @('Agent Blackbox DKG node', 'Agent Blackbox dashboard')",
-        "$script:InstallRecord = $null", "$script:InstallCommitted = $false", "$script:AddedUserPath = $null",
+        "$InstallLockDir = Join-Path $BlackboxHome '.install.lock'; $script:InstallLock = ''; $script:InstallLockMadeFolders = @()",
+        "$script:MovedNode = $null", "$script:InstallRecord = $null", "$script:InstallCommitted = $false", "$script:AddedUserPath = $null",
+        "$script:SettingsDigest = $null; $script:SettingsSavedMeanwhile = $false; $script:SettingsLeft = $false",
         "function Invoke-BlackboxDkgControl { }",
         *(_function(name) for name in FUNCTIONS),
         "try {", body, "} finally {",
@@ -82,7 +86,7 @@ def test_a_failed_fresh_install_removes_everything_it_created(tmp_path):
     done = _run(home, """
 Start-InstallRecord
 New-Item -ItemType Directory -Force -Path (Join-Path $DefaultRepoDir 'dkg'), (Join-Path $BlackboxHome 'x'), $BlackboxShimDir | Out-Null
-Set-Content -Path (Join-Path $HermesHome 'config.yaml') -Value 'plugins: [blackbox]'
+Invoke-OwnSettingsStep { Set-Content -Path (Join-Path $HermesHome 'config.yaml') -Value 'plugins: [blackbox]' }
 Set-Content -Path (Join-Path $BlackboxShimDir 'blackbox.cmd') -Value '@echo off'
 exit 1
 """)
@@ -99,7 +103,7 @@ def test_a_failed_upgrade_puts_back_what_it_rewrote_and_keeps_the_rest(tmp_path)
     (home / ".hermes" / "blackbox" / "audit.jsonl").write_text("history\n", encoding="utf-8")
     done = _run(home, """
 Start-InstallRecord
-Set-Content -Path (Join-Path $HermesHome 'config.yaml') -Value 'model: broken'
+Invoke-OwnSettingsStep { Set-Content -Path (Join-Path $HermesHome 'config.yaml') -Value 'model: broken' }
 New-Item -ItemType Directory -Force -Path (Join-Path $HermesHome 'plugins/blackbox') | Out-Null
 throw 'the DKG node did not start'
 """)

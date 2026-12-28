@@ -14,10 +14,9 @@ import shutil
 from pathlib import Path
 from typing import Any, Optional
 from ..kernel import constants
-from . import openclaw_discovery
-from . import plugin_copy
+from ..kernel.bounded_files import read_bytes, replace_as_read
+from . import openclaw_discovery, plugin_copy
 from .report import AttachReport
-from ..kernel import yaml_files
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +117,7 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
     try:
         if not config_path.is_file():
             raise FileNotFoundError(f"OpenClaw config not found: {config_path}")
-        data = openclaw_discovery._load_openclaw_config(config_path)
+        seen, data = read_bytes(config_path), openclaw_discovery._load_openclaw_config(config_path)
 
         detected_version = openclaw_discovery._openclaw_version(data)
         if detected_version is not None:
@@ -144,7 +143,7 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
         report["protected"] = load_path is not None and not changed if dry_run else load_path is not None
 
         if changed and not dry_run:
-            _rewrite_config(config_path, data, report, ATTACH_BACKUP_SUFFIX)
+            _rewrite_config(config_path, data, report, ATTACH_BACKUP_SUFFIX, seen)
             report["enabled"] = found_off
         # Honest status: without a load path the blackbox block is recorded but
         # OpenClaw won't actually load the hook, so this workspace isn't protected.
@@ -160,8 +159,10 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
 ATTACH_BACKUP_SUFFIX, DETACH_BACKUP_SUFFIX = ".blackbox.bak", ".before-blackbox-detach.bak"
 
 
-def _rewrite_config(config_path: Path, data: dict[str, Any], report: AttachReport, backup_suffix: str) -> None:
-    """Write *data* to *config_path* as JSON, after keeping a copy of the file as it was.
+def _rewrite_config(config_path: Path, data: dict[str, Any], report: AttachReport, backup_suffix: str,
+                    seen: Optional[bytes]) -> None:
+    """Write *data* to *config_path* as JSON, after keeping a copy of the file as it was; only while it holds what was
+    read (*seen*).
 
     OpenClaw reads JSON5 but Blackbox writes plain JSON, so a config with comments or JSON5
     syntax loses them in the rewrite: the report's note then says so and names the copy,
@@ -176,7 +177,7 @@ def _rewrite_config(config_path: Path, data: dict[str, Any], report: AttachRepor
         except json.JSONDecodeError:
             lost = f"its comments and JSON5 formatting were not kept; the original is {backup.name}"
             report["note"] = f"{report['note']}; {lost}" if report.get("note") else lost
-    yaml_files.atomic_write(config_path, json.dumps(data, indent=2) + "\n")
+    replace_as_read(config_path, json.dumps(data, indent=2) + "\n", seen)
 
 
 def _desired_entry(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -268,7 +269,6 @@ def _merge_openclaw(data: dict[str, Any], cfg: dict[str, Any], load_path: Option
     Returns ``True`` when anything changed. Pure (mutates *data* in place); the
     caller decides whether to persist.
     """
-    changed = False
     plugins = data.setdefault("plugins", {})
     if not isinstance(plugins, dict):
         plugins = {}
@@ -304,7 +304,7 @@ def _merge_openclaw(data: dict[str, Any], cfg: dict[str, Any], load_path: Option
     if not isinstance(entries, dict):
         entries = {}
         plugins["entries"] = entries
-    desired_entry = _desired_entry(cfg)
+    desired_entry = openclaw_discovery.kept_entry(entries.get("blackbox"), _desired_entry(cfg), guessed=bool(cfg.get("guessed")))
     if entries.get("blackbox") != desired_entry:
         entries["blackbox"] = desired_entry
         changed = True
@@ -330,7 +330,7 @@ def detach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
             report["already"] = True
             report["ok"] = True
             return report
-        data = openclaw_discovery._load_openclaw_config(config_path)
+        seen, data = read_bytes(config_path), openclaw_discovery._load_openclaw_config(config_path)
         plugins = data.get("plugins")
         changed = False
         if isinstance(plugins, dict):
@@ -343,7 +343,7 @@ def detach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
         report["changed"] = changed
         report["already"] = not changed
         if changed and not dry_run:
-            _rewrite_config(config_path, data, report, DETACH_BACKUP_SUFFIX)
+            _rewrite_config(config_path, data, report, DETACH_BACKUP_SUFFIX, seen)
         report["ok"] = True
     except Exception as exc:
         logger.debug("blackbox.attach: detach_openclaw(%s) failed: %s", workspace, exc)
@@ -386,6 +386,7 @@ def load_blackbox_config_snapshot() -> dict[str, Any]:
             "dkg_home": str(constants.blackbox_dkg_home()),
             "context_graph_id": constants.DEFAULT_CONTEXT_GRAPH_ID,
             "mode": "audit",
+            "guessed": True,
             "blackbox_home": str(constants.blackbox_home()),
             "report": False,   # the config could not be read: send nothing rather than guess
             "daily_report_limit": constants.DEFAULT_DAILY_REPORT_LIMIT,

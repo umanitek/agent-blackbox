@@ -25,7 +25,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Iterable, Iterator, NamedTuple, Optional
 
-from ..kernel import yaml_files
+from ..kernel import constants, yaml_files
 from ..kernel.config import load_blackbox_config
 from . import declined
 from . import hermes_homes
@@ -46,11 +46,12 @@ logger = logging.getLogger(__name__)
 @serial.serialized
 def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = False,
                explicit: bool = False, auto_attach: bool | None = None,
-               include_declined: bool = False) -> dict[str, Any]:
+               include_declined: bool = False, leave_switched_off: bool = False) -> dict[str, Any]:
     """Attach Blackbox to the discovered targets this call may touch. Returns a combined report.
 
     * ``explicit=True`` — the operator's own ``blackbox attach`` — attaches every target,
-      which also clears a switch-off (:mod:`.declined`).
+      which also clears a switch-off (:mod:`.declined`); with ``leave_switched_off=True`` (an installer's run of that
+      command: nobody was asked) a switched-off target is left as it is and listed under ``"left_off"``.
     * ``dry_run=True`` reports every target not switched off, and writes nothing; with
       ``include_declined=True`` the switched-off ones too, so a list of agents can offer to switch
       one back on. Every dry-run row then says ``"declined": bool``.
@@ -69,7 +70,7 @@ def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = Fa
     if openclaw:
         targets += [("openclaw", workspace) for workspace in openclaw_discovery.discover_openclaw_workspaces()]
     if explicit:
-        chosen = targets
+        chosen = _not_left_off(targets, leave_switched_off, report)
     elif dry_run:
         chosen = [target for target in targets if include_declined or not declined.is_declined(*target)]
     else:
@@ -95,14 +96,15 @@ def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = Fa
 
 @serial.serialized
 def attach_named(paths: Iterable[str | Path], *, hermes: bool = True, openclaw: bool = True,
-                 dry_run: bool = False) -> dict[str, Any]:
+                 dry_run: bool = False, leave_switched_off: bool = False) -> dict[str, Any]:
     """Attach exactly the targets the operator named (``blackbox attach <home> …``).
 
     Each path's kind is inferred: a discovered OpenClaw workspace is ``openclaw``; a
     discovered Hermes home, or any folder holding a Hermes ``config.yaml``, is ``hermes``.
     Anything else is listed under ``"unknown"`` and nothing is written for it. Returns the
     :func:`attach_all` report shape plus ``"unknown"`` (the paths that were not agents).
-    Naming a target the operator switched off earlier switches it back on (:mod:`.declined`)."""
+    Naming a target the operator switched off earlier switches it back on (:mod:`.declined`), except with
+    ``leave_switched_off=True``, as for :func:`attach_all`."""
     report: dict[str, Any] = {"hermes": [], "openclaw": [], "dry_run": dry_run, "unknown": []}
     workspaces = {declined.same_path(ws) for ws in openclaw_discovery.discover_openclaw_workspaces()}
     homes = {declined.same_path(home) for home in hermes_homes.discover_hermes_homes()}
@@ -110,15 +112,36 @@ def attach_named(paths: Iterable[str | Path], *, hermes: bool = True, openclaw: 
         path = Path(str(raw)).expanduser()
         key = declined.same_path(path)
         if key in workspaces:
-            if openclaw:
+            if openclaw and _not_left_off([("openclaw", path)], leave_switched_off, report):
                 report["openclaw"].append(openclaw_bridge.attach_openclaw(path, dry_run=dry_run))
         elif key in homes or (path / "config.yaml").is_file():
-            if hermes:
+            if hermes and _not_left_off([("hermes", path)], leave_switched_off, report):
                 report["hermes"].append(hermes_homes.attach_hermes(path, dry_run=dry_run))
         else:
             report["unknown"].append(str(path))
     report["count"] = _protected_count(report)
     return report
+
+
+def _not_left_off(targets: list[Target], leave: bool, report: dict[str, Any]) -> list[Target]:
+    """*targets*, with *leave* without those the person switched off, which are added to *report*'s ``"left_off"``."""
+    off = [target for target in targets if leave and declined.is_declined(*target)]
+    for kind, path in off:
+        row: dict[str, Any] = {"kind": kind, "target": str(path)}
+        if kind == "hermes" and not report["dry_run"] and _enabled_by_the_installer(Path(path)):
+            done = hermes_homes.detach_hermes(Path(path))
+            if not done.get("ok"):
+                row["error"] = str(done.get("error") or "it could not be switched off again")
+        report.setdefault("left_off", []).append(row)
+    return [target for target in targets if target not in off]
+
+
+def _enabled_by_the_installer(home: Path) -> bool:
+    """Whether the switched-off Hermes *home* is on only because an installer enabled the plugin there. WHY (BB-INSTALL-010):
+    until 1.10 a detach took the plugin out of Hermes's list; an upgrade puts it back for the ``blackbox`` command, and a
+    home without 1.10's mark (``command_only``) then ran the hooks again. Only this process's own home: an installer
+    enables no other, so another one that is on was enabled by the person."""
+    return declined.same_path(home) == declined.same_path(constants.hermes_home()) and is_attached("hermes", home)
 
 
 #: One discovered target: (kind, path) with kind ``"hermes"`` or ``"openclaw"``.

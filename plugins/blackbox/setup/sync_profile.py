@@ -47,16 +47,6 @@ def configure(args):
           "asset identity and content roots are still verified. No automatic trust fallback.")
 
 
-def _hermes_reader():
-    """Hermes's reader for a config about to be written; Blackbox's own, as strict, where Hermes has none by that name.
-    WHY asked here: imported at the top, one moved name took the whole ``blackbox`` command away."""
-    try:
-        from hermes_cli.config import require_readable_config_before_write
-    except ImportError:
-        return yaml_files.load_for_edit
-    return require_readable_config_before_write
-
-
 def _entry():
     path = constants.hermes_home() / "config.yaml"
     if yaml_files.yaml is None:
@@ -64,7 +54,7 @@ def _entry():
     if path.is_symlink():
         raise ValueError("Configure the snapshot profile in the linked config file explicitly")
     try:
-        data = _hermes_reader()(path)
+        data = yaml_files.load_for_edit(path)   # never Hermes's own reader: written back, its answer loses every comment
     except Exception as exc:
         raise ValueError("Existing config.yaml could not be read; it was not changed") from exc
     target = data

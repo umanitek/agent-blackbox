@@ -135,4 +135,4 @@ def test_the_installer_never_puts_the_key_on_a_command_line():
     text = INSTALL_SH.read_text(encoding="utf-8")
 
     assert "--api-key" not in text
-    assert 'BLACKBOX_LLM_API_KEY="$BLACKBOX_LLM_API_KEY" "$HERMES_BIN" blackbox setup-llm' in text
+    assert 'BLACKBOX_LLM_API_KEY="$BLACKBOX_LLM_API_KEY" own_settings_write "$HERMES_BIN" blackbox setup-llm' in text

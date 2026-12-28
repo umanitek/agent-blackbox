@@ -36,6 +36,7 @@ def _install(tmp_path: Path, attach_enables: bool) -> str:
     step = _function("enable_and_configure").split('    step "Writing plugins.entries.blackbox')[0] + "}\n"
     attach = f"attach_all_agents() {{ {'touch ' + str(enabled) if attach_enables else ':'}; }}"
     script = "\n".join(['ok() { echo "OK $1"; }', 'warn() { echo "WARN $1"; }', 'step() { echo "STEP $1"; }', "heading() { :; }",
+                        'own_settings_write() { "$@"; }', "put_back_lost_settings() { :; }",
                         f"HERMES_BIN={hermes} VENV_DIR={tmp_path / 'venv'} HERMES_HOME={tmp_path}",
                         _function("blackbox_plugin_enabled"), _function("confirm_plugin_enabled"), step, attach,
                         "enable_and_configure", "attach_all_agents", "confirm_plugin_enabled"])

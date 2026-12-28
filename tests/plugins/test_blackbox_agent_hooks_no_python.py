@@ -334,7 +334,7 @@ def test_an_older_runner_that_never_says_it_began_answers_once(no_python_left, t
 
 def test_the_installed_runner_is_known_to_say_it_began(no_python_left):
     """What the launcher looks for in it: a rename would send every broken Python back to ending the hook."""
-    from plugins.blackbox.agent_hooks.protect.answers import say_begun
+    from plugins.blackbox.kernel.upgrade_window import say_begun
     assert say_begun.__name__ in agent_hooks.install_runner().read_text(encoding="utf-8")
 
 

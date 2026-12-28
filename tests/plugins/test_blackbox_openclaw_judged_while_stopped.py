@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 import test_blackbox_openclaw_bundle as bundle
 from _blackbox_loader import load_blackbox
+from _blackbox_long_installed import long_installed
 
 node = bundle.node   # its fixture: node, or a skip
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the runner's judgement in a process of its own is POSIX only")
@@ -73,6 +74,7 @@ def test_a_judgement_that_stops_half_way_refuses_and_a_broken_one_never_stops_th
     folder = installed("audit")
     with (folder / "judge_here.py").open("a", encoding="utf-8") as source:
         source.write(damage)
+    long_installed(folder)
     assert _blocked(node, tmp_path, "audit", HARMLESS, monkeypatch=monkeypatch) == {HARMLESS: refused}
 
 

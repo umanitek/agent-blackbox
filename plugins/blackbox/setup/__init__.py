@@ -25,9 +25,12 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 from ..kernel import constants, engine_link
 from . import installed_node
@@ -134,6 +137,22 @@ def inherited_fds(environ: dict[str, str]) -> tuple[int, ...]:
     return (int(named),)
 
 
+@contextmanager
+def _ctrl_c_is_the_installers() -> Iterator[None]:
+    """While the installer runs, Ctrl+C is its to answer: the terminal sends it to both, the installer puts the machine back and
+    ends, and setup waits for that. WHY (BB-INSTALL-012): Python kills the program it waits for 0.25 s after Ctrl+C, in the middle
+    of that rollback. A handler that does nothing, not "ignore": the installer would inherit that and never hear Ctrl+C."""
+    try:
+        before = signal.signal(signal.SIGINT, lambda _number, _frame: None)
+    except ValueError:   # not the main thread: Ctrl+C is not raised here
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     """Run the installer in setup-only mode; its exit code is this command's."""
     from .agent_home import BEFORE_ENV, agent_home, person_entries
@@ -163,8 +182,9 @@ def cmd_setup(args: argparse.Namespace) -> int:
     # The installer asks its questions on the terminal itself (/dev/tty), never on stdin.
     protect = getattr(args, "setup_protect_new_agents", None)
     env = {**setup_environment(protect_new_agents=protect, node=node), BEFORE_ENV: "\n".join(before)}
-    completed = subprocess.run(   # health: allow HX006 -- the installer IS the setup: it ends by itself (rollback on failure, no sync wait)
-        _installer_command(store), env=env, stdin=subprocess.DEVNULL, check=False, pass_fds=inherited_fds(env))
+    with _ctrl_c_is_the_installers():
+        completed = subprocess.run(   # health: allow HX006 -- the installer IS the setup: it ends by itself (rollback on failure, no sync wait)
+            _installer_command(store), env=env, stdin=subprocess.DEVNULL, check=False, pass_fds=inherited_fds(env))
     return completed.returncode
 
 

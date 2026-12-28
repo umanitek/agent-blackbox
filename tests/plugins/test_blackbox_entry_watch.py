@@ -262,7 +262,7 @@ def test_the_choice_is_on_record_before_the_entry_goes(machine, kind, monkeypatc
         module, writer = load_blackbox("kernel.protection_stop.command_only"), "keep"
         written = machine.homes[kind]
     else:
-        module, writer = load_blackbox("attach.openclaw_bridge").yaml_files, "atomic_write"
+        module, writer = load_blackbox("attach.openclaw_bridge"), "replace_as_read"
         written = machine.files[kind]
     real = getattr(module, writer)
 

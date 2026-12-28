@@ -15,7 +15,7 @@ from ....kernel import action_context
 from ....kernel.agent_hosts import NOT_VERIFIED
 from ....kernel.config import Mode
 from .. import late_calls
-from ..late_calls.answered import forget_answer
+from ..late_calls.answered import call_of, forget_answer
 
 if TYPE_CHECKING:
     from .. import events
@@ -68,8 +68,8 @@ def judged_again(entry: dict[str, Any], refused: bool, waited: bool = False) -> 
     if held is not None:
         return held
     answer, judged = _judged_in(mode, body)
-    if judged is not None and not own:
-        forget_answer(judged.session, (event["tool_call_id"], event["event"]))
+    if judged is not None and not own and (call := call_of(event)):
+        forget_answer(judged.session, call)
     if judged is None and own and refused and answer.get("decision") != "block":
         judged = _judged_apart(mode, body, event)
     if judged is not None and refused:

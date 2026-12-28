@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..kernel import constants, engine_link
-from ..kernel.bounded_files import atomic_write, narrow_mode
+from ..kernel.bounded_files import atomic_write, maybe_unfinished, narrow_mode
 from .. import audit
 from ..kernel.config import hook_payload_limit_mb, load_blackbox_config
 from . import hermes_sessions, judge_python, launcher, owners, process_facts, profiles, prompt_text, tracking, versions
@@ -94,17 +94,19 @@ def _home() -> Path:
 
 #: The runner and the modules it imports, copied together; per OS (``sys.platform``), the lookup it proves the dashboard
 #: with (DEC-176), copied beside it as ``identity.LOOKUP_FILE`` (an OS not named is not checked; the status page says so).
-RUNNER_FILES = ("runner.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py", "verdict_here.py")
-_RUNNER_SOURCES = {"verdict_here.py": "asked/verdict_here.py"}   # where a file lies in ``protect`` when not by its own name
+RUNNER_FILES = ("runner.py", "upgrade_window.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py", "verdict_here.py")
+_RUNNER_SOURCES = {"verdict_here.py": "asked/verdict_here.py", "upgrade_window.py": "../../kernel/upgrade_window/__init__.py"}   # where a file lies in ``protect`` when not by its own name
 RUNNER_LOOKUPS = LOOKUP_SOURCES   # the runner's own definition (protect.identity), which it reads standing alone; modes: runner_record
 
 
 def install_runner() -> Path:
     """The runner, its siblings, this OS's lookup and judge-here, in the runner's folder (every hooked install, the engine's
-    look); :mod:`.launcher` writes the launcher there. Every write lands by rename: a hook may be starting (LES-167)."""
+    look); :mod:`.launcher` writes the launcher there. Every write lands by rename: a hook may be starting (LES-167); the
+    runner last, for its siblings still serve the runner of 1.9.2 (a test holds the names)."""
     folder, lookup = constants.blackbox_home() / "agent-hooks", RUNNER_LOOKUPS.get(sys.platform)
     narrow_mode(folder, runner_record.FOLDER_MODE, make=True)
-    for source_name, name in [(_RUNNER_SOURCES.get(name, name), name) for name in RUNNER_FILES] + ([(lookup, LOOKUP_FILE)] if lookup else []):
+    siblings = [(_RUNNER_SOURCES.get(name, name), name) for name in RUNNER_FILES[1:]] + ([(lookup, LOOKUP_FILE)] if lookup else [])
+    for source_name, name in (*siblings, (RUNNER_FILES[0], RUNNER_FILES[0])):
         data, target = (Path(__file__).with_name("protect") / source_name).read_bytes(), folder / name
         if not target.is_file() or target.read_bytes() != data:
             atomic_write(target, data, mode=runner_record.FILE_MODE)   # by rename: a hook starting now reads a whole file
@@ -162,6 +164,8 @@ def _variants(host: Host) -> list[Host]:
 def install(host: Host) -> config_edit.EditResult:
     """Install Blackbox's hooks for *host* (one config home) and remember what was written, so the
     hook watch (:func:`keep_hooks`) tells Blackbox's own install from a change made outside it."""
+    if _emptied(host):
+        return config_edit.EditResult(False, str(host.config_path(_home())), EMPTIED)
     invocations = _invocations(host)
     if host.style in _OWN_FILE_STYLES:
         result = own_files.install(host, _home(), invocations)
@@ -169,6 +173,15 @@ def install(host: Host) -> config_edit.EditResult:
         result = config_edit.install(host, _home(), {event: command for event, (_argv, command) in invocations.items()})
     _remember(host)
     return result
+
+
+#: Why Blackbox's hooks were not put into a config found empty (:func:`_emptied`).
+EMPTIED = "the config file is empty now: another program may be writing it. Try again in a moment"
+
+
+def _emptied(host: Host) -> bool:
+    """Whether *host*'s config, which Blackbox's hooks were in, was just emptied: no proof that anybody took them out."""
+    return host.style not in _OWN_FILE_STYLES and bool(hook_watch.known(_watch_key(host))) and maybe_unfinished(host.config_path(_home()))
 
 
 def _watch_key(host: Host) -> str:
@@ -244,7 +257,7 @@ def keep_hooks() -> list[dict[str, Any]]:
                     hook_watch.remember(key, now)   # adopted: installed by a Blackbox before this watch
                 continue
             lost = hook_watch.changed(key, now) or hook_watch.cut_off(variant, _home())   # a cut-off wait: not in the fingerprint
-            if not lost:
+            if not lost or _emptied(variant):
                 continue
             restored, moved = _put_back(variant, lost)
             if not restored:

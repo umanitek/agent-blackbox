@@ -36,7 +36,9 @@ pytestmark = pytest.mark.skipif(PWSH is None, reason="PowerShell (pwsh) is not i
 def _function(name: str) -> str:
     """The function's text; one holding a here-string (an embedded Python writer, whose own lines
     may start with "}") ends at the first closing brace after the here-string."""
-    start = TEXT.index(f"\nfunction {name} ") + 1
+    found = re.search(rf"^function {re.escape(name)}(?![\w-])", TEXT, re.MULTILINE)
+    assert found is not None, name
+    start = found.start()
     one_line = re.match(rf"function {re.escape(name)}\b[^\n]*\}}\n", TEXT[start:])
     if one_line:
         return one_line.group(0)
@@ -142,6 +144,7 @@ def _write_config(tmp_path: Path, dkg_home: Path, busy: list[int], store_url: st
         f"$script:Busy = @({', '.join(map(str, busy))})",
         "function Test-PortInUse { param([int]$Port) return $script:Busy -contains $Port }",
         _setting("OxigraphFirstPort"), _setting("OxigraphLastPort"), _function("Select-BlackboxOxigraphPort"),
+        _function("Stop-UnreadableSettings"), _function("Invoke-SettingsPython"),
         _function("Ensure-BlackboxDkgConfig"), "Ensure-BlackboxDkgConfig"])
 
 

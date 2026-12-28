@@ -14,8 +14,9 @@ The rule, in one place:
 * every AUTOMATIC sweep skips listed targets (:func:`is_declined`); an explicit command does not.
 
 Stored as ``$BLACKBOX_HOME/attach_declined.json`` (``{"targets": ["hermes:/path", …]}``), written
-atomically. Fail-open: an unreadable file reads as "nothing declined" and is logged once — the
-worst case is the old behaviour (a re-attach), never an agent left unprotected by mistake.
+atomically. Fail-open: an unreadable file reads as "nothing declined" and is logged — the worst case
+is a re-attach, never an agent left unprotected by mistake. It is never written over: a file that can not
+be read now stays, and a damaged one is kept beside the new one (``attach_declined.json.damaged``).
 
 Pattern: Global Object (one module-level store; one lock serialises this process's
 read-modify-write; a write from another process between our read and write can lose one entry,
@@ -76,17 +77,36 @@ def _path() -> Path:
     return constants.blackbox_home() / FILE_NAME
 
 
-def _read() -> set[str]:
+def _load() -> set[str]:
+    """The recorded targets; OSError when the file can not be read, ValueError when it holds no list of them."""
     try:
         data = json.loads(_path().read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return set()
+    targets = data.get("targets") if isinstance(data, dict) else None
+    if not isinstance(targets, list):
+        raise ValueError(f"{FILE_NAME} holds no list of targets")
+    return {item for item in targets if isinstance(item, str)}
+
+
+def _read() -> set[str]:
+    try:
+        return _load()
     except (OSError, ValueError):
         logger.warning("blackbox.attach: %s could not be read; treating no agent as switched off", FILE_NAME,
                        exc_info=True)
         return set()
-    targets = data.get("targets") if isinstance(data, dict) else None
-    return {str(item) for item in targets} if isinstance(targets, list) else set()
+
+
+def _read_to_change() -> set[str]:
+    """The recorded targets, for a write over them: OSError when they can not be read now; a damaged file is set aside."""
+    try:
+        return _load()
+    except ValueError:
+        path = _path()
+        path.replace(path.with_name(FILE_NAME + ".damaged"))
+        logger.warning("blackbox.attach: %s was damaged; it is kept as %s.damaged", FILE_NAME, FILE_NAME)
+        return set()
 
 
 def _write(keys: set[str]) -> None:
@@ -105,12 +125,11 @@ def _change(kind: str, target: str | Path, *, present: bool) -> None:
     """Record (*present*) or forget the operator's switch-off. Logged, never raised, on a write error."""
     spellings = _keys(kind, target)
     with _lock:
-        keys = _read()
-        if bool(spellings & keys) == present:
+        if bool(spellings & _read()) == present:
             return
-        keys = keys | {key(kind, target)} if present else keys - spellings
         try:
-            _write(keys)
+            keys = _read_to_change()
+            _write(keys | {key(kind, target)} if present else keys - spellings)
         except OSError:
             logger.warning("blackbox.attach: could not save %s", FILE_NAME, exc_info=True)
 

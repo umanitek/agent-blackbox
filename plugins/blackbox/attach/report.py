@@ -19,7 +19,8 @@ class AttachReport(TypedDict, total=False):
     operation finished; False with ``error`` when it failed open), ``already`` (nothing to do),
     ``dry_run``. Attach: ``protected`` (Blackbox loads there now), ``changed`` (anything was
     written — what auto-attach audits; every kind sets it), ``enabled`` (it was off in the agent's settings as this
-    attach read them, and was switched on). Hermes attach: ``copied`` (the plugin files). Hermes refresh: ``source`` (the folder copied
+    attach read them, and was switched on). Hermes attach: ``copied`` (the plugin files),
+    ``settings`` (another program had lost Blackbox's settings: "back", or "gone" when no copy was kept). Hermes refresh: ``source`` (the folder copied
     from), ``copied``, ``matches`` (the copy on disk equals the source). Hermes detach: ``disabled``, ``removed`` (files
     deleted). OpenClaw: ``config_path`` (the config file), ``backed_up`` (a copy of it was kept), ``version`` /
     ``unsupported`` (the OpenClaw found), ``note`` (said to the operator, e.g. comments not kept).
@@ -37,6 +38,7 @@ class AttachReport(TypedDict, total=False):
     source: str
     matches: bool
     enabled: bool
+    settings: str
     disabled: bool
     removed: bool
     config_path: str

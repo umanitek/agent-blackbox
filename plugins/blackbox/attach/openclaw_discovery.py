@@ -135,3 +135,21 @@ def loads_blackbox(data: dict[str, Any]) -> bool:
 def _openclaw_version(data: dict[str, Any]) -> Optional[tuple]:
     meta = data.get("meta")
     return _calendar_version(meta.get("lastTouchedVersion")) if isinstance(meta, dict) else None
+
+
+#: What the person can set in OpenClaw's own settings alone (``openclaw.plugin.json``): Blackbox's settings have no such
+#: key, so every upgrade that wrote the entry anew dropped the person's choice.
+SET_THERE_ONLY = ("syncInterval", "discover", "osvLookup", "detection")
+
+
+def kept_entry(now: Any, wanted: dict[str, Any], *, guessed: bool) -> dict[str, Any]:
+    """*wanted*, the entry an attach writes, with what the person set in *now*, the entry that is there. *guessed*:
+    Blackbox's own settings could not be read, so *wanted* holds defaults; they never replace an entry (Block became
+    Audit), and fill in for a missing one only."""
+    if not isinstance(now, dict):
+        return wanted
+    theirs = now.get("config")
+    if guessed and isinstance(theirs, dict):
+        return {**wanted, "config": theirs}
+    own = {key: theirs[key] for key in SET_THERE_ONLY if key in theirs} if isinstance(theirs, dict) else {}
+    return {**wanted, "config": {**wanted["config"], **own}}

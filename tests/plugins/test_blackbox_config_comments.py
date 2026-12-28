@@ -65,12 +65,8 @@ def _function(name: str) -> str:
     return match["body"]
 
 
-def test_the_installers_mode_writer_keeps_the_users_comments(tmp_path):
+def _write_mode(tmp_path, home):
     """write_blackbox_mode run for real, with this repository's Hermes (hermes_yaml) as its Python."""
-    home = tmp_path / "hermes"
-    home.mkdir()
-    cfg = home / "config.yaml"
-    cfg.write_text(DESKTOP_LIKE, encoding="utf-8")
     venv_bin = tmp_path / "venv" / "bin"
     venv_bin.mkdir(parents=True)
     python = venv_bin / "python"
@@ -78,6 +74,10 @@ def test_the_installers_mode_writer_keeps_the_users_comments(tmp_path):
                       encoding="utf-8")
     python.chmod(0o755)
     script = f"""set -euo pipefail
+own_settings_write() {{ "$@"; }}
+edit_hermes_settings() {{
+{_function("edit_hermes_settings")}
+}}
 write_blackbox_mode() {{
 {_function("write_blackbox_mode")}
 }}
@@ -87,13 +87,61 @@ write_blackbox_mode block
 """
     run = tmp_path / "run.sh"
     run.write_text(script, encoding="utf-8")
-    result = subprocess.run(["bash", str(run)], capture_output=True, text=True, check=False,
-                            env={**os.environ, "PATH": f"{venv_bin}:/usr/bin:/bin"})
+    return subprocess.run(["bash", str(run)], capture_output=True, text=True, check=False,
+                          env={**os.environ, "PATH": f"{venv_bin}:/usr/bin:/bin"})
+
+
+def _home(tmp_path):
+    home = tmp_path / "hermes"
+    home.mkdir()
+    (home / "config.yaml").write_text(DESKTOP_LIKE, encoding="utf-8")
+    return home, home / "config.yaml"
+
+
+def test_the_installers_mode_writer_keeps_the_users_comments(tmp_path):
+    home, cfg = _home(tmp_path)
+    result = _write_mode(tmp_path, home)
 
     assert result.returncode == 0, result.stdout + result.stderr
     after = cfg.read_text(encoding="utf-8")
     assert _comments(after) == _comments(DESKTOP_LIKE)
     assert yaml_files.load_yaml(cfg)["plugins"]["entries"]["blackbox"]["mode"] == "block"
+
+
+def test_the_installers_mode_writer_never_leaves_the_file_empty_and_keeps_its_bits_and_link(tmp_path):
+    """Another program that has the file open reads the old settings whole: the new ones came by a rename (an upgrade that
+    emptied the file for a moment lost everything the person had set, 2026-12-27)."""
+    home, cfg = _home(tmp_path)
+    real = tmp_path / "dotfiles.yaml"
+    cfg.rename(real)
+    real.chmod(0o600)
+    cfg.symlink_to(real)
+    with open(real, encoding="utf-8") as open_before:
+        assert _write_mode(tmp_path, home).returncode == 0
+        assert open_before.read() == DESKTOP_LIKE
+    assert cfg.is_symlink() and real.stat().st_mode & 0o777 == 0o600
+    assert yaml_files.load_yaml(real)["plugins"]["entries"]["blackbox"]["mode"] == "block"
+    assert sorted(path.name for path in tmp_path.iterdir() if "blackbox-new" in path.name) == []
+
+
+def test_the_shell_installer_opens_no_config_in_place():
+    text = INSTALL_SH.read_text(encoding="utf-8")
+    assert 'open(cfg_path, "w"' not in text and text.count("os.replace(new_path, real_path)") == 2
+
+
+def test_a_rolled_back_file_is_renamed_into_place(tmp_path):
+    folder = tmp_path / "home"
+    folder.mkdir()
+    path, copy = folder / "config.yaml", tmp_path / "saved"
+    path.write_text("half new\n", encoding="utf-8")
+    copy.write_text(DESKTOP_LIKE, encoding="utf-8")
+    script = tmp_path / "run.sh"
+    script.write_text(f"warn() {{ :; }}\nrollback_put_back() {{\n{_function('rollback_put_back')}}}\n"
+                      f"rollback_put_back {shlex.quote(str(path))} {shlex.quote(str(copy))}\n", encoding="utf-8")
+    with open(path, encoding="utf-8") as open_before:
+        subprocess.run(["bash", str(script)], check=True)
+        assert open_before.read() == "half new\n"
+    assert path.read_text(encoding="utf-8") == DESKTOP_LIKE and list(folder.iterdir()) == [path]
 
 
 def test_every_installer_config_writer_uses_the_roundtrip_editor():

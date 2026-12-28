@@ -173,8 +173,9 @@ def _blackbox_entry() -> dict[str, Any]:
 
 #: What a status route says for the mode before the saved settings were ever read in this process.
 MODE_STARTING = "starting"
-#: Why the saved settings were never readable here, in plain words ("" once read, and while no read failed: starting).
-settings_unread_reason = saved_entry.unread_reason
+#: Why the saved settings were never readable here ("" once read, and while no read failed: starting); whether an entry stands for such.
+settings_unread_reason, settings_could_not_tell = saved_entry.unread_reason, saved_entry.could_not_tell
+put_back_lost_settings, SETTINGS_BACK, SETTINGS_GONE = saved_entry.put_back_lost, saved_entry.SETTINGS_BACK, saved_entry.SETTINGS_GONE
 
 
 def settings_known() -> bool:
@@ -187,8 +188,7 @@ def mode_answer(cfg: BlackboxConfig) -> str:
     return cfg.mode if settings_known() else MODE_STARTING
 
 
-#: The separate community graph's settings (2026-10-12 to 2026-10-16), config keys and environment
-#: variables: ignored since there is one graph, and said so once per process.
+#: The separate community graph's settings (2026-10-12 to 2026-10-16): ignored since there is one graph, said once per process.
 _RETIRED_COMMUNITY_SETTINGS = frozenset({"community_graph_id", "community_graph_peer_id",
                                          "BLACKBOX_COMMUNITY_GRAPH_ID", "BLACKBOX_COMMUNITY_GRAPH_PEER_ID"})
 _retired_settings_noted: set[str] = set()

@@ -22,11 +22,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ...kernel import constants, engine_link
+from ...kernel import constants, engine_link, upgrade_window
 from ...kernel.agent_hosts import runner_record
 from ...kernel.bounded_files import atomic_write, narrow_mode
 from .. import judge_python
-from ..protect.answers import BEGUN, say_begun
 from . import mark
 
 logger = logging.getLogger(__name__)
@@ -49,12 +48,13 @@ def write() -> Path:
     The runner's local judgement reads config through the plugin's YAML library, so the launcher tries first the
     interpreters of the Pythons proven to import it (:func:`pythons`), always ``-I -S`` (no environment variable, ``.pth``
     or ``pyvenv.cfg`` runs code in it), then the newest Hermes environment, and lets the agent go on (exit 0) when none
-    runs it — leaving a mark that becomes a HIGH finding (:mod:`.unchecked`, FIX-0561).
+    runs it — leaving a mark that becomes a HIGH finding (:mod:`.unchecked`, FIX-0561). While the installer holds its lock
+    a tool call is refused instead (``kernel.upgrade_window``).
 
     WHY a child that says it began, and not ``exec``: a Python can be there and not start (an update cut short: a missing
     library or standard library, an empty file). ``exec`` ended the script on it, unsaid, before a good one named after it.
     An exit code can not tell (measured: a half-removed Python ends 1 as a crashed hook does, an empty file 0), so the
-    runner says it began (``answers.say_begun``) before it reads the call; one that did not begin has read nothing, and
+    runner says it began (``upgrade_window.say_begun``) before it reads the call; one that did not begin has read nothing, and
     the next Python gets the whole call. A call whose first Python runs still starts one Python.
 
     WHY the runner's own text is asked before the next Python: after a rollback an older runner, which never says it
@@ -62,6 +62,7 @@ def write() -> Path:
     put "allowed" over its refusal."""
     target = path()
     hermes_envs = shlex.quote(str(constants.hermes_root())) + "/installs/*/environments/*/venv/bin/python3"
+    lock = shlex.quote(str(constants.blackbox_home() / upgrade_window.LOCK_NAME))
     first = " ".join(shlex.quote(python) for python in pythons())
     text = (
         "#!/bin/sh\n"
@@ -69,10 +70,12 @@ def write() -> Path:
         "exec 4>&1\n"
         f"{_NAMED}{first}{_NEWEST} -t {hermes_envs} 2>/dev/null); do\n"
         '    [ -f "$py" ] && [ -x "$py" ] || continue\n'
-        f'    begun=$({BEGUN}=3 "$py" -I -S "$@" 3>&1 >&4 4>&-); code=$?\n'
+        f'    begun=$({upgrade_window.BEGUN}=3 "$py" -I -S "$@" 3>&1 >&4 4>&-); code=$?\n'
         '    [ -n "$begun" ] && exit "$code"\n'
-        f'    [ -f "$1" ] && ! grep -q {say_begun.__name__} "$1" && exit "$code"   # an older runner: never says it\n'
+        f'    [ -f "$1" ] && ! grep -q {upgrade_window.say_begun.__name__} "$1" && exit "$code"   # an older runner: never says it\n'
         "done\n"
+        f'[ "$3" = pre_tool ] && [ -n "$(find {lock} -prune -mmin -{int(upgrade_window.LOCK_COUNTS_SECONDS // 60)} 2>/dev/null)" ] && {{\n'
+        f"    echo {shlex.quote(upgrade_window.BEING_UPDATED)} >&2; exit 2; }}   # the Pythons themselves are being replaced\n"
         f"{mark.shell_lines()}"
         "exit 0   # no Python left: the agent goes on (fail-open), and the next hook watch says so\n"
     )
@@ -125,7 +128,7 @@ def python_that_runs() -> str:
 def _runs(python: str, runner: str) -> bool:
     try:
         done = subprocess.run([python, "-I", "-S", "-B", runner], stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=START_SECONDS, check=False, env={**os.environ, BEGUN: ""})
+                              timeout=START_SECONDS, check=False, env={**os.environ, upgrade_window.BEGUN: ""})
     except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 0

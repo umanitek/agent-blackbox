@@ -165,6 +165,7 @@ print_sharing_notice() {{ echo "(sharing notice)"; }}
 blackbox_store_description() {{ echo oxigraph; }}
 read_blackbox_mode() {{ echo audit; }}
 saved_auto_attach() {{ echo false; }}
+own_settings_write() {{ "$@"; }}
 REPO_URL=https://example.invalid/agent-blackbox.git
 BLACKBOX_DKG_DAEMON_URL=http://127.0.0.1:9
 HERMES_BIN={shlex.quote(str(machine['hermes']))}

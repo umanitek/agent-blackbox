@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from plugins.blackbox import audit
+from plugins.blackbox.kernel import upgrade_window
 from plugins.blackbox.notify import wording
 from plugins.blackbox.shields import files
 from plugins.blackbox.shields.files import protect, refusals
@@ -122,6 +123,7 @@ def test_a_prompt_that_names_a_protected_item_is_said_as_the_prompt(tmp_path):
 def test_the_hook_writes_no_python_cache_from_inside_the_sandbox(tmp_path, inside):
     folder = tmp_path / "agent-hooks"
     shutil.copytree(HOOKS, folder, ignore=shutil.ignore_patterns("__pycache__", "platform"))
+    shutil.copy(upgrade_window.__file__, folder / "upgrade_window.py")   # as installed: the runner's first import
     folder.chmod(0o555 if inside else 0o755)   # what a process inside the sandbox meets: the hook's folder is closed to writes
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     subprocess.run([sys.executable, "-I", "-S", str(folder / "runner.py"), "claude-code", "session_start", "http://127.0.0.1:9"],

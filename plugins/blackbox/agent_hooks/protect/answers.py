@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import json
 import os
+import select
+import struct
+import time
 
 #: The agents whose hook after a tool REPLACES its output with the reason (:func:`post_output`). Every other agent's model
 #: sees the output all the same, so a refusal there is recorded and explained as a warning, never as a block (BB-184).
@@ -38,16 +41,34 @@ def note_signature(key: str, entry: dict) -> str:
     return hmac.new(key.encode("utf-8"), json.dumps(said, sort_keys=True).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-#: Set by the hook launcher (``agent_hooks.launcher``) for the runner it starts.
-BEGUN = "BLACKBOX_HOOK_BEGUN"
+#: What the fork sends before its answer: exit code, length of stdout, length of stderr.
+HEAD = struct.Struct(">iII")
 
 
-def say_begun() -> None:
-    """Tell the hook launcher that this Python runs the hook, before the call is read: until then it may try another one.
-    It names the open file it listens on in :data:`BEGUN`; nothing is written when something else started this script."""
-    if os.environ.pop(BEGUN, "") == "3":
-        os.write(3, b"1")
-        os.close(3)   # the launcher waits for its end: nothing started from here may hold it
+def send(stream: int, data: bytes) -> None:
+    while data:
+        try:
+            data = data[os.write(stream, data):]
+        except OSError:
+            return   # nobody reads it any more
+
+
+def whole_answer(reader: int, deadline: float) -> tuple[tuple[int, str, str] | None, bool]:
+    """The fork's answer (None when it sent none whole), and whether *deadline* came first."""
+    data, wanted = b"", HEAD.size
+    while len(data) < wanted:
+        ready, _, _ = select.select([reader], [], [], max(0.0, deadline - time.time()))
+        if not ready:
+            return None, True
+        chunk = os.read(reader, 65536)
+        if not chunk:
+            return None, False
+        data += chunk
+        if len(data) >= HEAD.size:
+            wanted = HEAD.size + sum(HEAD.unpack(data[:HEAD.size])[1:])
+    code, out, _err = HEAD.unpack(data[:HEAD.size])
+    text = data[HEAD.size:wanted]
+    return (code, text[:out].decode("utf-8", "replace"), text[out:].decode("utf-8", "replace")), False
 
 
 def deny_output(agent: str, reason: str) -> tuple[str, int]:

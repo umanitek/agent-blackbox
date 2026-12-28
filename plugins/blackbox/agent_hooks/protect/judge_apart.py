@@ -27,63 +27,42 @@ import json
 import os
 import select
 import signal
-import struct
 import subprocess
 import sys
 import threading
 import time
 
+if __package__:
+    from .answers import HEAD, send, whole_answer
+else:   # beside the copied runner, or run by it as a script (-I: its own folder is put first by hand)
+    _HERE = os.path.dirname(os.path.abspath(__file__))
+    if _HERE not in sys.path:
+        sys.path.insert(0, _HERE)
+    sys.dont_write_bytecode = not os.access(_HERE, os.W_OK)   # as in runner.py; the sandbox closes the plugin's folder with it
+    from answers import HEAD, send, whole_answer
+    import identity
+    process_age = identity.process_age   # 1.9.2's runner.py asks this file for it: an upgrade puts them side by side
+
 READY, BROKEN = b"ready", b"broken"
+#: How many fresh processes load the plugin before it is called broken (:func:`judge_apart`), and what is said then.
+LOADS = 2
+#: ``upgrade_window.Changed`` by name: that file may not be there for an agent whose sandbox is older.
+CHANGED = "Changed"
+UNCHECKED = "Blackbox: its plugin could not be loaded, or does not work; this was not checked.\n"
+#: What a load and a judgement take on a slow computer: waiting for an upgrade's writer leaves them this much.
+LOAD_SECONDS = 3.0
 #: The runner's last argument when it is run without the frame (by :func:`again`).
 UNFRAMED = "--unframed"
 #: How long past the budget the frame waits for its fork: the fork refuses in better words, and keeps more, by itself.
 FRAME_GRACE_SECONDS = 0.7
 #: How long past the budget a process of the runner may live before the system ends it.
 ENDS_AFTER_SECONDS = 4
-#: What the fork sends before its answer: exit code, length of stdout, length of stderr.
-_HEAD = struct.Struct(">iII")
 #: How each process here is started: isolated, and writing no Python cache where the runner found it may not (BB-226).
 _PYTHON = (sys.executable, "-I", "-S", *(("-B",) if sys.dont_write_bytecode else ()))
 #: The most of an answer read (an answer is a decision and a short message).
 MAX_ANSWER_BYTES = 256 * 1024
 #: What the agent is told when the judgement ended without an answer.
 ENDED = "Blackbox could not finish checking this action, so it was refused. Try a simpler or shorter form of it."
-
-
-#: The kernel's record of this process (its start time, field 22) and the time since boot, where the
-#: system keeps them as files (Linux); elsewhere the budget counts from the runner's own start.
-_SELF_STAT, _UPTIME = "/proc/self/stat", "/proc/uptime"
-
-
-def process_age() -> float:
-    """Seconds since this process started (0.0 where that can not be read). WHY (bb-l7-u24, load
-    10): the interpreter's own start took up to 5 s there, and the agent's 10 s wait began before
-    it — a budget counted from ``main()`` answered at 11.8 s, after the agent had stopped waiting."""
-    if sys.platform == "darwin":
-        return _age_on_a_mac()
-    try:
-        with open(_SELF_STAT, "rb") as handle:
-            fields = handle.read(4096).rsplit(b")", 1)[1].split()
-        with open(_UPTIME, "rb") as handle:
-            up = float(handle.read(256).split()[0])
-        return max(0.0, up - int(fields[19]) / os.sysconf("SC_CLK_TCK"))
-    except (OSError, ValueError, IndexError):
-        return 0.0
-
-
-def _age_on_a_mac() -> float:
-    """Seconds since this process started, from the kernel's record of it (``sysctl kern.proc.pid``)."""
-    try:
-        import ctypes
-        record, size = ctypes.create_string_buffer(1024), ctypes.c_size_t(1024)
-        asked = (ctypes.c_int * 4)(1, 14, 1, os.getpid())   # CTL_KERN, KERN_PROC, KERN_PROC_PID
-        if ctypes.CDLL(None).sysctl(asked, 4, record, ctypes.byref(size), None, 0) != 0:
-            return 0.0
-        seconds, micros = struct.unpack_from("@qi", record.raw)   # the record opens with the start time
-        age = time.time() - seconds - micros / 1e6
-        return age if 0.0 <= age < 86400 else 0.0
-    except (OSError, ValueError, ImportError, AttributeError, struct.error):
-        return 0.0
 
 
 def possible() -> bool:
@@ -123,7 +102,7 @@ def framed(argv: list, started: float, decide, keep, refusal, rerun=None) -> Non
         if not fork:
             _worked(writer, argv, raw, started, decide, keep)   # never returns
         os.close(writer)
-        found, timed_out = _whole_answer(reader, deadline)
+        found, timed_out = whole_answer(reader, deadline)
         if found is None and not timed_out and _crashed(fork):
             found = (rerun or again)(argv, raw, deadline)
         if found is not None:
@@ -185,7 +164,7 @@ def again(argv: list, raw: bytes, deadline: float, tell=None) -> tuple[int, str,
     answered = run(raw)
     if answered != _CRASHED:
         return answered if isinstance(answered, tuple) else None
-    if run(b"{}") != _CRASHED:
+    if run(b"{}") != _CRASHED or upgrading():
         return None
     try:   # *tell* never raises (False when not told)
         if not (tell and tell(argv, BROKEN_HERE, min(deadline, time.time() + TELL_SECONDS))):
@@ -238,14 +217,6 @@ def _told_directly(here, why: str) -> bool:
     return os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
 
 
-def send(stream: int, data: bytes) -> None:
-    while data:
-        try:
-            data = data[os.write(stream, data):]
-        except OSError:
-            return   # nobody reads it any more
-
-
 def _worked(writer: int, argv: list, raw: bytes, started: float, decide, keep) -> None:
     """The fork: the answer to the frame in one piece, then what is left to record."""
     try:
@@ -253,7 +224,7 @@ def _worked(writer: int, argv: list, raw: bytes, started: float, decide, keep) -
         ends_by(started + BUDGET_SECONDS)
         said = decide(argv, raw, started)
         out, err = said.out.encode("utf-8", "replace"), said.err.encode("utf-8", "replace")
-        send(writer, _HEAD.pack(said.code, len(out), len(err)) + out + err)
+        send(writer, HEAD.pack(said.code, len(out), len(err)) + out + err)
         os.close(writer)
         _let_go(RECORD_SECONDS)
         if said.body:
@@ -262,44 +233,45 @@ def _worked(writer: int, argv: list, raw: bytes, started: float, decide, keep) -
         os._exit(0)
 
 
-def _whole_answer(reader: int, deadline: float) -> tuple[tuple[int, str, str] | None, bool]:
-    """The fork's answer (None when it sent none whole), and whether *deadline* came first."""
-    data, wanted = b"", _HEAD.size
-    while len(data) < wanted:
-        ready, _, _ = select.select([reader], [], [], max(0.0, deadline - time.time()))
-        if not ready:
-            return None, True
-        chunk = os.read(reader, 65536)
-        if not chunk:
-            return None, False
-        data += chunk
-        if len(data) >= _HEAD.size:
-            wanted = _HEAD.size + sum(_HEAD.unpack(data[:_HEAD.size])[1:])
-    code, out, _err = _HEAD.unpack(data[:_HEAD.size])
-    text = data[_HEAD.size:wanted]
-    return (code, text[:out].decode("utf-8", "replace"), text[out:].decode("utf-8", "replace")), False
-
-
 def judge_apart(event: str, body: dict, deadline: float):
     """:func:`judge_here.judge_here` in a process of its own, answered by *deadline* whatever it does. Raises OSError
-    when no process can be started (``runner.decide`` then refuses a tool call)."""
+    when no process can be started (``runner.decide`` then refuses a tool call). WHY broken only when a second, fresh
+    process says so too, and no upgrade is under way: a load that meets one is half old, half new."""
     from judge_here import NOT_CHECKED_IN_TIME, Verdict
     raw = json.dumps(body, ensure_ascii=False).encode("utf-8", "surrogatepass")
-    child = subprocess.Popen([*_PYTHON, os.path.abspath(__file__), str(deadline)], stdin=subprocess.PIPE,  # health: allow HX011 -- our own file, the running interpreter
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    threading.Thread(target=_feed, args=(child.stdin, raw), daemon=True).start()   # health: allow HX012 -- stdlib-only runner: no profile scope to carry
-    lines, late = _lines(child.stdout.fileno(), deadline)
-    answer = _answer(lines)
+    for _load in range(LOADS):
+        lines, late = _one_judgement(raw, deadline)
+        answer = _answer(lines)
+        if lines[:1] != [BROKEN] and not (answer and answer.get("broken")):
+            break
+    else:
+        return Verdict(_unchecked(event, bool(answer and answer.get("changed"))), unrecorded=True)
     if answer is not None:
         return Verdict(answer["answer"], unrecorded=not answer.get("recorded"))
-    child.kill()
-    if lines[:1] == [BROKEN]:
-        sys.stderr.write("Blackbox: its plugin could not be loaded; this was not checked.\n")
-        return Verdict({}, unrecorded=True)   # broken Blackbox: fail open
     sys.stderr.write("Blackbox: the check did not finish in time on this computer.\n" if late else "Blackbox: the check ended without an answer.\n")
     if event != "pre_tool":
         return Verdict({}, late=late, unrecorded=True)
     return Verdict({"decision": "block", "message": NOT_CHECKED_IN_TIME if late else ENDED}, late=late, unrecorded=True)
+
+
+def _unchecked(event: str, changed: bool = False) -> dict:
+    """The answer to an event Blackbox could not judge: a tool call is refused while an upgrade is under way (*changed*:
+    the judgement saw it happen); anything else passes, and says so (broken Blackbox: fail open)."""
+    if event == "pre_tool" and (changed or upgrading()):
+        return {"decision": "block", "message": _window().BEING_UPDATED}
+    sys.stderr.write(UNCHECKED)
+    return {}
+
+
+def _one_judgement(raw: bytes, deadline: float) -> tuple[list, bool]:
+    """What one fresh judgement process says of the event *raw* (:func:`_lines`); it is ended when that is no answer."""
+    child = subprocess.Popen([*_PYTHON, os.path.abspath(__file__), str(deadline)], stdin=subprocess.PIPE,  # health: allow HX011 -- our own file, the running interpreter
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    threading.Thread(target=_feed, args=(child.stdin, raw), daemon=True).start()   # health: allow HX012 -- stdlib-only runner: no profile scope to carry
+    lines, late = _lines(child.stdout.fileno(), deadline)
+    if _answer(lines) is None:
+        child.kill()
+    return lines, late
 
 
 def _feed(stdin, raw: bytes) -> None:
@@ -351,10 +323,39 @@ def judge_on_a_thread(event: str, body: dict, deadline: float):
         sys.stderr.write("Blackbox: the check did not finish in time on this computer.\n")
         refusal = {"decision": "block", "message": judge_here.NOT_CHECKED_IN_TIME} if event == "pre_tool" else {}
         return judge_here.Verdict(refusal, late=True, unrecorded=True)
-    if isinstance(outcome[0], BaseException):
-        return judge_here.Verdict({}, unrecorded=True)   # fail open: genuine breakage never stops the agent
-    answer, record = outcome[0]
-    return judge_here.Verdict(answer, record, unrecorded=True)
+    answer, record = ({}, None) if isinstance(outcome[0], BaseException) else outcome[0]
+    return judge_here.Verdict(answer or _unchecked(event), record, unrecorded=True)
+
+
+def _window():
+    """``kernel.upgrade_window``, copied beside this file; None for an agent whose sandbox is older than that file."""
+    try:
+        if __package__:
+            from ...kernel import upgrade_window
+        else:
+            import upgrade_window
+        return upgrade_window
+    except (ImportError, OSError):
+        return None
+
+
+def upgrading() -> bool:
+    """Whether an upgrade is changing the plugin or the runner's own files now."""
+    window = _window()
+    return bool(window) and window.under_way(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), _plugin(), _own_folder())
+
+
+def load_begun(deadline: float):
+    """The load of the plugin that begins now, or once an upgrade's writer is done (``upgrade_window.Load``)."""
+    return (window := _window()) and window.Load(_plugin(), deadline - LOAD_SECONDS, _own_folder())
+
+
+def _own_folder() -> str:
+    return "" if __package__ else os.path.dirname(os.path.abspath(__file__))
+
+
+def _plugin() -> str:
+    return str(_judge_here_module()._where().get("plugin") or "")
 
 
 def _judge_here_module():
@@ -368,11 +369,10 @@ def _judge_here_module():
 def _main() -> None:
     """The judgement's process: load the plugin and say so, then read the event, judge it, answer in one line, record."""
     ends_by(float(sys.argv[1]) if len(sys.argv) > 1 else time.time())
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    sys.dont_write_bytecode = not os.access(sys.path[0], os.W_OK)   # as in runner.py; the sandbox closes the plugin's folder with it
     import judge_here
     out = os.dup(1)   # ours alone: what the plugin prints never mixes with the answer
     os.dup2(os.open(os.devnull, os.O_RDWR), 1)
+    load = load_begun(float(sys.argv[1]) if len(sys.argv) > 1 else time.time())
     try:
         events = judge_here.load_events()
     except Exception:   # health: allow BLE001 -- a plugin that does not load is broken, whatever the reason
@@ -383,8 +383,10 @@ def _main() -> None:
     body = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogatepass"))
     try:
         answer, record = judge_here.judged_with(events, body)
-    except Exception as broken:   # health: allow BLE001 -- it raises only when a plain call fails too (events.judge)
-        send(out, json.dumps({"answer": {}, "broken": type(broken).__name__}).encode() + b"\n")
+        if load:
+            load.whole()
+    except Exception as broken:   # health: allow BLE001 -- a plain call fails too (events.judge), or a mixed load
+        send(out, json.dumps({"answer": {}, "broken": type(broken).__name__, "changed": type(broken).__name__ == CHANGED}).encode() + b"\n")
         return
     records = record is not None and judge_here.records_here()
     send(out, json.dumps({"answer": answer, "recorded": records}, default=str).encode() + b"\n")

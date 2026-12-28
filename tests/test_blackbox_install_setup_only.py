@@ -41,7 +41,7 @@ def _body(name: str) -> str:
 
 def _main_steps(setup_only: bool) -> list[str]:
     """The step functions main() calls, in order, each stubbed to print its name."""
-    steps = set(re.findall(r"^\s+([a-z_]+)\s*$", _body("main"), re.MULTILINE)) - {"else", "fi", "then"}
+    steps = set(re.findall(r"^\s+([a-z_]+)(?: \|\| exit 1[^\n]*)?\s*$", _body("main"), re.MULTILINE)) - {"else", "fi", "then"}
     stubs = "\n".join(f"{step}() {{ echo {step}; }}" for step in sorted(steps))
     script = f"""
 heading() {{ :; }}

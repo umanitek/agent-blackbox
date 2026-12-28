@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from ...kernel.bounded_files import atomic_write
+from ...kernel.bounded_files import atomic_write, read_bytes, replace_as_read
 from ...kernel.agent_hosts import TOOL_KINDS, Host
 from .judge_here import BUDGET_SECONDS
 
@@ -53,24 +53,35 @@ class EditResult:
     error: str = ""
 
 
-def _read(path: Path) -> tuple[Optional[dict[str, Any]], str]:
+class _Config(dict):   # type: ignore[type-arg]
+    """An agent's parsed settings, and the bytes they were read from (None: no file): what a write must still find there."""
+
+    seen: Optional[bytes] = None
+
+
+def _read(path: Path) -> tuple[Optional[_Config], str]:
     if not path.exists():
-        return {}, ""
+        return _Config(), ""
     try:
         if path.stat().st_size > MAX_CONFIG_BYTES:
             return None, "the config file is too large to edit safely"
-        data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
+        seen = read_bytes(path) or b""
+        data = json.loads(seen.decode("utf-8-sig") or "{}")
     except (OSError, ValueError, RecursionError):
         return None, "the config file is not plain JSON, so Blackbox left it untouched"
-    return (data, "") if isinstance(data, dict) else (None, "the config file is not a JSON object")
+    if not isinstance(data, dict):
+        return None, "the config file is not a JSON object"
+    config = _Config(data)
+    config.seen = seen
+    return config, ""
 
 
-def _write(path: Path, data: dict[str, Any]) -> None:
+def _write(path: Path, data: _Config) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = path.with_name(path.name + BACKUP_SUFFIX)
     if path.exists() and not backup.exists():
         atomic_write(backup, path.read_bytes())
-    atomic_write(path, json.dumps(data, indent=2) + "\n")
+    replace_as_read(path, json.dumps(data, indent=2) + "\n", data.seen)
 
 
 def _ours(entry: Any) -> bool:
@@ -165,7 +176,7 @@ def _made_by_blackbox(path: Path, host: Host, data: dict[str, Any]) -> bool:
     return not backup.exists() and all(key in host.extra and value == host.extra[key] for key, value in data.items())
 
 
-def _put_back(path: Path, data: dict[str, Any]) -> None:
+def _put_back(path: Path, data: _Config) -> None:
     """Writes the config without Blackbox's entries and takes Blackbox's backup of it away. When
     that config is the one the backup kept (the person changed nothing since), the backup's own
     BYTES go back — their formatting too (uninstall leaves the person's files byte-identical)."""
@@ -175,7 +186,7 @@ def _put_back(path: Path, data: dict[str, Any]) -> None:
         same = original is not None and json.loads(original.decode("utf-8-sig") or "{}") == data
     except (ValueError, RecursionError):
         same = False
-    atomic_write(path, original if same and original is not None else json.dumps(data, indent=2) + "\n")
+    replace_as_read(path, original if same and original is not None else json.dumps(data, indent=2) + "\n", data.seen)
     if original is not None:
         backup.unlink()
 

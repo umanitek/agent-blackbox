@@ -112,7 +112,12 @@ def _remove_from_agents(plan: UninstallPlan, report: list[str]) -> list[Path]:
         if is_managed_blackbox_chat_profile(home):   # the sweep leaves Blackbox's own chat profile alone
             detach_hermes(home, remove_command=True)
         config = home / "config.yaml"
-        data = yaml_files.load_yaml(config)   # an unreadable config has no entry to remove: never written
+        readable = True
+        try:
+            data = yaml_files.load_for_edit(config)
+        except yaml_files.UnreadableYaml as exc:   # never written: what it holds is the person's
+            readable, data = False, {}
+            report.append(f"could not edit Hermes's settings ({exc}); remove Blackbox there by hand")
         plugins = data.get("plugins")
         entries = plugins.get("entries") if isinstance(plugins, dict) else None   # hand-edited: nothing to remove
         changed = isinstance(entries, dict) and "blackbox" in entries
@@ -123,11 +128,14 @@ def _remove_from_agents(plan: UninstallPlan, report: list[str]) -> list[Path]:
         changed = forget_update_record(data) or changed   # else a later Hermes update turns Blackbox back on
         # Only a Hermes Blackbox's installer set up bundles Blackbox (its checkout is Blackbox's own);
         # a Hermes the person had before is never given a "disabled" entry.
-        if config.is_file() and plan.manifest.has_host and bundled_in_hermes() and _disable_bundled(data):
+        if readable and config.is_file() and plan.manifest.has_host and bundled_in_hermes() and _disable_bundled(data):
             changed = True
             report.append(f"switched off the copy of Blackbox bundled with the Hermes in {home}")
         if changed:
-            yaml_files.dump_yaml(config, data)
+            try:
+                yaml_files.dump_yaml(config, data)
+            except OSError as exc:
+                report.append(f"could not edit Hermes's settings ({exc}); remove Blackbox there by hand")
         metadata = home / "plugins" / ".install-metadata.json"
         if metadata.is_file() and '"blackbox"' in metadata.read_text(encoding="utf-8-sig", errors="ignore"):
             hermes_installed.append(home)

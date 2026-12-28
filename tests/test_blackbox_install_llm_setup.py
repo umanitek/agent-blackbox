@@ -928,6 +928,7 @@ step() {{ :; }}
 warn() {{ :; }}
 err() {{ printf '%s\\n' "$*"; }}
 dkg_manual_hint() {{ :; }}
+node_settings_are_readable() {{ return 0; }}
 prepare_blackbox_dkg_process_environment() {{ return 0; }}
 install_blackbox_dkg_package() {{ return 0; }}
 migrate_legacy_blackbox_dkg_home() {{ return 0; }}
@@ -1463,7 +1464,8 @@ def test_blazegraph_helper_uses_dkg_store_health_check(tmp_path: Path) -> None:
     assert "store unreachable: http://broken/sparql: HTTP 500" in failed.stderr
 
 
-def test_dkg_config_writer_recovers_invalid_utf8(tmp_path: Path) -> None:
+def test_dkg_config_writer_leaves_settings_it_can_not_read(tmp_path: Path) -> None:
+    """It used to start over with defaults, which lost the node's name, relays and store choice (BB-INSTALL-007)."""
     home = tmp_path / "dkg"
     home.mkdir()
     config = home / "config.json"
@@ -1482,14 +1484,13 @@ def test_dkg_config_writer_recovers_invalid_utf8(tmp_path: Path) -> None:
             "true",
             "umanitek/blackbox-threats-staging",
         ],
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
 
-    assert completed.stdout.strip() == "changed"
-    recovered = json.loads(config.read_text(encoding="utf-8"))
-    assert "contextGraphs" not in recovered
+    assert completed.returncode != 0 and "was not changed" in completed.stderr
+    assert config.read_bytes() == b"\xff\xfeinvalid"
 
 
 def test_installers_use_native_dkg_membership_without_sync_overrides() -> None:
@@ -1672,12 +1673,15 @@ def test_unix_legacy_dkg_state_moves_into_project_without_losing_identity(
     target.parent.mkdir(parents=True)
     (legacy / "config.json").write_text('{"apiPort":9320}\n', encoding="utf-8")
     (legacy / "agent-key.bin").write_bytes(b"preserved-peer-identity")
+    (tmp_path / "venv" / "bin").mkdir(parents=True)
+    (tmp_path / "venv" / "bin" / "python").symlink_to(sys.executable)
     from tests.plugins._blackbox_installer_shell import functions_with_callees
     command = f"""
 {functions_with_callees(INSTALL_SH.read_text(encoding="utf-8"), ["migrate_legacy_blackbox_dkg_home"], provided={"warn", "step", "ok"})}
 warn() {{ :; }}
 step() {{ :; }}
 ok() {{ :; }}
+VENV_DIR={shlex.quote(str(tmp_path / 'venv'))}
 HOME={shlex.quote(str(home))}
 BLACKBOX_DKG_HOME={shlex.quote(str(target))}
 BLACKBOX_INSTALL_INCOMPLETE=false
@@ -1796,6 +1800,7 @@ ok() {{ :; }}
 step() {{ :; }}
 warn() {{ :; }}
 dkg_manual_hint() {{ printf 'manual-hint\n'; }}
+node_settings_are_readable() {{ return 0; }}
 install_blackbox_dkg_package() {{ return 1; }}
 check_blackbox_dkg_port() {{ : > {shlex.quote(str(continued))}; return 0; }}
 install_dkg() {{

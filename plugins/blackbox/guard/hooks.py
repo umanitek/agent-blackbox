@@ -176,16 +176,16 @@ def _judge(tool_name: str, args: Any, cwd: str = "", agent: str = "", act: bool 
         rs, graph_evidence = graph_rules.detection_rules(cfg, tool_name, args)
         notes: list[str] = [graph_evidence["unread"]] if graph_evidence.get("unread") else []
         active = shields.snapshot()   # every shield's mode, read once for this call
-        raw = detection.refusing_unread(tool_name, lambda: raw_findings(cfg, rs, tool_name, args, active, notes), failure.broken)
+        raw = detection.refusing_unread(tool_name, lambda: raw_findings(cfg, rs, tool_name, args, active, notes), failure.check_failed)
         worthy = [*reporting._flag_worthy(cfg, detection.with_others(raw), active), *outside]
         # the acting agent's permissions, in its folder; one finding an install, a rule that blocks it first
         findings, blocking, overridden = detection.one_each(raw, worthy, *_split(cfg, worthy))
     return _Judgement(cfg, rs, graph_evidence, findings, blocking, overridden, notes)
 
 
-def _refusals_after(exc: BaseException, tool_name: str, args: Any) -> list[detection.Finding]:
+def _refusals_after(exc: BaseException, tool_name: str, args: Any, last: bool = False) -> list[detection.Finding]:
     """Why a call whose judgement raised is refused; [] when Blackbox can not judge a plain call either (:mod:`.judgement.failure`)."""
-    return failure.refusals_after(exc, tool_name, args, lambda: _judge(*failure.PLAIN_CALL))
+    return failure.refusals_after(exc, tool_name, args, lambda: _judge(*failure.PLAIN_CALL), last=last)
 
 
 def refused_unjudged(exc: BaseException, tool_name: str, judge_plain: Callable[[], Any]) -> Optional[dict[str, Any]]:
@@ -297,7 +297,7 @@ def on_pre_tool_call(
             return {"action": "block", "message": blackbox_block_message(blocking)}
         return None
     except Exception as exc:  # fail open, said out loud (FIX-0160) — but never past what is refused in every mode
-        return reporting.after_pre_tool_failure(exc, tool_name, _refusals_after(exc, tool_name, args) if blocking is None else blocking)
+        return reporting.after_pre_tool_failure(exc, tool_name, _refusals_after(exc, tool_name, args, last=True) if blocking is None else blocking)
 
 
 def _is_blackbox_assistant() -> bool:

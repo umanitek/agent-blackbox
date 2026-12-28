@@ -38,7 +38,7 @@ that the two version fields agree.
 
 ## [Unreleased]
 
-## [1.10.0] - 2026-12-27
+## [1.10.0] - 2026-12-28
 
 A feature release. Blackbox becomes an engine other programs can build on: a versioned local API
 (`/api/v1`) with official Python and TypeScript clients, and the dashboard's own screens now run on
@@ -219,6 +219,61 @@ confirmed with your system password instead.
 
 ### Fixed
 
+- **An empty settings file no longer means "nothing is protected".** While another program rewrote Hermes's `config.yaml`,
+  or after a mistake left it empty, Blackbox judged with its defaults: Audit, and none of your protected files. It now keeps to
+  the settings it read last, and refuses an action when it has none to keep to.
+- **An agent you switched off stays off when you upgrade.** With "protect every agent" on, the installer switched protection
+  back on for Hermes profiles and OpenClaw workspaces you had switched off, and forgot that you had. Now only you switch them
+  on again: on the dashboard, or with `blackbox attach`. That holds for a Hermes you switched off in 1.9.2 or older, too.
+- **An upgrade never loses your settings.** The installer rewrote Hermes's settings file in place, so it was empty for a moment;
+  a running dashboard could read that as "Blackbox was taken out" and write a new file, losing your mode, protected folders,
+  rules and Hermes's own settings. The installer now swaps the finished file in, also when it rolls back. Blackbox never writes
+  over a settings file that is empty, half written or changed since it read it, whether Hermes's, OpenClaw's, a coding agent's
+  or your shell's, and keeps the file's permissions and a link to it. Setup keeps the comments in Hermes's settings, and an
+  upgrade keeps what you set for Blackbox in OpenClaw itself.
+- A failed update never loses what was there. From the oldest layout, a failed install removed the threat-graph node's folder
+  with its keys; it now moves back. The plugin folder is swapped in again when a running hook gets in between, and goes
+  back whole when that never works. When a file can not be restored, its saved copy is kept and named.
+- The installer stops when the node's `config.json` is empty or damaged, and leaves the file as it is. It used to write
+  default settings over it.
+- The installer also stops when Hermes's `config.yaml` is empty or damaged, and leaves the file as it is. One that stayed empty
+  used to get default settings.
+- A setting you save while the installer runs is kept. The installer wrote back what it had read, so a Block saved meanwhile
+  could go back to Audit. It now looks again right before it writes, and stops when the file keeps changing.
+- An install that was killed no longer blocks the next one when another program has since been given its process number.
+- An install that fails no longer takes back a setting you saved while it ran, such as switching Block on: your file stays, and the one from before is kept and named.
+- Installing or upgrading when Hermes's `config.yaml` was deleted, or made anew without Blackbox, puts your Blackbox settings back first; before, the defaults took their place.
+- An upgrade keeps your "no" to protecting new agents automatically. Only a "yes" was remembered: the installer asked again, and
+  30 seconds without an answer turned it on. A "no" is now saved, and an upgrade nobody answers changes nothing, also
+  from versions that had no such setting to show.
+- **The Windows installer never loses your settings either.** It swaps Hermes's settings file and the DKG node's `config.json` in
+  whole, reads them as UTF-8, and stops without changing them when one cannot be read. A rollback puts your files back before it
+  removes anything, and keeps the saved copies when one could not be put back. A failed install moves the threat-graph node of
+  the oldest layout back with its keys. An upgrade keeps your "no" to protecting new agents and leaves the main Hermes home
+  off when you switched it off; no answer in 30 seconds is a yes on a first install only.
+- **On Windows, an install that fails keeps what you saved while it ran.** The rollback put the settings file from before the
+  install back over it, so a Block saved meanwhile went back to Audit. The file is left as you saved it now, and the
+  installer names it and the copy from before.
+- **On Windows, an upgrade gives lost settings back.** When another program had deleted or remade Hermes's `config.yaml`, the
+  installer wrote the defaults and Block became Audit. Your last settings are put back first. The file also keeps its own
+  access rights.
+- **`hermes blackbox setup` starts on every Windows.** One character in the installer kept Windows PowerShell 5.1 from reading it
+  on machines with a Western language, since 1.9.0 at least. The script is plain ASCII now.
+- **On Windows, too, an action that cannot be checked during an upgrade is refused.** The installer now marks an upgrade from
+  its first change to its last, as on macOS and Linux, and a second install started meanwhile stops.
+- **Deleting `config.yaml` no longer resets Blackbox.** A lost file is no proof that you wanted that, so Blackbox keeps to the
+  settings it read last and puts them back. To start again with the defaults, take out only Blackbox's own section
+  (`plugins.entries.blackbox`) and leave `blackbox` under `plugins.enabled`.
+- **Ctrl+C during `blackbox setup` no longer stops the installer half way.** Setup killed the installer while it was putting your
+  machine back. It now waits until that is done, and a second Ctrl+C does not cut it short on macOS and Linux.
+- **Without a YAML library Blackbox says so.** It asked you to put right a `config.yaml` that was fine; it now names the missing
+  library and what to do.
+- **An action checked while Blackbox is being upgraded is not let through unchecked.** When the dashboard did not answer, an
+  agent's hook checks the action itself, and an upgrade that replaced Blackbox's files in that second could make the check fail,
+  so the action ran. The hook now waits for the new files and checks again. An action that still can not be checked while an
+  upgrade is under way is refused, whichever step of the upgrade is the cause, also in Hermes itself. If Blackbox really is
+  broken, the agent still works, and the hook always says that the action was not checked. Upgrading from 1.9.2 or older still
+  runs the old hook until the upgrade ends: close your agents while you upgrade.
 - **Blackbox protects again in the newest Hermes.** A Hermes update removed something Blackbox's optional AI reviewer used, and
   the whole guard then failed to load: agents' actions were not checked and `hermes blackbox` had no commands. The guard no
   longer needs any of Hermes's own code to load, so a change like that can not switch it off again.

@@ -120,6 +120,24 @@ def test_a_repeated_tool_call_is_counted_once_however_late_and_whatever_else_run
     assert session.checked == 1 and len(store.actions(session.key)) == 1
 
 
+@pytest.mark.parametrize("event", ["pre_tool", "post_tool"])
+def test_another_call_under_a_used_id_is_judged_and_recorded_as_its_own(monkeypatch, event):
+    judged = []
+    real = events._verdict
+    monkeypatch.setattr(events, "_verdict", lambda found: judged.append((found["args"], found["text"])) or real(found))
+
+    def ask(**changed):
+        return _send("claude-code", event, {"session_id": "s", "cwd": "/w/app", "tool_name": "Bash", "tool_use_id": "toolu_1",
+                                            "tool_input": {"command": "echo one"}, **changed})
+    asked = [{}, {"tool_input": {"command": "cat plan.txt"}}, {"cwd": "/w/app/other"}, {"tool_name": "Read", "tool_input": {"file_path": "plan.txt"}}]
+    if event == "post_tool":
+        asked.append({"tool_response": {"stdout": "another output"}})
+    assert [ask(**changed)["recorded"] for changed in asked] == [True] * len(asked)
+    assert len(judged) == len(asked)
+    assert [ask(**changed)["recorded"] for changed in asked] == [False] * len(asked)   # each told again is its own first answer
+    assert len(judged) == len(asked)
+
+
 def test_the_memory_of_answered_calls_is_bounded():
     for number in range(events.MAX_ANSWERED_PER_SESSION + 40):
         _send("codex", "pre_tool", {"session_id": "busy", "tool_name": "shell", "tool_input": {"command": "ls"}, "call_id": f"c{number}"})

@@ -5,8 +5,8 @@ WHY: those two agents load Blackbox because their settings name it, so an entry 
 another program) has to be noticed. The coding agents have the same watch over their hooks (``agent_hooks.protect.hook_watch``).
 
 ``auto_attach`` is about agents Blackbox never joined; this is about one it was in, so it does not ask it. An agent the
-person switched off (:mod:`..declined`, recorded before the entry goes) is left alone. Settings that can not be read are
-reported and never written. The package keeps the reports (:mod:`..entry_record`); it may not write the audit log, so the
+person switched off (:mod:`..declined`, recorded before the entry goes) is left alone. Settings that can not be read, an
+empty file among them, are reported and never written: they are no proof that an entry was taken out. The package keeps the reports (:mod:`..entry_record`); it may not write the audit log, so the
 dashboard says them (``dashboard.background.entry_reports``).
 
 Usage::
@@ -137,9 +137,14 @@ class EntryWatch:
 
     def _put_back(self, kind: str, target: str, key: str) -> dict[str, Any]:
         self._unread.pop(key, None)
+        file = _settings_file(kind, target)
+        before = _stamp(file)
         attach_one = hermes_homes.attach_hermes if kind == "hermes" else openclaw_bridge.attach_openclaw
         row = dict(attach_one(Path(target)))
-        self._report(kind, target, key, row, restored=bool(row.get("ok")) and _in_settings(kind, _settings_file(kind, target)) is True)
+        if not row.get("ok") and _stamp(file) != before:   # another program is writing it: the next look judges what it leaves
+            logger.info("blackbox.attach: %s changed while Blackbox's entry was put back (%s)", file, row.get("error"))
+            return row
+        self._report(kind, target, key, row, restored=bool(row.get("ok")) and _in_settings(kind, file) is True)
         return row
 
     def _report(self, kind: str, target: str, key: str, row: Mapping[str, Any], *, restored: bool) -> None:
@@ -149,7 +154,8 @@ class EntryWatch:
         if restored or key not in self._failed:
             logger.warning("blackbox.attach: Blackbox's entry was gone from %s (%s); %s", target, kind,
                            "put back" if restored else f"it could not be put back: {row.get('error') or 'unknown'}")
-            record.leave({"kind": kind, "target": target, "outcome": RESTORED if restored else NOT_RESTORED})
+            record.leave({"kind": kind, "target": target, "outcome": RESTORED if restored else NOT_RESTORED,
+                          **({"settings": str(row["settings"])} if restored and row.get("settings") else {})})
         if not restored:
             self._failed.add(key)
 

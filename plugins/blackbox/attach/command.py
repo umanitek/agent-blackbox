@@ -9,7 +9,8 @@ every Hermes profile is its own trust and credential boundary.
 (``auto_attach``, kept by the dashboard's sweep). It is the ONE writer every installer and
 ``blackbox setup`` uses, so the Mac/Linux and Windows installers never each write the
 config themselves: ``blackbox attach --all --auto`` protects every agent now and later. ``--no-auto`` turns protection
-down, so it is never written here: the person confirms it through the engine (``stop_new_agents``, BB-288).
+down, so the person confirms it through the engine (``stop_new_agents``, BB-288); while it is off already, it only
+saves the answer.
 
 ``--refresh`` is for an updater: after the engine's files were replaced, it brings the plugin
 copy of each Hermes home that already has one (the named ones, or every one found) in line with
@@ -21,6 +22,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import logging
+import os
 from pathlib import Path
 from typing import Any, Callable
 from .. import attach
@@ -54,7 +56,7 @@ def add_attach_parsers(sub: argparse._SubParsersAction) -> None:
                           help="After an update: bring the plugin copy of each protected Hermes home (the named "
                                "ones, or all) in line with this engine; exit 1 unless every copy matches")
     attach_p.add_argument("--leave-switched-off", dest="attach_leave_off", action="store_true",
-                          help="For an automatic run (an installer's): a coding agent you switched off stays off")
+                          help="For an automatic run (an installer's): every agent you switched off stays off")
     attach_p.add_argument("--hermes-only", action="store_true", help="Only attach to Hermes homes")
     attach_p.add_argument("--openclaw-only", action="store_true", help="Only attach to OpenClaw workspaces")
     new_agents = attach_p.add_mutually_exclusive_group()
@@ -138,7 +140,8 @@ def cmd_attach(args: argparse.Namespace) -> int:
     named = list(getattr(args, "attach_homes", None) or [])
     coding: CodingAgents | None = getattr(args, "coding_agents", None)
     waiting = coding.waiting() if coding and not named and not (args.openclaw_only or args.hermes_only) else {}
-    if getattr(args, "attach_leave_off", False):   # an installer's automatic run: only the person's own word re-protects
+    leave = bool(getattr(args, "attach_leave_off", False))   # an installer's automatic run: only the person's own word re-protects
+    if leave:
         waiting = {agent: name for agent, name in waiting.items() if not name.endswith(SWITCHED_OFF)}
     if getattr(args, "refresh_copies", False):
         return _refresh_copies(named)
@@ -151,14 +154,14 @@ def cmd_attach(args: argparse.Namespace) -> int:
     if new_agents is not None and not (named or args.attach_every_agent):
         return 0   # only the setting was asked for
     if named:
-        report = attach.attach_named(named, dry_run=args.dry_run, **kinds)
+        report = attach.attach_named(named, dry_run=args.dry_run, leave_switched_off=leave, **kinds)
     elif args.attach_every_agent or args.dry_run:
-        report = attach.attach_all(dry_run=args.dry_run, explicit=True, **kinds)
+        report = attach.attach_all(dry_run=args.dry_run, explicit=True, leave_switched_off=leave, **kinds)
     else:
         choice = _confirm_every_agent(kinds, waiting)
         if choice != "yes":
             return 1 if choice == "no-terminal" else 0
-        report = attach.attach_all(explicit=True, **kinds)
+        report = attach.attach_all(explicit=True, leave_switched_off=leave, **kinds)
     code = _print_attach_report(report, dry_run=args.dry_run)
     if coding and waiting and not args.dry_run and (args.attach_every_agent or not named):   # every agent: coding ones too
         code = max(code, coding.protect_all(waiting))
@@ -186,12 +189,18 @@ def _refresh_copies(named: list[str]) -> int:
 
 def _save_new_agents(protect: bool, stop: Callable[[], bool] | None) -> bool:
     """Save ``auto_attach`` = *protect*. On is written here; off, unless it is off already, only by *stop*
-    (``approvals.stop_new_agents``, handed in by the CLI: ``attach`` may not import it), which asks the person."""
+    (``approvals.stop_new_agents``, handed in by the CLI: ``attach`` may not import it), which asks the person.
+    Off already, the no is written too, so an upgrade finds an answer and does not ask again (BB-458). WHY not while
+    ``BLACKBOX_AUTO_ATTACH`` is set: its value hides a saved yes, which would be turned off without asking."""
+    write = protect
     if not protect:
         now = settings.read_settings()   # "starting": the saved settings are not read yet, so its value is only a default
-        if (now["starting"] or now["auto_attach"]) and (stop is None or not stop()):
-            return False
-    result = settings.write_settings({"auto_attach": True}) if protect else {"ok": True}
+        if now["starting"] or now["auto_attach"]:
+            if stop is None or not stop():
+                return False
+        else:
+            write = "BLACKBOX_AUTO_ATTACH" not in os.environ
+    result = settings.write_settings({"auto_attach": protect}) if write else {"ok": True}
     if not result.get("ok"):
         print("Could not save the setting: " + "; ".join(result.get("errors") or ["unknown error"]))
         return False
@@ -241,6 +250,9 @@ def _print_attach_report(report: dict[str, Any], *, dry_run: bool) -> int:
         print_hermes_attach_row(row, prefix)
     for row in report.get("openclaw", []):
         print_openclaw_attach_row(row, prefix)
+    for row in report.get("left_off", []):
+        said = f"is on again, though you switched it off: {show_hidden(row['error'])}" if row.get("error") else "left off, as you switched it off"
+        print(f"  {'!' if row.get('error') else '-'} {show_hidden(row['target'])} ({row['kind']}): {said}")
     for path in report.get("unknown", []):
         print(f"  ! {path}: not a Hermes home or OpenClaw workspace — nothing changed")
     count = report.get("count", 0)

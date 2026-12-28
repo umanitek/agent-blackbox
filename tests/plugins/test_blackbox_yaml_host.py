@@ -63,10 +63,12 @@ def test_reading_it_for_an_edit_refuses(tmp_path):
         yaml_files.load_for_edit(_broken_home(tmp_path) / "config.yaml")
 
 
-def test_a_missing_or_empty_config_is_an_empty_mapping_for_an_edit(tmp_path):
+def test_a_missing_config_is_an_empty_mapping_for_an_edit_and_an_empty_one_is_refused(tmp_path):
+    """Empty is what a program's in-place write looks like: taken for "no settings", it lost the person's (2026-12-27)."""
     assert yaml_files.load_for_edit(tmp_path / "config.yaml") == {}
     (tmp_path / "config.yaml").write_text("", encoding="utf-8")
-    assert yaml_files.load_for_edit(tmp_path / "config.yaml") == {}
+    with pytest.raises(yaml_files.UnreadableYaml, match="was not changed"):
+        yaml_files.load_for_edit(tmp_path / "config.yaml")
 
 
 def test_a_config_that_is_a_list_is_refused_for_an_edit(tmp_path):

@@ -5,6 +5,9 @@ ONE question decides, asked of the same judgement at once: can Blackbox judge a 
 * Yes: Blackbox works and this call's own text was the cause. A call that was not judged is REFUSED, in every mode.
 * No: Blackbox is broken (a bad install, a setting it can not read). The agent keeps working (fail-open), and the
   person gets a HIGH finding (:func:`broken`) — never silently.
+* No, and an upgrade is under way (:func:`upgrading`): this process holds one version and its files are another's. A check
+  that does not work then ends the judgement (:func:`check_failed`), the caller asks a fresh process or, where there is
+  none (the Hermes hook), the call is refused.
 
 Every way into a judgement asks it: the Hermes hook, ``guard.tool_call_verdict`` and ``agent_hooks``' events (which the
 hook runner's own process asks too, so a dashboard in trouble is always followed by a judgement in a fresh process).
@@ -24,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ... import audit, detection
-from ...kernel import config as config_mod, constants
+from ...kernel import config as config_mod, constants, upgrade_window
 from ...kernel.bounded_files import read_json_object, write_json_object
 
 logger = logging.getLogger(__name__)
@@ -66,6 +69,28 @@ def _named(error: str | BaseException) -> str:
     return type(error).__name__ + place
 
 
+_upgrade: tuple[float, bool] = (0.0, False)
+
+
+def upgrading() -> bool:
+    """Whether an upgrade of Blackbox is under way (``kernel.upgrade_window``); asked at most once a second, for a broken
+    check asks on every call."""
+    global _upgrade
+    until, found = _upgrade
+    if time.monotonic() >= until:
+        found = upgrade_window.under_way(str(constants.blackbox_home()), str(Path(__file__).resolve().parents[2]))
+        _upgrade = time.monotonic() + 1.0, found
+    return found
+
+
+def check_failed(label: str, error: BaseException) -> None:
+    """One check does not work: raised again during an upgrade (the others' "nothing found" is no answer then), else the
+    person is told and the other checks go on."""
+    if upgrading():
+        raise error
+    broken(label, error)
+
+
 def broken(label: str, error: str | BaseException) -> None:
     """Tell the person that Blackbox's check *label* does not work (HIGH, at most once an hour per check, error class
     AND the place it was raised: one cause never hides another). *error*: the exception, or a cause already named."""
@@ -81,11 +106,15 @@ def broken(label: str, error: str | BaseException) -> None:
 
 
 def works(judge_plain: Callable[[], Any]) -> bool:
-    """Whether Blackbox judges a plain call now; when it does not, the person is told (:func:`broken`)."""
+    """Whether Blackbox judges a plain call now; when it does not, the person is told (:func:`broken`), except of a mix of
+    two versions while an upgrade is under way: the call is judged again or refused, and nothing is broken."""
     try:
         judge_plain()
     except Exception as exc:   # health: allow BLE001 -- the answer IS whether it raises
-        broken("the judgement", exc)
+        if upgrading():
+            logger.warning("blackbox: a plain call could not be judged while Blackbox is being updated (%s)", _named(exc))
+        else:
+            broken("the judgement", exc)
         return False
     return True
 
@@ -104,13 +133,14 @@ def core_refusals(tool_name: str, args: Any) -> list[detection.Finding]:
     return [finding for finding in found if finding.matched in detection.ALWAYS_BLOCKED_MATCHES]
 
 
-def refusals_after(exc: BaseException, tool_name: str, args: Any, judge_plain: Callable[[], Any]) -> list[detection.Finding]:
+def refusals_after(exc: BaseException, tool_name: str, args: Any, judge_plain: Callable[[], Any], *, last: bool = False) -> list[detection.Finding]:
     """Why the call is refused after its judgement raised *exc*: what is refused in every mode, and — when Blackbox
-    judges a plain call — that this one could not be read. [] only when Blackbox itself is broken."""
+    judges a plain call — that this one could not be read. [] only when Blackbox itself is broken. *last*: nobody
+    judges this call after the caller (the Hermes hook), so it is refused during an upgrade too."""
     found = core_refusals(tool_name, args)
-    if works(judge_plain) and not any(finding.matched == detection.UNREAD_CALL for finding in found):
+    if (works(judge_plain) or (last and upgrading())) and not any(finding.matched == detection.UNREAD_CALL for finding in found):
         found.append(detection.unread_finding(tool_name, [f"the judgement ({type(exc).__name__})"], every_mode=True))
     return found
 
 
-__all__ = ["BROKEN_ID", "BROKEN_MATCHED", "PLAIN_CALL", "broken", "core_refusals", "refusals_after", "works"]
+__all__ = ["BROKEN_ID", "BROKEN_MATCHED", "PLAIN_CALL", "broken", "check_failed", "core_refusals", "refusals_after", "upgrading", "works"]

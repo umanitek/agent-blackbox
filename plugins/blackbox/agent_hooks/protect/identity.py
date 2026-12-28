@@ -5,7 +5,8 @@ library only; copied beside ``runner.py`` into Blackbox's data folder).
 whose event it is when another agent runs this hook file is decided from the process that ran it
 (``observe.hook_program``), never here from a variable;
 ``prove_dashboard`` tells the runner whether what answers on the dashboard's port is Blackbox's own
-dashboard (DEC-176), before it takes a verdict from it.
+dashboard (DEC-176), before it takes a verdict from it;
+``process_age`` is how long the agent has waited for this process already.
 """
 
 from __future__ import annotations
@@ -15,7 +16,9 @@ import json
 import os
 import re
 import stat
+import struct
 import sys
+import time
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -347,3 +350,39 @@ def prove_dashboard(url: str, lookup=None, body: dict | None = None, marks=None)
     if body is not None:
         body[UNPROVEN_KEY] = reason
     raise UnprovenDashboard(reason)
+
+
+#: The kernel's record of this process (its start time, field 22) and the time since boot, where the
+#: system keeps them as files (Linux); elsewhere the budget counts from the runner's own start.
+_SELF_STAT, _UPTIME = "/proc/self/stat", "/proc/uptime"
+
+
+def process_age() -> float:
+    """Seconds since this process started (0.0 where that can not be read). WHY (bb-l7-u24, load
+    10): the interpreter's own start took up to 5 s there, and the agent's 10 s wait began before
+    it — a budget counted from ``main()`` answered at 11.8 s, after the agent had stopped waiting."""
+    if sys.platform == "darwin":
+        return _age_on_a_mac()
+    try:
+        with open(_SELF_STAT, "rb") as handle:
+            fields = handle.read(4096).rsplit(b")", 1)[1].split()
+        with open(_UPTIME, "rb") as handle:
+            up = float(handle.read(256).split()[0])
+        return max(0.0, up - int(fields[19]) / os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError):
+        return 0.0
+
+
+def _age_on_a_mac() -> float:
+    """Seconds since this process started, from the kernel's record of it (``sysctl kern.proc.pid``)."""
+    try:
+        import ctypes
+        record, size = ctypes.create_string_buffer(1024), ctypes.c_size_t(1024)
+        asked = (ctypes.c_int * 4)(1, 14, 1, os.getpid())   # CTL_KERN, KERN_PROC, KERN_PROC_PID
+        if ctypes.CDLL(None).sysctl(asked, 4, record, ctypes.byref(size), None, 0) != 0:
+            return 0.0
+        seconds, micros = struct.unpack_from("@qi", record.raw)   # the record opens with the start time
+        age = time.time() - seconds - micros / 1e6
+        return age if 0.0 <= age < 86400 else 0.0
+    except (OSError, ValueError, ImportError, AttributeError, struct.error):
+        return 0.0

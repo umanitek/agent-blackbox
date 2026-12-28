@@ -64,7 +64,7 @@ RECORD = _function("run_with_timeout") + RECORD   # docker_answers calls it; it 
 # stubs, one unstubbed call reached the real launchd and unloaded a real Blackbox node on
 # the Mac that ran this suite (2026-10-17). Ordinary tools are linked in one by one; every
 # tool that can touch the machine's services is a stub that only records its call.
-_ORDINARY_TOOLS = ("awk", "cat", "chmod", "cksum", "cp", "cut", "dirname", "grep", "head", "ls", "mkdir",
+_ORDINARY_TOOLS = ("awk", "cat", "chmod", "cksum", "cp", "mv", "cut", "dirname", "grep", "head", "ls", "mkdir",
                    "mktemp", "ps", "rm", "sed", "sleep", "sort", "tail", "touch", "tr", "id", "wc", "date",
                    # the lock's release takes the folders it made (rmdir); the rollback looks inside a
                    # folder that holds the lock (find): without them both silently did nothing here.
@@ -72,7 +72,9 @@ _ORDINARY_TOOLS = ("awk", "cat", "chmod", "cksum", "cp", "cut", "dirname", "grep
                    # rollback_leftovers compares each restored file with its copy (diff) and the
                    # checkout layout with the one before (cmp): without them every file read as
                    # "not restored" (fix wave 7).
-                   "diff", "cmp")
+                   "diff", "cmp",
+                   # the node's folder is moved and, on a rollback, moved back; a folder is put back by renames
+                   "mv", "df", "readlink", "basename", "ln")
 _SERVICE_TOOLS = ("launchctl", "systemctl", "loginctl", "osascript", "docker", "pgrep", "open")
 
 
@@ -243,7 +245,7 @@ def test_an_upgrade_that_fails_keeps_existing_state_and_restores_rewritten_files
 
     result = _run(paths, """
 install_record_begin
-echo "model: changed" >"$HERMES_HOME/config.yaml"
+own_settings_write eval 'echo "model: changed" >"$HERMES_HOME/config.yaml"'
 echo '{"apiPort": 9999}' >"$BLACKBOX_DKG_HOME/config.json"
 exit 7
 """)

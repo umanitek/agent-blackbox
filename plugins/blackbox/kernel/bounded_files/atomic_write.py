@@ -24,19 +24,21 @@ import os
 import secrets
 import stat
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 #: What ``open(path, "w")`` asks for; the process umask still applies.
 _DEFAULT_MODE = 0o666
 
 
-def atomic_write(path: Path, text: str | bytes, *, mode: Optional[int] = None, durable: bool = False) -> None:
+def atomic_write(path: Path, text: str | bytes, *, mode: Optional[int] = None, durable: bool = False,
+                 check: Optional[Callable[[], None]] = None) -> None:
     """Write *text* (UTF-8; or bytes, written as they are) to *path* via temp file + rename;
     parent folders are created.
 
     *mode* — the permission bits the file is created with from the start (``0o600`` for a
     secret); None keeps the process default. *durable* — also flush the bytes to the disk
     before the rename, for a record that must survive a power cut (a key, a signing counter).
+    *check* — called right before the rename; what it raises stops the write (:mod:`.person_files`).
     The temp file is new every call (``O_EXCL``) and is removed when the write fails.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -49,6 +51,8 @@ def atomic_write(path: Path, text: str | bytes, *, mode: Optional[int] = None, d
             if durable:
                 handle.flush()
                 os.fsync(handle.fileno())
+        if check is not None:
+            check()
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):

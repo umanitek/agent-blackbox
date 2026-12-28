@@ -157,7 +157,23 @@ def test_a_start_puts_a_lost_entry_back_and_leaves_the_loss_to_be_said(home, sta
     done = start(home, "--help")   # --help: the command is there; no dashboard is started
     assert done.returncode == 0 and "--port" in done.stdout, done.stderr
     assert "blackbox" in home.plugins()["enabled"] and "disk-cleanup" in home.plugins()["enabled"]
-    assert home.losses() == [{"kind": "hermes", "target": str(home.hermes), "outcome": "restored"}]
+    # This home never had settings, and nothing read them: there is no copy to tell that by.
+    assert home.losses() == [{"kind": "hermes", "target": str(home.hermes), "outcome": "restored", "settings": "gone"}]
+
+
+@pytest.mark.parametrize("lost", ["the section", "the file"])
+def test_a_start_puts_settings_lost_with_the_entry_back_too(home, lost):
+    mine = {"mode": "block", "protected_paths": ["~/Private/**"]}
+    config = yaml_files.load_for_edit(home.config)
+    config["plugins"]["entries"] = {"blackbox": mine}
+    yaml_files.dump_yaml(home.config, config)
+    home.python("import hermes_cli.config\nfrom plugins.blackbox.kernel.config_values import saved_entry\nsaved_entry.read()")
+    home.config.unlink()
+    if lost == "the section":
+        home.config.write_text("plugins:\n  enabled:\n  - disk-cleanup\n", encoding="utf-8")
+    assert _systemd(home, "--help").returncode == 0
+    assert "blackbox" in home.plugins()["enabled"] and home.plugins()["entries"]["blackbox"] == mine
+    assert [loss.get("settings") for loss in home.losses()] == ["back"]
 
 
 @STARTS

@@ -70,7 +70,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from ..kernel import constants, shell_path, system_helper as system_helper_paths
-from ..kernel.bounded_files import read_small_text
+from ..kernel.bounded_files import read_small_text, replace_as_read
 from . import command_files, platform
 from .host_removal import PERSONS_PLACES, HostRemoval, PersonsPlaces, parts_removal, removal_for, tree_size
 
@@ -261,7 +261,11 @@ def _take_out(target: Path, block: str, report: list[str]) -> None:
         return
     kept = data.replace(added, b"", 1)
     if kept:
-        target.write_bytes(kept)
+        try:
+            replace_as_read(target, kept, data)
+        except OSError as exc:
+            report.append(f"could not take the installer's lines out of {target} ({exc.strerror or exc})")
+            return
     else:
         target.unlink()
     report.append(f"took the installer's lines out of {target}")

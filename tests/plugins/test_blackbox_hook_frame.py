@@ -18,6 +18,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from _blackbox_long_installed import long_installed
 
 from plugins.blackbox import agent_hooks
 from plugins.blackbox.agent_hooks.protect import judge_apart, judge_here, spool
@@ -44,6 +45,7 @@ def _installed(tmp_path: Path, events: str) -> Path:
         (package / "__init__.py").write_text("", encoding="utf-8")
     (plugin / "agent_hooks" / "protect" / "events.py").write_text(events, encoding="utf-8")
     folder = Path(agent_hooks.install_runner()).parent
+    long_installed(folder)
     (folder / judge_here.JUDGE_HERE_FILE).write_text(json.dumps({"plugin": str(plugin), judge_here.SPOOL_KEY: str(spool.folder()),
                                                                "blackbox_home": os.environ["BLACKBOX_HOME"]}), encoding="utf-8")
     return folder / "runner.py"
@@ -168,8 +170,8 @@ def test_nothing_is_left_running_when_the_agent_stops_the_hook_early(machine):
 
 
 def test_the_time_counts_from_the_start_of_this_process_here_too():
-    started = subprocess.run([sys.executable, "-c", "import time; from plugins.blackbox.agent_hooks.protect import judge_apart; "
-                              "a = judge_apart.process_age(); t = time.perf_counter(); print(a)"], capture_output=True, text=True, check=True,
+    started = subprocess.run([sys.executable, "-c", "import time; from plugins.blackbox.agent_hooks.protect import identity; "
+                              "a = identity.process_age(); t = time.perf_counter(); print(a)"], capture_output=True, text=True, check=True,
                              cwd=Path(__file__).resolve().parents[2])
     age = float(started.stdout)
     assert (0.0 < age < 60.0) if sys.platform in ("linux", "darwin") else age == 0.0
@@ -303,6 +305,7 @@ def test_a_note_that_could_not_be_kept_leaves_a_journal_mark_the_replay_reports(
 def test_a_rerun_of_the_plain_call_that_is_only_slow_refuses_never_lets_the_call_pass(machine, tmp_path):
     """A late crash of the judging fork and a slow plain rerun are not a broken Blackbox: the refusal stands."""
     folder = Path(agent_hooks.install_runner()).parent
+    long_installed(folder)
     sys.path.insert(0, str(folder))
     try:
         import judge_apart as installed

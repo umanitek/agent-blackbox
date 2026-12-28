@@ -38,7 +38,7 @@ from tests.waiting import wait_until
 QUIET = ("banner detect_os check_install_user take_install_lock release_install_lock preflight_disk preflight_memory "
          "preflight_network preflight_store_choice check_git check_python ensure_node "
          "drop_stale_hermes_install_record narrow_checkout_after_setup link_hermes refresh_blackbox_plugin_copy "
-         "run_hermes_setup use_running_hermes install_dkg enable_and_configure configure_blackbox_mode "
+         "run_hermes_setup use_running_hermes install_dkg hermes_settings_are_readable note_earlier_settings enable_and_configure configure_blackbox_mode "
          "attach_all_agents confirm_plugin_enabled setup_llm sync_ruleset register_boot_service "
          "register_read_front_service start_dashboard register_dashboard_service register_curator_service "
          "register_curate_watch register_lab_tunnel register_key_console preflight_system_protection install_required_helper forget_helper_download linux_hooks_only_notice "

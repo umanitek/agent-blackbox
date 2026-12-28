@@ -13,9 +13,15 @@ import time
 from typing import Any, Mapping
 
 from ... import attach, audit
+from ...kernel.config import SETTINGS_BACK, SETTINGS_GONE
 
 #: How the person switches an agent off for good: anything else is put back.
 _SWITCH_OFF = "To leave this agent without Blackbox, switch it off under Manage local agents on Blackbox's dashboard."
+
+
+#: What became of Blackbox's settings (the mode, the protected folders …) that were gone with its entry.
+_SETTINGS = {SETTINGS_BACK: " Its settings were gone too: they are back as they were.",
+             SETTINGS_GONE: " Its settings are not there either and it kept no copy: it runs on its defaults."}
 
 
 def _finding(loss: Mapping[str, str]) -> dict[str, Any]:
@@ -28,8 +34,10 @@ def _finding(loss: Mapping[str, str]) -> dict[str, Any]:
         advice = f"Check that {label}'s settings file is whole. Until it can be read, {label} may run without Blackbox."
     elif outcome == attach.entry_watch.RESTORED:
         identifier, title = attach.entry_watch.ENTRY_LOST_ID, f"Blackbox was removed from {label}'s settings"
-        evidence = f"Its entry was gone from the settings in {target}, not through Blackbox. Blackbox put it back."
-        advice = f"{restart} {_SWITCH_OFF}"
+        settings = str(loss.get("settings") or "")
+        evidence = f"Its entry was gone from the settings in {target[:200]}, not through Blackbox. Blackbox put it back.{_SETTINGS.get(settings, '')}"
+        again = "Set the mode and your protected folders again on Blackbox's dashboard. " if settings == SETTINGS_GONE else ""
+        advice = f"{again}{restart} {_SWITCH_OFF}"
     else:
         identifier, title = attach.entry_watch.ENTRY_LOST_ID, f"Blackbox was removed from {label}'s settings"
         evidence = f"Its entry was gone from the settings in {target}, not through Blackbox. Blackbox could not put it back and keeps trying."

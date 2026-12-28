@@ -22,10 +22,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from _blackbox_long_installed import long_installed
 
 from plugins.blackbox import agent_hooks, audit
 from plugins.blackbox import ruleset as ruleset_mod
-from plugins.blackbox.agent_hooks.protect import events, identity, judge_apart, judge_here, runner, spool
+from plugins.blackbox.agent_hooks.protect import events, identity, judge_here, runner, spool
 from plugins.blackbox.guard import background as guard_background
 from plugins.blackbox.guard import hooks as guard_hooks
 from plugins.blackbox.guard import reporting as guard_reporting
@@ -236,7 +237,9 @@ def test_a_judgement_that_ends_without_an_answer_refuses_and_a_broken_plugin_doe
     done, _took = _hook(_installed_runner(_fake_plugin(machine, ENDS_EVENTS)), {})
     assert json.loads(done.stdout)["decision"] == "deny" and "could not finish checking" in done.stdout
     (machine / "fake-plugin" / "agent_hooks" / "protect" / "events.py").write_text(BROKEN_EVENTS, encoding="utf-8")
-    done, _took = _hook(_installed_runner(machine / "fake-plugin"), {})
+    script = _installed_runner(machine / "fake-plugin")
+    long_installed(script.parent)
+    done, _took = _hook(script, {})
     assert "deny" not in done.stdout and done.returncode == 0   # broken Blackbox: the agent keeps working
     (machine / "fake-plugin" / "agent_hooks" / "protect" / "events.py").write_text(PRINTS_EVENTS, encoding="utf-8")
     done, _took = _hook(_installed_runner(machine / "fake-plugin"), {})
@@ -258,9 +261,9 @@ def test_the_budget_counts_from_the_process_start_the_agent_waited_from(tmp_path
     ticks = os.sysconf("SC_CLK_TCK")
     stat.write_bytes(b"4242 (python3 (odd) name) S " + b" ".join(b"0" for _ in range(18)) + f" {100 * ticks} 0 0".encode())
     uptime.write_bytes(b"104.5 300.0\n")
-    monkeypatch.setattr(judge_apart.sys, "platform", "linux")
-    monkeypatch.setattr(judge_apart, "_SELF_STAT", str(stat))
-    monkeypatch.setattr(judge_apart, "_UPTIME", str(uptime))
-    assert abs(judge_apart.process_age() - 4.5) < 0.01          # started 100 s after boot, now 104.5
-    monkeypatch.setattr(judge_apart, "_UPTIME", str(tmp_path / "missing"))
-    assert judge_apart.process_age() == 0.0                       # unreadable: the runner's own start
+    monkeypatch.setattr(identity.sys, "platform", "linux")
+    monkeypatch.setattr(identity, "_SELF_STAT", str(stat))
+    monkeypatch.setattr(identity, "_UPTIME", str(uptime))
+    assert abs(identity.process_age() - 4.5) < 0.01          # started 100 s after boot, now 104.5
+    monkeypatch.setattr(identity, "_UPTIME", str(tmp_path / "missing"))
+    assert identity.process_age() == 0.0                       # unreadable: the runner's own start

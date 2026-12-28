@@ -25,7 +25,7 @@ import pytest
 from plugins.blackbox import agent_hooks, audit
 from plugins.blackbox import ruleset as ruleset_mod
 from plugins.blackbox.agent_hooks.protect import answers, events, judge_here, late_calls, recorder, runner, spool
-from plugins.blackbox.agent_hooks.protect.late_calls.answered import answered_before
+from plugins.blackbox.agent_hooks.protect.late_calls.answered import answered_before, call_of
 from plugins.blackbox.agent_hooks.protect.spool import waiting
 from plugins.blackbox.guard import background as guard_background
 from plugins.blackbox.guard import graph_rules
@@ -264,4 +264,4 @@ def test_a_note_the_engine_was_never_asked_about_stays_not_verified_in_either_ju
     assert spool.replay() == 1
     assert _call()["detail"][NOT_VERIFIED] is True and _call()["detail"]["blocked"] == [LISTED_ID]
     session = _call()["detail"]["session_id"]
-    assert answered_before(session, (INSTALL["tool_use_id"], "pre_tool")) is None   # no answer to the call, should its hook still ask
+    assert answered_before(session, call_of(events.validate(entry["body"]))) is None   # no answer to the call, should its hook still ask

@@ -57,7 +57,7 @@ KIND = PERMISSION
 #: What the agents' hook is, in Blackbox's ``agent-hooks`` folder: its launcher, the runner and the modules it imports, the
 #: dashboard lookup, where the plugin is, and the running dashboard's record. By NAME, never the folder: the agents'
 #: timelines and state lie beside them. A test holds this equal to what an install writes.
-HOOK_FILES = ("python", "runner.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py",
+HOOK_FILES = ("python", "runner.py", "upgrade_window.py", "answers.py", "identity.py", "judge_here.py", "judge_apart.py", "tool_shapes.py",
               "verdict_here.py", "dashboard_lookup.py", "judge-here.json", "dashboard.json")
 #: Blackbox's own copy of its saved settings, in its home (``kernel.config_values.entry_snapshot``; never the AI reviewer's key).
 SETTINGS_COPY = "settings-snapshot.json"

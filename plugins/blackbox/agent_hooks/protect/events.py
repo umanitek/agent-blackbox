@@ -43,7 +43,7 @@ from ..observe import Sender, acting_event, origin_of
 from ..observe import session_start
 from . import late_calls, recorder, sandbox_errors, unverified
 from .answers import NOTE_KEY, REPLACES_OUTPUT
-from .late_calls.answered import MAX_ANSWERED_PER_SESSION, MAX_ANSWERED_SESSIONS, _answered, answered_before, note_answer   # the first two and the store: moved, still named here
+from .late_calls.answered import MAX_ANSWERED_PER_SESSION, MAX_ANSWERED_SESSIONS, _answered, answered_before, call_of, note_answer   # the first two and the store: moved, still named here
 from .unverified import unplaced
 from .event_fields import validate
 from .tool_shapes import patch_sections
@@ -256,9 +256,9 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
     if sender is not None:   # its hook's connection: a note about this call must be signed with this key from now on
         late_calls.asked(event, body.get(NOTE_KEY))
     session = session_key(event["agent"], event["session"], event["cwd"])
-    call_key = (event["tool_call_id"], event["event"])
-    if event["tool_call_id"] and event["event"] in ("pre_tool", "post_tool"):
-        again = answered_before(session, call_key)
+    call = call_of(event)
+    if call:
+        again = answered_before(session, call)
         if again is not None:
             return {**again, "recorded": False}, None   # the same call, reported through a second hook form
     verdict = _verdict(event)
@@ -277,8 +277,8 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
         if event["refused"]:
             verdict = {**verdict, "decision": "block", "message": sandbox_errors.reason(refused, event["agent"], event["cwd"])}
         recorder.submit(lambda: sandbox_errors.emit(refused, event["agent"], session, event["cwd"], event["pid"]))
-    if event["tool_call_id"] and event["event"] in ("pre_tool", "post_tool"):
-        note_answer(session, call_key, answer)
+    if call:
+        note_answer(session, call, answer)
     from .. import tracking   # late: tracking imports this package's editors
     process = tracking.capture(event, session)
     decision = _recorded_decision(event, verdict, blocked)

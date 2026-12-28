@@ -208,7 +208,11 @@ def _copy_model_config(source: Path, profile_dir: Path) -> Optional[str]:
             changed = True
     if not changed:
         return None
-    yaml_files.dump_yaml(profile_dir / "config.yaml", mine)
+    try:
+        yaml_files.dump_yaml(profile_dir / "config.yaml", mine)
+    except OSError as exc:
+        logger.warning("blackbox chat: %s", exc)
+        return None
     model = config.get("model")
     return str(model.get("provider") or "") if isinstance(model, dict) else ""
 
@@ -337,7 +341,10 @@ def _ensure_blackbox_context_cap(profile_dir: Path) -> None:
     if isinstance(current, int) and current >= _BLACKBOX_CONTEXT_FILE_MAX_CHARS:
         return
     data["context_file_max_chars"] = _BLACKBOX_CONTEXT_FILE_MAX_CHARS
-    yaml_files.dump_yaml(config_path, data)
+    try:
+        yaml_files.dump_yaml(config_path, data)
+    except OSError as exc:
+        logger.warning("blackbox chat: %s", exc)
 
 
 def _blackbox_chat_argv(chat_args: Optional[list[str]], profile: str = _BLACKBOX_CHAT_PROFILE) -> list[str]:

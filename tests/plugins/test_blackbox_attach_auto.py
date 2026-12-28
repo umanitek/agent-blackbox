@@ -110,6 +110,26 @@ def test_no_auto_waits_for_the_persons_yes_and_leaves_protected_agents_protected
     assert code == 0 and terminal.opened == 1
 
 
+def _saved(machine) -> object:
+    path = machine / "config.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return data.get("plugins", {}).get("entries", {}).get("blackbox", {}).get("auto_attach")
+
+
+def test_a_no_given_while_it_is_off_is_saved_for_the_next_upgrade(machine, capsys):
+    """BB-458: nothing was written, so an upgrade found no answer, asked again and took silence for a yes."""
+    assert _saved(machine) is None
+    code, _out = _attach(capsys, "--no-auto")
+    assert code == 0 and _saved(machine) is False
+
+
+def test_a_saved_yes_the_environment_hides_is_never_turned_off_without_asking(machine, capsys, monkeypatch):
+    _attach(capsys, "--all", "--auto")
+    monkeypatch.setenv("BLACKBOX_AUTO_ATTACH", "0")
+    _attach(capsys, "--no-auto")
+    assert _saved(machine) is True
+
+
 @pytest.mark.parametrize("why", ["said no", "no engine", "no terminal"])
 def test_no_auto_without_the_persons_yes_changes_nothing_and_says_so(machine, capsys, monkeypatch, why):
     _attach(capsys, "--all", "--auto")
