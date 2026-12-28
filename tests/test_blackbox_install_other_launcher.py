@@ -283,7 +283,7 @@ def test_a_rollback_puts_the_set_aside_launcher_back(machine, arrange):
 
     assert result.returncode != 0 and "the last check failed" in result.stdout, result.stdout + result.stderr
     assert _snapshot(machine["commands"]) == before
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
 
 
 def test_an_earlier_set_aside_file_is_never_overwritten(machine):
@@ -654,4 +654,4 @@ def test_a_signal_after_the_set_aside_puts_everything_back(machine, stop, code):
             process.communicate()
     assert process.returncode == code, stdout + stderr
     assert _snapshot(machine["commands"]) == before
-    assert "Nothing from this install attempt was left behind." in stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in stdout

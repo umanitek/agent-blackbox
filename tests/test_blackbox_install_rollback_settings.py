@@ -101,7 +101,8 @@ def test_a_block_saved_while_a_failing_install_ran_stays_and_both_files_are_name
     config, said = _failed_install(tmp_path, body)
     now = config.read_text(encoding="utf-8")
     assert "mode: block" in now and "their_line: kept" in now, now
-    assert str(config) in said and "Nothing from this install attempt was left behind" not in said, said
+    assert str(config) in said and "Checked: the Blackbox program and your settings are as they were before this attempt" not in said, said
+    assert "Running the installer again uses them." in said   # with a list of what stayed too (BB-INSTALL-022)
     copy = _kept_copy(said)
     assert copy.read_text(encoding="utf-8") == SETTINGS, "the file from before is kept whole"
     assert config.stat().st_mode & 0o777 == 0o600
@@ -111,13 +112,13 @@ def test_a_block_saved_while_a_failing_install_ran_stays_and_both_files_are_name
 def test_with_nobody_saving_the_settings_go_back_byte_for_byte(tmp_path, body):
     config, said = _failed_install(tmp_path, body)
     assert config.read_text(encoding="utf-8") == SETTINGS
-    assert "Nothing from this install attempt was left behind" in said, said
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt" in said, said
 
 
 def test_settings_only_the_installer_made_are_taken_away_and_the_persons_first_ones_are_not(tmp_path):
     (tmp_path / "ours").mkdir()
     config, said = _failed_install(tmp_path / "ours", STEPS, settings=None)
-    assert not config.exists() and "Nothing from this install attempt was left behind" in said, said
+    assert not config.exists() and "Checked: the Blackbox program and your settings are as they were before this attempt" in said, said
     (tmp_path / "theirs").mkdir()
     config, said = _failed_install(tmp_path / "theirs", "echo 'model: theirs' >\"$HERMES_HOME/config.yaml\"\n" + STEPS, settings=None)
     assert "model: theirs" in config.read_text(encoding="utf-8") and str(config) in said, said

@@ -70,7 +70,7 @@ def test_a_failed_install_puts_the_oldest_layouts_node_back_with_its_keys(tmp_pa
     paths, legacy, said = _failed_install_from_the_oldest_layout(tmp_path)
     assert legacy.is_dir(), said
     assert _files(legacy) == KEYS, "its settings too, as they were before this run"
-    assert not paths["root"].exists() and "Nothing from this install attempt was left behind" in said
+    assert not paths["root"].exists() and "Checked: the Blackbox program and your settings are as they were before this attempt" in said
 
 
 def test_a_node_copied_from_another_disk_stays_whole_where_it_was(tmp_path):
@@ -84,7 +84,7 @@ def test_a_node_that_can_not_go_back_is_kept_where_it_is_and_named(tmp_path):
     node = paths["root"] / ".dkg"
     assert (node / "agent-keystore.json").read_text(encoding="utf-8") == "the only copy"
     assert sorted(path.name for path in paths["root"].iterdir()) == [".dkg"], "the rest of the attempt still goes"
-    assert str(node) in said and "Nothing from this install attempt" not in said
+    assert str(node) in said and "Checked: the Blackbox program and your settings are as they were" not in said
 
 
 # ── a rollback deletes nothing before the saved copy is in place ────────────────────────────

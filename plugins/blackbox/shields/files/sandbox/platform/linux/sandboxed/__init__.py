@@ -62,8 +62,9 @@ MAX_READ = 16 * 1024
 
 
 def _read(path: str) -> Optional[str]:
+    """The file's text as the kernel wrote it. Its lines end at ``\\n`` only: ``splitlines()`` would also cut inside a name."""
     try:
-        with open(path, encoding="utf-8-sig", errors="replace") as handle:
+        with open(path, encoding="utf-8-sig", errors="replace", newline="") as handle:
             return handle.read(MAX_READ)
     except OSError:
         return None
@@ -73,7 +74,7 @@ def _field(proc: str, pid: int, name: str) -> Optional[str]:
     """The first word of field *name* in ``/proc/<pid>/status``, read on its own line only (None when absent or empty).
     WHY a per-line parse, not a pattern: whitespace in a multi-line pattern crosses lines, and an empty field then read
     the next line's word as its value (the linear-patterns standard)."""
-    for line in (_read(f"{proc}/{pid}/status") or "").splitlines():
+    for line in (_read(f"{proc}/{pid}/status") or "").split("\n"):
         key, colon, value = line.partition(":")
         if colon and key == name:
             words = value.split()
@@ -92,7 +93,7 @@ def _cgroup(proc: str, pid: int) -> Optional[str]:
     text = _read(f"{proc}/{pid}/cgroup")
     if text is None:
         return None
-    unified = [line.split(":", 2)[2].strip() for line in text.splitlines() if line.startswith("0::")]
+    unified = [line.split(":", 2)[2] for line in text.split("\n") if line.startswith("0::")]
     return unified[0] if unified else ""
 
 

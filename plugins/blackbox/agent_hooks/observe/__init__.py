@@ -41,7 +41,7 @@ from .launched import launched_by_blackbox
 from .sender import Sender, checked_chain
 from .skipped import config_home, run_reason
 
-__all__ = ["Origin", "Proc", "Sender", "acting_event", "agent_of", "ancestry", "classify", "descendants", "hook_program", "hooks_switched_off", "host_pid", "launch_of", "origin_of", "reached_the_top", "read_table",
+__all__ = ["Origin", "Proc", "Sender", "acting_event", "agent_of", "ancestry", "classify", "descendants", "hook_program", "hooks_switched_off", "host_pid", "launch_of", "origin_of", "program_of", "reached_the_top", "read_table",
            "read_users", "running", "sent_by_runner", "why_not_sent_by_runner"]
 
 _LINE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\w{3} +\w{3} +\d+ +[\d:]+ +\d{4})\s++(.*)$")
@@ -84,7 +84,7 @@ _RUNTIME = re.compile(r"^(?:node(?:js)?|bun|deno|tsx|pypy3?|[Pp]ython(?:\d+(?:\.
 #: A runtime's options that run inline code (no program), and those that take a value.
 _INLINE = frozenset({"-c", "-e", "--eval", "-p", "--print"})
 _VALUED = frozenset({"-X", "-W", "-r", "--require", "--import", "--loader", "--env-file", "--config"})
-MAX_ANCESTORS = 12
+MAX_ANCESTORS, MAX_COMMAND = 12, 4000   #: how many parents a walk goes up; how much of a command line is kept
 
 
 @dataclass(frozen=True)
@@ -98,7 +98,7 @@ class Proc:
 def read_table() -> dict[int, Proc]:
     """Every process on this machine, by pid ({} when the list cannot be read)."""
     table = {}
-    for line in platform.process_table().splitlines():
+    for line in platform.process_table().split("\n"):   # never splitlines(): it cuts a command at U+2028 too, a forged row
         match = _LINE.match(line)
         if not match:
             continue
@@ -106,7 +106,7 @@ def read_table() -> dict[int, Proc]:
             started = time.mktime(time.strptime(" ".join(match.group(3).split()), "%a %b %d %H:%M:%S %Y"))
         except ValueError:
             started = 0.0
-        table[int(match.group(1))] = Proc(int(match.group(1)), int(match.group(2)), started, match.group(4)[:4000])
+        table[int(match.group(1))] = Proc(int(match.group(1)), int(match.group(2)), started, match.group(4)[:MAX_COMMAND])
     return table
 
 
@@ -124,7 +124,7 @@ def ancestry(pid: int) -> Optional[dict[int, Proc]]:
     chain = platform.process_ancestry(pid, MAX_ANCESTORS)
     if chain is None:
         return None
-    return {pid_: Proc(pid_, ppid, started, command[:4000]) for pid_, ppid, started, command in chain}
+    return {pid_: Proc(pid_, ppid, started, command[:MAX_COMMAND]) for pid_, ppid, started, command in chain}
 
 
 def reached_the_top(chain: Optional[Mapping[int, Proc]]) -> bool:
@@ -150,7 +150,7 @@ def _argv(proc: Proc) -> list[str]:
     the process list showed (a reused pid answers another one), else the line split as a shell
     would — which loses the quotes ``ps`` never printed."""
     exact = platform.process_argv(proc.pid)
-    if exact and " ".join(exact)[:4000] == proc.command:
+    if exact and " ".join(exact)[:MAX_COMMAND] == proc.command:
         return exact[:40]
     return _words(proc.command)
 
@@ -174,6 +174,10 @@ def _split(words: list[str]) -> tuple[str, list[str]]:
         elif not word.startswith("-"):
             return word, words[position + 1:]
     return "", []
+
+
+def program_of(proc: Proc) -> tuple[str, list[str]]:
+    return _split(_argv(proc))   # the script or module a runtime runs, else argv[0]; and its arguments
 
 
 @lru_cache(maxsize=2048)
@@ -374,7 +378,7 @@ MAX_DESCENDANTS = 2000
 def read_users() -> dict[int, tuple[int, int]]:
     """``{pid: (real uid, effective uid)}`` for every process ({} when it cannot be read)."""
     users = {}
-    for line in platform.process_users().splitlines():
+    for line in platform.process_users().split("\n"):
         words = line.split()
         if len(words) == 3 and all(word.lstrip("-").isdigit() for word in words):
             users[int(words[0])] = (int(words[1]), int(words[2]))

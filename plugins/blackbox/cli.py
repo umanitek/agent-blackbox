@@ -332,6 +332,7 @@ def _print_health(cfg: Any, rs: Any, client: DkgClient, reachable: bool) -> None
             read = community.read_verified_reports(client, cfg)
         except Exception as exc:  # pragma: no cover - status must never crash on the node
             logger.debug("blackbox status: community read skipped: %s", exc)
+    from . import agent_hooks   # late: only status, attach and detach read the agents
     retries = community.share_retry_stats()
     lookups = ruleset.live.HEALTH.read()
     items = health.operator_health(health.gather(cfg, rs, reachable, read, audit.blocked_counts_by_identifier(), time.time(),
@@ -339,7 +340,7 @@ def _print_health(cfg: Any, rs: Any, client: DkgClient, reachable: bool) -> None
                                                  sharing_consent_problem=community.consent.why_not(),
                                                  verified_lookup_problem=lookups.problem(), verified_lookup_store_answers=lookups.store_answers,
                                                  node_starting=not reachable and sync.node_starting(cfg),
-                                                 store_damage="" if reachable else sync.store_damage(cfg), store_open=sync.store_open(cfg),
+                                                 store_damage="" if reachable else sync.store_damage(cfg), store_open=sync.store_open(cfg), hermes_unguarded=agent_hooks.tracking.hermes_unguarded(), hermes_may_be_unguarded=agent_hooks.tracking.hermes_may_be_unguarded(),
                                                  graph_sync_problem=sync.unfinished_reason(cfg), first_download=ruleset.live.first_load.still_loading(cfg.context_graph_id)))
     items += status_health_items(time.time())   # a curator node's own alarms: self-test suspension, halted quorum
     if cfg.context_graph_id:   # who curates, who is trusted, what is confirmed (the dashboard's trust panel shows the same)

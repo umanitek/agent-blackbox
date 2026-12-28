@@ -11,6 +11,7 @@ a process counts as sandboxed only in Blackbox's scope or under NNP + seccomp + 
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import time
 from pathlib import Path
@@ -18,10 +19,13 @@ from pathlib import Path
 import pytest
 
 from plugins.blackbox.agent_hooks import observe
+from plugins.blackbox.agent_hooks.observe import hermes_process
 
 linux = importlib.import_module("plugins.blackbox.agent_hooks.observe.platform.linux")
 BOOT = 1_700_000_000
 TICKS = os.sysconf("SC_CLK_TCK")
+#: A Hermes started through its own launcher, as captured on Ubuntu.
+LAUNCHER = json.loads((Path(__file__).parent / "fixtures" / "blackbox_hermes_launcher" / "linux.json").read_text(encoding="utf-8"))
 
 
 def _process(root: Path, pid: int, ppid: int, *, name: str, argv: list[str], uid=(501, 501), start_seconds: int = 10,
@@ -67,6 +71,45 @@ def test_the_table_parses_through_the_observers_own_parser(proc, monkeypatch):
     assert table[2].command == "[kthreadd]", "a kernel thread reads as ps prints it"
     expected = time.mktime(time.localtime(BOOT + 30))
     assert abs(table[500].started - expected) <= 1, "start = boot time + start ticks, to the second"
+
+
+#: Every character ``str.splitlines`` cuts at, and Windows's pair.
+LINE_BREAKS = ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("line_break", LINE_BREAKS, ids=ascii)
+@pytest.mark.parametrize("held_by", ["an argument", "the name"])
+def test_a_process_is_one_row_whatever_its_command_or_name_holds(proc, monkeypatch, line_break, held_by):
+    made_up = f"tool{line_break}500 1 Mon Jan 01 00:00:00 2024 made up{line_break}999 1 Mon Jan 01 00:00:00 2024 made up"
+    if held_by == "an argument":
+        _process(Path(proc), 700, 400, name="tool", argv=[made_up, "last"])
+    else:   # a program that cleared its command line is listed by its name
+        _process(Path(proc), 700, 400, name=made_up, argv=[])
+    monkeypatch.setattr(observe.platform, "process_table", lambda: linux.process_table(proc_root=proc))
+    assert len(linux.process_table(proc_root=proc).splitlines()) == 6, "one row for each of the six processes"
+    table = observe.read_table()
+    assert set(table) == {1, 2, 400, 500, 600, 700} and table[700].ppid == 400
+    assert table[700].command.strip("[") == "tool", "its first line; process_argv has every word"
+    assert table[500].command.startswith("node ") and table[500].ppid == 400, "the row of another process is its own"
+
+
+@pytest.mark.parametrize("argv, shown", [([], "[tool]"), ([""], "[tool]"), (["", ""], "[tool]"), (["\n"], ""), (["\ntool", "x"], ""),
+                                         (["\u2028tool"], "")], ids=ascii)
+def test_an_empty_command_or_one_that_begins_with_a_line_break_keeps_its_row(proc, monkeypatch, argv, shown):
+    _process(Path(proc), 700, 400, name="tool", argv=argv)
+    monkeypatch.setattr(observe.platform, "process_table", lambda: linux.process_table(proc_root=proc))
+    table = observe.read_table()
+    assert set(table) == {1, 2, 400, 500, 600, 700} and (table[700].ppid, table[700].command) == (400, shown)
+
+
+@pytest.mark.parametrize("typed", sorted(LAUNCHER["typed"]))
+def test_a_hermes_started_through_its_launcher_is_recognised_from_the_list(proc, monkeypatch, typed):
+    """From the kernel's files to the answer: the list has the first line of its command, the rest is read by its pid."""
+    _process(Path(proc), 700, 400, name="python3", argv=[LAUNCHER["python"], "-I", "-c", LAUNCHER["script"], *LAUNCHER["typed"][typed]])
+    monkeypatch.setattr(observe.platform, "process_table", lambda: linux.process_table(proc_root=proc))
+    monkeypatch.setattr(observe.platform, "process_argv", lambda pid: linux.process_argv(pid, proc_root=proc))
+    found = [(each.pid, each.sure) for each in hermes_process.sessions(observe.read_table())]
+    assert found == ([] if typed == "hermes-blackbox-command" else [(700, True)]), "Blackbox's own command is no session"
 
 
 def test_real_and_effective_uids_are_read_per_process(proc, monkeypatch):

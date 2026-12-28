@@ -190,7 +190,7 @@ try {{ Undo-Install; $script:InstallCommitted = $true }} finally {{
 """
     done = rollback._run(home, ready)
     assert "OPEN=model: half new" in done.stdout, done.stdout + done.stderr   # the open file was never cut or emptied
-    assert config.read_text(encoding="utf-8") == PERSONS and "Nothing from this install attempt was left behind." in done.stdout
+    assert config.read_text(encoding="utf-8") == PERSONS and "Checked: the Blackbox program and your settings are as they were before this attempt." in done.stdout
     assert rollback._tree(home / ".hermes") == {"config.yaml", "plugins", "plugins/blackbox", "plugins/blackbox/old.py"}
 
 

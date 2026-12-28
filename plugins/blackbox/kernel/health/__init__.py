@@ -31,7 +31,7 @@ import os
 from .. import constants, memory_kills, node_pause, protection_stop
 # Imported under these names to match inputs.py, where HealthInputs has fields called community_authority
 # and manifest_watch.
-from . import admission, community_authority as community_alarms, config_read, graph_sync, manifest_watch as manifest_watcher, store_open as open_store
+from . import admission, community_authority as community_alarms, config_read, graph_sync, manifest_watch as manifest_watcher, store_open as open_store, unguarded_sessions
 from ..config_values import saved_entry
 from .manifest_watch import key_fingerprint
 from .days import days_between, today_utc, utc_day, utc_day_or
@@ -87,7 +87,7 @@ def operator_health(inputs: HealthInputs) -> list[HealthItem]:
     """The operator's alarms for *inputs*, ACTION and SECURITY first."""
     items: list[HealthItem] = []
     items += _node_and_ruleset(inputs)
-    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem)) + _wrap(graph_sync.alarms(inputs.graph_sync_problem, first_sync=inputs.first_sync, first_download=inputs.first_download and inputs.rule_count > 0)) + _wrap(protection_stop.alarms(inputs.protection_stopped)) + _wrap(node_pause.alarms(inputs.node_paused)) + _wrap(memory_kills.alarms(inputs.node_memory_killed)) + _wrap(open_store.alarms(inputs.store_open))
+    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem)) + _wrap(graph_sync.alarms(inputs.graph_sync_problem, first_sync=inputs.first_sync, first_download=inputs.first_download and inputs.rule_count > 0)) + _wrap(protection_stop.alarms(inputs.protection_stopped)) + _wrap(node_pause.alarms(inputs.node_paused)) + _wrap(memory_kills.alarms(inputs.node_memory_killed)) + _wrap(open_store.alarms(inputs.store_open)) + _wrap(unguarded_sessions.alarms(inputs.hermes_unguarded, inputs.hermes_may_be_unguarded))
     if inputs.community_configured:
         items += _community(inputs)
         items += _trust(inputs)
@@ -330,7 +330,7 @@ def node_installed(cfg: Any, node_reachable: bool) -> bool:
 def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked_by_identifier: Mapping[str, int],
            now: float, *, pending_shares: int = 0, shares_given_up: int = 0, sharing_consent_problem: str = "",
            verified_lookup_problem: str = "", verified_lookup_store_answers: bool = False, first_sync: str = "", admission: str = "", node_starting: bool = False, sharing_since: Optional[float] = None, graph_sync_problem: str = "", first_download: bool = False,
-           store_damage: str = "", store_open: Optional[tuple[str, str]] = None, watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
+           store_damage: str = "", store_open: Optional[tuple[str, str]] = None, hermes_unguarded: tuple[int, ...] = (), hermes_may_be_unguarded: bool = False, watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
     """Build :class:`HealthInputs` from a config, a compiled ruleset, node reachability, the last community
     read (or None), how many actions each threat blocked here (``audit.blocked_counts_by_identifier()``), the
     share-retry counts (``community.share_retry_stats()``), this node's ``admission`` and ``sharing_since`` (``consent.in_force_since()``);
@@ -356,7 +356,7 @@ def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked
         pending_shares=int(pending_shares),
         sharing_consent_problem=sharing_consent_problem if getattr(cfg, "community_enabled", False) else "",
         verified_lookup_problem=verified_lookup_problem, verified_lookup_store_answers=verified_lookup_store_answers,
-        first_sync=first_sync, first_download=first_download, node_starting=node_starting, store_damage=store_damage, store_open=store_open, config_problem=saved_entry.problem(), graph_sync_problem=graph_sync_problem, protection_stopped=protection_stop.stopped(), node_paused=node_pause.reason(), node_memory_killed=memory_kills.reason(),
+        first_sync=first_sync, first_download=first_download, node_starting=node_starting, store_damage=store_damage, store_open=store_open, hermes_unguarded=hermes_unguarded, hermes_may_be_unguarded=hermes_may_be_unguarded, config_problem=saved_entry.problem(), graph_sync_problem=graph_sync_problem, protection_stopped=protection_stop.stopped(), node_paused=node_pause.reason(), node_memory_killed=memory_kills.reason(),
         admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)), sharing_age_s=None if sharing_since is None else now - sharing_since,
         shares_given_up=int(shares_given_up),
         curators_last_day=(view.last_statement_day if view is not None else ""),

@@ -15,10 +15,8 @@ from __future__ import annotations
 import time
 
 from ... import ruleset
-from ...kernel import store
-from ...kernel.config import BlackboxConfig, load_blackbox_config, reads_graph_directly
+from ...kernel.config import load_blackbox_config, reads_graph_directly
 from ...kernel.dkg_client import DkgClient, DkgError
-from .service import STATUS_TIMEOUT_SECONDS
 
 #: A package no graph lists: the lookup that proves the store is asked and answers.
 _PROBE_PACKAGE = ("npm", "blackbox-lookup-probe", "0.0.0")
@@ -33,7 +31,7 @@ def compile_again(wait: float) -> str:
     cfg = load_blackbox_config()
     client = DkgClient.for_config(cfg)
     deadline = time.monotonic() + wait
-    while why := _not_answering(client, cfg):
+    while why := ruleset.store_not_answering(client, cfg):
         if time.monotonic() >= deadline:
             return why
         time.sleep(_PAUSE_SECONDS)
@@ -54,15 +52,3 @@ def _first_answer(rules: ruleset.Ruleset, deadline: float) -> str:
             return answer.reason
         time.sleep(_PAUSE_SECONDS)
     return ""
-
-
-def _not_answering(client: DkgClient, cfg: BlackboxConfig) -> str:
-    """"" when the node names a store Blackbox's readers may ask and it answers a query now, else why not."""
-    try:
-        endpoint = store.reader_endpoint(client.status(timeout=STATUS_TIMEOUT_SECONDS), cfg.dkg_home)
-    except DkgError as exc:
-        return f"the DKG node did not answer ({exc})"
-    if not endpoint.url:
-        return endpoint.problem or "the DKG node names no store on this machine"
-    answer = store.StoreClient(endpoint.url).select(ruleset.live.network_lists.PROBE_QUERY)
-    return "" if answer.known else store.explain_failure(endpoint.url, answer.reason)

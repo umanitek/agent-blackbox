@@ -16,6 +16,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 from plugins.blackbox.shields.network.monitor import gateways, listening, nettop
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -114,6 +116,29 @@ def test_executables_come_from_proc_links_then_the_argv_path(tmp_path):
     (proc / "11" / "cmdline").write_bytes(b"/usr/sbin/sshd\0-D\0")          # root's: exe unreadable
     (proc / "12" / "cmdline").write_bytes(b"bash\0")                         # neither: left out
     assert linux.process_paths(proc_root=str(proc)) == "10 /usr/bin/anydesk\n11 /usr/sbin/sshd\n"
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"], ids=ascii)
+@pytest.mark.parametrize("read_from", ["exe", "cmdline"])
+def test_a_program_is_one_row_whatever_its_path_holds(tmp_path, line_break, read_from):
+    proc, path = tmp_path / "proc", f"/tmp/tool{line_break}10 /usr/bin/made-up"   # no-tmp: ok (text only)
+    for pid in (10, 20):
+        (proc / str(pid)).mkdir(parents=True)
+    os.symlink("/usr/bin/anydesk", proc / "10" / "exe")
+    if read_from == "exe":
+        os.symlink(path, proc / "20" / "exe")
+    else:   # another user's program: only its command line can be read
+        (proc / "20" / "cmdline").write_bytes(path.encode() + b"\0")
+    rows = linux.process_paths(proc_root=str(proc)).splitlines()
+    assert len(rows) == 2 and rows[0] == "10 /usr/bin/anydesk", rows
+    assert rows[1].startswith("20 /tmp/tool?"), "still told apart from the program its first line names"   # no-tmp: ok
+
+
+def test_a_path_that_ends_in_a_line_break_is_not_shown_as_the_path_without_it(tmp_path):
+    folder = tmp_path / "proc" / "10"
+    folder.mkdir(parents=True)
+    os.symlink("/usr/bin/anydesk\n", folder / "exe")
+    assert linux.process_paths(proc_root=str(tmp_path / "proc")) == "10 /usr/bin/anydesk?\n"
 
 
 def test_nothing_readable_renders_to_nothing():

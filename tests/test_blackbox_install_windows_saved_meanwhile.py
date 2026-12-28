@@ -130,7 +130,7 @@ def test_settings_first_saved_while_a_failed_install_ran_stay(tmp_path):
 def test_a_rollback_undoes_what_the_installer_alone_wrote(tmp_path, content):
     config = _home(tmp_path, content)
     done = _install(tmp_path, config, fails_at="Test-Install")
-    assert done.returncode == 1 and "Nothing from this install attempt was left behind." in done.stdout, done.stdout + done.stderr
+    assert done.returncode == 1 and "Checked: the Blackbox program and your settings are as they were before this attempt." in done.stdout, done.stdout + done.stderr
     assert (config.read_text(encoding="utf-8") if config.exists() else None) == content
     assert list((tmp_path / "temp").glob("blackbox-install-*")) == []
 

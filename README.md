@@ -988,27 +988,27 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,169 Python files, 175,724 lines, counted from the code on 2026-12-28 (`scripts/blackbox-readme-inventory.py`).
+1,173 Python files, 176,216 lines, counted from the code on 2026-12-28 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
-| `shields/` | 221 | 31,897 | `████████████████████` |
-| `kernel/` | 159 | 21,668 | `██████████████` |
+| `shields/` | 221 | 31,901 | `████████████████████` |
+| `kernel/` | 160 | 21,693 | `██████████████` |
 | `detection/` | 97 | 16,445 | `██████████` |
 | `curate/` | 88 | 14,848 | `█████████` |
-| `agent_hooks/` | 74 | 14,135 | `█████████` |
+| `agent_hooks/` | 76 | 14,462 | `█████████` |
 | `community/` | 73 | 11,032 | `███████` |
 | `engine/` | 66 | 9,836 | `██████` |
-| `ruleset/` | 49 | 9,239 | `██████` |
-| `dashboard/` | 71 | 8,799 | `██████` |
+| `ruleset/` | 49 | 9,330 | `██████` |
+| `dashboard/` | 71 | 8,800 | `██████` |
 | `sdk/` | 70 | 8,561 | `█████` |
-| `sync/` | 43 | 7,540 | `█████` |
+| `sync/` | 43 | 7,526 | `█████` |
 | `attach/` | 18 | 3,334 | `██` |
 | `setup/` | 23 | 3,276 | `██` |
 | `guard/` | 20 | 2,928 | `██` |
 | `audit/` | 15 | 2,582 | `██` |
 | `approvals/` | 15 | 2,027 | `█` |
-| `notify/` | 12 | 1,905 | `█` |
+| `notify/` | 13 | 1,962 | `█` |
 | `devtools/` | 4 | 933 | `█` |
 | `desktop/` | 4 | 923 | `█` |
 | `playground/` | 5 | 608 | `█` |
@@ -1158,7 +1158,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>ruleset/</code></b> · 49 files · 9,239 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
+<summary><b><code>ruleset/</code></b> · 49 files · 9,330 lines · Compiles graph rows into O(1) lookups and keeps them fresh.</summary>
 
 | File | What it does |
 |---|---|
@@ -1215,7 +1215,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>shields/</code></b> · 221 files · 31,897 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
+<summary><b><code>shields/</code></b> · 221 files · 31,901 lines · Opt-in protection packs; Trader Shield's wallets and browser folders as data.</summary>
 
 | File | What it does |
 |---|---|
@@ -1525,7 +1525,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sync/</code></b> · 43 files · 7,540 lines · Runs the local DKG node and catches up the verified graph.</summary>
+<summary><b><code>sync/</code></b> · 43 files · 7,526 lines · Runs the local DKG node and catches up the verified graph.</summary>
 
 | File | What it does |
 |---|---|
@@ -1599,7 +1599,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>dashboard/</code></b> · 71 files · 8,799 lines · The loopback web UI and its API.</summary>
+<summary><b><code>dashboard/</code></b> · 71 files · 8,800 lines · The loopback web UI and its API.</summary>
 
 | File | What it does |
 |---|---|
@@ -1835,7 +1835,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 159 files · 21,668 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 160 files · 21,693 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -1909,6 +1909,7 @@ Click a module to open its file list.
 | `health/inputs.py` | The facts the operator-health rules read —:class:`HealthInputs`, one frozen record |
 | `health/manifest_watch.py` | The manifest watcher's health items |
 | `health/store_open.py` | Health's word on a node's store that is not on one of its listed ports (``sync.store_port``) |
+| `health/unguarded_sessions.py` | Health's word on a Hermes session that runs without Blackbox (``agent_hooks.hermes_load.still_running``) |
 | `heavy_job/__init__.py` | ONE mark that says a heavy job is loading Blackbox's store right now |
 | `host_command/__init__.py` | The command that starts THIS Hermes again, for every child ``hermes …`` process |
 | `host_command/agent_model.py` | Does a Hermes agent have an AI model it can use? Hermes answers; Blackbox only asks |
@@ -2002,7 +2003,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>agent_hooks/</code></b> · 74 files · 14,135 lines</summary>
+<summary><b><code>agent_hooks/</code></b> · 76 files · 14,462 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2012,6 +2013,7 @@ Click a module to open its file list.
 | `hermes_load.py` | The back-stop for a Hermes that started WITHOUT Blackbox: its plugin did not load, or its guard |
 | `hermes_sessions.py` | The Hermes agent — Blackbox's own host — in the instance tree, beside the coding agents |
 | `instances/__init__.py` | Every instance of every coding agent: live, and kept as history |
+| `instances/hermes_record.py` | The record of the Hermes sessions known to run without Blackbox: ``agent-hooks/hermes-unguarded.json`` |
 | `instances/kernel_refusals.py` | A refusal the OS sandbox made, shown on the agent instance whose program it stopped |
 | `instances/links.py` | Which session a sub-agent belongs to when its agent reports it as a session of its own |
 | `instances/model.py` | The records of the agent-instance view: what ran, inside what, and what it did |
@@ -2024,6 +2026,7 @@ Click a module to open its file list.
 | `launcher/unchecked.py` | The agents' actions went unchecked because the hook launcher found no Python: said once, and never "connected" over it |
 | `observe/__init__.py` | Which coding-agent processes run on this machine right now — whether or not Blackbox has a |
 | `observe/asker.py` | Which process is asking the dashboard, from the connection it came in on — and whether it is a real web browser |
+| `observe/hermes_process.py` | Which running processes are sessions of the Hermes agent, and which of them wrote a line in Hermes's log |
 | `observe/hook_program.py` | Whose a hook event is when several agents run ONE agent's hook file |
 | `observe/hook_trust.py` | Whether an agent will RUN Blackbox's hooks: its own trust record, read the way it reads it |
 | `observe/hooks_off.py` | Why an agent's hooks are switched off for one run — read from what the agent itself reads |
@@ -2243,7 +2246,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>notify/</code></b> · 12 files · 1,905 lines</summary>
+<summary><b><code>notify/</code></b> · 13 files · 1,962 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2258,6 +2261,7 @@ Click a module to open its file list.
 | `platform/unsupported.py` | An operating system without a notifier yet: nothing is shown, and that is said plainly |
 | `policy.py` | What the person wants to be told: the notification policy (``notifications.*`` in config.yaml) |
 | `sources.py` | Where notices come from: six things Blackbox already records, read and compared each tick |
+| `unguarded_words.py` | How an agent that runs without Blackbox is told: the finding's notice and the live view's, in the same words |
 | `wording.py` | How a notification is worded: WHICH agent, WHAT it did in plain words, and Blackbox's VERDICT |
 
 </details>

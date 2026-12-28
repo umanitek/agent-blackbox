@@ -229,16 +229,22 @@ def test_the_final_check_waits_for_the_dashboard_and_a_failure_still_rolls_back(
     assert int(_constant("BLACKBOX_DASHBOARD_ANSWER_WAIT_SECONDS").split(":-")[1].rstrip("}\"")) >= 30
 
 
+def _ran_before(machine: Machine, *services: str) -> str:
+    """The run's record with the *services* that ran before it (``install_services_running``)."""
+    (machine.home / "services-running").write_text("".join(f"{service}\n" for service in services), encoding="utf-8")
+    return f"INSTALL_RECORD_DIR={machine.home}"
+
+
 def test_a_rollback_restarts_the_supervised_dashboard_on_the_restored_code(tmp_path):
     machine = Machine(tmp_path, unit=True)
-    result = machine.run("rollback_restart_dashboard")
+    result = machine.run(_ran_before(machine, "systemd-user blackbox-dkg", "systemd-user blackbox-dashboard"), "rollback_restart_dashboard")
     assert result.returncode == 0, result.stderr
     assert machine.recorded()[-2:] == ["systemctl --user daemon-reload", "systemctl --user restart blackbox-dashboard"]
 
 
 def test_a_rollback_without_a_dashboard_service_restarts_nothing(tmp_path):
     machine = Machine(tmp_path)
-    result = machine.run("rollback_restart_dashboard")
+    result = machine.run(_ran_before(machine), "rollback_restart_dashboard")
     assert result.returncode == 0, result.stderr
     assert not any("restart" in call for call in machine.recorded())
 
@@ -283,7 +289,7 @@ def test_a_rollback_loads_again_a_launch_agent_the_update_had_stopped(tmp_path):
     agent = tmp_path / "Library" / "LaunchAgents" / "ai.umanitek.blackbox-dashboard.plist"
     agent.parent.mkdir(parents=True)
     agent.write_text("<plist/>\n")
-    result = machine.run("rollback_restart_dashboard")
+    result = machine.run(_ran_before(machine, "launchd ai.umanitek.blackbox-dashboard"), "rollback_restart_dashboard")
     assert result.returncode == 0, result.stderr
     assert any(call.startswith("launchctl bootstrap gui/1000 ") and call.endswith(agent.name) for call in machine.recorded())
 

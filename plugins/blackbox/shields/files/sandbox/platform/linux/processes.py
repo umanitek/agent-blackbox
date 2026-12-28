@@ -53,7 +53,8 @@ def describe(pid: int, proc: str = PROC) -> Optional[ProcessFacts]:
         argv = [part.decode("utf-8", "replace") for part in _read(pid, "cmdline", proc).split(b"\0") if part]
     except OSError:
         return None
-    uid = next((line.split()[1] for line in status.splitlines() if line.startswith("Uid:") and len(line.split()) > 1), "")
+    # The kernel's lines end at "\n" only: splitlines() would also cut inside the name, the first field.
+    uid = next((line.split()[1] for line in status.split("\n") if line.startswith("Uid:") and len(line.split()) > 1), "")
     if not uid.isdigit():
         return None
     try:

@@ -282,7 +282,7 @@ false   # a later step fails (set -e): the install rolls back
         server.shutdown()
     bb = paths["hermes"] / "blackbox"
     assert "FRONT-IN-SERVICE" in result.stdout, result.stdout + result.stderr
-    assert result.returncode != 0 and "Nothing from this install attempt was left behind." in result.stdout, result.stdout
+    assert result.returncode != 0 and "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout, result.stdout
     assert not (paths["home"] / "Library" / "LaunchAgents" / f"{LABEL}.plist").exists()
     assert not (bb / "store-read-front.json").exists() and not (bb / "store-read-front.expected").exists()
     assert f"bootout gui/{os.getuid()}/{LABEL}" in calls.read_text(encoding="utf-8")

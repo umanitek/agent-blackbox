@@ -97,6 +97,7 @@ class Machine:
         """One run that records the machine, does *body* and fails its final check."""
         functions = "\n".join(_function(name) for name in (
             "blackbox_dkg_supervisor", "blackbox_dkg_control", "blackbox_dashboard_supervisor", "blackbox_dashboard_control",
+            "blackbox_dashboard_pids", "stop_blackbox_dashboard", "stop_dashboard_and_wait", "can_write_system_units",
             "blackbox_launchd_wait_gone", "blackbox_launchd_reload"))
         exported = "\n".join(f"export {name}={shlex.quote(value)}" for name, value in settings.items())
         return _run(self.paths, f"""
@@ -184,16 +185,16 @@ def test_a_node_that_does_not_come_back_is_said_never_ok(machine: Machine) -> No
 
 
 def test_a_service_the_person_had_stopped_stays_stopped(machine: Machine) -> None:
-    for name in machine.names[:2]:   # the node and the front; the dashboard has its own rule (KI-513)
+    for name in machine.names:
         (machine.state / name).unlink()
 
     machine.fail("install_record_begin\nfalse\n")
 
-    assert [machine.loaded()[name] for name in machine.names[:2]] == ["stopped", "stopped"]
+    assert set(machine.loaded().values()) == {"stopped"}
     assert machine.hermes() == []
 
 
 def test_a_machine_without_blackbox_waits_for_nothing(tmp_path: Path) -> None:
     result = _run(_sandbox(tmp_path), "install_record_begin\nfalse\n")
 
-    assert "Waiting for the DKG node" not in result.stdout and "Nothing from this install attempt was left behind." in result.stdout
+    assert "Waiting for the DKG node" not in result.stdout and "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout

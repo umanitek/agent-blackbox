@@ -275,3 +275,57 @@ def test_without_a_python_the_whole_checkout_is_kept_and_said(origin, tmp_path):
     assert done.returncode == 0, done.stderr
     assert "downloading the whole checkout" in done.stdout
     assert _present(dest) == set(_tracked(dest))
+
+
+# ── A failed upgrade, then the second try (real git, the installer's own steps) ─────────────
+
+def _checkout_record() -> str:
+    """The lines of ``install_record_begin`` that note the checkout (the rest notes the machine's services)."""
+    text = INSTALL_SH.read_text(encoding="utf-8")
+    start = text.index('    if [ -d "$BLACKBOX_INSTALL_ROOT/.git" ]; then\n        git -C "$BLACKBOX_INSTALL_ROOT" rev-parse')
+    return text[start:text.index("\n    fi\n", start) + len("\n    fi\n")]
+
+
+def _upgrade(origin: Path, dest: Path, record: Path, then: str = "") -> subprocess.CompletedProcess:
+    """One run of the installer's update of *dest*, noted in *record*; *then* follows it in the same run."""
+    record.mkdir()
+    functions = functions_with_callees(INSTALL_SH.read_text(encoding="utf-8"), (
+        "resolve_repo", "rollback_repo_head", "rollback_checkout_layout"), provided=("stop_dashboard_that_copies_in_place",))
+    script = "\n".join([
+        "set -euo pipefail", "GREEN= YELLOW= CYAN= RED= NC=", f'PY="{sys.executable}"', "VENV_DIR=",
+        "stop_dashboard_that_copies_in_place() { :; }", functions,   # its constants first: the test's folders win
+        f'BLACKBOX_INSTALL_ROOT="{dest}"', f'INSTALL_RECORD_DIR="{record}"', f'REPO_URL="file://{origin}"', "REPO_BRANCH=main",
+        _checkout_record(), "resolve_repo", then])
+    env = {**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "protocol.file.allow",
+           "GIT_CONFIG_VALUE_0": "always", "BLACKBOX_CHECKOUT_OS": "linux"}
+    return subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=300, env=env, check=False)
+
+
+@pytest.mark.live_system_guard_bypass   # git reset/fetch in throwaway file:// repositories in tmp_path only
+def test_after_a_rolled_back_upgrade_the_second_try_succeeds(origin, tmp_path):
+    """BB-INSTALL-024: an install from before the sparse checkout is upgraded, the upgrade fails late and is
+    rolled back. git's own ``sparse-checkout disable`` then left ``index.sparse`` in .git/config.worktree, which
+    the settings check refused on every later try; and its ``core.sparseCheckout = false`` there won over the
+    ``true`` a later run writes to .git/config, so the checkout was never narrowed again."""
+    dest = tmp_path / "agent-blackbox"
+    _git("clone", "-q", "--depth", "1", f"file://{origin}", str(dest), cwd=tmp_path)   # the old installer's clone
+    before, old_head = _present(dest), _git("rev-parse", "HEAD", cwd=dest)
+    work = tmp_path / "work"
+    _git("clone", "-q", str(origin), str(work), cwd=tmp_path)
+    (work / "RELEASE").write_text("the new version\n", encoding="utf-8")
+    _git("add", "-A", cwd=work)
+    _git("commit", "-q", "-m", "the new version", cwd=work)
+    _git("push", "-q", "origin", "main", cwd=work)
+
+    failed = _upgrade(origin, dest, tmp_path / "record-1", "echo narrowed: $(git -C \"$BLACKBOX_INSTALL_ROOT\" config core.sparseCheckout)\n"
+                                                           "rollback_repo_head\nrollback_checkout_layout")
+    assert failed.returncode == 0 and "narrowed: true" in failed.stdout, failed.stdout + failed.stderr
+    assert _present(dest) == before and _git("rev-parse", "HEAD", cwd=dest) == old_head, "the rollback put the checkout back"
+
+    second = _upgrade(origin, dest, tmp_path / "record-2")
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert _git("rev-parse", "HEAD", cwd=dest) == _git("rev-parse", "HEAD", cwd=work)
+    assert _present(dest) == {path for path in _tracked(dest) if _expected(path, "linux")}, "narrowed as on the first try"
+
+    third = _upgrade(origin, dest, tmp_path / "record-3")
+    assert third.returncode == 0, third.stdout + third.stderr

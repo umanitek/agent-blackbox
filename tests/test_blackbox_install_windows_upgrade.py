@@ -97,7 +97,7 @@ def test_a_failed_install_holds_the_lock_through_its_rollback_and_then_leaves_no
     done = _main(tmp_path, home, fails_at)
     assert done.returncode == 1 and f"SEEN {fails_at}" in done.stdout and "NOT-SEEN" not in done.stdout, done.stdout + done.stderr
     if fails_at == "Protect-AllAgents":
-        assert "SEEN ROLLBACK" in done.stdout and "Nothing from this install attempt was left behind." in done.stdout, done.stdout
+        assert "SEEN ROLLBACK" in done.stdout and "Checked: the Blackbox program and your settings are as they were before this attempt." in done.stdout, done.stdout
     assert list(home.iterdir()) == [], done.stdout
 
 
@@ -202,7 +202,7 @@ def test_a_failed_install_never_deletes_the_keys_of_a_node_it_moved(tmp_path, ca
     assert (where / "agent-keystore.json").read_text(encoding="utf-8") == "the only copy", done.stdout + done.stderr
     if can_go_back:
         assert (old / "config.json").read_text(encoding="utf-8") == '{"name": "mine"}'
-        assert not (home / "agent-blackbox").exists() and "Nothing from this install attempt was left behind." in done.stdout
+        assert not (home / "agent-blackbox").exists() and "Checked: the Blackbox program and your settings are as they were before this attempt." in done.stdout
     else:
         assert str(where) in done.stdout.split("still here:")[1], done.stdout
 

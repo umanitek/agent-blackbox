@@ -1462,6 +1462,15 @@ function Get-CheckoutLayoutPatterns([string]$Repo, [string]$Rev) {
     }
 }
 
+# Writes one of $Repo's settings where git reads it last. After `git sparse-checkout disable` (a
+# rolled-back upgrade) .git\config.worktree says core.sparseCheckout = false and wins over
+# .git\config, so a value written there changed nothing and the whole tree stayed. --worktree writes
+# .git\config while no config.worktree is in use; a git that refuses it reads .git\config.
+function Set-CheckoutSetting([string]$Repo, [string]$Key, [string]$Value) {
+    & git -C $Repo config --worktree $Key $Value 2>$null
+    if ($LASTEXITCODE -ne 0) { & git -C $Repo config $Key $Value }
+}
+
 # Narrows $Repo's working tree to the set commit $Rev's layout names (files with local changes
 # stay, as git says). $false, changing nothing, when the set cannot be worked out.
 function Set-CheckoutLayout([string]$Repo, [string]$Rev) {
@@ -1470,8 +1479,8 @@ function Set-CheckoutLayout([string]$Repo, [string]$Rev) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Repo ".git\info") | Out-Null
     [IO.File]::WriteAllText((Join-Path $Repo ".git\info\sparse-checkout"), (($lines -join "`n") + "`n"),
         (New-Object Text.UTF8Encoding $false))
-    & git -C $Repo config core.sparseCheckout true
-    & git -C $Repo config core.sparseCheckoutCone false
+    Set-CheckoutSetting $Repo "core.sparseCheckout" "true"
+    Set-CheckoutSetting $Repo "core.sparseCheckoutCone" "false"
     # A fresh --no-checkout clone has no index yet: its first checkout applies the set.
     if (Test-Path (Join-Path $Repo ".git\index")) {
         & git -C $Repo sparse-checkout reapply 2>$null
@@ -2599,6 +2608,12 @@ function Show-UnprotectedAgents {
     try { & $HermesBin blackbox status --unprotected 2>$null | Write-Host } catch { }
 }
 
+# On every upgrade: an agent opened while the files were replaced may run without Blackbox until it is started again.
+function Show-RestartAgents {
+    if (-not $script:Upgrade) { return }
+    Write-Host "  Close every agent you opened during this upgrade, Hermes too, and start it again: until then Blackbox may not protect it."
+}
+
 function Show-NextSteps {
     $docsUrl = $RepoUrl -replace '\.git$',''
     $mode = if ($script:BlackboxSelectedMode) { $script:BlackboxSelectedMode } else { Get-BlackboxMode }
@@ -2635,6 +2650,7 @@ function Show-NextSteps {
        blackbox report --enable-sharing      (or the dashboard's sharing toggle)
 "@ | Write-Host
         Show-UnprotectedAgents
+        Show-RestartAgents
         Write-Host ""
         return
     }
@@ -2676,6 +2692,7 @@ $(Get-ProtectionSummary)
        blackbox report --enable-sharing      (or the dashboard's sharing toggle)
 "@ | Write-Host
     Show-UnprotectedAgents
+    Show-RestartAgents
     Write-Host ""
 }
 
@@ -2840,7 +2857,17 @@ function Test-InstallPathRemovable([string]$Path) {
     return $full -ne ([IO.Path]::GetFullPath($HOME).TrimEnd('\', '/'))
 }
 
+# When an upgrade began, as the time of an empty file (agent_hooks.hermes_load UPGRADE_BEGAN; note_upgrade_began in the .sh):
+# the dashboard looks from this moment on for a Hermes that started without Blackbox while its files were replaced.
+$script:Upgrade = $false
+function Set-UpgradeBegan {
+    if (-not (Test-WasHere $BlackboxHome)) { return }
+    $script:Upgrade = $true
+    try { [IO.File]::WriteAllText((Join-Path $BlackboxHome "upgrade-began"), "") } catch { }
+}
+
 function Start-InstallRecord {
+    Set-UpgradeBegan
     $dir = Join-Path ([IO.Path]::GetTempPath()) ("blackbox-install-" + [guid]::NewGuid().ToString("n"))
     New-Item -ItemType Directory -Force -Path (Join-Path $dir "copies") | Out-Null
     $record = [ordered]@{ Dir = $dir; Absent = @(); Saved = @(); Tasks = @(); RepoHead = ""; SparseBefore = $null
@@ -3022,11 +3049,14 @@ function Undo-Install {
     }
     $left = @(Get-InstallLeftovers $record)
     if ($left.Count -eq 0) {
-        Write-Ok "Nothing from this install attempt was left behind."
+        Write-Ok "Checked: the Blackbox program and your settings are as they were before this attempt."
     } else {
         Write-Warn2 "Not everything could be put back; still here:"
         foreach ($line in $left) { Write-Host "    $line" }
     }
+    # Always said: Get-InstallLeftovers does not look at these (BB-INSTALL-021, BB-INSTALL-022).
+    Write-Step "Some newer Blackbox files may remain, and coding agents protected during this attempt may still have"
+    Write-Step "Blackbox's hooks in their settings. Running the installer again uses them."
     Write-Step "Fix the reason shown above, then run the installer again."
     if ($allRestored) {
         Remove-Item -LiteralPath $record.Dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -3116,6 +3146,8 @@ function Write-InstallManifest {
     if ($new.Count -gt 0) {
         [IO.File]::AppendAllText($file, (($new -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
     }
+    # Its time is when this install or upgrade finished (agent_hooks.hermes_load), as the .sh touches it.
+    if (Test-Path -LiteralPath $file) { (Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow }
 }
 
 # -- Start on sign-in (Windows parity with the Linux/macOS boot services) ----

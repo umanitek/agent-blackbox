@@ -60,6 +60,8 @@ NETTOP_STATES = {
 }
 QUIC_PORT = 443
 _NETIDS = frozenset({"tcp", "udp"})
+#: Every character ``str.splitlines`` (the readers of this module's texts) ends a line at.
+_LINE_BREAK = re.compile(r"[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 _USER = re.compile(r'\("((?:[^"\\]|\\.)*)",pid=(\d+),fd=\d+\)')
 _COUNTER = re.compile(r"\b(bytes_received|bytes_sent|bytes_acked):(\d+)")
 _ANY = frozenset({"*", "0.0.0.0", "::"})
@@ -132,7 +134,7 @@ def process_paths(timeout: float = TIMEOUT_SECONDS, proc_root: str = PROC_ROOT) 
     for pid in pids:
         path = _exe(proc_root, pid)
         if path:
-            lines.append(f"{pid} {path}")
+            lines.append(f"{pid} {_LINE_BREAK.sub('?', path)}")   # one row per process: a break would begin another's
     return "\n".join(lines) + ("\n" if lines else "")
 
 

@@ -191,7 +191,8 @@ false   # any failing step (set -e)
 """)
 
     assert result.returncode != 0
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
+    assert "Running the installer again uses them." in result.stdout   # what the check does not look at is said (BB-INSTALL-021)
     assert _tree(paths["home"]) - {"calls"} == before
     assert zshrc.read_text(encoding="utf-8") == "export MINE=1\n"
 
@@ -213,7 +214,7 @@ false   # any failing step (set -e)
 """)
 
     assert result.returncode != 0
-    assert "Nothing from this install attempt was left behind." in result.stdout, result.stdout + result.stderr
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout, result.stdout + result.stderr
     assert _tree(paths["home"]) - {"calls"} == before
 
 
@@ -306,7 +307,7 @@ while :; do sleep 0.1; done
             process.communicate()
 
     assert process.returncode == 130
-    assert "Nothing from this install attempt was left behind." in stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in stdout
     assert not paths["root"].exists()
 
 
@@ -795,7 +796,7 @@ install_record_begin
 printf 'new\\n' >"$BLACKBOX_HOME/bin/Blackbox Read Front"
 false
 """)
-    assert result.returncode != 0 and "Nothing from this install attempt was left behind." in result.stdout, result.stdout
+    assert result.returncode != 0 and "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout, result.stdout
     assert "the previous install's" in (launchers / "Blackbox Read Front").read_text(encoding="utf-8")
 
     (tmp_path / "fresh").mkdir()
@@ -821,7 +822,7 @@ echo plist >"$BLACKBOX_HELPER_DAEMON"
 false
 """)
     assert result.returncode != 0
-    assert "Nothing from this install attempt was left behind." in result.stdout, result.stderr
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout, result.stderr
     assert f"sudo {paths['home']}/helper/blackbox-netd uninstall" in (paths["home"] / "calls").read_text(encoding="utf-8")
     assert not (paths["hermes"] / "blackbox" / "notifier").exists()
 
@@ -853,7 +854,7 @@ install_record_begin
 printf '# >>> Blackbox agent sandbox >>>\\nexport PATH="$HOME/x:$PATH"\\n# <<< Blackbox agent sandbox <<<\\n' >"$HOME/.zshenv"
 false
 """)
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
     assert not (paths["home"] / ".zshenv").exists() and _tree(paths["home"]) - {"calls"} == before
 
 
@@ -867,7 +868,7 @@ mkdir -p "$HERMES_HOME/installs/env/venv" "$HERMES_HOME/cache/uv" "$HERMES_HOME/
 echo soul >"$HERMES_HOME/SOUL.md"
 false
 """)
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
     assert sorted(p.name for p in paths["hermes"].iterdir()) == ["config.yaml"]
     assert (paths["hermes"] / "config.yaml").read_text(encoding="utf-8") == "model: mine\n"
 
@@ -893,5 +894,5 @@ BLACKBOX_AGENT_HOME_BEFORE=''
 install_record_begin
 false
 """)
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
     assert list(paths["hermes"].iterdir()) == []

@@ -118,7 +118,8 @@ def _command(proc_root: str, pid: int, name: str) -> str:
 
 def process_table(proc_root: str = PROC_ROOT) -> str:
     """Every process as ``pid ppid <lstart: 5 words> command…``, one per line ("" when ``/proc``
-    cannot be read)."""
+    cannot be read). Of a command (or name) with line breaks only the first line: the rest would read
+    as rows of other processes. :func:`process_argv` has every word."""
     boot, ticks = _boot_time(proc_root), _ticks_per_second()
     lines = []
     for pid in _pids(proc_root):
@@ -128,7 +129,8 @@ def process_table(proc_root: str = PROC_ROOT) -> str:
         name, fields = found
         started = _started(fields, boot, ticks)
         lstart = time.strftime(LSTART_FORMAT, time.localtime(started)) if started else "Thu Jan 01 00:00:00 1970"
-        lines.append(f"{pid} {_ppid(fields)} {lstart} {_command(proc_root, pid, name)}")
+        command = _command(proc_root, pid, name).splitlines()[0]   # cut as the reader cuts, so at every kind of line break
+        lines.append(f"{pid} {_ppid(fields)} {lstart} {command}")
     return "\n".join(lines) + ("\n" if lines else "")
 
 

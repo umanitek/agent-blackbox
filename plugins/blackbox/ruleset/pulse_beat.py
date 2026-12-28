@@ -10,6 +10,9 @@ write-through onto the cached generation (disk + memory, under the refresh
 lock, so every process picks it up on its next call). Called from
 ``refresh_cycle.get`` (every hook) and by the dashboard's health poll.
 
+The same beat ends "no store to ask" (:class:`StoreReturn`): rules compiled while the read front was away keep no
+store address, and are compiled again once the store answers, whatever refresh they were scheduled for.
+
 Usage: ``ruleset.pulse(cfg)`` → True when a probe was started.
 """
 
@@ -18,13 +21,14 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from .. import community
 from ..kernel import heavy_job
 from ..kernel.context_thread import spawn_context_thread
 from ..kernel.config import BlackboxConfig, load_blackbox_config, reads_graph_directly
-from ..kernel.dkg_client import DkgClient
+from ..kernel.dkg_client import DkgClient, DkgError
+from ..kernel.store import StoreClient, explain_failure, front_expected, reader_endpoint
 from . import community_tier, curator_tier, disk_cache, live, locks
 
 logger = logging.getLogger(__name__)
@@ -35,12 +39,98 @@ _pulsing_lock = threading.Lock()  # guards the spawn-one-background-pulse flag
 #: A beat older than this is presumed wedged (a node call that never returned):
 #: the next due pulse may start a fresh beat instead of waiting forever.
 STUCK_BEAT_SECONDS = 300.0
+#: While the rules hold no store address, how often one process asks whether the store answers again (one node status,
+#: one proof of the front, one constant query) ...
+STORE_RETURN_PROBE_SECONDS = 30.0
+#: ... and how long it waits after compiling before it may compile again: a front that comes and goes never makes a loop.
+STORE_RETURN_COMPILE_GAP_SECONDS = 120.0
+#: How long the node may take to say which store it uses.
+NODE_STATUS_TIMEOUT_SECONDS = 5.0
+
+
+def store_not_answering(client: DkgClient, config: BlackboxConfig) -> str:
+    """"" when the node names a store Blackbox's readers may ask and it answers a query now, else why not."""
+    try:
+        endpoint = reader_endpoint(client.status(timeout=NODE_STATUS_TIMEOUT_SECONDS), config.dkg_home)
+    except DkgError as exc:
+        return f"the DKG node did not answer ({exc})"
+    if not endpoint.url:
+        return endpoint.problem or "the DKG node names no store on this machine"
+    answer = StoreClient(endpoint.url).select(live.network_lists.PROBE_QUERY)
+    return "" if answer.known else explain_failure(endpoint.url, answer.reason)
+
+
+class StoreReturn:
+    """Compiles the rules again when the store answers and the saved rules hold no address to ask it at.
+
+    WHY beside the scheduled refresh and not a sooner due time: a due time is read by a loop that may be asleep for up to
+    ``sync_interval`` (it looked before another process, an upgrade's, saved these rules), or whose sync ends before it
+    reads any rule (the node refuses the snapshot job). Until then no verified package, domain, address or wallet is
+    looked up. This looks at the saved rules themselves on every beat, so it mends them whichever version wrote them.
+
+    :meth:`offer` never blocks: one daemon thread asks at most every :data:`STORE_RETURN_PROBE_SECONDS`, and compiles only
+    once the node, the front and the store all answered."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._running = False
+        self._next_at = 0.0
+
+    def offer(self, config: BlackboxConfig) -> bool:
+        """Start one attempt when the saved rules need it and it is due; returns whether it started."""
+        with self._lock:
+            if self._running or self._clock() < self._next_at or not _without_a_store(config):
+                return False
+            self._running, self._next_at = True, self._clock() + STORE_RETURN_PROBE_SECONDS
+        try:
+            spawn_context_thread(target=self._attempt, args=(config,), name="blackbox-store-return", daemon=True).start()
+        except RuntimeError:   # no thread to be had now: the next beat tries again
+            with self._lock:
+                self._running = False
+            return False
+        return True
+
+    def _attempt(self, config: BlackboxConfig) -> None:
+        from . import refresh_cycle   # lazy: refresh_cycle imports this module
+
+        try:
+            client = DkgClient.for_config(config)
+            why = store_not_answering(client, config)
+            if why:
+                logger.debug("blackbox: the rules hold no store to ask, and it does not answer yet: %s", why)
+                return
+            with self._lock:
+                self._next_at = self._clock() + STORE_RETURN_COMPILE_GAP_SECONDS
+            # Waits for a refresh another process runs and adopts its rules; compiles when that one ended without any.
+            rules = refresh_cycle.refresh(config, client)
+            live.remeasure(rules.verified_scope)   # the lookup alarm ends now, not at the next beat
+            logger.info("blackbox: the threat graph's store answers again; the rules were compiled again")
+        except Exception:   # health: allow BLE001 -- fail-open: the rules stay as they were, a later beat tries again
+            logger.warning("blackbox: could not compile the rules again after the store came back", exc_info=True)
+        finally:
+            with self._lock:
+                self._running = False
+
+
+def _without_a_store(config: BlackboxConfig) -> bool:
+    """True when the saved rules list verified assets but no store to look them up in, while a read front is expected."""
+    from . import refresh_cycle   # lazy: refresh_cycle imports this module
+
+    if not config.context_graph_id or reads_graph_directly(config):
+        return False
+    scope = refresh_cycle.peek(config).verified_scope
+    return scope is not None and bool(scope.assertion_graphs) and not scope.store_url and front_expected()
+
+
+_store_return = StoreReturn()
 
 
 def pulse(config: Optional[BlackboxConfig] = None) -> bool:
     """Start the beat if it is due; never blocks; returns whether a probe started."""
     global _pulsing, _pulsing_since
     config = config or load_blackbox_config()
+    _store_return.offer(config)   # before every reason to skip the beat: without a store nothing verified is looked up
     interval = float(getattr(config, "community_poll_interval", 0) or 0)
     # A heavy job loading the store (a DKG snapshot recovery, BB-120): no beat now. Asked BEFORE the slot is taken,
     # so the beat comes right after the job.

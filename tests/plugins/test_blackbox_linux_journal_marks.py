@@ -55,6 +55,16 @@ def test_only_marks_written_over_the_native_protocol_are_read(monkeypatch, tmp_p
     assert "--identifier=blackbox-hook" in asked[0]
 
 
+@pytest.mark.parametrize("held", ["\x85", "\u2028", "\u2029"], ids=ascii)
+def test_a_mark_is_read_whatever_its_tool_name_holds(monkeypatch, tmp_path, held):
+    """journalctl writes one entry per line; JSON keeps these characters as they are, and Python also ends a line at them."""
+    line = f'{{"BLACKBOX_SPOOL_ID": "1-2-0123abcd", "BLACKBOX_TOOL": "a{held}b"}}\n'
+    monkeypatch.setattr(subprocess, "run", lambda args, **_: subprocess.CompletedProcess(args, 0, stdout=line, stderr=""))
+    (tmp_path / "cursor").write_text("s=1", encoding="utf-8")
+    marks = linux_platform.journal_marks("blackbox-hook", str(tmp_path / "cursor"))
+    assert marks == [{"BLACKBOX_SPOOL_ID": "1-2-0123abcd", "BLACKBOX_TOOL": f"a{held}b"}]
+
+
 def test_the_linux_window_is_the_one_the_spool_reads():
     assert linux_platform.MAX_JOURNAL_MARKS * linux_platform.MAX_JOURNAL_PAGES == observe_platform.JOURNAL_WINDOW
 

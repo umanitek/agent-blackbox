@@ -1962,6 +1962,15 @@ checkout_layout_patterns() {
     return "$status"
 }
 
+# `set_checkout_setting REPO KEY VALUE` writes one of the checkout's settings where git reads it last.
+# WHY: once `git sparse-checkout disable` ran (a rolled-back upgrade), .git/config.worktree says
+# core.sparseCheckout = false and wins over .git/config, so a value written there changed nothing and the
+# whole tree stayed. `--worktree` writes .git/config while no config.worktree is in use; a git that
+# refuses it (before 2.20, or with more worktrees) reads .git/config.
+set_checkout_setting() {
+    blackbox_git -C "$1" config --worktree "$2" "$3" 2>/dev/null || blackbox_git -C "$1" config "$2" "$3"
+}
+
 # `apply_checkout_layout REPO REV` narrows REPO's working tree to the set REV's layout names.
 # Files with local changes stay (git says which); returns 1, changing nothing, when the set
 # cannot be worked out (no Python yet, or REV predates the layout).
@@ -1970,8 +1979,8 @@ apply_checkout_layout() {
     patterns="$(checkout_layout_patterns "$repo" "$rev")" && [ -n "$patterns" ] || return 1
     mkdir -p "$repo/.git/info"
     printf '%s\n' "$patterns" >"$repo/.git/info/sparse-checkout"
-    blackbox_git -C "$repo" config core.sparseCheckout true
-    blackbox_git -C "$repo" config core.sparseCheckoutCone false
+    set_checkout_setting "$repo" core.sparseCheckout true
+    set_checkout_setting "$repo" core.sparseCheckoutCone false
     # An index exists once anything is checked out: re-apply the set to it (`reapply` is git
     # 2.27+; read-tree does the same on older ones). A fresh --no-checkout clone has none yet:
     # its first checkout applies the set.
@@ -2027,11 +2036,36 @@ blackbox_git() {
 # rules write, and the person's name. Anything else — a filter driver, an include, an alias, a
 # hook or fsmonitor setting — stops the update before git runs there.
 BLACKBOX_REPO_CONFIG_SAFE='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|sparsecheckout|sparsecheckoutcone)|remote\.origin\.(url|fetch|promisor|partialclonefilter|tagopt)|branch\.[A-Za-z0-9._/-]+\.(remote|merge)|extensions\.(partialclone|objectformat|worktreeconfig)|user\.(name|email)|gc\.auto)$'
+# The one address, in the four spellings Hermes knows as official (hermes_cli/update_cmd_git.py
+# OFFICIAL_REPO_URLS), and the one fetch rule its "upstream" remote may have.
+BLACKBOX_UPSTREAM_URL='^(https://github\.com/|git@github\.com:)NousResearch/hermes-agent(\.git)?$'
+BLACKBOX_UPSTREAM_FETCH='^\+refs/heads/\*:refs/remotes/upstream/\*$'
 
-# Prints the keys of the checkout *dir*'s own settings files that are not on the safe list; returns
-# 1 when there are any (or a file can not be read), 0 when every key is known safe.
+# Whether KEY, not on the safe list, may still stay in the settings file FILE: a key git or `hermes
+# update` writes there, with nothing but the values they write. A yes/no value starts nothing:
+# index.sparse (`git sparse-checkout disable` leaves it in config.worktree), the three of a partial
+# clone (hermes_cli/gitlock.py), core.autocrlf. The "upstream" remote is the one `hermes update` offers
+# to add; the installer fetches from origin alone. By name, never a whole section: gc.*, maintenance.*
+# and remote.* hold keys that start a program.
+blackbox_repo_setting_is_known() {
+    local file="$1" key="$2" allowed
+    case "$key" in
+        index.sparse | core.autocrlf | fetch.writecommitgraph | gc.writecommitgraph | maintenance.commit-graph.enabled)
+            git config --file "$file" --no-includes --bool --get-all "$key" >/dev/null 2>&1   # fails on any other value
+            return ;;
+        remote.upstream.url) allowed="$BLACKBOX_UPSTREAM_URL" ;;
+        remote.upstream.fetch) allowed="$BLACKBOX_UPSTREAM_FETCH" ;;
+        *) return 1 ;;
+    esac
+    git config --file "$file" --no-includes --get-all "$key" >/dev/null 2>&1 || return 1
+    [ "$(git config --file "$file" --no-includes --get-all "$key" | grep -cvE -- "$allowed")" = 0 ]   # every value
+}
+
+# Prints the keys of the checkout *dir*'s own settings files that are not on the safe list, one line
+# each with the file it is in; returns 1 when there are any (or a file can not be read), 0 when every
+# key is known safe.
 blackbox_repo_config_is_plain() {
-    local dir="$1" file keys unsafe=""
+    local dir="$1" file keys key unsafe=""
     # A commondir file sends git to ANOTHER folder's settings, which this check would never read
     # (review): the installer's checkout never has one.
     if [ -e "$dir/.git/commondir" ] || [ -L "$dir/.git/commondir" ]; then
@@ -2044,10 +2078,14 @@ blackbox_repo_config_is_plain() {
             printf '%s\n' "$file"
             return 1
         fi
-        unsafe="$unsafe$(printf '%s\n' "$keys" | tr '[:upper:]' '[:lower:]' | grep -Ev "$BLACKBOX_REPO_CONFIG_SAFE" | grep -v '^$' || true)"
+        while IFS= read -r key; do
+            [ -n "$key" ] || continue
+            blackbox_repo_setting_is_known "$file" "$key" && continue
+            unsafe="$unsafe$key (in $file)"$'\n'
+        done < <(printf '%s\n' "$keys" | grep -Ev "$BLACKBOX_REPO_CONFIG_SAFE" | sort -u)
     done
     [ -z "$unsafe" ] && return 0
-    printf '%s\n' "$unsafe" | sort -u
+    printf '%s' "$unsafe"
     return 1
 }
 
@@ -2083,8 +2121,8 @@ resolve_repo() {
         local unsafe_keys
         if ! unsafe_keys="$(blackbox_repo_config_is_plain "$REPO_DIR")"; then
             err "This checkout's git settings hold something that would run during the update; nothing was updated:"
-            printf '    %s\n' $unsafe_keys >&2
-            step "Remove those settings from $REPO_DIR/.git/config (or move the checkout aside), then run the installer again."
+            printf '%s\n' "$unsafe_keys" | sed 's/^/    /' >&2
+            step "Remove them from the file named there (or move the checkout $REPO_DIR aside), then run the installer again."
             return 1
         fi
         # An update installs only from the repository this installer names (REPO_URL), never from
@@ -2153,6 +2191,7 @@ resolve_repo() {
             return 1
         fi
         BLACKBOX_CHECKOUT_MANAGED=true
+        stop_dashboard_that_copies_in_place "$REPO_DIR"   # the last step before the checkout's files change
         # This machine's set, from the commit being installed, BEFORE the tree moves to it: an
         # earlier installer's full checkout is converted here, and the move then brings only
         # what this machine needs (files with local changes stay, as git says).
@@ -4483,7 +4522,14 @@ EOF
     protection_summary
     print_sharing_notice
     unprotected_agents_notice
+    restart_agents_notice
     echo ""
+}
+
+# On every upgrade: an agent opened while the files were replaced may run without Blackbox until it is started again.
+restart_agents_notice() {
+    [ "$BLACKBOX_UPGRADE" = true ] || return 0
+    echo "  Close every agent you opened during this upgrade, Hermes too, and start it again: until then Blackbox may not protect it."
 }
 
 # The coding agents found here that Blackbox does not protect yet, named in the install's last lines with the one command
@@ -5010,6 +5056,7 @@ verify_install() {
 # only the files this run changes inside it are restored.
 INSTALL_RECORD_DIR=""
 INSTALL_RECORD_COMMITTED=false
+BLACKBOX_UPGRADE=false      # set when Blackbox was here before this run (note_upgrade_began)
 INSTALL_RECORD_KEEP=false   # set when a saved copy could not go back: the record then holds the only one
 INSTALL_KEPT_NODE=""        # the node's folder a rollback could not move back: never deleted
 INSTALL_KEPT_SETTINGS=""    # config.yaml when someone else saved it during this run: a rollback leaves it
@@ -5241,8 +5288,17 @@ install_services_running() {
     return 0
 }
 
+# When an upgrade began, as the time of an empty file (agent_hooks.hermes_load UPGRADE_BEGAN). WHY: a Hermes started while
+# the plugin is replaced may not load it; the dashboard looks for such a session from this moment on, not from the end.
+note_upgrade_began() {
+    install_existed_before "$BLACKBOX_HOME" || return 0   # a first install: no agent ran with Blackbox before
+    BLACKBOX_UPGRADE=true
+    : >"$BLACKBOX_HOME/upgrade-began" 2>/dev/null || true
+}
+
 install_record_begin() {
     local path
+    note_upgrade_began
     INSTALL_RECORD_DIR="$(mktemp -d)"
     mkdir -p "$INSTALL_RECORD_DIR/copies"
     : >"$INSTALL_RECORD_DIR/absent"
@@ -5293,6 +5349,9 @@ install_record_begin() {
         : >"$INSTALL_RECORD_DIR/node-was-running"
     fi
     install_services_running >"$INSTALL_RECORD_DIR/services-running"
+    if ! rollback_ran_before blackbox-dashboard && [ -n "$(blackbox_dashboard_pids)" ]; then
+        : >"$INSTALL_RECORD_DIR/dashboard-ran-alone"
+    fi
     if [ -n "${USER:-}" ] && [ -e "$BLACKBOX_LINGER_DIR/$USER" ]; then
         : >"$INSTALL_RECORD_DIR/linger-was-on"
     fi
@@ -5477,6 +5536,8 @@ rollback_install() {
     err "Blackbox was not installed. Putting this machine back the way it was ..."
     rollback_system_protection   # first: the helper puts DNS and the firewall back before anything stops
     rollback_stop_started
+    # Before anything is put back: a dashboard running this run's code writes the startup files and launchers again.
+    [ "${INSTALL_ONLY_LOOKED:-false}" = true ] || stop_dashboard_and_wait "Stopping the Blackbox dashboard while the files are put back."
     rollback_services
     move_blazegraph back || warn "Could not bring back the Blazegraph container; the node's next start settles it."
     rollback_docker_store
@@ -5489,17 +5550,21 @@ rollback_install() {
     rollback_checkout_layout
     rollback_restart_previous
     rollback_restart_services
-    rollback_restart_dashboard
-    rollback_confirm_services
-    # Said only after looking (KI-609's lesson: a check mark is a check, never an assumption).
+    # Said only after looking (KI-609's lesson: a check mark is a check, never an assumption), and before the old dashboard
+    # runs again: up to 1.5.0 it copies the plugin anew as it starts, which then read as "not restored".
     local left
     left="$(rollback_leftovers)"
+    rollback_restart_dashboard
+    rollback_confirm_services
     if [ -z "$left" ]; then
-        ok "Nothing from this install attempt was left behind."
+        ok "Checked: the Blackbox program and your settings are as they were before this attempt."
     else
         warn "Not everything could be put back; still here:"
         printf '%s\n' "$left" | sed 's/^/    /' >&2
     fi
+    # Always said: rollback_leftovers does not look at these (BB-INSTALL-021, BB-INSTALL-022).
+    step "Some newer Blackbox files may remain (its command, its system helper, the agents' sandbox), and coding agents"
+    step "protected during this attempt may still have Blackbox's hooks in their settings. Running the installer again uses them."
     step "Fix the reason shown above, then run the installer again."
 }
 
@@ -5987,19 +6052,20 @@ rollback_run_restored() (
     "$@" </dev/null >/dev/null 2>&1
 )
 
-# A dashboard service that existed before this run is restarted once the files are back:
-# it may have loaded this run's code, and would keep running it beside the restored plugin
-# copy (KI-455). A service this run created is already gone (rollback_services + files).
+# The dashboard that ran before this run runs again once the files are back, the way it ran: through its service, which
+# re-reads its restored definition (KI-455, KI-513), or on its own. One that was off stays off. WHY from the record: a
+# stopped LaunchAgent is unknown to launchd, so asking now would find no service.
 rollback_restart_dashboard() {
-    local supervisor
-    supervisor="$(blackbox_dashboard_supervisor)"
-    # An upgrade stops the dashboard (bootout) before it replaces the code, so a run that fails
-    # after that finds the LaunchAgent unloaded: still the person's service — its file is back
-    # (rollback_files) — so it is loaded again, never left off (KI-513).
-    if [ -z "$supervisor" ] && [ "$(uname -s 2>/dev/null)" = Darwin ] && command -v launchctl >/dev/null 2>&1 &&
-        [ -f "$HOME/Library/LaunchAgents/$BLACKBOX_DASHBOARD_LAUNCHD_LABEL.plist" ]; then
-        supervisor=launchd
+    local supervisor="" hermes="$HOME/.local/bin/hermes"
+    [ "${INSTALL_ONLY_LOOKED:-false}" != true ] || return 0   # it was not stopped
+    if [ -e "$INSTALL_RECORD_DIR/dashboard-ran-alone" ]; then
+        [ -x "$hermes" ] || hermes="${HERMES_BIN:-$hermes}"
+        mkdir -p "$HERMES_HOME/logs"
+        rollback_run_restored run_detached "$HERMES_HOME/logs/blackbox-dashboard-install.log" "$hermes" blackbox dashboard ||
+            warn "Could not start the Blackbox dashboard again; start it with: blackbox dashboard"
+        return 0
     fi
+    supervisor="$(sed -n 's/^\([a-z-]*\) .*blackbox-dashboard$/\1/p' "$INSTALL_RECORD_DIR/services-running" 2>/dev/null | head -n 1)"
     [ -n "$supervisor" ] || return 0
     blackbox_dashboard_control reload "$supervisor" >/dev/null 2>&1 ||
         warn "Could not restart the Blackbox dashboard; restart its $supervisor service."
@@ -7174,9 +7240,20 @@ other_hermes_in_home() {
     printf '%s\n' "$dir/.hermes/bin/hermes"
 }
 
-# Stops Blackbox's dashboard: through its supervisor, then one setup started directly on its port —
-# only a process whose own command line ends in "blackbox dashboard" (the plugin's ownership rule,
-# dashboard/command.py); anything else on the port is left alone.
+# The pids of Blackbox's dashboard on its port, one a line: only a process whose own command line ends in
+# "blackbox dashboard" (the plugin's ownership rule, dashboard/command.py), never anything else there.
+blackbox_dashboard_pids() {
+    local pid=""
+    command -v lsof >/dev/null 2>&1 || return 0
+    for pid in $(lsof -tiTCP:"${BLACKBOX_DASHBOARD_PORT:-9700}" -sTCP:LISTEN 2>/dev/null); do
+        case "$(ps -o command= -p "$pid" 2>/dev/null)" in
+            *" blackbox dashboard"|*" blackbox dashboard "*) printf '%s\n' "$pid" ;;
+        esac
+    done
+    return 0
+}
+
+# Stops Blackbox's dashboard: through its supervisor, then one setup started directly on its port.
 stop_blackbox_dashboard() {
     local pid=""
     case "$(blackbox_dashboard_supervisor)" in
@@ -7184,11 +7261,46 @@ stop_blackbox_dashboard() {
         systemd-user) systemctl --user stop blackbox-dashboard >/dev/null 2>&1 || true ;;
         launchd) launchctl bootout "gui/$(id -u)/$BLACKBOX_DASHBOARD_LAUNCHD_LABEL" >/dev/null 2>&1 || true ;;
     esac
-    command -v lsof >/dev/null 2>&1 || return 0
-    for pid in $(lsof -tiTCP:"${BLACKBOX_DASHBOARD_PORT:-9700}" -sTCP:LISTEN 2>/dev/null); do
-        case "$(ps -o command= -p "$pid" 2>/dev/null)" in
-            *" blackbox dashboard"|*" blackbox dashboard "*) kill -TERM "$pid" 2>/dev/null || true ;;
-        esac
+    for pid in $(blackbox_dashboard_pids); do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+}
+
+# Stops the running dashboard of the release in checkout $1 when that release copies the plugin in place (up to 1.5.0;
+# 1.6.0 and later swap the copy in by rename and keep running: their hooks ask the dashboard during the upgrade).
+# WHY (BB-INSTALL-017): it sees the new checkout and copies the plugin itself, the folder deleted first. A session
+# started then had no Blackbox, and a restart in the middle left half a copy, which failed the whole upgrade.
+# A release it cannot read is left as it is. start_dashboard and register_dashboard_service start the new one;
+# rollback_restart_dashboard the old one. A stopped service stays stopped: launchd forgets it, systemd does not restart it.
+stop_dashboard_that_copies_in_place() {
+    local version
+    version="$(sed -n 's/^version:[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$1/plugins/blackbox/plugin.yaml" 2>/dev/null)" || return 0
+    case "$version" in 1.[0-5].*) ;; *) return 0 ;; esac
+    case "$BLACKBOX_AUTO_DASHBOARD" in 0|false|never|no) return 0 ;; esac   # this run would not start it again
+    stop_dashboard_and_wait "Stopping the Blackbox $version dashboard while its files are replaced; the new one starts at the end."
+}
+
+# Says $1, stops the dashboard and waits (at most BLACKBOX_DASHBOARD_STOP_TRIES seconds) until it is gone, with what this
+# run started itself: a dashboard still starting is not on its port yet. Nothing runs: nothing said.
+BLACKBOX_DASHBOARD_STOP_TRIES=20
+stop_dashboard_and_wait() {
+    local supervisor pids pid tries=0
+    supervisor="$(blackbox_dashboard_supervisor)"
+    [ "$supervisor" != systemd ] || can_write_system_units || return 0   # root's service: not ours to stop or start
+    pids="$(blackbox_dashboard_pids)"
+    [ -n "$supervisor$pids" ] || [ -s "$INSTALL_RECORD_DIR/started-pids" ] || return 0
+    step "$1"
+    stop_blackbox_dashboard
+    [ "$supervisor" != launchd ] || blackbox_launchd_wait_gone "gui/$(id -u)/$BLACKBOX_DASHBOARD_LAUNCHD_LABEL"
+    for pid in $pids $(cat "$INSTALL_RECORD_DIR/started-pids" 2>/dev/null); do
+        while kill -0 "$pid" 2>/dev/null; do
+            if [ "$tries" -ge "$BLACKBOX_DASHBOARD_STOP_TRIES" ]; then
+                warn "The dashboard did not stop; this goes on beside it."
+                return 0
+            fi
+            sleep 1
+            tries=$((tries + 1))
+        done
     done
 }
 
@@ -8040,9 +8152,11 @@ main() {
         fi
         say_what_is_left_alone "Blackbox goes to $BLACKBOX_INSTALL_ROOT instead."
     fi
+    INSTALL_ONLY_LOOKED=true   # a refusal in these steps leaves the running dashboard alone (BB-LINUX-056)
     install_record_begin
     preflight_install
     install_required_helper   # first: the person is still here for the password, and a "no" has nothing to undo
+    INSTALL_ONLY_LOOKED=false
     if [ "$BLACKBOX_SETUP_ONLY" = true ]; then
         ensure_node
         use_running_hermes

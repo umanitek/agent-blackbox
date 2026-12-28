@@ -52,8 +52,9 @@ def _stat(pid: int, proc_root: str) -> tuple[str, int, int] | None:
 
 
 def _small(path: str) -> str | None:
+    """The file's text as the kernel wrote it. Its lines end at ``\\n`` only: ``splitlines()`` would also cut inside a name."""
     try:
-        with open(path, encoding="ascii", errors="replace") as handle:
+        with open(path, encoding="ascii", errors="replace", newline="") as handle:
             return handle.read(65536)
     except OSError:
         return None
@@ -61,14 +62,14 @@ def _small(path: str) -> str | None:
 
 def _cgroup(pid: int, proc_root: str) -> str:
     text = _small(os.path.join(proc_root, str(pid), "cgroup")) or ""
-    return next((line.strip()[3:] for line in text.splitlines() if line.startswith("0::")), "")
+    return next((line[3:] for line in text.split("\n") if line.startswith("0::")), "")
 
 
 def _capabilities(status_path: str) -> int | None:
     """The permitted capabilities (``CapPrm``) a ``status`` file names; None unreadable."""
     text = _small(status_path)
     try:
-        return next((int(line.split()[1], 16) for line in (text or "").splitlines() if line.startswith("CapPrm:")), None)
+        return next((int(line.split()[1], 16) for line in (text or "").split("\n") if line.startswith("CapPrm:")), None)
     except (ValueError, IndexError):
         return None
 

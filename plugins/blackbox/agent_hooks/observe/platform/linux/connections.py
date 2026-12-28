@@ -153,7 +153,7 @@ def _real_uid(folder: str) -> int | None:
     ``/proc/<pid>`` folder belongs to root); None when the process is gone; :data:`UNKNOWN_UID` when its
     status could not be read for another reason."""
     try:
-        with open(os.path.join(folder, "status"), encoding="ascii", errors="replace") as status:
+        with open(os.path.join(folder, "status"), encoding="ascii", errors="replace", newline="\n") as status:   # the kernel's line end only
             for line in status:
                 if line.startswith("Uid:"):
                     return int(line.split()[1])

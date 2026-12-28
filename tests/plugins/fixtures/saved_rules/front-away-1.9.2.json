@@ -1,0 +1,74 @@
+{
+ "synced_at": 1798455892.9673269,
+ "refresh_due_at": 0.0,
+ "context_graph_id": "0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm",
+ "injection": [],
+ "escalation": [],
+ "dependency": {},
+ "fileaccess": [],
+ "skill": [],
+ "ioc": {},
+ "graph_threats": [],
+ "community": {},
+ "community_paused": false,
+ "community_fingerprint": "",
+ "community_empty_since": 0.0,
+ "kill_list": {},
+ "kill_list_refused": "",
+ "curator_manifest_state": "",
+ "curator_legacy_assets_hash": null,
+ "curator_read_unavailable": false,
+ "community_read_unavailable": false,
+ "verified_scope": {
+  "context_graph_id": "0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm",
+  "store_url": "",
+  "assertion_graphs": [
+   "did:dkg:context-graph:0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm/_verifiable_memory/0x37b1fdfd134e2b17583bcbdd3034f91504cd9c70/17",
+   "did:dkg:context-graph:0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm/_verifiable_memory/0x37b1fdfd134e2b17583bcbdd3034f91504cd9c70/212"
+  ],
+  "suppressed_subjects": [],
+  "revoked_identifiers": [],
+  "package_aliases": {
+   "npm:avnjs": [
+    "AVNjs"
+   ]
+  },
+  "verified_counts": {
+   "dependency": 4,
+   "ioc": 2,
+   "dependency:npm": 4
+  },
+  "fallback": "off",
+  "asset_facts": {
+   "did:dkg:context-graph:0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm/_verifiable_memory/0x37b1fdfd134e2b17583bcbdd3034f91504cd9c70/17": {
+    "counts": {
+     "dependency": 2,
+     "ioc": 1,
+     "dependency:npm": 2
+    },
+    "aliases": {},
+    "fingerprint": "19:131181666:142717572:151196756:163430629",
+    "checked_at": 1798455891.5370162
+   },
+   "did:dkg:context-graph:0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm/_verifiable_memory/0x37b1fdfd134e2b17583bcbdd3034f91504cd9c70/212": {
+    "counts": {
+     "dependency": 2,
+     "ioc": 1,
+     "dependency:npm": 2
+    },
+    "aliases": {
+     "npm:avnjs": [
+      "AVNjs"
+     ]
+    },
+    "fingerprint": "18:165245865:173326055:160078361:160016035",
+    "checked_at": 1798455891.5370162
+   }
+  },
+  "legacy_refused": "",
+  "built_at": 1798455892.967314,
+  "refetch_at": 0.0,
+  "listing_problem": ""
+ },
+ "curator_revoked": []
+}

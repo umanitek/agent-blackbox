@@ -222,6 +222,14 @@ confirmed with your system password instead.
 - **An empty settings file no longer means "nothing is protected".** While another program rewrote Hermes's `config.yaml`,
   or after a mistake left it empty, Blackbox judged with its defaults: Audit, and none of your protected files. It now keeps to
   the settings it read last, and refuses an action when it has none to keep to.
+- **A Hermes session that lost Blackbox during an upgrade is named.** A Hermes you opened while an upgrade was replacing
+  Blackbox's files could start without it and stay unprotected, while `blackbox status` said there was nothing to do. The
+  dashboard and `blackbox status` now name it until you close it, and a finding tells you once (macOS and Linux). When
+  Blackbox cannot tell which one it is, it says for up to a day that a Hermes may still run without it. On Windows, where
+  Blackbox reads no list of running programs, only the finding tells you. The installer's last lines tell you to close and
+  start again every agent you opened during the upgrade, Hermes too.
+- Upgrading from 1.5.0 or older on macOS and Linux: the old dashboard is stopped while its files are replaced, so an agent
+  started during the upgrade no longer misses Blackbox.
 - **An agent you switched off stays off when you upgrade.** With "protect every agent" on, the installer switched protection
   back on for Hermes profiles and OpenClaw workspaces you had switched off, and forgot that you had. Now only you switch them
   on again: on the dashboard, or with `blackbox attach`. That holds for a Hermes you switched off in 1.9.2 or older, too.
@@ -454,13 +462,26 @@ confirmed with your system password instead.
   port. It now finds the node from Blackbox's settings, or from the node's service when the settings name
   none, keeps it on its port and says so. When it can not tell where the node is, it stops and changes
   nothing.
+- **A failed install says what it checked.** It said nothing was left behind, but it does not look everywhere. It now says
+  that the program and your settings are as they were, that some newer Blackbox files and the hooks in your coding agents'
+  settings may remain, and that running the installer again uses them.
+- **After a failed upgrade the next try works.** Coming from an older version such as 1.5.0, an upgrade that failed and was put back
+  left a git setting (`index.sparse`) that made every later install stop with "This checkout's git settings hold something
+  that would run". That setting runs nothing and is now accepted, also where it was already left behind. When a setting is
+  refused, the message names the file it is in.
+- **The installer still updates Blackbox after `hermes update`.** That command writes a few git settings that run nothing,
+  and adds the official Hermes repository as a second remote if you say yes. The installer then refused every update with
+  the same message. It accepts exactly those now, and still installs only from Blackbox's own repository.
 - **An install that is rolled back leaves Blackbox running.** After a failed install or `blackbox setup`,
   the threat-graph node, its read front and the dashboard that ran before are started again on their own
   settings, and the rules are compiled again, so package lookups answer. The installer says so only after
   the node and a lookup answered, and otherwise says what to run.
 - **`blackbox status` says "live" only while the graph store answers.** It asks the store now, instead of
-  repeating how the last lookup went. Rules compiled while the store was away are refreshed after two
-  minutes, not after an hour.
+  repeating how the last lookup went.
+- **Threat-graph lookups come back by themselves after an upgrade.** Rules compiled while the graph store was
+  restarting kept no address to ask it at, so listed packages, domains, addresses and wallets were not looked
+  up, for up to an hour or longer. The dashboard now compiles them again within about two minutes of the store
+  answering, also for rules an earlier version saved.
 - **A refused SDK program is told why.** When Blackbox can not read which program started yours (for
   example one started directly over SSH), it still refuses the owner key and records a high finding.
   The error, the finding and the notification now say that, and how to start the program instead.

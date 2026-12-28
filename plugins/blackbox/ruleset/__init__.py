@@ -52,7 +52,7 @@ from . import browse_page   # the graph browse page (the dashboard's /api/graph 
 from .partitions import DownloadTotals, GrowthWatch, verified_download_totals
 from .partitions import progress as verified_progress
 from .partitions import older_full_read as verified_older_full_read
-from .pulse_beat import pulse, request_refresh_now
+from .pulse_beat import pulse, request_refresh_now, store_not_answering
 from .reader_queries import SAMPLE_GRAPH, ReaderQuery, reader_queries
 from .refresh_cycle import get, peek, refresh
 
@@ -108,6 +108,7 @@ __all__ = [
     "rule_for",
     "semantic_candidates",
     "semantic_index_spec",
+    "store_not_answering",
     "validate_config",
     "verified_download_totals",
     "verified_older_full_read",

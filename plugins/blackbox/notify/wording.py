@@ -23,6 +23,7 @@ from typing import Any, Mapping, Optional
 from ..audit import SANDBOX_RECORDER, UNIDENTIFIED_RECORDER, protection_log
 from ..kernel import constants, persistence_places, threat_ids
 from ..kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, NOT_VERIFIED, NOT_VERIFIED_SAID
+from . import unguarded_words
 from .model import Notice
 
 ELEVATION_ID = "agent:elevation-request"
@@ -226,9 +227,8 @@ def _about_the_agent(identifier: str, key: str, name: str, subject: str, project
                       body=f"A program {name} started{_where(project)} is running with administrator (root) rights. "
                            "Open Blackbox to see which.", **common)
     if identifier == UNGUARDED_ID:
-        return Notice(id=key, kind="unguarded-run", level="critical", title=f"{name} is running without Blackbox{_where(project)}",
-                      body=f"Blackbox sees none of what this {name} session does: "
-                           f"{str(row.get('evidence') or 'it sent no hook event')[:300]}. Open Blackbox to see it.", **common)
+        title, body = unguarded_words.found(row, name, project)
+        return Notice(id=key, kind="unguarded-run", level="critical", title=title, body=body, **common)
     if identifier == OWNER_KEY_UNPLACED_ID:
         return Notice(id=key, kind="owner-key-unplaced", level="warning", title=f"Blackbox refused {name}",
                       body="A program used Blackbox's owner key, and Blackbox could not read which program started it, so it did "
@@ -381,9 +381,9 @@ def digest(row: Mapping[str, Any], now: float, *, final: bool) -> Notice:
 def unprotected(row: Mapping[str, Any], now: float) -> Notice:
     agent = str(row.get("agent") or "")
     name = agent_name(agent)
+    title, body = unguarded_words.live(name, agent, str(row.get("profile") or ""))
     return Notice(id=f"unprotected:{agent}:{row.get('pid')}:{float(row.get('started') or 0):.0f}", ts=now, category="security",
-                  kind="unprotected", level="warning", title=f"{name} is running without Blackbox",
-                  body=f"A {name} process is running and Blackbox sees none of its actions. Open Blackbox to see why.",
+                  kind="unprotected", level="warning", title=title, body=body,
                   detail=str(row.get("reason") or "")[:300], agent=agent, agent_name=name)
 
 
