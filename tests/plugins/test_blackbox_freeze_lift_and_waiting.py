@@ -8,7 +8,9 @@ the helper came back still holding it. Contracts:
   a local unfreeze never drops an organisation's full freeze;
 * a freeze lifted here is remembered: when the helper comes back still holding it, the unfreeze is sent again until
   the helper lifts it;
-* the agents' pause is never off while a freeze still stands (no "frozen" with the pause off).
+* the agents' pause is never off while a freeze still stands (no "frozen" with the pause off): not when a returning
+  helper lets an older freeze go before it takes the new one, nor when a report arrives before it took an ordinary one;
+* a freeze the helper refuses keeps the agents paused, and ends by its own release or when the request lapses.
 
 The freeze lives in the root helper; here we drive its reports (``report_part``) and the waiting requests
 (``requests``) directly. Nothing is executed.
@@ -20,6 +22,7 @@ import time
 
 import pytest
 
+from plugins.blackbox.shields.shield_api import ShieldApiError
 from plugins.blackbox.shields.network.ssh_access import freezing, frozen_mark, report_part, requests
 from plugins.blackbox.shields.network.ssh_access.model import FreezeState
 
@@ -136,3 +139,68 @@ def test_the_pause_is_not_left_off_while_a_full_freeze_still_stands():
     freezing.unfreeze(by="local")
     assert freezing.freeze_state().frozen, "the full freeze still stands"
     assert frozen_mark.frozen(), "the agents are still paused — the pause is not left off while frozen"
+
+
+@pytest.mark.parametrize("returns_holding_a", [True, False])
+def test_the_pause_stays_when_a_returning_helper_lets_the_old_freeze_go_before_it_takes_the_new_one(returns_holding_a):
+    """The helper took A and went away, the person lifted A here and then asked B. The helper comes back and reports
+    that A is over before it holds B: B still stands, so the agents stay paused."""
+    _report(FID_A, at=time.time() - 400)                        # stale: the helper is away
+    freezing.unfreeze(by="local")
+    asked = freezing.freeze("trusted", "local", "again")
+    if returns_holding_a:
+        _report(FID_A)
+    _report(FID_A, frozen=False)
+    assert requests.pending_freeze().freeze_id == asked.freeze_id and freezing.freeze_state().frozen
+    assert frozen_mark.frozen(), "agents ran while the new freeze still waited for the helper"
+
+
+def test_a_report_from_before_the_helper_took_a_freeze_does_not_end_the_pause():
+    """An ordinary freeze with the helper running: a report already on its way says "not frozen"."""
+    _report("", frozen=False)
+    asked = freezing.freeze("trusted", "local", "now")
+    _report("", frozen=False)
+    assert frozen_mark.frozen(), "agents ran although the person had just frozen the computer"
+    _report(asked.freeze_id)                                    # the helper takes it
+    assert frozen_mark.frozen() and requests.pending_freeze() is None
+
+
+def test_the_pause_ends_when_the_helper_lifts_the_only_freeze():
+    _report(FID_A)
+    freezing.unfreeze(by="local")
+    assert frozen_mark.frozen(), "paused until the helper confirms"
+    _report(FID_A, frozen=False)
+    assert not frozen_mark.frozen() and not freezing.freeze_state().frozen
+
+
+def test_a_freeze_the_helper_refuses_ends_with_the_persons_unfreeze():
+    """The helper runs and never takes the freeze: the person's own unfreeze ends it at once, and it stays ended."""
+    freezing.freeze("trusted", "local", "refused by the helper")
+    _report("", frozen=False)
+    assert frozen_mark.frozen() and freezing.freeze_state().frozen
+    freezing.unfreeze(by="local")
+    _report("", frozen=False)
+    assert not frozen_mark.frozen() and not freezing.freeze_state().frozen
+
+
+def test_an_organisations_freeze_the_helper_refuses_ends_with_its_release_code():
+    """An order the helper refuses (expired, say) is never held by it. The person alone can not lift a full freeze, as
+    ever; the organisation's release does, decided here, and the agents run again."""
+    freezing.freeze("full", "organisation", "incident", release_code_hash=freezing.release_code_hash(CODE), organisation="Acme",
+                    command_id="cmd-1", order_expires_at=int(time.time()) - 60, order_signature="0" * 128)
+    _report("", frozen=False)
+    with pytest.raises(ShieldApiError) as refused:
+        freezing.unfreeze(by="local")
+    assert refused.value.status == 403 and frozen_mark.frozen()
+    freezing.unfreeze(by="code", release_code=CODE)
+    _report("", frozen=False)
+    assert not frozen_mark.frozen() and not freezing.freeze_state().frozen
+
+
+def test_a_freeze_nobody_takes_or_lifts_ends_when_its_request_lapses():
+    asked = freezing.freeze("full", "organisation", "incident", release_code_hash=freezing.release_code_hash(CODE))
+    lapses = asked.since + requests.FREEZE_REQUEST_SECONDS
+    _report("", frozen=False, at=lapses - 60)
+    assert frozen_mark.frozen()
+    _report("", frozen=False, at=lapses + 1)
+    assert not frozen_mark.frozen() and not freezing.freeze_state(lapses + 1).frozen

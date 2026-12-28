@@ -199,6 +199,7 @@ def record(part: Optional[dict[str, Any]], now: float) -> None:
         requests.taken(request_id)
     removals.answered(part["answered"])
     held = part["freeze"]
+    requests.end_lapsed(now)   # before ``taken``: a freeze reported only now may have been taken after its own time
     if held and held.get("freeze_id"):
         requests.taken(held["freeze_id"])
     # BB-412: a freeze lifted here while the helper was away is remembered; if the helper comes back still holding it
@@ -207,14 +208,22 @@ def record(part: Optional[dict[str, Any]], now: float) -> None:
     # order raised it to another level keeping its id (a local lift can not lift that) — so it is never sent on and on.
     held_id = str(held["freeze_id"]) if held and held.get("frozen") and held.get("freeze_id") else ""
     resend = requests.remembered_lift(held_id) if held_id else None
+    if resend is not None and resend.get("by") == "timer" and held.get("auto_release_at"):
+        resend = None   # the helper holds it WITH an end (an order's time starts when it is taken): that one counts
     if resend is not None and resend.get("level") == str(held.get("level") or "") and resend.get("request_id") not in part["answered"]:
         requests.ask_unfreeze(resend["freeze_id"], str(resend.get("by") or ""), str(resend.get("signature_hex") or ""),
                               str(resend.get("release_code") or ""),
                               {key: resend[key] for key in ("command_id", "expires_at", "machine_id") if key in resend},
                               request_id=str(resend.get("request_id") or "") or None)
     else:
-        requests.forget_lift()
-    frozen_mark.sync(freeze(now) or requests.pending_freeze(now))
+        requests.forget_lift(str((held or {}).get("freeze_id") or ""), now)
+    # A report of no freeze is a FreezeState too (truthy): read ``frozen``, or a freeze still waiting for the helper is
+    # missed and the agents run until the helper takes it.
+    reported = freeze(now)
+    if reported is not None and reported.frozen:
+        frozen_mark.put(reported)
+    else:
+        frozen_mark.sync_waiting(requests.pending_freeze(now))
 
 
 def lifted_here(freeze_id: str) -> None:

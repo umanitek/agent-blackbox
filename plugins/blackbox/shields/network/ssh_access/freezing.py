@@ -146,8 +146,12 @@ def freeze_parts(state: FreezeState, now: Optional[float] = None) -> FreezeParts
     said = ["AI agents are paused." if paused else "AI agents are not paused.", _NETWORK_SAID[network]]
     if network == "failed" and helper.get("error"):
         said.append(f"The helper says: {helper['error']}.")
-    if holds and (requests.plan_requests(now)["unfreeze"] or {}).get("freeze_id") == state.freeze_id:
+    waits = requests.plan_requests(now)
+    if holds and (waits["unfreeze"] or {}).get("freeze_id") == state.freeze_id:
         said.append("Lifting it was asked: it stays frozen until the helper confirms.")
+    if holds and waits["request"] is not None and waits["request"]["freeze_id"] != state.freeze_id:
+        said.append("A new freeze waits behind this one and takes over when it ends"
+                    + ("; the network can be open for some seconds in between." if state.in_effect else "."))
     return FreezeParts(agents_paused=paused, network=network, detail=" ".join(said))   # type: ignore[arg-type]
 
 
@@ -166,7 +170,8 @@ def freeze(level: str, by: str, reason: str, *, auto_release_seconds: int = 0, r
            command_id: str = "", order_expires_at: int = 0, order_signature: str = "") -> FreezeState:
     """Asks for a freeze (see the module doc); answers the state now — the current freeze when one
     is already held (a freeze is never replaced by another — except that the helper raises a held
-    trusted one to an organisation's ordered full one), else the new one, not yet in effect."""
+    trusted one to an organisation's ordered full one), else the new one, not yet in effect. While a lift
+    of the held one is on its way, the new one is stored behind it."""
     if level not in FREEZE_LEVELS or by not in FREEZE_BY:
         raise _refuse(f"level must be one of {', '.join(FREEZE_LEVELS)} and by one of {', '.join(FREEZE_BY)}")
     if type(auto_release_seconds) is not int or not 0 <= auto_release_seconds <= MAX_AUTO_RELEASE_SECONDS:
@@ -177,17 +182,32 @@ def freeze(level: str, by: str, reason: str, *, auto_release_seconds: int = 0, r
     if level == "full" and not (release_code_hash or release_public_key):
         raise _refuse("a full freeze needs a release key or a release code hash, or nothing could ever lift it")
     order = _order(command_id, order_expires_at, order_signature.lower(), auto_release_seconds)
+    lifting = requests.lift_asked_for()   # read BEFORE the state: a report landing in between ends both
     current = freeze_state()
-    if current.frozen and not (order.get("command_id") and current.level == "trusted" and level == "full"):
-        frozen_mark.put(current)   # asked to freeze: the agents pause, whatever happened to an earlier pause
+    behind = current.frozen and not (order.get("command_id") and current.level == "trusted" and level == "full")
+    keep_lift = behind and current.level == "full" and level != "full"
+    waiting = requests.pending_freeze()
+    held = current.frozen and (waiting is None or waiting.freeze_id != current.freeze_id)   # by the helper: it ends that one
+    # A full freeze takes the place of a trusted one waiting behind the held one, lift on its way or not: the helper
+    # may have read a lift taken back since, and what follows must then be the full one.
+    replaces = (held and waiting is not None and waiting.level == "trusted" and level == "full")
+    if behind and not replaces and (lifting != current.freeze_id or waiting is not None):
+        if lifting == current.freeze_id and not keep_lift:
+            requests.drop_lift()
+        # asked to freeze: the agents pause, whatever happened to an earlier pause
+        frozen_mark.put(current, waiting=not held)
         return current
     now = time.time()
     state = FreezeState(frozen=True, freeze_id=secrets.token_hex(16), level=level, by=by, reason=_reason(reason),   # type: ignore[arg-type]
                         trigger="", since=now, auto_release_at=now + auto_release_seconds if auto_release_seconds else 0.0,
                         organisation=" ".join(str(organisation or "").split())[:80], in_effect=False)
-    requests.ask_freeze(state, release_code_hash, release_public_key, reachable_addresses(keep_reachable), order)
-    frozen_mark.put(state)
-    return state
+    # WHY a new request behind a held freeze whose lift is on its way: the helper may have read that lift already, so
+    # taking it back is not enough. It leaves a new request alone while it holds a freeze and takes it once that one ends.
+    # A local freeze does not take back a full freeze's release: it was not the person's to give, nor to ask for again.
+    requests.ask_freeze(state, release_code_hash, release_public_key, reachable_addresses(keep_reachable), order, keep_lift=keep_lift)
+    shown = current if behind else state
+    frozen_mark.put(shown, waiting=not held)
+    return shown
 
 
 def release_code_hash(code: str) -> str:
@@ -259,6 +279,7 @@ def unfreeze(*, by: str, signature_hex: str = "", release_code: str = "", comman
     now = time.time()
     state = freeze_state(now)
     if not state.frozen:
+        frozen_mark.remove_older()   # nothing is frozen: a pause an older version left would not end by itself
         return state
     if state.level == "full" and by == "local":
         raise ShieldApiError(403, "This freeze can only be lifted by your organisation or with its release code.")
@@ -267,6 +288,8 @@ def unfreeze(*, by: str, signature_hex: str = "", release_code: str = "", comman
     waiting = requests.pending_freeze(now)
     if waiting is not None and waiting.freeze_id != state.freeze_id and _could_lift(waiting, by, signature_hex, release_code, release):
         requests.clear(waiting.freeze_id)
+        # The helper may have read it already, to take it once the held one ends: then it is lifted when it shows up.
+        requests.remember_lift(waiting.freeze_id, waiting.level, by, signature_hex, release_code, release)
     if report_part.helper_holds(state.freeze_id, now):
         requests.ask_unfreeze(state.freeze_id, by, signature_hex, release_code, release)
         return state
@@ -280,5 +303,5 @@ def unfreeze(*, by: str, signature_hex: str = "", release_code: str = "", comman
     requests.remember_lift(state.freeze_id, state.level, by, signature_hex, release_code, release)
     # The agents' pause follows what still waits — never off while a freeze remains, so the page is never "frozen"
     # with the pause off (BB-412).
-    frozen_mark.sync(requests.pending_freeze(now))
+    frozen_mark.sync_waiting(requests.pending_freeze(now))
     return freeze_state(now)

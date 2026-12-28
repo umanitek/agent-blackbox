@@ -303,6 +303,14 @@ confirmed with your system password instead.
   could lift it: a local unfreeze never drops an organisation's full freeze. A freeze lifted while the helper was
   away is remembered, so if the helper comes back still holding it the unfreeze is sent again until it lifts; and the
   agents' pause is never left off while any freeze still stands.
+- **A new freeze keeps AI agents paused from the moment you ask.** Agents could run again for a moment, until the
+  system protection helper had taken the freeze.
+- **Freezing again right after asking to unfreeze keeps this computer frozen.** The second freeze was lost when the
+  system protection helper had not yet acted on the unfreeze: it lifted the first freeze and nothing followed.
+- **A freeze with an automatic release ends on time while it waits for the system protection helper.** The pause of
+  AI agents went on past that time, and a second freeze waiting behind a first one could stay on without an end.
+- **Requests to freeze or unfreeze this computer are readable by your account only.** They wait in a file in
+  Blackbox's folder that other accounts on the computer could read.
 - **A freeze now tells you when it starts and ends.** Freezing this computer cut the network and paused AI agents
   as it should, but you were told only on Network Shield's page — no notification when it began, ended, or when
   something tampered with it. These now reach the notifier with a lock-screen-safe message (the trigger, the
