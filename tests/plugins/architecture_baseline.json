@@ -32,6 +32,6 @@
     "ruleset/row_adapters.py::_row_to_rule": 91,
     "sync/managed_node.py::_managed_dkg_node_executable": 38,
     "sync/managed_node.py::_restart_managed_dkg": 42,
-    "sync/progress.py::read_durable_progress": 49
+    "sync/progress.py::read_durable_progress": 46
   }
 }

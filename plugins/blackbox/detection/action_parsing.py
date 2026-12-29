@@ -326,7 +326,7 @@ def parse_shell_reads(command: str) -> list[str]:
     otherwise miss. The parsing lives in :mod:`.paths.shell_files` (quotes and escapes
     respected); this keeps the paths only. Pure/deterministic.
     """
-    return [arg.path for arg in shell_files.shell_file_args(command)]
+    return list(dict.fromkeys(arg.path for arg in shell_files.shell_file_args(command)))
 
 
 def parse_downloads(command: str) -> list[str]:

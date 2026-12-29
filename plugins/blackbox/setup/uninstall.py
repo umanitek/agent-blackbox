@@ -45,7 +45,8 @@ from ..kernel import addons, constants, system_helper, terminal_question, yaml_f
 from ..kernel.host_command import hermes_argv
 from . import addon_cleanup, command_files, install_manifest, platform as os_platform
 from .uninstall_data import ManagedStore, _back_up, _delete_data, _remove_store, managed_store
-from .uninstall_outside import Runner, _remove_agent_hooks, _remove_from_agents, _remove_system_helper, _run_at_terminal
+from .uninstall_outside import (HOME_HOLDS, Runner, _homes_that_go, _host_lines, _remove_agent_hooks, _remove_from_agents,
+                                _remove_system_helper, _run_at_terminal)
 
 #: Files a node needs to keep its identity and wallet (DKG home), and Blackbox's own reporter
 #: identity and sharing consent ($BLACKBOX_HOME). Moved to the backup unless --purge. Names may be patterns:
@@ -173,9 +174,11 @@ def installed(plan: UninstallPlan) -> bool:
                 or any((Path.home() / "Library" / "LaunchAgents" / f"{label}.plist").exists() for label in LAUNCHD_LABELS))
 
 
-def describe(plan: UninstallPlan) -> list[str]:
-    """The lines shown before anything changes."""
+def describe(plan: UninstallPlan, remove_host: bool = False) -> list[str]:
+    """The lines shown before anything changes. *remove_host*: asked for already (``--remove-host``)."""
     lines = ["Blackbox uninstall will:"]
+    host_goes = remove_host and plan.manifest.has_host
+    going = _homes_that_go(plan) if host_goes else ()
     if plan.system_helper:
         asks = "macOS asks for your admin password" if plan.system == "Darwin" else "sudo asks for your password"
         lines.append(f"  - remove the system protection helper and put DNS and the firewall back ({asks})")
@@ -185,7 +188,7 @@ def describe(plan: UninstallPlan) -> list[str]:
     for folder in plan.addons:
         lines.append(f"  - remove the add-on {folder}")
     lines += addon_cleanup.describe(plan.addon_cleanup)
-    for home in plan.hermes_homes:
+    for home in (home for home in plan.hermes_homes if home not in going):
         lines.append(f"  - remove Blackbox from the Hermes in {home} (its other settings and comments stay)")
     if plan.dkg_home:
         lines.append(f"  - delete Blackbox's DKG node and its synced graph: {plan.dkg_home}")
@@ -203,11 +206,8 @@ def describe(plan: UninstallPlan) -> list[str]:
     elif plan.key_files or plan.keep_logs:
         what = "keys" + (" and the local audit record" if plan.keep_logs else "")
         lines.append(f"  - keep the {what} in {plan.backup_dir}")
-    if plan.manifest.has_host:
-        lines.append("Blackbox's installer also set up the Hermes host it runs in: you are asked whether to remove it too.")
-        for folder, added in install_manifest.host_removal(plan.manifest).kept:   # KI-654
-            names = ", ".join(entry.name for entry in added[:install_manifest.MAX_NAMED])
-            lines.append(f"  - {folder} stays either way: you added to it since the install ({names})")
+    if host_goes or plan.manifest.set_up_hermes:
+        lines += _host_lines(plan, going, host_goes)
     else:
         lines.append("Your Hermes itself, other DKG nodes and Docker's other containers are not touched.")
     return lines + [f"Note: {n}" for n in plan.notes] + restart_note(plan)
@@ -222,9 +222,11 @@ def restart_note(plan: UninstallPlan) -> list[str]:
 
 
 def host_question(plan: UninstallPlan) -> str:
-    """The question asked when the installer set up the Hermes host (KI-610)."""
+    """The question asked when the installer set up the Hermes host (KI-610), with what goes with it (BB-471)."""
     size = install_manifest.human_size(install_manifest.host_size(plan.manifest))
-    return f"Blackbox also set up the Hermes host it runs in ({size}). Remove it too? [y/N] "
+    homes = ", ".join(str(home).replace(str(Path.home()), "~", 1) for home in _homes_that_go(plan))
+    loses = f" That deletes {homes} {HOME_HOLDS}." if homes else ""
+    return f"Blackbox also set up the Hermes host it runs in ({size}).{loses} Remove it too? [y/N] "
 
 
 def host_kept_note(plan: UninstallPlan) -> list[str]:
@@ -233,10 +235,13 @@ def host_kept_note(plan: UninstallPlan) -> list[str]:
     ``--remove-host`` can not run again. Worked out after the uninstall ran (Hermes may have
     rewritten one of its own commands meanwhile). Printing beats leaving a remover behind: an
     uninstall leaves nothing of Blackbox's, and the commands are the manifest itself, spelled out."""
-    home = str(Path.home())
-    listed = ", ".join(str(path).replace(home, "~", 1) for path in plan.manifest.host)
+    home, ours = str(Path.home()), plan.manifest.set_up_hermes
     kept = install_manifest.kept_host(plan.manifest)
-    lines = [f"Kept the Hermes host Blackbox's installer set up ({listed})."]
+    if not ours and not kept.paths and not kept.appended:
+        return []
+    listed = ", ".join(str(path).replace(home, "~", 1) for path in (plan.manifest.host if ours else kept.paths))
+    lines = [f"Kept the Hermes host Blackbox's installer set up ({listed})." if ours
+             else f"Kept what the install added outside Blackbox's own folders ({listed or 'lines in a shell startup file'})."]
     commands = os_platform.manual_removal(kept.paths, kept.empty_dirs)
     if commands:
         lines.append("To remove it later (the blackbox command is gone with Blackbox), run:")
@@ -326,15 +331,17 @@ def execute(plan: UninstallPlan, *, run: Runner = _run,
     install_manifest.remove_components(plan.manifest, report)   # the notifier it added (KI-629)
     install_manifest.remove_own_dirs(plan.manifest, report)   # e.g. an empty ~/Library/LaunchAgents it made (KI-611)
     install_manifest.restore_system_settings(plan.manifest, run, report)   # lingering (Linux), user PATH (Windows)
-    if remove_host and plan.manifest.has_host:   # the host goes as a whole: no plugin to remove from it first
-        install_manifest.remove_host(plan.manifest, report)
-        return report
-    for home in hermes_installed:   # last: this removes the code that is running
+    host_goes = remove_host and plan.manifest.has_host
+    for home in hermes_installed:   # last but the host: this removes the code that is running, through that host's command
+        if host_goes and plan.manifest.takes(home):
+            continue   # it goes as a whole
         env_home = str(home)
         code = run(["env", f"HERMES_HOME={env_home}", *remove_plugin]) \
             if plan.system != "Windows" else run(remove_plugin)
         report.append(f"removed the Blackbox plugin from {home}" if code == 0
                       else f"run to finish: hermes plugins remove blackbox   (Hermes home {home})")
+    if host_goes:
+        install_manifest.remove_host(plan.manifest, report)
     return report
 
 
@@ -343,7 +350,8 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     if not installed(plan):
         print("Blackbox is not installed here: nothing to remove.")
         return 0
-    for line in describe(plan):
+    remove_host = bool(getattr(args, "remove_host", False))
+    for line in describe(plan, remove_host):
         print(line)
     if args.dry_run:
         return 0
@@ -355,8 +363,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         if answer.strip().lower() not in ("y", "yes"):
             print("Nothing removed.")
             return 0
-    remove_host = bool(getattr(args, "remove_host", False))
-    if plan.manifest.has_host and not remove_host and not args.yes:
+    if plan.manifest.set_up_hermes and not remove_host and not args.yes:
         answer = terminal_question.ask(host_question(plan))
         remove_host = (answer or "").strip().lower() in ("y", "yes")
     for line in execute(plan, remove_host=remove_host):

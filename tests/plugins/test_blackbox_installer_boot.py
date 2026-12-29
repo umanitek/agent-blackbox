@@ -181,6 +181,20 @@ def test_dashboard_service_is_written_and_enabled_on_a_systemd_machine(tmp_path)
 
 
 @pytest.mark.live_system_guard_bypass   # systemctl and lingering are stubs that record what they are asked
+def test_the_dashboard_service_bounds_its_memory_arenas(tmp_path):
+    """Every reading of the threat graph's lists runs on a new thread; without a limit each may leave its freed memory
+    in an arena of its own (measured after the same first download of 1.16 M names: 508 MB, 347 MB with the limit). And
+    glibc keeps large blocks once it has freed one, unless its limit for returning them is set (2,500 recorded calls
+    with rule refreshes: 300 MB with the arena limit alone, 199 MB with both)."""
+    result, _calls = _register_dashboard_as_a_user(tmp_path)
+    assert result.returncode == 0, result.stderr
+    unit = (tmp_path / ".config" / "systemd" / "user" / "blackbox-dashboard.service").read_text(encoding="utf-8")
+    service = unit.split("[Service]", 1)[1].split("[Install]", 1)[0].splitlines()
+    assert "Environment=MALLOC_ARENA_MAX=2" in service
+    assert "Environment=MALLOC_MMAP_THRESHOLD_=262144" in service
+
+
+@pytest.mark.live_system_guard_bypass   # systemctl and lingering are stubs that record what they are asked
 def test_a_user_dashboard_service_turns_lingering_on_without_the_node(tmp_path):
     """Live round 4 (2026-12-10): an install without the threat-graph node (``--skip-dkg``) never asked for
     lingering, since only the node's user unit did. On a server the dashboard (which carries SSH access, the

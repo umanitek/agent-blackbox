@@ -69,6 +69,7 @@ def machine(tmp_path, monkeypatch):
     for label in uninstall.LAUNCHD_LABELS:
         (home / "Library" / "LaunchAgents" / f"{label}.plist").write_text("<plist/>", encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HERMES_BUNDLED_PLUGINS", str(tmp_path / "bundled"))   # the person's own Hermes carries no Blackbox (this repo does)
     monkeypatch.setenv("HERMES_HOME", str(hermes))
     monkeypatch.delenv("BLACKBOX_HOME", raising=False)
     monkeypatch.delenv("BLACKBOX_DKG_HOME", raising=False)

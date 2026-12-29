@@ -112,6 +112,15 @@ class InstallManifest:
     def has_host(self) -> bool:
         return bool(self.host or self.appended)
 
+    @property
+    def set_up_hermes(self) -> bool:
+        """Whether the installer set Hermes up (its checkout is listed), not only a cache or a shell line beside the person's own."""
+        return any((path / "hermes_cli").is_dir() for path in self.host)
+
+    def takes(self, folder: Path) -> bool:
+        """Whether *folder* goes with the host: it, or a folder above it, is on the list."""
+        return any(path == folder or path in folder.parents for path in self.host)
+
 
 #: Where systemd-logind keeps one file per lingering user (the installer's BLACKBOX_LINGER_DIR).
 LINGER_DIR = Path("/var/lib/systemd/linger")

@@ -219,6 +219,11 @@ confirmed with your system password instead.
 
 ### Fixed
 
+- **Uninstall knows a Hermes you installed yourself.** It asked whether to remove Hermes as if Blackbox had set it
+  up, and after a yes the plugin stayed in it, so Blackbox came back at the next start. It now asks only about a
+  Hermes its installer set up, says that your notes, skills, sessions and settings go with it, and always takes the
+  plugin out of a Hermes that stays. With `--remove-host` it lists what goes before anything changes.
+  On an install that began with 1.5.0 or older, Blackbox no longer comes back at the next Hermes start.
 - **An empty settings file no longer means "nothing is protected".** While another program rewrote Hermes's `config.yaml`,
   or after a mistake left it empty, Blackbox judged with its defaults: Audit, and none of your protected files. It now keeps to
   the settings it read last, and refuses an action when it has none to keep to.
@@ -542,6 +547,11 @@ confirmed with your system password instead.
   says it beside "protection: on", and no longer advises a sync that a paused node refuses.
 - **Sync status is accurate.** A failed or running sync no longer blanks when the last finished sync
   ended, and the threat-graph status and the automatic-sync log no longer show "0 community" rules.
+- **The dashboard uses less memory on Linux.** It returns more of the memory it has finished with to the system.
+- **An open dashboard page no longer loads a large part of the node's log into memory at every look.** During a
+  threat-graph download, on a Mac whose node had a long log, the dashboard could pass 1 GB that way. Its memory still
+  rises for a while after a start, while Blackbox reads in the threat lists (about 630 MB at most on our synced test
+  Mac), and then drops again.
 - **The threat-graph node no longer freezes on a 4 GB Linux machine.** During the first download a memory
   limit slowed the node and its store almost to a stop until the node was restarted. The hard memory cap
   stays. The node also reads community data from one peer at a time there, so that the verified download
@@ -768,6 +778,8 @@ confirmed with your system password instead.
 
 ### Security
 
+- **Commands are read with the folder they run in.** Blackbox judges a file named in a command by the folder
+  the agent reports for it.
 - **SSH settings your own settings include are kept from agents too.** An agent can read, but no longer change, the files your
   `~/.ssh/config` includes, wherever they are, and the public keys you have (`~/.ssh/*.pub`), as it already could not change
   `~/.ssh/config`. Making a new key, reading them, `ssh -F`, `ssh-keygen -l` and choosing a signing key in git work as before.

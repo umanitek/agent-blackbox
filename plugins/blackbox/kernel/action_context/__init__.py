@@ -22,10 +22,16 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-from typing import Iterator
+import os
+from typing import Any, Iterator
+
+from .. import path_spelling
 
 #: The longest folder kept (the hooks bound theirs the same).
 MAX_FOLDER_CHARS = 500
+
+#: Tool-call arguments that name the folder a command runs in.
+FOLDER_KEYS = ("workdir", "cwd", "working_directory", "dir")
 
 #: The longest agent id kept (catalogue ids are short words).
 MAX_AGENT_CHARS = 80
@@ -116,4 +122,18 @@ def acting_agent() -> str:
     return _AGENT.get()
 
 
-__all__ = ["acting_agent", "decided_in", "decided_mode", "judged_here", "judging_here", "sandbox_profile", "sandboxed_in", "working_folder", "working_in"]
+def call_folder(args: Any) -> str:
+    """The folder a call runs in: its own working-folder argument (absolute, or relative to the
+    caller's folder), else the caller's (:func:`working_folder`); "" when nobody says."""
+    ambient = working_folder()
+    for key in FOLDER_KEYS:
+        value = args.get(key) if isinstance(args, dict) else None
+        if isinstance(value, str) and value.strip():
+            given = path_spelling.home_expanded(value.strip())
+            if os.path.isabs(given):
+                return os.path.normpath(given)
+            return os.path.normpath(os.path.join(ambient, given)) if ambient else ""
+    return ambient
+
+
+__all__ = ["acting_agent", "call_folder", "decided_in", "decided_mode", "judged_here", "judging_here", "sandbox_profile", "sandboxed_in", "working_folder", "working_in"]

@@ -1,4 +1,4 @@
-/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:2a310bbca64d48c228b3ef92afa3c1ed34e00e24f52c73daad712fabc4176a5a */
+/* @umanitek/blackbox-openclaw — built from src/ by `npm run build`; do not edit. source sha256:23268d183a43282afdd1fe0a7d2d6dbb9f6cce00adb1a82df3643263263e2d2d */
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __esm = (fn, res, err) => function __init() {
@@ -1330,8 +1330,9 @@ function shellFileArgs(command) {
   const keep = (found) => {
     for (const each of found) {
       const arg = fromFolder(each, folder);
-      if (!seen.has(arg.path)) {
-        seen.add(arg.path);
+      const use = JSON.stringify([arg.path, arg.recursive, arg.destination]);
+      if (!seen.has(use)) {
+        seen.add(use);
         out.push(arg);
       }
     }

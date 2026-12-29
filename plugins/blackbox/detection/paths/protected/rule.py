@@ -10,7 +10,7 @@ from typing import Any, Iterable, NamedTuple
 
 from ... import shell_shapes
 from ...finding import Finding
-from ....kernel import path_spelling, protected_defaults, threat_ids
+from ....kernel import action_context, path_spelling, protected_defaults, threat_ids
 from .. import shell_words
 from .matching import _candidates, _protected_path_match, _protects, could_reach
 from .reading import _accesses
@@ -32,7 +32,20 @@ def touches(tool_name: str, args: Any, patterns: Iterable[str], *, whole: bool =
     command whole (for a rule that must not be outrun); *first_only*: stop at the first;
     *every_route*: any touch at all counts — writes, deletes, moves, listings, a ``cd`` into it —
     not only reading or copying (File Shield's protected items); *changes*: only what WRITES, deletes,
-    moves, creates or re-permissions there — a folder kept read-only (``mode`` ``write`` or ``tree``)."""
+    moves, creates or re-permissions there — a folder kept read-only (``mode`` ``write`` or ``tree``).
+    A folder the call itself gives (``workdir``) is read beside the caller's, never instead of it: a tool may not follow it."""
+    asked = dict(whole=whole, first_only=first_only, every_route=every_route, changes=changes)
+    found = _touches_here(tool_name, args, patterns, **asked)
+    given = action_context.call_folder(args)
+    if given == action_context.working_folder() or "\0" in given or (first_only and found):
+        return found
+    with action_context.working_in(given, action_context.acting_agent()):
+        return list(dict.fromkeys([*found, *_touches_here(tool_name, args, patterns, **asked)]))
+
+
+def _touches_here(tool_name: str, args: Any, patterns: Iterable[str], *, whole: bool, first_only: bool,
+                  every_route: bool, changes: bool) -> list[PathTouch]:
+    """:func:`touches` with the call's names read in :func:`action_context.working_folder` only."""
     wanted = [str(p) for p in (patterns or []) if str(p or "").strip()]
     found: list[PathTouch] = []
     if not wanted:

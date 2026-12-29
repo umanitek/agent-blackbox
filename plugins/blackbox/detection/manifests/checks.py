@@ -28,7 +28,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from ...kernel import action_context, path_spelling
+from ...kernel import path_spelling
+from ...kernel.action_context import call_folder
 from ...kernel.bounded_files import read_small_text
 from .. import action_parsing, shell_shapes
 from ..finding import Finding
@@ -37,8 +38,6 @@ from .commands import InstallSite, install_sites
 from .model import DependencyGraph, package_key
 from .verdicts import Hit, findings_for, listed_packages
 
-#: Tool-call arguments that name the folder a command runs in.
-FOLDER_KEYS = ("workdir", "cwd", "working_directory", "dir")
 #: Arguments a write or edit carries its new text in.
 _CONTENT_KEYS = ("content", "contents", "file_text", "text")
 _EDIT_PAIRS = (("old_string", "new_string"), ("old_str", "new_str"), ("oldString", "newString"))
@@ -92,20 +91,6 @@ class _Snapshots:
 
 
 SNAPSHOTS = _Snapshots()
-
-
-def call_folder(args: Any) -> str:
-    """The folder a call runs in: its own working-folder argument (absolute, or relative to the
-    caller's folder), else the caller's (``kernel.action_context``); "" when nobody says."""
-    ambient = action_context.working_folder()
-    for key in FOLDER_KEYS:
-        value = args.get(key) if isinstance(args, dict) else None
-        if isinstance(value, str) and value.strip():
-            given = path_spelling.home_expanded(value.strip())
-            if os.path.isabs(given):
-                return os.path.normpath(given)
-            return os.path.normpath(os.path.join(ambient, given)) if ambient else ""
-    return ambient
 
 
 def _sites(tool_name: str, args: Any) -> list[InstallSite]:

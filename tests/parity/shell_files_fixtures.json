@@ -504,6 +504,12 @@
           "command": "ln",
           "recursive": true,
           "destination": true
+        },
+        {
+          "path": "/tmp/y",
+          "command": "cat",
+          "recursive": false,
+          "destination": false
         }
       ]
     },

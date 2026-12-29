@@ -889,8 +889,8 @@ function fromFolder(arg: ShellFileArg, folder: string): ShellFileArg {
 }
 
 /**
- * Every path argument of a read, copy or archive command in `command`, duplicates removed
- * (first kept). Where a copy or archive writes is marked `destination`.
+ * Every path argument of a read, copy or archive command in `command`, duplicates
+ * (one path used one way) removed, first kept. Where a copy or archive writes is marked `destination`.
  */
 export function shellFileArgs(command: string): ShellFileArg[] {
   if (!command) return [];
@@ -902,7 +902,8 @@ export function shellFileArgs(command: string): ShellFileArg[] {
   const keep = (found: ShellFileArg[]): void => {
     for (const each of found) {
       const arg = fromFolder(each, folder);
-      if (!seen.has(arg.path)) { seen.add(arg.path); out.push(arg); }
+      const use = JSON.stringify([arg.path, arg.recursive, arg.destination]);
+      if (!seen.has(use)) { seen.add(use); out.push(arg); }
     }
   };
   let index = 0;

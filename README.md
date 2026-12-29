@@ -988,13 +988,13 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,173 Python files, 176,331 lines, counted from the code on 2026-12-28 (`scripts/blackbox-readme-inventory.py`).
+1,173 Python files, 176,447 lines, counted from the code on 2026-12-28 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
 | `shields/` | 221 | 32,016 | `████████████████████` |
-| `kernel/` | 160 | 21,693 | `██████████████` |
-| `detection/` | 97 | 16,445 | `██████████` |
+| `kernel/` | 160 | 21,713 | `██████████████` |
+| `detection/` | 97 | 16,478 | `██████████` |
 | `curate/` | 88 | 14,848 | `█████████` |
 | `agent_hooks/` | 76 | 14,462 | `█████████` |
 | `community/` | 73 | 11,032 | `███████` |
@@ -1002,9 +1002,9 @@ plugins/blackbox/
 | `ruleset/` | 49 | 9,330 | `██████` |
 | `dashboard/` | 71 | 8,800 | `█████` |
 | `sdk/` | 70 | 8,561 | `█████` |
-| `sync/` | 43 | 7,526 | `█████` |
+| `sync/` | 43 | 7,533 | `█████` |
 | `attach/` | 18 | 3,334 | `██` |
-| `setup/` | 23 | 3,276 | `██` |
+| `setup/` | 23 | 3,332 | `██` |
 | `guard/` | 20 | 2,928 | `██` |
 | `audit/` | 15 | 2,582 | `██` |
 | `approvals/` | 15 | 2,027 | `█` |
@@ -1053,7 +1053,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>detection/</code></b> · 97 files · 16,445 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
+<summary><b><code>detection/</code></b> · 97 files · 16,478 lines · Is this action a threat? Pure functions, no I/O on the hot path.</summary>
 
 | File | What it does |
 |---|---|
@@ -1525,7 +1525,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sync/</code></b> · 43 files · 7,526 lines · Runs the local DKG node and catches up the verified graph.</summary>
+<summary><b><code>sync/</code></b> · 43 files · 7,533 lines · Runs the local DKG node and catches up the verified graph.</summary>
 
 | File | What it does |
 |---|---|
@@ -1835,7 +1835,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 160 files · 21,693 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 160 files · 21,713 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -2370,7 +2370,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>setup/</code></b> · 23 files · 3,276 lines</summary>
+<summary><b><code>setup/</code></b> · 23 files · 3,332 lines</summary>
 
 | File | What it does |
 |---|---|

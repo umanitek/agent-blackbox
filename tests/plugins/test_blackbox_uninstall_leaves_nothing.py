@@ -64,6 +64,7 @@ def home(tmp_path, monkeypatch):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8")
     monkeypatch.setenv("HOME", str(root))
+    monkeypatch.setenv("HERMES_BUNDLED_PLUGINS", str(tmp_path / "bundled"))   # the person's own Hermes carries no Blackbox (this repo does)
     monkeypatch.setenv("HERMES_HOME", str(root / ".hermes"))
     monkeypatch.delenv("BLACKBOX_HOME", raising=False)
     monkeypatch.delenv("BLACKBOX_DKG_HOME", raising=False)
@@ -255,7 +256,7 @@ def test_on_a_clean_mac_no_keeps_the_host_with_blackbox_switched_off_in_it(clean
     _install_on_a_clean_mac(clean_mac, tmp_path / "record")
     plan = uninstall.build_plan(homes=[clean_mac / ".hermes"], purge=True, keep_logs=False)
     assert uninstall.host_question(plan).startswith("Blackbox also set up the Hermes host it runs in (")
-    assert uninstall.host_question(plan).endswith("). Remove it too? [y/N] ")
+    assert uninstall.host_question(plan).endswith(" Remove it too? [y/N] ")
     _uninstall_clean(clean_mac, remove_host=False)
     plugins = yaml_files.load_yaml(clean_mac / ".hermes" / "config.yaml").get("plugins") or {}
     assert "blackbox" in (plugins.get("disabled") or []) and "blackbox" not in (plugins.get("enabled") or [])

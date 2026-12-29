@@ -116,6 +116,29 @@ def _looks_like_path(word: str) -> bool:
     return "/" in word or "\\" in word or word.startswith(("~", ".", "$HOME", "%")) or "." in word
 
 
+#: Commands whose first operand is a pattern, a program or a command's name, never a file ...
+_PATTERN_FIRST = frozenset({"grep", "egrep", "fgrep", "ugrep", "sed", "awk", "gawk", "jq", "type"})
+#: ... unless an option already gave it (``grep -e PATTERN FILE``, ``sed -ne p FILE``, ``awk -f PROGRAM FILE``).
+_PATTERN_GIVEN = re.compile(r"-[A-Za-z]*[ef]|--(regexp|expression|file(?!s)|from-file)")
+_PROGRAM_GIVEN = re.compile(r"-[A-Za-z]*f|--from-file")   # jq's own: its ``-e`` is the exit status
+#: An option whose value is the next word (``grep -A 3``, ``awk -F :``); not one that already holds ``-e`` or ``-f``.
+_VALUE_NEXT = {name: re.compile(r"-(?:(?![efABCm])[A-Za-z])*[ABCm]") for name in ("grep", "egrep", "fgrep", "ugrep")} | {
+    name: re.compile(r"-[Fv]") for name in ("awk", "gawk")}
+
+
+def _plain_names(name: str, arguments: list[str]) -> set[int]:
+    """The positions in *arguments* of command *name* whose plain word (``notes``) can name a file in the folder the
+    call runs in. A word that starts with a wildcard is left out: the shell's ``*`` never names a project's ``.env``,
+    so ``wc -l *`` there is ordinary work."""
+    ends = arguments.index("--") if "--" in arguments else len(arguments)   # after it no word is an option
+    takes_next, given = _VALUE_NEXT.get(name), _PROGRAM_GIVEN if name == "jq" else _PATTERN_GIVEN
+    operands = [at for at, word in enumerate(arguments) if at > ends or not (word.startswith("-") or (
+        takes_next and at and takes_next.fullmatch(arguments[at - 1])))]
+    if name in _PATTERN_FIRST and not any(given.match(word) for word in arguments[:ends]):
+        operands = operands[1:]
+    return {at for at in operands if arguments[at] and not arguments[at].startswith(("*", "?"))}
+
+
 def _segment_end(words: list[str], start: int) -> int:
     """Index of the first separator at or after *start* (or the end)."""
     end = start

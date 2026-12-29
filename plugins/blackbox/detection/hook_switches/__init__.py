@@ -147,13 +147,19 @@ def _file_write_turns_off(path: str, args: Any) -> str:
 
 
 def _copied_texts(command: str) -> list[str]:
-    """The text of the files *command* copies or moves from (the first few that are small files)."""
+    """The text of the files *command* copies or moves from (the first few that are small files), then of
+    those it only reads (``cat bad > x``): counted apart, so neither hides the other."""
     folder = action_context.working_folder()
+    sources = [arg for arg in shell_files.shell_file_args(command) if not arg.destination]
+    return [text for copied in (True, False)
+            for text in _first_texts([arg.path for arg in sources if arg.recursive == copied], folder)]
+
+
+def _first_texts(paths: list[str], folder: str) -> list[str]:
+    """The text of the first :data:`_MAX_SOURCES` small files among *paths*, relative ones in *folder*."""
     out = []
-    for arg in shell_files.shell_file_args(command)[:_MAX_SOURCES * 4]:
-        if arg.destination:
-            continue
-        path = path_spelling.home_expanded(arg.path)
+    for path in paths[:_MAX_SOURCES * 4]:
+        path = path_spelling.home_expanded(path)
         path = path if os.path.isabs(path) or not folder else os.path.join(folder, path)
         text = read_small_text(path, _MAX_FILE_BYTES) if os.path.isfile(path) else None
         if text:

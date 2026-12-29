@@ -1,7 +1,8 @@
 """What ``blackbox uninstall`` removes OUTSIDE Blackbox's own folders: the system protection helper
 (macOS, through its own uninstall, which puts DNS and the firewall back), Blackbox's place in
 each agent (Hermes homes' config entries and plugin folders, through ``attach``), its hooks in
-coding agents' configs (through ``agent_hooks``) and the add-on folders beside the plugin.
+coding agents' configs (through ``agent_hooks``) and the add-on folders beside the plugin; and what is
+said of the Hermes host before any of it.
 
 Split out of :mod:`.uninstall` (size guard); :func:`.uninstall.execute` calls these in order.
 """
@@ -14,11 +15,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Sequence
 
 from ..kernel import admin_prompt, system_helper, yaml_files
+from . import install_manifest
+from .host_removal import parts_removal
 
 if TYPE_CHECKING:   # the plan type, for the annotations only (uninstall imports this module)
     from .uninstall import UninstallPlan
 
 Runner = Callable[[Sequence[str]], int]
+#: What a person loses with a Hermes home.
+HOME_HOLDS = "with your notes, skills, sessions and settings"
 #: The plugin folder this code runs from, and the file an installed copy keeps naming its checkout.
 _PLUGIN_DIR = Path(__file__).resolve().parents[1]
 _SOURCE_ROOT_MARKER = ".blackbox-source-root"
@@ -37,6 +42,16 @@ def bundled_in_hermes() -> bool:
     except OSError:
         pass
     return any((root / "hermes_cli").is_dir() and (root / "plugins" / "blackbox" / "plugin.yaml").is_file() for root in roots)
+
+
+def _running_hermes_bundles() -> bool:
+    """True when the Hermes running this command loads Blackbox from its OWN plugins folder, which Hermes names itself.
+    It needs no install list (1.5.0 wrote none: BB-INSTALL-030), and is never true of a person's Hermes without it."""
+    try:
+        from hermes_cli.plugins import get_bundled_plugins_dir
+    except ImportError:
+        return False
+    return (get_bundled_plugins_dir() / "blackbox" / "plugin.yaml").is_file()
 
 
 def _disable_bundled(data: dict) -> bool:
@@ -126,9 +141,9 @@ def _remove_from_agents(plan: UninstallPlan, report: list[str]) -> list[Path]:
             if not entries:   # Blackbox's entry was the only one: no empty ``entries: {}`` is left behind
                 del plugins["entries"]
         changed = forget_update_record(data) or changed   # else a later Hermes update turns Blackbox back on
-        # Only a Hermes Blackbox's installer set up bundles Blackbox (its checkout is Blackbox's own);
-        # a Hermes the person had before is never given a "disabled" entry.
-        if readable and config.is_file() and plan.manifest.has_host and bundled_in_hermes() and _disable_bundled(data):
+        # Only a Hermes that carries Blackbox itself: a person's own Hermes is never given a "disabled" entry.
+        bundled = _running_hermes_bundles() or (plan.manifest.has_host and bundled_in_hermes())
+        if readable and config.is_file() and bundled and _disable_bundled(data):
             changed = True
             report.append(f"switched off the copy of Blackbox bundled with the Hermes in {home}")
         if changed:
@@ -168,3 +183,28 @@ def _remove_agent_hooks(plan: UninstallPlan, report: list[str]) -> None:
     gone = shields.remove_sandbox_placeholders()
     if gone:
         report.append(f"removed {len(gone)} empty placeholder(s) the agent sandbox had made in your home")
+
+
+def _homes_that_go(plan: UninstallPlan) -> tuple[Path, ...]:
+    """The Hermes homes removed with the host: each is on the install list, or inside a folder that is."""
+    homes = dict.fromkeys((*plan.hermes_homes, plan.manifest.hermes_home))
+    return tuple(home for home in homes if plan.manifest.takes(home) and home.is_dir())
+
+
+def _host_lines(plan: UninstallPlan, going: tuple[Path, ...], host_goes: bool) -> list[str]:
+    """What is said of the Hermes host before anything changes: all that goes when *host_goes* (``--remove-host``;
+    *going*: the Hermes homes among it), else that the person is asked."""
+    if host_goes:
+        kept = install_manifest.kept_host(plan.manifest)
+        parts = parts_removal(plan.manifest.hermes_parts, plan.manifest.hermes_home)
+        lines = ["--remove-host also deletes, of what the install added outside Blackbox's own folders:"]
+        lines += [f"  - {home}: this Hermes, {HOME_HOLDS}" for home in going]
+        lines += [f"  - {path}" for path in (*kept.paths, *parts.remove) if path not in going]
+        lines += [f"  - {folder}, when it is empty then" for folder in kept.empty_dirs]
+        lines += [f"  - the lines the installer added to {target}" for target, _block in kept.appended]
+    else:
+        lines = ["Blackbox's installer also set up the Hermes host it runs in: you are asked whether to remove it too."]
+    for folder, added in install_manifest.host_removal(plan.manifest).kept:   # KI-654
+        names = ", ".join(entry.name for entry in added[:install_manifest.MAX_NAMED])
+        lines.append(f"  - {folder} stays either way: you added to it since the install ({names})")
+    return lines

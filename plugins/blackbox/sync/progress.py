@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 
 _DURABLE_PROGRESS_RE = re.compile(
@@ -14,6 +15,8 @@ _DURABLE_PROGRESS_RE = re.compile(
     r'safe offset (?P<previous>\d+)->(?P<current>\d+) of (?P<expected>\d+)'
     r' \(raw (?P<raw>\d+)\)'
 )
+#: What every line of :data:`_DURABLE_PROGRESS_RE` holds: only such lines are decoded.
+_DURABLE_MARKS = (b"Rootless durable progress for",)
 
 
 @dataclass(frozen=True)
@@ -43,11 +46,16 @@ def capture_durable_progress_cursor(dkg_home: str) -> Optional[DurableProgressCu
 _DURABLE_TAIL_BYTES = 4_000_000
 
 
-def _read_log_tail(dkg_home: str, max_bytes: int, after: Optional[DurableProgressCursor] = None) -> Optional[str]:
-    """The last *max_bytes* of the node's daemon.log as text (None when it cannot be read) — THE
-    one tail reader. The size comes from the OPEN handle (fstat): a rotation between open and
-    stat must not pair the new file's size with the old file. With *after*, only what the same
-    log (device + inode) wrote past that cursor; a log truncated in place starts afresh."""
+def _log_lines(dkg_home: str, max_bytes: int, marks: tuple[bytes, ...],
+               after: Optional[DurableProgressCursor] = None) -> Iterator[str]:
+    """The lines holding one of *marks* in the last *max_bytes* of the node's daemon.log, oldest first (none when it
+    cannot be read) — THE one tail reader. The size comes from the OPEN handle (fstat): a rotation between open and
+    stat must not pair the new file's size with the old file. With *after*, only what the same log (device + inode)
+    wrote past that cursor; a log truncated in place starts afresh.
+
+    WHY line by line, never the tail as one text: an open dashboard page asks every few seconds, and one character
+    beyond Latin-1 made the 4 MB tail an 8 MB text. macOS keeps such large blocks after they are freed: the dashboard
+    grew by one per read, past 1 GB."""
     try:
         with (Path(dkg_home) / "daemon.log").open("rb") as handle:
             stat = os.fstat(handle.fileno())
@@ -56,9 +64,11 @@ def _read_log_tail(dkg_home: str, max_bytes: int, after: Optional[DurableProgres
             if same_log and stat.st_size >= after.offset:
                 start = max(start, after.offset)
             handle.seek(start)
-            return handle.read().decode("utf-8", errors="replace")
+            for line in handle:
+                if any(mark in line for mark in marks):
+                    yield line.decode("utf-8", errors="replace")
     except OSError:
-        return None
+        return
 
 
 def read_durable_progress(
@@ -76,12 +86,9 @@ def read_durable_progress(
     only progress emitted after that cursor is considered; a rotated log starts
     a fresh window.
     """
-    text = _read_log_tail(dkg_home, _DURABLE_TAIL_BYTES, after)
-    if text is None:
-        return {}
-
     matches = []
-    for match in _DURABLE_PROGRESS_RE.finditer(text):
+    found = (_DURABLE_PROGRESS_RE.finditer(line) for line in _log_lines(dkg_home, _DURABLE_TAIL_BYTES, _DURABLE_MARKS, after))
+    for match in chain.from_iterable(found):
         if match.group("graph") != context_graph_id:
             continue
         # A previous implementation reset only on 0->0. Real bounded passes
@@ -138,6 +145,8 @@ _RECONCILE_HEAD_RE = re.compile(r"^\S+ \S+ .*\breconcile (?P<graph>.+?): waterma
 # The node logs one reconcile pass every minute or two; the last megabyte of
 # its log always holds the newest one without reading a multi-GB file.
 _RECONCILE_TAIL_BYTES = 1_000_000
+#: What the lines of :data:`_RECONCILE_PASS_RE` and :data:`_RECONCILE_HEAD_RE` hold.
+_RECONCILE_MARKS = (b"VM reconcile pass timing for", b": watermark ")
 
 
 @dataclass(frozen=True)
@@ -170,18 +179,16 @@ def read_recovery_backlog(dkg_home: str, context_graph_id: str) -> Optional[Reco
     None when the log is missing or holds no pass for this graph ("could not
     tell" — never read as zero pending).
     """
-    text = _read_log_tail(dkg_home, _RECONCILE_TAIL_BYTES)
-    if text is None:
-        return None
-    newest = None
-    for match in _RECONCILE_PASS_RE.finditer(text):
-        if match.group("graph") == context_graph_id:
-            newest = match
+    newest, head = None, None
+    for line in _log_lines(dkg_home, _RECONCILE_TAIL_BYTES, _RECONCILE_MARKS):
+        passed, sized = _RECONCILE_PASS_RE.search(line), _RECONCILE_HEAD_RE.search(line)
+        if passed and passed.group("graph") == context_graph_id:
+            newest = passed
+        if sized and sized.group("graph") == context_graph_id:
+            head = int(sized.group("head"))
     if newest is None:
         return None
-    heads = [int(match.group("head")) for match in _RECONCILE_HEAD_RE.finditer(text) if match.group("graph") == context_graph_id]
-    return RecoveryBacklog(pending=int(newest.group("pending")), logged_at=newest.group("logged_at"),
-                           head=heads[-1] if heads else None)
+    return RecoveryBacklog(pending=int(newest.group("pending")), logged_at=newest.group("logged_at"), head=head)
 
 
 #: A snapshot job that covers less than this share of the graph's on-chain size completed no download. Not 1.0: the
