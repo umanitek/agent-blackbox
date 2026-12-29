@@ -165,13 +165,16 @@ fn kept_rules_go_when_their_scope_ends_and_never_pass_to_another() {
     guard.planned(plan(&[proxied(NEW, 47800)]));
     guard.table(&[agent.clone()], vec![]);
     let earlier = saved();
+    // Made while the old scope stands, so its inode is another one: an ordinary disk gives a removed folder's number
+    // to the next folder, the cgroup tree never does (ext4 on a CI runner did, 2026-12-29).
+    let next = bench.root.join("cgroup/next");
+    fs::create_dir(&next).unwrap();
     bench.end(&agent);
     guard.table(&[], vec![]);
     assert!(!saved().contains(&agent.unit), "gone from the file with its scope: {}", saved());
     fs::write(bench.file(), earlier).unwrap();
-    fs::create_dir_all(bench.root.join("cgroup/between")).unwrap();   // so the next folder gets another inode
-    let again = bench.start(OLD, "1");
-    assert!(bench.helper(BOOT).table(&[again], vec![]).ready().is_empty(), "a new scope at the same path is not the old one");
+    fs::rename(&next, bench.root.join("cgroup").join(&agent.path)).unwrap();
+    assert!(bench.helper(BOOT).table(&[agent], vec![]).ready().is_empty(), "a new scope at the same path is not the old one");
 }
 
 /// Read entry by entry: a bad entry drops only itself; a file others may write is not believed.
