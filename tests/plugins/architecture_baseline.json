@@ -1,33 +1,29 @@
 {
   "_comment": "Baselined when the structure guard landed (2026-10-01). Numbers may only shrink: lower them in the commit that shrinks the code; delete an entry once it is under the alarm. Never raise one. HEADROOM BUDGET (2026-10-11) for files under the alarm that new curator work will grow \u2014 they may NOT be added here; a feature commit may not carry any past 400 lines, so an extraction (own commit, suite green) lands first: curate/service/beat.py 23 lines left (377), ruleset/compiler.py 51 (349), curate/verbs.py 68 (332), community/trust/authority_read.py 138 (262), kernel/signing/key_manifest.py 147 (253).",
   "files": {
-    "dashboard/server.py": 1621,
     "kernel/dkg_client.py": 612,
-    "sync/command.py": 897
+    "sync/command.py": 886
   },
   "functions": {
-    "attach/hermes_homes.py::attach_hermes": 49,
-    "attach/openclaw_bridge.py::_merge_openclaw": 53,
-    "attach/openclaw_bridge.py::attach_openclaw": 63,
+    "attach/hermes_homes.py::attach_hermes": 48,
+    "attach/openclaw_bridge.py::_merge_openclaw": 46,
+    "attach/openclaw_bridge.py::attach_openclaw": 58,
     "attach/openclaw_discovery.py::discover_openclaw_workspaces": 67,
     "audit/activity.py::_build_local_activity": 117,
-    "cli.py::setup_cli": 44,
+    "cli.py::setup_cli": 43,
     "community/report_cli/report_command.py::cmd_report": 28,
     "curate/catalog_import.py::_entry_to_threat": 114,
-    "dashboard/server.py::_blackbox_sync_health": 110,
-    "dashboard/server.py::_network_sync_once": 54,
-    "dashboard/server.py::_profile_activity_state": 61,
-    "dashboard/server.py::_sync_activity": 271,
-    "dashboard/server.py::create_app": 944,
-    "dashboard/server.py::create_app._blackbox_runtime_loop": 87,
-    "dashboard/server.py::create_app._ruleset_sync_loop": 48,
-    "dashboard/server.py::create_app.agents": 166,
-    "dashboard/server.py::create_app.graph": 72,
-    "dashboard/server.py::create_app.graph_status": 131,
-    "dashboard/server.py::create_app.threat": 82,
-    "detection/detectors.py::detect_dependency": 28,
-    "detection/detectors.py::discover_dependency_candidates": 51,
-    "detection/reviewer_setup/__init__.py::cmd_setup_llm": 76,
+    "sync/meter/graph_health.py::_blackbox_sync_health": 108,
+    "dashboard/agents_routes/profiles.py::_profile_activity_state": 60,
+    "sync/meter/activity.py::_sync_activity": 271,
+    "dashboard/server.py::create_app": 73,
+    "dashboard/background/runtime.py::BlackboxRuntime.loop": 87,
+    "dashboard/agents_routes/__init__.py::agents_payload": 166,
+    "dashboard/graph_routes/__init__.py::graph_payload": 38,
+    "sync/meter/graph_health.py::graph_progress": 116,
+    "detection/detectors.py::detect_dependency": 21,
+    "detection/detectors.py::discover_dependency_candidates": 50,
+    "detection/reviewer_setup/__init__.py::cmd_setup_llm": 72,
     "guard/hooks.py::on_pre_tool_call": 38,
     "kernel/config.py::load_blackbox_config": 71,
     "ruleset/compiler.py::Ruleset.graph_entries": 47,
@@ -36,6 +32,6 @@
     "ruleset/row_adapters.py::_row_to_rule": 91,
     "sync/managed_node.py::_managed_dkg_node_executable": 38,
     "sync/managed_node.py::_restart_managed_dkg": 42,
-    "sync/progress.py::read_durable_progress": 49
+    "sync/progress.py::read_durable_progress": 46
   }
 }

@@ -57,7 +57,7 @@ def _watch_event(event: dict[str, Any]) -> ShieldEvent:
     identifier = f"ioc:ip:{subject}" if kind == "connection-cut" else f"network:{kind}"
     facts = [EventFact("Address", subject, mono=True)] if event.get("remote_ip") else []
     if event.get("path"):
-        facts = [EventFact("File", subject, mono=True), EventFact("Change", str(event.get("change") or ""))]
+        facts = [EventFact("File", subject, mono=True), EventFact("Change", str(event.get("change") or ""), identity=True)]
     return ShieldEvent(
         ts=float(event.get("ts") or 0), identifier=identifier, title=text.rstrip("."),
         severity=watch.SEVERITY.get(kind, "info"), outcome="blocked" if kind == "connection-cut" else "flagged",

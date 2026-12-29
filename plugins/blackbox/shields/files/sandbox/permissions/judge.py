@@ -58,7 +58,7 @@ def _loosened_at(before: Settings, after: Settings, permission: Any, scope: Scop
         return None
     what = permission.name + (f" for {named(target)}" if target else "")
     return Worded(f"Let {_who(scope)} use {what} ({'ask you each time' if now is Mode.ASK else 'without asking'}; "
-                  f"was: {was.value})", [scope.project, target])
+                  f"was: {was.value})" + (f": {permission.cost}" if permission.cost_told else ""), [scope.project, target])
 
 
 def loosened(before: Optional[Settings], after: Settings) -> list[str]:
@@ -80,8 +80,10 @@ def loosened(before: Optional[Settings], after: Settings) -> list[str]:
                 reason = _loosened_at(before, after, permission, scope, target, everywhere, own)
                 if reason:
                     reasons.append(reason)
-            now = after.mode(permission, scope.agent, folder)
-            if permission.ports and now is Mode.BLOCK:
+            if permission.ports:
+                # BB-340: a newly-listed reachable port loosens WHATEVER the mode — not only while blocked. local-ports
+                # starts on ALLOW, and while the agent's internet is limited (the macOS default) it reaches only the
+                # ports listed, so listing one opens that service to agents and must wait for the person.
                 added = set(after.ports(permission.id, scope.agent, folder)) - set(before.ports(permission.id, scope.agent, folder))
                 if added:
                     reasons.append(Worded(f"Let {_who(scope)} reach port{'s' if len(added) > 1 else ''} "

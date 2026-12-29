@@ -20,7 +20,7 @@ import pytest
 from plugins.blackbox import agent_hooks, audit, guard
 from plugins.blackbox.agent_hooks import observe, tracking
 from plugins.blackbox.agent_hooks.instances import store
-from plugins.blackbox.agent_hooks.protect import events, judge_here, runner
+from plugins.blackbox.agent_hooks.protect import events, identity, judge_here, runner
 from plugins.blackbox.kernel.agent_hosts import DECISION_TOO_LATE
 from plugins.blackbox.notify import wording
 
@@ -79,6 +79,7 @@ def test_a_stop_decided_in_time_is_still_a_stop():
 
 
 def test_the_runner_says_when_it_stops_waiting(monkeypatch):
+    monkeypatch.setattr(identity, "prove_dashboard", lambda url, lookup=None, body=None: None)   # this test's own listener, proven (the proof: test_blackbox_hook_runner_dashboard_identity)
     sent = []
 
     class Answer:

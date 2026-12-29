@@ -15,7 +15,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, TypedDict
 from .. import audit, detection, overrides, shields
-from ..kernel import action_context, agent_hosts, config as config_mod, constants
+from ..kernel import action_context, agent_hosts, config as config_mod, constants, persistence_places, threat_ids
 from ..kernel.config import BlackboxConfig
 from . import api_request, background, graph_rules
 from . import injection_sites
@@ -61,16 +61,19 @@ def _decision_detail(cfg: BlackboxConfig, findings: list[detection.Finding], blo
 
 def _split(cfg: BlackboxConfig, findings: list[detection.Finding],
            permissions: Optional[shields.HookPermissions] = None) -> tuple[list[detection.Finding], list[detection.Finding]]:
-    """``(blocking, overridden)`` for one call: :func:`_would_block` split by the operator's local
-    overrides (R7b — a reduction every operator keeps), with ``overrides.json`` read once."""
-    would = _would_block(cfg, findings, permissions)
-    if not would:
-        return [], []
-    try:
-        unblocked = overrides.OverrideStore().unblocked()
-    except Exception:  # health: allow BLE001 -- fail open to the published rule (a malformed overrides.json)
-        return would, []
-    return overrides.demote_blocking(would, unblocked) if unblocked else (would, [])
+    """``(blocking, overridden)`` for one call: :func:`_would_block` split by the operator's local overrides (R7b),
+    ``overrides.json`` read once. An install not checked is held (FIX-0619) unless a rule blocks, never when one flags."""
+    permissions = permissions or shields.hook_permissions(action_context.acting_agent(), action_context.working_folder())
+    blocking, overridden = _would_block(cfg, findings, permissions), []
+    if blocking:
+        try:
+            blocking, overridden = overrides.demote_blocking(blocking, overrides.OverrideStore().unblocked())
+        except Exception:  # health: allow BLE001 -- fail open to the published rule (a malformed overrides.json)
+            logger.warning("blackbox: overrides.json could not be read; every published rule applies", exc_info=True)
+    if cfg.block_enabled and not blocking:
+        blocking = _held_unchecked([finding for finding in findings if ALLOWED_BY_PERMISSION not in finding.fields],
+                                   permissions, action_context.acting_agent(), action_context.working_folder())
+    return blocking, overridden
 
 
 def _blocking(cfg: BlackboxConfig, findings: list[detection.Finding]) -> list[detection.Finding]:
@@ -103,8 +106,7 @@ def _would_block(cfg: BlackboxConfig, findings: list[detection.Finding],
     once here from ``kernel.action_context``); what one ALLOWS is only flagged (:func:`_permitted`),
     what one blocks keeps its rule — startup places in every mode, the rest in Block mode.
     """
-    if permissions is None:
-        permissions = shields.hook_permissions(action_context.acting_agent(), action_context.working_folder())
+    permissions = permissions or shields.hook_permissions(action_context.acting_agent(), action_context.working_folder())
     findings = _permitted(findings, permissions)
     # Refused in EVERY mode: Blackbox's own core (2026-11-20 — in Audit mode an agent could switch
     # the guard off and was merely flagged for it) and what the person protected with File Shield
@@ -112,13 +114,14 @@ def _would_block(cfg: BlackboxConfig, findings: list[detection.Finding],
     always = [f for f in findings if f.matched in detection.ALWAYS_BLOCKED_MATCHES]
     if not cfg.block_enabled:
         return always
-    flag_kinds = ("historical", detection.KIND_FLAG_ONLY, *(() if permissions.blocks(constants.KIND_VULNERABILITY)
-                                                            else (constants.KIND_VULNERABILITY,)))
+    # The set the rule order reads too; every rule that covers an install is judged here (``Finding.others``).
+    flag_kinds = threat_ids.package_rules.FLAGGING_KINDS - (
+        {constants.KIND_VULNERABILITY} if permissions.blocks(constants.KIND_VULNERABILITY) else frozenset())
     return always + [
         f for f in findings
         if (f.confirmed or f.source in ("custom", "secret")) and getattr(f, "kind", None) not in flag_kinds
         and f.category != "ioc" and cfg.meets_block_threshold(f.severity) and f not in always
-    ] + _held_unchecked(findings, permissions, action_context.acting_agent(), action_context.working_folder())   # FIX-0619
+    ]
 
 
 def _normalised_call(tool_name: Any, args: Any) -> tuple[str, Any]:
@@ -165,22 +168,24 @@ def _judge(tool_name: str, args: Any, cwd: str = "", agent: str = "", act: bool 
     command names by a relative path is the one there; a folder rule scoped to an agent is its own).
     *act* False: judge only — no git-settings snapshot is taken (a caller that holds no token, and so is
     not this agent's own hook, must never reset the take-back of DEC-218)."""
-    with config_mod.one_entry_read(), action_context.working_in(cwd, agent):   # one read: config, shields, watch rules, permissions
+    # one read: config, shields, watch rules, permissions; and one snapshot of the places' stamps (BB-151: one per block re-stamped them ~10x)
+    with config_mod.one_entry_read(), action_context.working_in(cwd, agent), persistence_places.one_snapshot():
         cfg = _config()
         # a repository's run-later git settings, before the call (DEC-218); never for a judge-only ask
         outside = effects.before(action_context.working_folder()) if act else []
         rs, graph_evidence = graph_rules.detection_rules(cfg, tool_name, args)
-        notes: list[str] = []
+        notes: list[str] = [graph_evidence["unread"]] if graph_evidence.get("unread") else []
         active = shields.snapshot()   # every shield's mode, read once for this call
-        raw = detection.refusing_unread(tool_name, lambda: raw_findings(cfg, rs, tool_name, args, active, notes), failure.broken)
-        findings = [*reporting._flag_worthy(cfg, raw, active), *outside]
-        blocking, overridden = _split(cfg, findings)   # the acting agent's permissions, in its folder
+        raw = detection.refusing_unread(tool_name, lambda: raw_findings(cfg, rs, tool_name, args, active, notes), failure.check_failed)
+        worthy = [*reporting._flag_worthy(cfg, detection.with_others(raw), active), *outside]
+        # the acting agent's permissions, in its folder; one finding an install, a rule that blocks it first
+        findings, blocking, overridden = detection.one_each(raw, worthy, *_split(cfg, worthy))
     return _Judgement(cfg, rs, graph_evidence, findings, blocking, overridden, notes)
 
 
-def _refusals_after(exc: BaseException, tool_name: str, args: Any) -> list[detection.Finding]:
+def _refusals_after(exc: BaseException, tool_name: str, args: Any, last: bool = False) -> list[detection.Finding]:
     """Why a call whose judgement raised is refused; [] when Blackbox can not judge a plain call either (:mod:`.judgement.failure`)."""
-    return failure.refusals_after(exc, tool_name, args, lambda: _judge(*failure.PLAIN_CALL))
+    return failure.refusals_after(exc, tool_name, args, lambda: _judge(*failure.PLAIN_CALL), last=last)
 
 
 def refused_unjudged(exc: BaseException, tool_name: str, judge_plain: Callable[[], Any]) -> Optional[dict[str, Any]]:
@@ -292,7 +297,7 @@ def on_pre_tool_call(
             return {"action": "block", "message": blackbox_block_message(blocking)}
         return None
     except Exception as exc:  # fail open, said out loud (FIX-0160) — but never past what is refused in every mode
-        return reporting.after_pre_tool_failure(exc, tool_name, _refusals_after(exc, tool_name, args) if blocking is None else blocking)
+        return reporting.after_pre_tool_failure(exc, tool_name, _refusals_after(exc, tool_name, args, last=True) if blocking is None else blocking)
 
 
 def _is_blackbox_assistant() -> bool:
@@ -317,11 +322,11 @@ def on_post_tool_call(
     duration_ms: int = 0,
     **_: Any,
 ) -> None:
-    """Audit the redacted tool result. Never blocks."""
+    """Audit how the call ended, never its output (``audit`` drops it, BB-318). Never blocks."""
     try:
         audit.record(event="post_tool_call", detail={"tool_name": tool_name, "session_id": session_id, "task_id": task_id,
                                                      "tool_call_id": tool_call_id, "duration_ms": duration_ms,
-                                                     "result": audit.redact(result)})
+                                                     "result": result, **host_process.refused_in(tool_name, result)})
     except Exception as exc:  # pragma: no cover - fail open, said out loud (FIX-0160)
         reporting.hook_failed("post_tool_call", exc, tool_name=tool_name, consequence="the result was not audited")
     # KI-595: what an install added to its lockfile (a named install's transitive packages). Fail-open.
@@ -370,7 +375,7 @@ def on_session_start(session_id: str = "", **kwargs: Any) -> None:
     try:
         # The Hermes agent picked for File Shield's sandbox: its terminal tool's shells and its
         # execute_code Python start inside it.
-        cover = shields.enter_hermes_process()
+        cover = host_process.entered(shields.enter_hermes_process())
         # Where it works, its process, how it started, its model and what of it is sandboxed:
         # the instance tree's facts (KI-572, KI-580).
         audit.record(event="session_start", detail={"session_id": session_id, "model": str(kwargs.get("model") or "")[:80],

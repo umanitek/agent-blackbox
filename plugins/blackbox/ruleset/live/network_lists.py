@@ -26,7 +26,7 @@ next time. A partial list is served with ``complete=False`` — never presented 
 Usage::
 
     from plugins.blackbox import ruleset
-    found = ruleset.network_indicators()            # waits for a build (the enforcer's plan)
+    found = ruleset.network_indicators()            # waits for a build (a background reader)
     found = ruleset.network_indicators(wait=False)  # what is known now, or None (a page)
     found.domains, found.ips, found.complete
 """
@@ -43,7 +43,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from ...kernel import threat_ids
 from ...kernel.dkg_client import extract_binding
-from ...kernel.store import StoreClient
+from ...kernel.store import StoreClient, current_store_url
 from .scope import VerifiedScope
 
 logger = logging.getLogger(__name__)
@@ -256,7 +256,7 @@ def _build(scope: VerifiedScope, store_factory: Callable[[str], Any]) -> None:
         with _lock:
             known = dict(_state["assets"])
         empty = {graph: EMPTY_ROWS for graph in _without_indicators(scope) if graph not in known}
-        assets = read_assets(store_factory(scope.store_url), scope.assertion_graphs, {**known, **empty})
+        assets = read_assets(store_factory(current_store_url(scope.store_url)), scope.assertion_graphs, {**known, **empty})
         found = indicators_from(assets, scope)
         with _lock:
             _state["assets"] = assets
@@ -275,8 +275,8 @@ def network_indicators(scope: Optional[VerifiedScope], store_factory: Optional[C
     """The verified domains and IPs for *scope*, or None before any could be read.
 
     A complete list for this scope is answered at once. Otherwise one background build starts
-    (or the running one is joined); *wait* True waits for it (the enforcer's plan), False answers
-    what is known now (a page). *store_factory* builds the store client (tests hand in a fake).
+    (or the running one is joined); *wait* True waits for it — up to :data:`WAIT_SECONDS`, so
+    only on a thread nobody waits for (``dashboard.shields_routes.plan_graph``, BB-373) — False answers what is known now (a page). *store_factory* builds the store client (tests hand in a fake).
     """
     if scope is None or not scope.context_graph_id or not scope.store_url or not scope.assertion_graphs:
         return None
@@ -308,7 +308,7 @@ REACHABLE_CACHE_SECONDS = 10.0
 #: How long the probe waits for the local store: it is on this Mac, so a slow answer is a down one.
 REACHABLE_TIMEOUT_SECONDS = 1.0
 #: The cheapest question a SPARQL store can answer: no graph pattern, one constant row.
-_PROBE_QUERY = "SELECT (1 AS ?ok) WHERE {}"
+PROBE_QUERY = "SELECT (1 AS ?ok) WHERE {}"
 _reachable: dict[str, Any] = {"url": None, "at": 0.0, "value": None}
 
 
@@ -327,7 +327,7 @@ def graph_reachable(scope: Optional[VerifiedScope], store_factory: Optional[Call
         if _reachable["url"] == scope.store_url and moment - _reachable["at"] < REACHABLE_CACHE_SECONDS:
             return _reachable["value"]
     factory = store_factory or (lambda url: StoreClient(url, timeout=REACHABLE_TIMEOUT_SECONDS))
-    value = factory(scope.store_url).select(_PROBE_QUERY).known
+    value = factory(current_store_url(scope.store_url)).select(PROBE_QUERY).known
     with _lock:
         _reachable.update(url=scope.store_url, at=moment, value=value)
     return value

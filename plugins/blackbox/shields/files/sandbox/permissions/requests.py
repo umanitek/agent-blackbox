@@ -15,7 +15,10 @@ attribution. A forged request can only raise ONE de-duplicated, rate-limited que
   :data:`MAX_NEW_PER_MINUTE` new ones a minute; after :data:`DENIED_TARGETS` targets denied or unanswered the whole
   permission cools for that instance, and the person reads one summary instead (:func:`held_back`);
 * at most :data:`MAX_OPEN` open requests on the machine (a memory bound: no one asker can reach it);
-* ``what`` (the words shown) is built by Blackbox and capped at :data:`MAX_WHAT_CHARS`.
+* ``what`` (the words shown) is built by Blackbox and capped at :data:`MAX_WHAT_CHARS`;
+* an ask the AGENT writes (the v1 ask: its words are ``claim``, shown marked as its own) is limited per AGENT and
+  permission across all its sessions, not per instance (review, security 9: nested sessions multiplied the limits);
+  each session still has its own open request.
 
 Kept in memory in the dashboard process (the broker): a request is a question for now, not a
 record — the audit log keeps ``permission_requested`` and the answer.
@@ -35,9 +38,12 @@ import hashlib
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Optional
+from typing import Iterator, Optional
 
+from .....kernel import event_log
+from .....kernel.agent_hosts import UNKNOWN_AGENT, product_name
 from .model import PermissionRequest
 
 logger = logging.getLogger(__name__)
@@ -88,17 +94,41 @@ def digest(permission: str, agent: str, project: str, what: str = "") -> str:
     return hashlib.sha256("\x00".join((permission, agent, project, what)).encode("utf-8")).hexdigest()
 
 
-def _expire(now: float) -> None:
-    """Closes every request nobody answered within :data:`ANSWER_SECONDS` as a deny (the caller holds the lock)."""
+def _expire(now: float) -> list[PermissionRequest]:
+    """Closes every request nobody answered within :data:`ANSWER_SECONDS` as a deny, and returns them (the caller
+    holds the lock)."""
+    closed = []
     for request_id, request in list(_open.items()):
         if now > (request.expires or request.created + ANSWER_SECONDS):
             del _open[request_id]
             _cool(request, now)
+            closed.append(request)
             logger.info("blackbox: nobody answered the %s request of %s in time: denied", request.permission, request.agent or "an agent")
+    return closed
+
+
+@contextmanager
+def _locked(now: float) -> Iterator[None]:
+    """The store's lock, held with every request nobody answered in time closed first (:func:`_expire`). WHY the
+    event after the lock: each closed one is told (``ask.answered``, outcome ``expired``) once it is gone, so the agent
+    waiting on it hears it closed, as it hears an answer."""
+    closed: list[PermissionRequest] = []
+    try:
+        with _lock:
+            closed = _expire(now)
+            yield
+    finally:
+        for request in closed:
+            _announce("ask.answered", request, "expired")
 
 
 def _key(request: PermissionRequest) -> tuple[str, str, str]:
     return request.instance or request.agent, request.permission, request.target
+
+
+def _pair(request: PermissionRequest) -> tuple[str, str]:
+    """Who a request's limits count against: the agent for an ask it wrote itself (a claim), else its instance."""
+    return (request.agent if request.claim and request.agent else request.instance or request.agent), request.permission
 
 
 def _cool(request: PermissionRequest, now: float) -> None:
@@ -108,7 +138,7 @@ def _cool(request: PermissionRequest, now: float) -> None:
         for key in [key for key, when in _kept_blocked.items() if now - when >= COOLDOWN_SECONDS]:
             del _kept_blocked[key]
     _kept_blocked[_key(request)] = now
-    pair = _key(request)[:2]
+    pair = _pair(request)
     denied = [when for when in _denied.get(pair, []) if now - when < COOLDOWN_SECONDS] + [now]
     _denied[pair] = denied
     if len(denied) >= DENIED_TARGETS and pair not in _held:
@@ -126,15 +156,15 @@ def _holding(pair: tuple[str, str], now: float) -> Optional[HeldBack]:
 
 def raise_request(permission: str, agent: str, instance: str, project: str, what: str, pid: int = 0,
                   now: Optional[float] = None, detail: str = "", target: str = "",
-                  waiting: bool = False) -> Optional[PermissionRequest]:
+                  waiting: bool = False, claim: str = "") -> Optional[PermissionRequest]:
     """Opens a request, or answers None when one is open for (instance, permission, target), the person
     kept it blocked lately, or the bounds are reached. *target*: the one host or item asked for. *waiting*: a command
-    is held on the answer (a broker): the request expires after :data:`WAITING_ANSWER_SECONDS`."""
+    is held on the answer (a broker): the request expires after :data:`WAITING_ANSWER_SECONDS`. *claim*: the agent's
+    own words (an ask it wrote): the request's limits are then the agent's (:func:`_pair`)."""
     now = time.time() if now is None else now
     key = (instance or agent, permission, target)
-    pair = key[:2]
-    with _lock:
-        _expire(now)
+    pair = (agent if claim and agent else key[0]), permission
+    with _locked(now):
         held = _holding(pair, now)
         if held is not None:
             held.asked += 1
@@ -146,16 +176,27 @@ def raise_request(permission: str, agent: str, instance: str, project: str, what
         recent = [ts for ts in _recent.get(pair, []) if now - ts < 60]
         _recent[pair] = recent
         if len(_open) >= MAX_OPEN or len(recent) >= MAX_NEW_PER_MINUTE \
-                or sum(1 for each in _open.values() if _key(each)[:2] == pair) >= MAX_OPEN_PER_ASKER:
+                or sum(1 for each in _open.values() if _pair(each) == pair) >= MAX_OPEN_PER_ASKER:
             return None
         sealed = digest(permission, agent, project, what)   # the WHOLE request: a grant fits it exactly
         request = PermissionRequest(id=sealed[:16] + hashlib.sha256(f"{instance}{now}".encode()).hexdigest()[:8],
                                     permission=permission, agent=agent, instance=instance, project=project,
                                     what=what[:MAX_WHAT_CHARS], digest=sealed, pid=pid, created=now, detail=detail[:MAX_DETAIL_CHARS],
-                                    target=target, expires=now + (WAITING_ANSWER_SECONDS if waiting else ANSWER_SECONDS))
+                                    target=target, expires=now + (WAITING_ANSWER_SECONDS if waiting else ANSWER_SECONDS),
+                                    claim=claim[:MAX_WHAT_CHARS])
         _open[request.id] = request
         recent.append(now)
-        return request
+    _announce("ask.waiting", request)   # WHY after the lock: told only once the request is kept (after-commit)
+    return request
+
+
+def _announce(kind: str, request: PermissionRequest, outcome: str = "") -> None:
+    """Tell an event about *request*, as its agent and instance may read it: the agent type and the permission only,
+    never the project, the agent's words or the owner's sentence (``Ask.text`` is the owner's alone). *outcome*: how
+    an ``ask.answered`` closed (``event_log.OUTCOMES``)."""
+    named = product_name(request.agent) if request.agent else UNKNOWN_AGENT   # the words every surface shows
+    event_log.emit(kind, request.id, f"{named} asks for {request.permission}",
+                   agent=request.agent, instance=request.instance, outcome=outcome)
 
 
 OPEN, COOLING = "open", "cooling"
@@ -166,8 +207,7 @@ def state(instance: str, permission: str, target: str = "", now: Optional[float]
     kept it blocked lately (or nobody answered in time), None otherwise."""
     now = time.time() if now is None else now
     key = (instance, permission, target)
-    with _lock:
-        _expire(now)
+    with _locked(now):
         if any(_key(each) == key for each in _open.values()):
             return OPEN
         cooling = now - _kept_blocked.get(key, 0.0) < COOLDOWN_SECONDS or _holding(key[:2], now) is not None
@@ -176,21 +216,22 @@ def state(instance: str, permission: str, target: str = "", now: Optional[float]
 
 def pending(now: Optional[float] = None) -> list[PermissionRequest]:
     """Every open request, oldest first (one nobody answered in time is gone: denied)."""
-    with _lock:
-        _expire(time.time() if now is None else now)
+    with _locked(time.time() if now is None else now):
         return sorted(_open.values(), key=lambda each: each.created)
 
 
 def get(request_id: str) -> Optional[PermissionRequest]:
-    with _lock:
-        _expire(time.time())
+    with _locked(time.time()):
         return _open.get(request_id)
 
 
 def take(request_id: str) -> Optional[PermissionRequest]:
     """Removes and answers the open request *request_id* (None when there is none)."""
     with _lock:
-        return _open.pop(request_id, None)
+        taken = _open.pop(request_id, None)
+    if taken is not None:
+        _announce("ask.answered", taken, "answered")
+    return taken
 
 
 def keep_blocked(request: PermissionRequest, now: Optional[float] = None) -> None:

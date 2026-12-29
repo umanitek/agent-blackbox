@@ -24,9 +24,23 @@ installer compares with the helper it carries to upgrade only one that differs.
   The helper refuses a plan that is unsigned, signed with another key, or signed for another nonce,
   keeps its last verified plan, and reports the refusal in `last_error`.
 * **Reports.** The helper POSTs a report only to a server that proved the key within the last
-  120 s, with `X-Blackbox-Token` (the dashboard's session token, as before) AND
-  `X-Blackbox-Helper-Signature: hex(HMAC-SHA256(key, <the exact request body bytes>))`. The
-  plugin refuses (401) an unsigned or wrongly signed report once it has a key.
+  120 s, with `X-Blackbox-Helper-Signature: hex(HMAC-SHA256(key, "blackbox-helper-report-v2\n" +
+  ts + "\n" + nonce + "\n" + <the exact request body bytes>))`, `X-Blackbox-Helper-Timestamp` (ts)
+  and `X-Blackbox-Helper-Nonce` (nonce). The plugin refuses (401) an unsigned, wrongly signed,
+  stale or replayed report.
+* **v1 routes (engine-sdk §14).** Each call goes first to its v1 route (`src/link.rs`
+  `V1_ROUTES`: `GET /api/v1/helper/plans/{network|files|system}`, `POST
+  /api/v1/helper/reports/{network|files|system|incident}`), which the engine delegates to the old
+  shield route below. A v1 plan GET is signed as well: `X-Blackbox-Helper-Signature =
+  hex(HMAC-SHA256(key, "blackbox-helper-plan-request-v1\n" + "GET" + "\n" + <v1 path, no query> +
+  "\n" + ts + "\n" + nonce))` with the timestamp and nonce headers, the nonce the SAME one as the
+  query's `nonce=` (one shared vector: key 32×0x07, path `/api/v1/helper/plans/network`, ts
+  1700000000, nonce `00112233445566778899aabbccddeeff` → `9a739fd2…4d34fa7`). A v1 report carries no
+  `X-Blackbox-Token`: the signature proves the helper. ONLY a 404 from a v1 route, or an older
+  engine's 403 (an engine from before v1, whose session gate refuses a path it does not know), sends the
+  call to the old route — as before v1: an unsigned plan request, a report
+  with the token `/api/session` answers — and the link asks the old routes for 10 minutes before it
+  tries v1 again (`V1_RETRY_AFTER`). A 401 or 5xx from v1 never falls back (`link/routes.rs` `means_no_v1`).
 * **Plugin side:** `plugins/blackbox/shields/helper_link.py` reads the key, signs the
   `enforcement` and `system-plan` answers (exact bytes, sent through `shields.RawAnswer`) and
   checks reports; the card says "not paired" when the helper is installed but this person has
@@ -66,6 +80,10 @@ addresses it last applied and adds these (`plan.rs` `Kept`), and does not save t
 last one. A list is cleared only by switching its protection off, or by a complete plan
 (`keep_verified: false`). Absent (an older plugin) means false.
 
+A plan is never held back by the graph: it is answered from the last reading of the graph, which is
+renewed in the background, so a lock, a blocked address or SSH lockdown goes out at the next poll
+while the graph is still being downloaded.
+
 ## System plan — `GET /api/shields/network-shield/api/system-plan?nonce=<hex>`
 
 `{"watch": bool, "posture_fixes": ["firewall-on", …], "tamper_guard": bool, "posture_refresh": n,
@@ -93,6 +111,10 @@ The helper's agent guard (`platform/linux/agent_guard.rs`) keeps one nftables ta
 `inet blackbox_agents`, with a chain per running scope: ssh to this computer refused always, Docker's
 TCP ports while `docker_tcp`, every local TCP port but `allow` and DNS while `local_ports`; then it
 writes `/run/blackbox-netd/agents/<scope>.ready`, which the launcher waits for (at most 2 s: `sandbox/scope.rs` `READY_WAIT`, raised from 500 ms for BB-LINUX-011).
+A running agent keeps the rules it started with until its scope ends, whatever a later plan says: they are
+saved in `/var/lib/blackbox/netd/agent-rules.json` (root's, 0600, tied to the scope and the boot), so a
+restarted helper has them before any plan (`platform/linux/agent_guard/kept.rs`). A scope with no rules kept
+and none in the plan gets no internet, no local DNS and no proxy port.
 
 Report — `POST /api/shields/file-shield/api/file-report`, signed like every report, within about a
 second of a change (changes are gathered for 300 ms): `{"at": <unix s>, "events": [{"path": "/abs",
@@ -102,6 +124,17 @@ helper reads the sandbox's deny messages for the same paths from the system log
 (`observe/sandbox_denials.rs`), and only a denial carries `program` (≤ 64 characters, the name the
 log gives). The plugin keeps only changes inside its current items and folders (a denial only inside
 a protected item). FSEvents cannot say which program made a change, and the helper never reads a file.
+
+A refusal (`denied`, `sandbox_refusal`) carries the time it was READ and waits in a root-only file
+(`src/spool.rs`, `sandbox-refusals.jsonl` in the helper's folder, at most 2,000 events and 1 MiB) until the
+plugin answers 2xx, so it arrives, oldest first, after the dashboard or the helper was away
+(`platform/macos/refusals_kept.rs`). A file change does not wait: it is news only now. Two event kinds, sent
+only when the plan's `event_kinds` names them, say what could not be kept:
+`{"kind": "sandbox_refusals_dropped", "ts", "refused": "<label>", "count": n}` — the file was full; the label
+that filled it most lost its oldest — and
+`{"kind": "sandbox_refusals_gap", "since", "ts", "agents": "running|none|unknown"}` — no refusal was read from
+`since` to `ts`, because the helper was stopped or the system log's reader ended, and whether a sandboxed agent
+ran then (`platform/macos/refusal_reading.rs`).
 
 ## SSH access and the freeze — plan `ssh_access` / `freeze`, report `ssh_access`
 
@@ -128,6 +161,12 @@ record and its release check, the judgements) and `src/daemon/access.rs` (the cy
   the helper reports no other (LES-226: one unknown kind refuses the whole part). A plugin that
   names none is sent only the first eight (`FIRST_EVENT_KINDS` in `src/daemon/access.rs`). An event
   held back is logged (`a <kind> event was not reported`) and counted per kind; nothing else changes.
+- **Short logins.** On Linux every login sshd logs as accepted is judged too (the journal, root's
+  sshd only), so one that is over between two looks is still told, once, with when it came in
+  (BB-230). It is told only: never ended, never a freeze trigger. How far the log was read is saved
+  with each delivered report, so a restart loses none and repeats none. When the log can not be read
+  (the journal not kept, sshd's `LogLevel` below INFO, an open session it does not show) the helper
+  says so: `ssh_log_unreadable`, once per reason, after a second look.
 - **Sessions.** Live unapproved sessions are flagged once; at `strict`, `maximum` and while frozen
   they are ENDED (a freeze also ends every session it can not prove approved). The plugin refuses
   to raise the level while the asking person's OWN SSH session is unapproved, naming its key.
@@ -226,6 +265,10 @@ plugin that predates it ignores it; `supported: false` on a firewall that can no
 The helper saves the exact bytes of each new plan it applies (verified first when paired) in its
 root-only folder as `last-plan.json`, and applies that plan again the moment it starts — before
 the first poll — so a restart or an upgrade leaves no gap without DNS Shield or the firewall.
+A plan that says `keep_verified` is saved beside it (`last-plan-newest.json`) and applied over its graph lists, so the
+person's own blocks survive a restart while the graph downloads. The lists are loaded before the resolver answers.
+A resolver slow to start keeps the system's DNS pointed at it (no name resolves meanwhile); the system's own DNS comes back
+when its port is held, or when it has not answered 30 s after the start.
 End requests (`remote.end`) are never carried over a restart. While the plan holds one it is tried after every remote look until the session ends (a refusal is reported once per reason), and the processes the session started are ended with it, each only while it is still that process (same start).
 
 An upgrade is a hand-over (`src/handover.rs`, KI-537): `blackbox-netd install` writes a short-lived

@@ -7,11 +7,12 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 
 use super::enforce::{dns, freeze, nft, ssh};
-use super::observe::{ssh_mark, ssh_sessions};
+use super::observe::{ssh_logins, ssh_mark, ssh_sessions};
 use super::{procfs, NOT_YET};
 use crate::platform::sshd_files::Written;
 use crate::platform::{AccessControl, Enforcer, Filter, InEffect, Pointed, SavedDns};
 use crate::ssh_access::judge::SessionSeen;
+use crate::ssh_access::logins::LoginLog;
 use crate::ssh_access::{Control, FreezeRecord, Inventory};
 
 /// The Linux enforcer (no state of its own; the saved state is the helper's).
@@ -22,7 +23,11 @@ impl Enforcer for LinuxEnforcer {
     fn point_dns_at_shield(&self, already: &SavedDns) -> Pointed {
         // What to save is read from the system BEFORE any change, so it is the original also when
         // a later action fails: it goes back with the error ([`Pointed`]).
-        let (actions, saved) = dns::point(&dns::read_view(), already);
+        let view = dns::read_view();
+        if let Some(why) = dns::refusal(&view) {
+            return Pointed { saved: SavedDns::new(), error: Some(why) };
+        }
+        let (actions, saved) = dns::point(&view, already);
         let errors = dns::run(&actions);
         Pointed { saved, error: (!errors.is_empty()).then(|| errors.join("; ")) }
     }
@@ -31,16 +36,20 @@ impl Enforcer for LinuxEnforcer {
         dns::run(&dns::restore(saved))
     }
 
+    fn forget_dns_answers(&self) -> Result<(), String> {
+        Err("clearing the system's DNS cache is not done on Linux yet".into())
+    }
+
     fn current_upstreams(&self) -> Vec<SocketAddr> {
         dns::current_upstreams()
     }
 
     fn dhcp_upstreams(&self) -> Vec<SocketAddr> {
-        dns::dhcp_upstreams()
+        dns::with_own_servers(dns::dhcp_upstreams())
     }
 
     fn upstreams_from_saved(&self, saved: &SavedDns) -> Vec<SocketAddr> {
-        dns::upstreams_from_saved(saved)
+        dns::with_own_servers(dns::upstreams_from_saved(saved))
     }
 
     fn boot_time(&self) -> u64 {
@@ -72,6 +81,10 @@ impl Enforcer for LinuxEnforcer {
 
     fn filter_intact(&self, filter: &Filter) -> Option<bool> {
         nft::intact(filter)
+    }
+
+    fn dns_refusal(&self) -> Option<String> {
+        dns::refusal(&dns::read_view())
     }
 
     fn dns_in_effect(&self) -> Option<bool> {
@@ -111,6 +124,9 @@ impl AccessControl for LinuxEnforcer {
     }
     fn ssh_end(&self, session: &SessionSeen) -> Result<(), String> {
         ssh_sessions::end(session)
+    }
+    fn ssh_logins(&self, after: &str) -> Option<LoginLog> {
+        Some(ssh_logins::read(after, ssh::effective))
     }
     fn ssh_mark(&self, files: &[String]) -> Option<u64> {
         Some(ssh_mark::mark(files))

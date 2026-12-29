@@ -12,9 +12,9 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Any, Iterable, Mapping, Optional
 
-from ...kernel.agent_hosts import BY_ID, PROTECTION_HOOKS, PROTECTION_SANDBOXED, PROTECTION_SHELLS, product_name
+from ...kernel.agent_hosts import BY_ID, PROTECTION_LABELS, product_name
 from . import store
-from .model import Instance, Running
+from .model import END_PROCESS_EXIT, END_QUIET, END_SESSION_ENDED, Instance, Running
 
 #: The default quiet limit (the person's is ``agent_activity.quiet_minutes``: ``store.quiet_seconds``).
 QUIET_SECONDS = store.QUIET_SECONDS
@@ -46,9 +46,9 @@ def close_stale(alive: Optional[Iterable[int]] = None, *, read_at: Optional[floa
             continue
         reason = ""
         if item.kind == "session" and item.pid and pids is not None and item.pid not in pids and read_at > item.last:
-            reason = "process-exit"
+            reason = END_PROCESS_EXIT
         elif now - item.last > quiet and not (item.pid and pids is not None and item.pid in pids):
-            reason = "quiet"
+            reason = END_QUIET
         if reason:
             item.ended, item.end_reason = now, reason
             store.put(item)
@@ -64,7 +64,7 @@ def _end_sub_agents(session: Instance, now: float) -> int:
     count = 0
     for item in store.all_instances():
         if item.parent == session.key and item.ended is None:
-            item.ended, item.end_reason = now, "session-ended"
+            item.ended, item.end_reason = now, END_SESSION_ENDED
             store.put(item)
             count += 1
     return count
@@ -105,7 +105,7 @@ def _row(item: Instance, subs: Mapping[str, list[Instance]]) -> dict[str, Any]:
         row["last_action"].pop("text", None)   # the live tree never carries a prompt's text
     # Said plainly, every screen: the Hermes agent's shells can be sandboxed while it is not (KI-580).
     row["protection"] = "sandboxed" if item.sandboxed else "shells" if item.shells_sandboxed else "hooks"
-    row["protection_label"] = {"sandboxed": PROTECTION_SANDBOXED, "shells": PROTECTION_SHELLS}.get(row["protection"], PROTECTION_HOOKS)
+    row["protection_label"] = PROTECTION_LABELS[row["protection"]]
     row["sub_agents"] = [_row(sub, subs) for sub in sorted(subs.get(item.key, []), key=lambda sub: sub.started)]
     return row
 

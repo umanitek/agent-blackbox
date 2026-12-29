@@ -16,6 +16,7 @@ from __future__ import annotations
 import pytest
 
 from plugins.blackbox import shields
+from plugins.blackbox.agent_hooks.observe import Origin
 from plugins.blackbox.dashboard.shields_routes import api_routes
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.shields.files import alerts, changes, mode as files_mode, sandbox
@@ -145,7 +146,7 @@ def test_the_hooks_process_is_named_while_the_request_is_open_not_after_it_is_an
     from tests.waiting import wait_until
     alive = {"open": True}
     monkeypatch.setattr(session_start, "session_process", lambda sender, agent: (5151, 1234.5) if alive["open"] else (0, None))
-    monkeypatch.setattr(events, "why_not_sent_by_runner", lambda *args: "")   # this test's sender is the runner
+    monkeypatch.setattr(events, "origin_of", lambda *args: Origin())   # this test's sender is the runner
     started: list = []
     monkeypatch.setattr(session_start, "_listeners", [])
     agent_hooks.on_session_start(started.append)
@@ -190,7 +191,7 @@ def test_the_session_is_judged_by_its_agent_process_which_outlives_the_hook(monk
     monkeypatch.setattr(asker.platform, "connection_owner", lambda *ports: hook if hook in alive else None)
     monkeypatch.setattr(asker.observe, "ancestry", lambda pid: {p: c for p, c in chain.items() if p in alive})
     monkeypatch.setattr(asker, "_create_time", lambda pid: 1000.0 + pid if pid in alive else None)
-    monkeypatch.setattr(events, "why_not_sent_by_runner", lambda *args: "")   # this test's sender is the runner
+    monkeypatch.setattr(events, "origin_of", lambda *args: Origin())   # this test's sender is the runner
     judged: list = []
     monkeypatch.setattr(session_start, "_listeners", [])
     gate = __import__("threading").Event()

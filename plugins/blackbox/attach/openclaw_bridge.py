@@ -14,10 +14,9 @@ import shutil
 from pathlib import Path
 from typing import Any, Optional
 from ..kernel import constants
-from . import openclaw_discovery
-from . import plugin_copy
+from ..kernel.bounded_files import read_bytes, replace_as_read
+from . import openclaw_discovery, plugin_copy
 from .report import AttachReport
-from ..kernel import yaml_files
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +99,7 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
 
     Backs up ``openclaw.json``, then idempotently merges:
 
-    * ``plugins.allow`` += ``"blackbox"``
+    * ``plugins.allow`` += ``"blackbox"`` when the person keeps one; none is ever created (BB-156)
     * ``plugins.load.paths`` += the absolute path to ``integrations/openclaw``
     * ``plugins.entries.blackbox`` = the Blackbox config + hook grants
 
@@ -112,17 +111,13 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
         "target": str(workspace),
         "config_path": str(config_path),
         "kind": "openclaw",
-        "ok": False,
-        "protected": False,
-        "changed": False,
-        "already": False,
-        "backed_up": False,
+        "ok": False, "protected": False, "changed": False, "already": False, "backed_up": False,
         "dry_run": dry_run,
     }
     try:
         if not config_path.is_file():
             raise FileNotFoundError(f"OpenClaw config not found: {config_path}")
-        data = openclaw_discovery._load_openclaw_config(config_path)
+        seen, data = read_bytes(config_path), openclaw_discovery._load_openclaw_config(config_path)
 
         detected_version = openclaw_discovery._openclaw_version(data)
         if detected_version is not None:
@@ -138,19 +133,18 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
         cfg = load_blackbox_config_snapshot()
         load_path = _openclaw_load_paths_entry()
         if load_path is None:
-            report["note"] = (
-                "integrations/openclaw not found next to this Blackbox copy "
-                "(likely copied into a user home); recording intent without a load path."
-            )
+            report["note"] = "this Blackbox install does not include the OpenClaw plugin, so OpenClaw does not load Blackbox"
             logger.info("blackbox.attach: %s", report["note"])
 
+        found_off = not openclaw_discovery.loads_blackbox(data)
         changed = _merge_openclaw(data, cfg, load_path)
         report["changed"] = changed
         report["already"] = not changed
         report["protected"] = load_path is not None and not changed if dry_run else load_path is not None
 
         if changed and not dry_run:
-            _rewrite_config(config_path, data, report, ATTACH_BACKUP_SUFFIX)
+            _rewrite_config(config_path, data, report, ATTACH_BACKUP_SUFFIX, seen)
+            report["enabled"] = found_off
         # Honest status: without a load path the blackbox block is recorded but
         # OpenClaw won't actually load the hook, so this workspace isn't protected.
         report["ok"] = load_path is not None
@@ -165,8 +159,10 @@ def attach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
 ATTACH_BACKUP_SUFFIX, DETACH_BACKUP_SUFFIX = ".blackbox.bak", ".before-blackbox-detach.bak"
 
 
-def _rewrite_config(config_path: Path, data: dict[str, Any], report: AttachReport, backup_suffix: str) -> None:
-    """Write *data* to *config_path* as JSON, after keeping a copy of the file as it was.
+def _rewrite_config(config_path: Path, data: dict[str, Any], report: AttachReport, backup_suffix: str,
+                    seen: Optional[bytes]) -> None:
+    """Write *data* to *config_path* as JSON, after keeping a copy of the file as it was; only while it holds what was
+    read (*seen*).
 
     OpenClaw reads JSON5 but Blackbox writes plain JSON, so a config with comments or JSON5
     syntax loses them in the rewrite: the report's note then says so and names the copy,
@@ -181,7 +177,7 @@ def _rewrite_config(config_path: Path, data: dict[str, Any], report: AttachRepor
         except json.JSONDecodeError:
             lost = f"its comments and JSON5 formatting were not kept; the original is {backup.name}"
             report["note"] = f"{report['note']}; {lost}" if report.get("note") else lost
-    yaml_files.atomic_write(config_path, json.dumps(data, indent=2) + "\n")
+    replace_as_read(config_path, json.dumps(data, indent=2) + "\n", seen)
 
 
 def _desired_entry(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -217,25 +213,68 @@ def _desired_entry(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _allow_blackbox(plugins: dict[str, Any]) -> bool:
+    """Let OpenClaw load Blackbox without narrowing what else it may load; True when *plugins* changed.
+
+    WHY never a new list (BB-156): an absent ``plugins.allow`` lets every plugin load, while a list loads only the
+    plugins it names, so the ``["blackbox"]`` attach used to create refused the person's own model provider. A list
+    the person keeps gets ``blackbox`` added; the one an earlier attach made (``BLACKBOX_ONLY_ALLOW``) is taken away,
+    so each update repairs a config it broke."""
+    allow = plugins.get("allow")
+    if allow == openclaw_discovery.BLACKBOX_ONLY_ALLOW:
+        del plugins["allow"]
+        return True
+    if isinstance(allow, list) and "blackbox" not in allow:
+        allow.append("blackbox")
+        return True
+    return False
+
+
+def _disallow_blackbox(plugins: dict[str, Any]) -> bool:
+    """Take ``blackbox`` out of the person's ``plugins.allow``; True when *plugins* changed. A list it leaves empty
+    goes too: an empty list would refuse every plugin, where no list lets them all load, as before attach (BB-156)."""
+    allow = plugins.get("allow")
+    if not (isinstance(allow, list) and "blackbox" in allow):
+        return False
+    left = [name for name in allow if name != "blackbox"]
+    if left:
+        plugins["allow"] = left
+    else:
+        del plugins["allow"]
+    return True
+
+
+def _unload_blackbox(plugins: dict[str, Any]) -> bool:
+    """Take every Blackbox load path out of ``plugins.load.paths`` (ANY: a detached installed home would otherwise orphan
+    one); True when *plugins* changed. A list it empties goes, and an emptied ``load`` too: onboarding writes none (live
+    round 2026-12-24)."""
+    load = plugins.get("load")
+    if not (isinstance(load, dict) and isinstance(load.get("paths"), list)):
+        return False
+    kept = [path for path in load["paths"] if not _is_blackbox_openclaw_load_path(path)]
+    if len(kept) == len(load["paths"]):
+        return False   # no Blackbox path in it: the person's list, empty or not, is left as it is
+    if kept:
+        load["paths"] = kept
+    else:
+        del load["paths"]
+        if not load:
+            del plugins["load"]
+    return True
+
+
 def _merge_openclaw(data: dict[str, Any], cfg: dict[str, Any], load_path: Optional[str]) -> bool:
     """Idempotently merge the Blackbox block into an ``openclaw.json`` dict.
 
     Returns ``True`` when anything changed. Pure (mutates *data* in place); the
     caller decides whether to persist.
     """
-    changed = False
     plugins = data.setdefault("plugins", {})
     if not isinstance(plugins, dict):
         plugins = {}
         data["plugins"] = plugins
 
-    allow = plugins.get("allow")
-    if not isinstance(allow, list):
-        allow = []
-        plugins["allow"] = allow
-    if "blackbox" not in allow:
-        allow.append("blackbox")
-        changed = True
+    changed = _allow_blackbox(plugins)
 
     if load_path is not None:
         load = plugins.get("load")
@@ -265,7 +304,7 @@ def _merge_openclaw(data: dict[str, Any], cfg: dict[str, Any], load_path: Option
     if not isinstance(entries, dict):
         entries = {}
         plugins["entries"] = entries
-    desired_entry = _desired_entry(cfg)
+    desired_entry = openclaw_discovery.kept_entry(entries.get("blackbox"), _desired_entry(cfg), guessed=bool(cfg.get("guessed")))
     if entries.get("blackbox") != desired_entry:
         entries["blackbox"] = desired_entry
         changed = True
@@ -291,26 +330,12 @@ def detach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
             report["already"] = True
             report["ok"] = True
             return report
-        data = openclaw_discovery._load_openclaw_config(config_path)
+        seen, data = read_bytes(config_path), openclaw_discovery._load_openclaw_config(config_path)
         plugins = data.get("plugins")
         changed = False
         if isinstance(plugins, dict):
-            allow = plugins.get("allow")
-            if isinstance(allow, list) and "blackbox" in allow:
-                plugins["allow"] = [p for p in allow if p != "blackbox"]
-                changed = True
-            load = plugins.get("load")
-            if isinstance(load, dict) and isinstance(load.get("paths"), list):
-                # Remove ANY blackbox openclaw load path, not just the one that
-                # resolves from this location — detaching an installed home would
-                # otherwise orphan an entry pointing at a now-removed plugin.
-                kept = [
-                    p for p in load["paths"]
-                    if not _is_blackbox_openclaw_load_path(p)
-                ]
-                if len(kept) != len(load["paths"]):
-                    load["paths"] = kept
-                    changed = True
+            changed = _disallow_blackbox(plugins)
+            changed = _unload_blackbox(plugins) or changed
             entries = plugins.get("entries")
             if isinstance(entries, dict) and "blackbox" in entries:
                 del entries["blackbox"]
@@ -318,7 +343,7 @@ def detach_openclaw(workspace: Path, *, dry_run: bool = False) -> AttachReport:
         report["changed"] = changed
         report["already"] = not changed
         if changed and not dry_run:
-            _rewrite_config(config_path, data, report, DETACH_BACKUP_SUFFIX)
+            _rewrite_config(config_path, data, report, DETACH_BACKUP_SUFFIX, seen)
         report["ok"] = True
     except Exception as exc:
         logger.debug("blackbox.attach: detach_openclaw(%s) failed: %s", workspace, exc)
@@ -361,6 +386,7 @@ def load_blackbox_config_snapshot() -> dict[str, Any]:
             "dkg_home": str(constants.blackbox_dkg_home()),
             "context_graph_id": constants.DEFAULT_CONTEXT_GRAPH_ID,
             "mode": "audit",
+            "guessed": True,
             "blackbox_home": str(constants.blackbox_home()),
             "report": False,   # the config could not be read: send nothing rather than guess
             "daily_report_limit": constants.DEFAULT_DAILY_REPORT_LIMIT,

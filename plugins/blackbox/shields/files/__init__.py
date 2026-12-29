@@ -2,7 +2,7 @@
 and the folders where new files arrive, watched in real time. The core of it lives here;
 an add-on may add file fingerprints and reputation through :mod:`..extensions`.
 
-Founder direction (Amos, 2026-11-21): an active defence, not a reactive watcher. An item the
+Product decision (2026-11-21): an active defence, not a reactive watcher. An item the
 person protects can not be touched by ANY AI agent by ANY route, in Audit mode as well as Block
 mode; every attempt is recorded and shown; protect on demand; unprotecting asks the person first.
 

@@ -24,4 +24,5 @@ def test_blackbox_status_says_the_helper_was_skipped_on_purpose(tmp_path, monkey
     (tmp_path / system_helper.SKIPPED_MARK).touch()
     assert system_helper.status_text("darwin") == "not installed (skipped on purpose)"
     monkeypatch.setattr(system_helper, "installed", lambda: True)
+    monkeypatch.setattr(system_helper, "running", lambda: True)   # never this machine's own helper
     assert system_helper.status_text("darwin") == "installed"

@@ -23,6 +23,9 @@ import threading
 import pytest
 
 from plugins.blackbox.kernel import config as config_mod
+
+#: AppleScript is macOS's: Linux's sandbox has no osascript and its Security page offers no control (BB-160).
+pytestmark = pytest.mark.platforms("macos")
 from plugins.blackbox.shields.files import sandbox
 from plugins.blackbox.shields.files.sandbox import brokered, permissions, platform as sandbox_platform
 from plugins.blackbox.shields.files.sandbox.brokered import applescript

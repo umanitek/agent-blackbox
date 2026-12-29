@@ -139,6 +139,24 @@ def test_a_rollback_that_could_not_remove_something_names_it(tmp_path):
     assert _run("rollback_leftovers", ROLLBACK, prelude).stdout == ""
 
 
+def test_a_rollback_does_not_call_python_caches_a_folder_not_restored(tmp_path):
+    """BB-328: a program running from the restored folder writes its caches there at once; a changed file is still said."""
+    record, copy, path = tmp_path / "record", tmp_path / "copy", tmp_path / "home" / "blackbox"
+    for folder in (record, copy / "kernel", path / "kernel" / "__pycache__"):
+        folder.mkdir(parents=True)
+    for place in (copy, path):
+        (place / "kernel" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (path / "kernel" / "__pycache__" / "a.cpython-314.pyc").write_bytes(b"cache")
+    (record / "absent").write_text("", encoding="utf-8")
+    (record / "saved").write_text(f"{path}\t{copy}\n", encoding="utf-8")
+    prelude = (f'HOME="{tmp_path}/home"; BLACKBOX_PROTECTED_ROOTS="/Users /home"; INSTALL_RECORD_DIR="{record}"; '
+               f'BLACKBOX_INSTALL_ROOT="{tmp_path}/none"')
+    done = _run("rollback_leftovers", ROLLBACK, prelude)
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+    (path / "kernel" / "a.py").write_text("x = 2\n", encoding="utf-8")
+    assert _run("rollback_leftovers", ROLLBACK, prelude).stdout == f"{path} (not restored)\n"
+
+
 def test_a_rollback_names_a_system_package_this_attempt_installed(tmp_path):
     """KI-651 (security round 7, Linux check 5): the rollback said "Nothing … was left behind" while
     the apt package libatomic1 (installed with sudo for nvm's Node) stayed. It stays — other

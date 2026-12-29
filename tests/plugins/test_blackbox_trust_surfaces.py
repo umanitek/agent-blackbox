@@ -166,8 +166,7 @@ def test_blackbox_status_prints_the_trust_lines_beside_the_health_items(monkeypa
 
 def test_the_endpoint_serves_each_fact(monkeypatch):
     _, read, (_alice, acme, beating) = _network(monkeypatch)
-    monkeypatch.setattr("plugins.blackbox.kernel.config.load_blackbox_config", lambda: CFG)
-    payload = trust_routes.trust_payload(lambda cfg: read)
+    payload = trust_routes.trust_payload(lambda cfg: read, lambda: CFG)
     assert payload["configured"] and payload["available"] and (payload["reporters_total"], payload["confirmed_total"]) == (1, 0)
     verified, ours = payload["authorities"]
     assert (verified["authority"], verified["trusted"], verified["threshold"], verified["keys"]) == ("verified", True, 2, 3)
@@ -184,9 +183,8 @@ def test_the_endpoint_sanitizes_every_string_that_came_from_someone_else(monkeyp
                            "listed_by": "community"}]
     panel["confirmed"] = [{"identifier": "ioc:url:https://evil.example/\x1b[2J" + "y" * 900, "day": hostile, "curators": 2, "reporters": 1,
                            "evidence": "registry-action:https://evil.example/takedown‮"}]
-    monkeypatch.setattr("plugins.blackbox.kernel.config.load_blackbox_config", lambda: CFG)
     monkeypatch.setattr(community, "trust_panel", lambda read: panel)
-    payload = trust_routes.trust_payload(lambda cfg: None)
+    payload = trust_routes.trust_payload(lambda cfg: None, lambda: CFG)
     reporter, entry = payload["reporters"][0], payload["confirmed"][0]
     served = [reporter["address"], reporter["class"], reporter["org"], reporter["expires"], entry["identifier"], entry["evidence"], entry["when"]]
     assert all("\x1b" not in value and "‮" not in value for value in served)
@@ -196,10 +194,8 @@ def test_the_endpoint_sanitizes_every_string_that_came_from_someone_else(monkeyp
 
 
 def test_the_endpoint_says_unconfigured_and_unavailable(monkeypatch):
-    monkeypatch.setattr("plugins.blackbox.kernel.config.load_blackbox_config", lambda: replace(CFG, context_graph_id=""))
-    assert trust_routes.trust_payload(lambda cfg: None) == {"configured": False}
-    monkeypatch.setattr("plugins.blackbox.kernel.config.load_blackbox_config", lambda: CFG)
-    assert trust_routes.trust_payload(lambda cfg: None) == {"configured": True, "available": False, "reason": "not read yet"}
+    assert trust_routes.trust_payload(lambda cfg: None, lambda: replace(CFG, context_graph_id="")) == {"configured": False}
+    assert trust_routes.trust_payload(lambda cfg: None, lambda: CFG) == {"configured": True, "available": False, "reason": "not read yet"}
 
 
 def test_the_route_is_served_and_the_page_asks_for_it(monkeypatch):
@@ -213,7 +209,7 @@ def test_the_route_is_served_and_the_page_asks_for_it(monkeypatch):
     community_routes.register_community_routes(app, community_read=lambda cfg: read)
     response = TestClient(app, base_url="http://127.0.0.1").get("/api/trust")
     assert response.status_code == 200 and response.json()["reporters_total"] == 1
-    # The dashboard's Community graph section (and its Trust pane) was removed at Amos's direction
+    # The dashboard's Community graph section (and its Trust pane) was removed as a product decision
     # (2026-10-10); /api/trust stays for `blackbox status` parity and other clients.
     assert 'id="community-panel"' not in PAGE.read_text(encoding="utf-8")
 

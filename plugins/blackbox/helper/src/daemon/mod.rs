@@ -2,12 +2,18 @@
 //! [`apply`] (applying a plan), [`look`] (watching) and [`reporting`] (reports and stopping).
 
 mod access;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "logins_live_tests.rs"]
+mod logins_live_tests;
 mod freezing;
+mod logins;
 mod incident;
 mod apply;
 mod filter_keeper;
 mod look;
 mod reporting;
+mod start;
+mod plan_read;
 
 #[allow(unused_imports)]
 use crate::*;
@@ -74,6 +80,7 @@ struct Helper {
     /// The engine's incident collection asked and answered ([`incident`]).
     incident: Mutex<incident::Incident>,
     wake: Wake,
+    resolver_start: start::ResolverStart,
 }
 
 static STOPPING: AtomicBool = AtomicBool::new(false);
@@ -143,8 +150,6 @@ fn endpoints(state: &State, failures: &Failures, in_effect: InEffect, supported:
 /// Why the endpoint list is not refused on this OS.
 const ENDPOINTS_NOT_SUPPORTED: &str = "address-and-port refusal is not supported on this system yet";
 
-/// Why the helper is stopping.
-
 /// How long the resolver has to answer its self-test.
 const DNS_SELF_TEST_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long the forwarding proof waits: two upstreams tried in turn, each for the resolver's own
@@ -201,8 +206,10 @@ pub fn run() -> Result<(), String> {
         access: Mutex::new(access::Access::default()),
         incident: Mutex::new(incident::Incident::default()),
         wake: Wake::default(),
+        resolver_start: start::ResolverStart::default(),
     });
 
+    let saved = helper.load_saved_lists();   // before the resolver answers anything ([`start`])
     let resolver = helper.resolver.clone();
     named("blackbox-netd-dns", move || {
         if let Err(error) = dns::serve(resolver) {
@@ -263,8 +270,9 @@ pub fn run() -> Result<(), String> {
         thread::sleep(<SystemObserver as Observer>::REMOTE_EVERY);
     });
 
-    helper.apply_saved_plan();   // no gap after a restart or an upgrade (last_plan)
+    helper.apply_saved(saved);   // no gap after a restart or an upgrade
     crate::handover::clear(Path::new(HOME));   // taken over: the next ordinary stop puts the Mac back
+    let (mut told, mut reader_deaths) = (false, plan_read::ReaderDeaths::default());
     loop {
         if STOPPING.load(Ordering::SeqCst) {
             helper.stop();
@@ -281,7 +289,22 @@ pub fn run() -> Result<(), String> {
         // out its timeout and the freeze was put back only after it); and again after, so a
         // freeze or release the new plan asks for is acted on at once.
         helper.keep_access();
-        helper.follow_plan();
+        // The read on its own thread, the stop watched while it waits (BB-LINUX-126): a stop is
+        // acted on within plan_read::STOP_POLL, and a plan read after the stop is never applied.
+        let reader = helper.clone();
+        let read = plan_read::read_or_stop(move || reader.read_plan(), || STOPPING.load(Ordering::SeqCst));
+        if reader_deaths.note(&read) {
+            // Leaves the protection in place, as an upgrade's hand-over does: the restarted helper takes
+            // it over from the saved plan within a few seconds (Restart=always / KeepAlive).
+            return Err(format!("the plan reader died {} times in a row; exiting so the service restarts the helper",
+                               plan_read::DEATHS_BEFORE_EXIT));
+        }
+        if let plan_read::Outcome::Answered(read) = read {
+            // The first plan read: only now does the link take a report, and the page still shows the one from before the restart.
+            if helper.take_plan(read) && !std::mem::replace(&mut told, true) {
+                helper.wake.now();
+            }
+        }
         helper.keep_access();
         let every = if helper.watching.load(Ordering::SeqCst) { PLAN_EVERY_WATCHING } else { PLAN_EVERY };
         for _ in 0..(every.as_millis() / 200) {

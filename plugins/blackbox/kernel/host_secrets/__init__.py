@@ -14,6 +14,8 @@ Outside Hermes (the OpenClaw bridge's Python tests, a standalone script) there
 is no ``agent.secret_scope`` to ask, and the process environment is the only
 source there is.
 
+A key typed for the reviewer is no variable: :mod:`.reviewer_key` keeps it in a closed file of its own.
+
 Usage::
 
     key = read_host_secret("OPENAI_API_KEY")
@@ -26,10 +28,12 @@ from __future__ import annotations
 import logging
 import os
 
+from . import reviewer_key
+
 logger = logging.getLogger(__name__)
 
 
-__all__ = ["read_host_secret"]   # the surface other modules may import
+__all__ = ["read_host_secret", "reviewer_key"]   # the surface other modules may import
 
 
 def read_host_secret(name: str) -> str:
@@ -50,4 +54,7 @@ def read_host_secret(name: str) -> str:
         return get_secret_str(name).strip()
     except UnscopedSecretError:
         logger.warning("blackbox: Hermes gave no profile scope for %s; the LLM reviewer runs without a key", name)
+        return ""
+    except Exception as exc:   # health: allow BLE001 -- every settings read asks for the optional reviewer's key: it never stops the guard
+        logger.warning("blackbox: Hermes could not answer for %s (%s); the LLM reviewer runs without a key", name, type(exc).__name__)
         return ""

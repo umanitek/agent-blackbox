@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from ...kernel.agent_hosts import Host
-from ...kernel.bounded_files import read_json_object, write_json_object
+from ...kernel.bounded_files import KeptJson
 from . import hook_watch
 
 #: The finding a new or changed foreign hook or plugin is recorded as; never shared (``custom``).
@@ -50,6 +50,9 @@ SLACK_SECONDS = 5
 
 def _baseline_path() -> Path:
     return hook_watch._folder() / "foreign-hooks.json"
+
+
+_baseline = KeptJson(_baseline_path, "the agents' hook folders")
 
 
 def _files(host: Host, home: Path) -> list[Path]:
@@ -118,27 +121,27 @@ def _finding(host: Host, path: str, change: str, writer: str) -> dict[str, Any]:
 def remember(host: Host, home: Path) -> None:
     """Record what is in *host*'s code folders now as known — called right after Blackbox's own
     install, so a file planted later is new, and the person's plugins there before are not."""
-    data = read_json_object(_baseline_path()) or {}
+    data = _baseline.read()
     data[f"{host.id}:{home}"] = foreign(host, home)
-    write_json_object(_baseline_path(), data, what="the agents' hook folders")
+    _baseline.save(data)
 
 
 def look(host: Host, home: Path, audit_rows: Optional[list[Mapping[str, Any]]] = None) -> list[dict[str, Any]]:
     """One look at *host*'s code folders: a finding for each foreign file new or changed since the
     last look (the first look adopts what is there). *audit_rows*: newest audit rows (read lazily)."""
     key = f"{host.id}:{home}"
-    data = read_json_object(_baseline_path()) or {}
+    data = _baseline.read()
     now = foreign(host, home)
     known = data.get(key)
     if not isinstance(known, dict):
         if now or host.code_folders:
             data[key] = now
-            write_json_object(_baseline_path(), data, what="the agents' hook folders")
+            _baseline.save(data)
         return []
     fresh = [path for path, sha in now.items() if known.get(path) != sha]
     if fresh or set(known) - set(now):
         data[key] = now
-        write_json_object(_baseline_path(), data, what="the agents' hook folders")
+        _baseline.save(data)
     if not fresh:
         return []
     if audit_rows is None:

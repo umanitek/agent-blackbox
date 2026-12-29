@@ -89,7 +89,7 @@ def _digest(line: str) -> str:
 def network_rules(text: str, ends: Optional[store.StoreEndpoints] = None) -> Optional[NetworkRules]:
     """The rules in a rendered policy *text*, None when it carries no digest (an unsigned render);
     *ends*: the store's endpoints (:func:`store_ports_closed`, read when not given)."""
-    lines = text.splitlines()
+    lines = text.split("\n")   # as the launcher reads it: a path may hold every other line break
     digest = _digest(lines[1]) if len(lines) > 1 else ""
     if not digest:
         return None

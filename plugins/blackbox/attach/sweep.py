@@ -25,13 +25,14 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Iterable, Iterator, NamedTuple, Optional
 
-from ..kernel import yaml_files
+from ..kernel import constants, yaml_files
 from ..kernel.config import load_blackbox_config
 from . import declined
 from . import hermes_homes
 from . import openclaw_bridge
 from . import openclaw_discovery
 from . import serial
+from .entry_watch import WATCH
 from .report import AttachReport
 
 logger = logging.getLogger(__name__)
@@ -45,11 +46,12 @@ logger = logging.getLogger(__name__)
 @serial.serialized
 def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = False,
                explicit: bool = False, auto_attach: bool | None = None,
-               include_declined: bool = False) -> dict[str, Any]:
+               include_declined: bool = False, leave_switched_off: bool = False) -> dict[str, Any]:
     """Attach Blackbox to the discovered targets this call may touch. Returns a combined report.
 
     * ``explicit=True`` — the operator's own ``blackbox attach`` — attaches every target,
-      which also clears a switch-off (:mod:`.declined`).
+      which also clears a switch-off (:mod:`.declined`); with ``leave_switched_off=True`` (an installer's run of that
+      command: nobody was asked) a switched-off target is left as it is and listed under ``"left_off"``.
     * ``dry_run=True`` reports every target not switched off, and writes nothing; with
       ``include_declined=True`` the switched-off ones too, so a list of agents can offer to switch
       one back on. Every dry-run row then says ``"declined": bool``.
@@ -57,6 +59,9 @@ def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = Fa
       with ``auto_attach`` off (the default) only targets already attached are refreshed and
       nothing new is joined (KI-492: ``blackbox dashboard`` runs at every login and used to
       attach every agent on the machine). *auto_attach* defaults to the saved setting.
+
+    Each target is tried on its own: one whose attach raises is reported as its own row with ``ok`` False and
+    ``error``, and the rest still run.
     """
     report: dict[str, Any] = {"hermes": [], "openclaw": [], "dry_run": dry_run}
     targets: list[Target] = []
@@ -65,17 +70,23 @@ def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = Fa
     if openclaw:
         targets += [("openclaw", workspace) for workspace in openclaw_discovery.discover_openclaw_workspaces()]
     if explicit:
-        chosen = targets
+        chosen = _not_left_off(targets, leave_switched_off, report)
     elif dry_run:
         chosen = [target for target in targets if include_declined or not declined.is_declined(*target)]
     else:
+        targets = still_there(targets)
+        WATCH.look(targets)   # an entry taken out since is put back and reported, not quietly joined again
         if auto_attach is None:
             auto_attach = load_blackbox_config().auto_attach
         allowed = automatic_targets(targets, (), reconcile=True, auto_attach=auto_attach)
         chosen = [target for target in targets if target in allowed]
     attach_one = {"hermes": hermes_homes.attach_hermes, "openclaw": openclaw_bridge.attach_openclaw}
     for kind, path in chosen:
-        row = attach_one[kind](path, dry_run=dry_run)
+        try:
+            row = attach_one[kind](path, dry_run=dry_run) if explicit or dry_run else \
+                WATCH.attach_again(kind, path, lambda: attach_one[kind](path))
+        except Exception as exc:   # health: allow BLE001 -- one agent's broken folder never stops the others
+            row = AttachReport(target=str(path), kind=kind, ok=False, error=str(exc))
         if dry_run and include_declined:
             row["declined"] = declined.is_declined(kind, path)
         report[kind].append(row)
@@ -85,14 +96,15 @@ def attach_all(*, hermes: bool = True, openclaw: bool = True, dry_run: bool = Fa
 
 @serial.serialized
 def attach_named(paths: Iterable[str | Path], *, hermes: bool = True, openclaw: bool = True,
-                 dry_run: bool = False) -> dict[str, Any]:
+                 dry_run: bool = False, leave_switched_off: bool = False) -> dict[str, Any]:
     """Attach exactly the targets the operator named (``blackbox attach <home> …``).
 
     Each path's kind is inferred: a discovered OpenClaw workspace is ``openclaw``; a
     discovered Hermes home, or any folder holding a Hermes ``config.yaml``, is ``hermes``.
     Anything else is listed under ``"unknown"`` and nothing is written for it. Returns the
     :func:`attach_all` report shape plus ``"unknown"`` (the paths that were not agents).
-    Naming a target the operator switched off earlier switches it back on (:mod:`.declined`)."""
+    Naming a target the operator switched off earlier switches it back on (:mod:`.declined`), except with
+    ``leave_switched_off=True``, as for :func:`attach_all`."""
     report: dict[str, Any] = {"hermes": [], "openclaw": [], "dry_run": dry_run, "unknown": []}
     workspaces = {declined.same_path(ws) for ws in openclaw_discovery.discover_openclaw_workspaces()}
     homes = {declined.same_path(home) for home in hermes_homes.discover_hermes_homes()}
@@ -100,15 +112,36 @@ def attach_named(paths: Iterable[str | Path], *, hermes: bool = True, openclaw: 
         path = Path(str(raw)).expanduser()
         key = declined.same_path(path)
         if key in workspaces:
-            if openclaw:
+            if openclaw and _not_left_off([("openclaw", path)], leave_switched_off, report):
                 report["openclaw"].append(openclaw_bridge.attach_openclaw(path, dry_run=dry_run))
         elif key in homes or (path / "config.yaml").is_file():
-            if hermes:
+            if hermes and _not_left_off([("hermes", path)], leave_switched_off, report):
                 report["hermes"].append(hermes_homes.attach_hermes(path, dry_run=dry_run))
         else:
             report["unknown"].append(str(path))
     report["count"] = _protected_count(report)
     return report
+
+
+def _not_left_off(targets: list[Target], leave: bool, report: dict[str, Any]) -> list[Target]:
+    """*targets*, with *leave* without those the person switched off, which are added to *report*'s ``"left_off"``."""
+    off = [target for target in targets if leave and declined.is_declined(*target)]
+    for kind, path in off:
+        row: dict[str, Any] = {"kind": kind, "target": str(path)}
+        if kind == "hermes" and not report["dry_run"] and _enabled_by_the_installer(Path(path)):
+            done = hermes_homes.detach_hermes(Path(path))
+            if not done.get("ok"):
+                row["error"] = str(done.get("error") or "it could not be switched off again")
+        report.setdefault("left_off", []).append(row)
+    return [target for target in targets if target not in off]
+
+
+def _enabled_by_the_installer(home: Path) -> bool:
+    """Whether the switched-off Hermes *home* is on only because an installer enabled the plugin there. WHY (BB-INSTALL-010):
+    until 1.10 a detach took the plugin out of Hermes's list; an upgrade puts it back for the ``blackbox`` command, and a
+    home without 1.10's mark (``command_only``) then ran the hooks again. Only this process's own home: an installer
+    enables no other, so another one that is on was enabled by the person."""
+    return declined.same_path(home) == declined.same_path(constants.hermes_home()) and is_attached("hermes", home)
 
 
 #: One discovered target: (kind, path) with kind ``"hermes"`` or ``"openclaw"``.
@@ -252,21 +285,37 @@ def discovered_target(kind: str, target: str | Path) -> Optional[Path]:
 
 
 def is_attached(kind: str, target: str | Path) -> bool:
-    """Whether Blackbox is switched on in this target's own config right now: ``blackbox`` in a
-    Hermes home's ``plugins.enabled``, or in an OpenClaw config's ``plugins.allow``. An
-    unreadable config reads as not attached (a sweep then leaves it alone)."""
+    """Whether Blackbox is switched on in this target's own config right now: a Hermes home it is
+    enabled in and not detached from (``hermes_homes.is_on``), or an OpenClaw config OpenClaw would load it from
+    (``openclaw_discovery.loads_blackbox``). An unreadable config reads as not attached (a sweep
+    then leaves it alone)."""
     path = Path(str(target)).expanduser()
     try:
         if kind == "hermes":
-            return hermes_homes.enabled_list_has(yaml_files.load_yaml(path / "config.yaml"), "blackbox")
+            return hermes_homes.is_on(path, yaml_files.load_yaml(path / "config.yaml"))
         config_path = openclaw_discovery._openclaw_config_path(path)
         if not config_path.exists():
             return False
-        allow = (openclaw_discovery._load_openclaw_config(config_path).get("plugins") or {}).get("allow")
-        return isinstance(allow, list) and "blackbox" in allow
+        return openclaw_discovery.loads_blackbox(openclaw_discovery._load_openclaw_config(config_path))
     except Exception as exc:   # a broken config is the operator's to fix; never a reason to write it
         logger.debug("blackbox.attach: could not read %s %s: %s", kind, path, exc, exc_info=True)
         return False
+
+
+def still_there(targets: Iterable[Target]) -> list[Target]:
+    """*targets* without those whose folder is gone, for an automatic sweep. WHY: Hermes's default home is listed even when it
+    does not exist, for the person's own attach; a folder the person deleted is no agent that lost its entry, and no sweep
+    makes it again. One that can not be looked at stays in: it is not known to be gone. It stays on the watch's record."""
+    kept = []
+    for kind, target in targets:
+        try:
+            os.stat(target)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            pass   # could not tell: judged by its settings, which says so
+        kept.append((kind, target))
+    return kept
 
 
 def automatic_targets(current: Iterable[Target], known: Iterable[Target], *, reconcile: bool,
@@ -294,13 +343,15 @@ def automatic_targets(current: Iterable[Target], known: Iterable[Target], *, rec
 
 @serial.serialized
 def detach_all(
-    *, hermes: bool = True, openclaw: bool = True, remove_files: bool = False, dry_run: bool = False
+    *, hermes: bool = True, openclaw: bool = True, remove_files: bool = False, dry_run: bool = False, remove_command: bool = False
 ) -> dict[str, Any]:
-    """Detach Blackbox from every discovered target. Returns a combined report."""
+    """Detach Blackbox from every discovered target. Returns a combined report. *remove_command*: uninstall's, see
+    :func:`hermes_homes.detach_hermes`."""
     report: dict[str, Any] = {"hermes": [], "openclaw": [], "dry_run": dry_run}
     if hermes:
         for home in hermes_homes.discover_hermes_homes():
-            report["hermes"].append(hermes_homes.detach_hermes(home, remove_files=remove_files, dry_run=dry_run))
+            report["hermes"].append(hermes_homes.detach_hermes(home, remove_files=remove_files, dry_run=dry_run,
+                                                              remove_command=remove_command))
     if openclaw:
         for ws in openclaw_discovery.discover_openclaw_workspaces():
             report["openclaw"].append(openclaw_bridge.detach_openclaw(ws, dry_run=dry_run))

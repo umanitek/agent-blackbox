@@ -4,7 +4,7 @@
 //! autostart entries, cron, D-Bus services, root configuration), [`run_later`] (what runs at a
 //! login, a shell or a typed command), [`tamper`] (DNS, proxies, VPNs, the system firewall,
 //! Blackbox's helper), [`posture`] (the facts behind the posture check), [`ssh_sessions`] (the live
-//! SSH sessions, how each logged in, what sshd listens on), [`ssh_mark`] (the cheap mark that
+//! SSH sessions, how each logged in, what sshd listens on), [`ssh_logins`] (every login sshd accepted, from its log), [`ssh_mark`] (the cheap mark that
 //! makes SSH access look at once when a login, a keys file or sshd's files changed), [`journal_drops`] (messages journald
 //! dropped from a person's programs: a refusal mark may be among them) and [`remote`] (the remote watch: who is
 //! in, who keeps failing to get in). The state each look
@@ -19,6 +19,7 @@ pub mod persistence;
 pub mod posture;
 pub mod remote;
 pub mod run_later;
+pub mod ssh_logins;
 pub mod ssh_mark;
 pub mod ssh_sessions;
 pub mod tamper;

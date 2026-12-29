@@ -17,7 +17,8 @@ from _dashboard_token import dashboard_client
 from plugins.blackbox import attach, audit
 from plugins.blackbox.community import graph_stats
 from plugins.blackbox.community.verification import VerifiedReport
-from plugins.blackbox.dashboard import node_probe, server
+from plugins.blackbox.dashboard import server
+from plugins.blackbox.kernel import node_probe
 from plugins.blackbox.kernel import dkg_client, reporter_key
 
 from _community_rows import GRAPH, NETWORK, Reporter, signed_row

@@ -26,6 +26,7 @@
 //! Pattern: **Strategy** — the known-bad check is a function the daemon hands in
 //! ([`serve::Proxy::new`]), so the core never owns the lists.
 
+pub mod check;
 pub mod request;
 pub mod serve;
 

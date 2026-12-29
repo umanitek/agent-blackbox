@@ -46,9 +46,9 @@ def judge_here(body: dict) -> tuple:
     (None: nothing). ``({}, None)`` when it cannot be loaded."""
     if __package__:   # imported as the plugin's module (tests, the plugin itself)
         from . import events
-        return _judged(events, body)
+        return judged_with(events, body)
     events = load_events()
-    return ({}, None) if events is None else _judged(events, body)
+    return ({}, None) if events is None else judged_with(events, body)
 
 
 def load_events():
@@ -115,10 +115,9 @@ def _where() -> dict:
     return where if isinstance(where, dict) else {}
 
 
-def _judged(events, body: dict) -> tuple:
-    answer, judged = events.judge(body)
+def judged_with(events, body: dict) -> tuple:
+    answer, judged = getattr(events, "judge_here", events.judge)(body)   # judged here: nobody asked (an older plugin: judge)
     return answer, (None if judged is None else lambda: events.bookkeep(judged))
-
 
 
 #: Events whose answer can stop the action.
@@ -138,14 +137,19 @@ TIMEOUT_SECONDS = 4.0
 BUDGET_SECONDS = 6.5
 #: What the agent is told when a call could not be judged inside :data:`BUDGET_SECONDS`: refused,
 #: never passed unjudged (the same rule Hermes keeps for its own timed-out ``pre_tool_call``).
-NOT_CHECKED_IN_TIME = ("Blackbox could not check this action in time, so it was refused. The computer may be very busy, "
-                       "or the action takes long to read: try it again, or in smaller steps.")
+NOT_CHECKED_IN_TIME = ("Blackbox could not check this action in time, so it was refused. It takes too long to read, or the computer is "
+                       "very busy. Try it once more; if it is refused again, run it in smaller steps.")
 #: What an agent is told when its pre-tool payload could not be read whole (too large, nested too
 #: deep, not a JSON object). WHY refused (review 2026-11-26): read as "no call", it was ALLOWED
 #: unjudged on every agent — now the same rule as :data:`NOT_CHECKED_IN_TIME`.
 NOT_READ = "Blackbox could not read this action in full (it is too large or malformed), so it was refused."
 #: The most a detached recorder (:func:`_record_detached`) may run before it ends itself.
 RECORD_SECONDS = 120
+
+
+#: Where the runner sends an event: the v1 contract (``hooks.event``, DEC-283); the older route only when an engine
+#: older than v1 answers 404 (an upgrade can leave the older engine running for a moment).
+EVENT_ROUTE, OLD_EVENT_ROUTE = "/api/v1/hooks/event", "/api/agent-hooks/event"
 
 
 def _left(deadline: float) -> float:
@@ -178,8 +182,19 @@ def ask(url: str, body: dict, deadline: float = 0.0) -> dict:
     # dashboard records it as decided too late, never as stopped (KI-PENDING-f5765e).
     body = {**body, "answer_by": round(deadline, 3)}
     # UTF-8 as read (never ASCII-escaped, which is up to 6x larger): an event within the payload limit stays within the route's.
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    import urllib.error
+    try:
+        return _post(f"{url}{EVENT_ROUTE}", data, deadline)
+    except urllib.error.HTTPError as answered:
+        if answered.code != 404:
+            raise
+    return _post(f"{url}{OLD_EVENT_ROUTE}", data, deadline)   # an engine older than v1 (an upgrade in progress)
+
+
+def _post(where: str, data: bytes, deadline: float) -> dict:
     import urllib.request
-    request = urllib.request.Request(f"{url}/api/agent-hooks/event", data=json.dumps(body, ensure_ascii=False).encode("utf-8"), method="POST",
+    request = urllib.request.Request(where, data=data, method="POST",
                                      headers={"content-type": "application/json"})   # no token: DEC-144 proves the sender
     with _direct().open(request, timeout=_left(deadline)) as response:
         answer = json.loads(response.read(65536))
@@ -206,11 +221,20 @@ def _judge_in_time(event: str, body: dict, deadline: float) -> Verdict:
     return (judge_apart if possible() else judge_on_a_thread)(event, body, deadline)
 
 
+def _answers():
+    if __package__:
+        from . import answers
+    else:   # the copied runner's sibling
+        import answers
+    return answers
+
+
 def answer_in_time(url: str, event: str, body: dict, started: float = 0.0) -> Verdict:
     """The dashboard's answer, or — when it does not answer in time and the event can stop the
     action — the same judgement made here (:func:`judge_here`) inside the hook's budget; an empty
     answer when neither can be had (fail open)."""
     started = started or time.time()
+    body[_answers().NOTE_KEY] = os.urandom(16).hex()   # in the caller's body too: keep() signs its note with it
     try:
         return Verdict(ask(url, body, min(started + TIMEOUT_SECONDS, started + BUDGET_SECONDS)))
     except Exception as down:   # health: allow BLE001 -- the dashboard is down or slow: judge locally instead
@@ -254,7 +278,7 @@ def keep(verdict: Verdict, body: dict, detach: bool = False) -> None:
         (record_detached if detach else _now)(verdict.record)
         return
     decided = str(verdict.answer.get("decision") or "allow")
-    name = _spooled(spool, body, decided, verdict.late) if spool else ""
+    name = _spooled(spool, body, decided, verdict.late, str(verdict.answer.get("mode") or "")) if spool else ""
     if decided == "block":
         _journal_mark(name, body, verdict.late)
 
@@ -282,15 +306,20 @@ def _homes() -> tuple:
     return str(where.get("blackbox_home") or ""), str(where.get(SPOOL_KEY) or "")
 
 
-def _spooled(folder: str, body: dict, decided: str, late: bool) -> str:
-    """Write one event into the spool *folder* (whole or not at all); its name, "" when not written."""
+def _spooled(folder: str, body: dict, decided: str, late: bool, mode: str) -> str:
+    """Write one event into the spool *folder* (whole or not at all), with the *mode* it was decided in ("": it was never
+    judged); its name, "" when not written."""
     import secrets
     body = {**body, "text": ""} if body.get("event") in _PERSONS_WORDS else body
-    entry = {"body": body, "decided": decided, "late": late, "at": time.time()}
-    raw = json.dumps(entry, default=str)
-    if len(raw) > MAX_SPOOLED_BYTES:
+    answers = _answers()
+    key = str(body.get(answers.NOTE_KEY) or "")
+    body = {name: value for name, value in body.items() if name != answers.NOTE_KEY}   # the agent can read the spool
+    entry = {"body": body, "decided": decided, "late": late, "mode": mode, "at": time.time()}   # signed whole, the mode too
+    if len(json.dumps(entry, default=str)) > MAX_SPOOLED_BYTES - answers.SIGNATURE_BYTES:
         entry["body"] = {**body, "text": "", "args": {"dropped": "too long to keep"}}
-        raw = json.dumps(entry, default=str)
+    if key:
+        entry[answers.SIGNATURE] = answers.note_signature(key, entry)
+    raw = json.dumps(entry, default=str)
     try:
         os.makedirs(folder, mode=0o700, exist_ok=True)
         if len(os.listdir(folder)) >= MAX_SPOOLED:
@@ -357,28 +386,8 @@ def record_detached(record) -> None:
 
 
 __all__ = [
-    "BLOCKING_EVENTS",
-    "BUDGET_SECONDS",
-    "DEFAULT_PAYLOAD_LIMIT_MB",
-    "JOURNAL_SOCKET",
-    "JOURNAL_TAG",
-    "JUDGE_HERE_FILE",
-    "LIMIT_KEY",
-    "MAX_SPOOLED",
-    "NOT_CHECKED_IN_TIME",
-    "NOT_READ",
-    "PAYLOAD_LIMITS_MB",
-    "RECORD_SECONDS",
-    "SPOOL_KEY",
-    "TIMEOUT_SECONDS",
-    "UNSPOOLED",
-    "Verdict",
-    "answer_in_time",
-    "ask",
-    "judge_here",
-    "keep",
-    "load_events",
-    "payload_limit_bytes",
-    "record_detached",
-    "records_here",
+    "BLOCKING_EVENTS", "BUDGET_SECONDS", "DEFAULT_PAYLOAD_LIMIT_MB", "EVENT_ROUTE", "JOURNAL_SOCKET", "JOURNAL_TAG",
+    "JUDGE_HERE_FILE", "LIMIT_KEY", "MAX_SPOOLED", "NOT_CHECKED_IN_TIME", "NOT_READ", "OLD_EVENT_ROUTE",
+    "PAYLOAD_LIMITS_MB", "RECORD_SECONDS", "SPOOL_KEY", "TIMEOUT_SECONDS", "UNSPOOLED", "Verdict", "answer_in_time", "ask",
+    "judge_here", "judged_with", "keep", "load_events", "payload_limit_bytes", "record_detached", "records_here",
 ]

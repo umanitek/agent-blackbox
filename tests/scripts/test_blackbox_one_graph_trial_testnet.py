@@ -65,7 +65,7 @@ def test_blackbox_settings_keep_the_testnet_network_keys(tmp_path, monkeypatch):
     assert config["announceAddresses"] == testnet.relay_only_announce(RELAYS)
     assert config["apiPort"] == nodes.api_port(2) and config["listenPort"] == 0
     assert "chain" not in config and "relayPeers" not in config   # the network file's chain and relays
-    assert config["autoUpdate"] == {"enabled": False}
+    assert config["autoUpdate"] == {"enabled": False, "source": "monorepo"}   # off, and no version check at npm (the installer's WHY)
     assert config["syncSharedMemoryOnConnect"] is True   # Blackbox's own setting is on top
     assert (nodes.home(2) / "auth.token").stat().st_mode & 0o077 == 0
 

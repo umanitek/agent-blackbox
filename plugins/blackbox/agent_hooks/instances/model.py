@@ -22,6 +22,12 @@ STATUSES = ("live", "waiting", "ended", "unprotected")
 #: ``permission`` — it asked the person to allow something; ``attention`` — it raised a notice.
 #: Only agents whose hooks say so can be waiting; the others stay ``live`` until they end.
 WAITING = ("idle", "permission", "attention")
+#: The ends Blackbox writes itself (every other ``end_reason`` is the agent's own word, from its hook's ``reason`` or
+#: ``source``): the agent's sub-agent stop or spawn call returned, a stop with no word, its session ended, its process
+#: left, it went quiet. The read-only view reads an end reason only when it is one of these (DEC-332).
+END_FINISHED, END_ENDED, END_SESSION_ENDED, END_PROCESS_EXIT, END_QUIET = (
+    "finished", "ended", "session-ended", "process-exit", "quiet")
+OWN_END_REASONS = frozenset({END_FINISHED, END_ENDED, END_SESSION_ENDED, END_PROCESS_EXIT, END_QUIET})
 
 
 @dataclass
@@ -65,7 +71,7 @@ class Instance:
     pid: int = 0                   # the agent process, when it could be found
     sandbox_profile: str = ""      # the profile its launcher chose, "<file>#<digest>" (sandbox permissions)
     ended: Optional[float] = None
-    end_reason: str = ""           # the agent's own word, "process-exit" or "quiet"
+    end_reason: str = ""           # the agent's own word, or one of OWN_END_REASONS
     events: int = 0
     checked: int = 0               # tool calls Blackbox judged
     refused: int = 0               # actions Blackbox stopped (the agent got the refusal in time)

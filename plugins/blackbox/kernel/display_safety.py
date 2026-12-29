@@ -48,6 +48,21 @@ _SHOWN_AS_NOTHING = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\
     map(chr, (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0))))
 
 
+#: The longest text of a shield's event served, and of a threat identifier anywhere a client payload carries one (the
+#: community report schema's ingest cap): ONE definition the dashboard's lists and the engine's v1 records share.
+EVENT_TEXT_CHARS = 8000
+IDENTIFIER_CHARS = 512
+
+#: A plain path on this dashboard (``/shields/x/logo.png``): no scheme, no host, no ``..``.
+LOCAL_URL = re.compile(r"/[A-Za-z0-9_-]+(?:[./][A-Za-z0-9_-]+)*")
+
+
+def local_url(value: object) -> str:
+    """*value* when it is a plain path on this dashboard (:data:`LOCAL_URL`), else "": a logo or a page link a payload
+    may carry, kept only when it can not point anywhere else."""
+    return value if isinstance(value, str) and LOCAL_URL.fullmatch(value) else ""
+
+
 def strip_controls(value: object) -> str:
     """*value* without control (Cc) and format (Cf) characters — no escapes,
     no CR/LF, no bidi overrides, no zero-width characters."""
@@ -69,6 +84,17 @@ def show_hidden(value: object, limit: int = 600) -> str:
     text = str(value or "")
     shown = "".join(ch if ch.isprintable() and ch not in _SHOWN_AS_NOTHING else f"<U+{ord(ch):04X}>" for ch in text[:limit])
     return shown if len(text) <= limit else f"{shown}… ({len(text) - limit} more characters)"
+
+
+def non_ascii_beside(value: object, limit: int = 300) -> str:
+    """*value* as written, and when any character in it is not plain ASCII, the same text spelt out beside it
+    (``Dосker (written D<U+043E><U+0441>ker)``): a name in look-alike letters (Cyrillic о for Latin o) reads like
+    another, so a person deciding on it sees which letters it really holds (security review B3). Invisible and control
+    characters are spelt out as :func:`show_hidden` does."""
+    text = show_hidden(value, limit)
+    if text.isascii():
+        return text
+    return f"{text} (written {''.join(ch if ch.isascii() else f'<U+{ord(ch):04X}>' for ch in text)})"
 
 
 class Worded(str):

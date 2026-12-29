@@ -37,6 +37,7 @@ def run_setup(tmp_path, monkeypatch):
     monkeypatch.setenv("BLACKBOX_HOME", str(home / "blackbox"))
     monkeypatch.setenv("BLACKBOX_ENGINE_LINK", str(link))
     monkeypatch.setattr(setup, "_hermes_bin", lambda: "/x/hermes")
+    monkeypatch.setattr(setup, "_environment_folder", lambda: "/x/venv")   # it starts Pythons; the installer is a stand-in here
     monkeypatch.setattr("plugins.blackbox.setup.sync_profile.configure", lambda args: None)
     handed = {}
     monkeypatch.setattr(setup.subprocess, "run",
@@ -59,7 +60,7 @@ def test_a_home_holding_only_the_start_up_skeleton_is_handed_over_as_holding_not
 def test_a_home_with_anything_of_the_persons_keeps_every_entry(run_setup, persons):
     home, run = run_setup
     _skeleton(home)
-    (home / persons).write_text("mine\n", encoding="utf-8")
+    (home / persons).write_text("mine: true\n", encoding="utf-8")
     assert run().split("\n") == sorted(p.name for p in home.iterdir() if p.name != "blackbox")
 
 

@@ -7,67 +7,39 @@ One wording for the dashboard's notifier and any companion app (one used to keep
 
 Usage::
 
-    notices.shield_alerts()      # [ShieldAlert] — what ``Shield.alerts`` answers
+    notices.shield_alerts()      # [ShieldAlert] — what ``Shield.alerts`` answers (behind the switch)
+    notices.freeze_alerts()      # [ShieldAlert] — the freeze, offered whatever the switch (``Shield.always_alerts``)
 """
 
 from __future__ import annotations
 
 import hashlib
 
-from ...kernel.os_layout import machine_words
 from ..contract import ShieldAlert
 from . import api
+from .alert_words import HERE, SEE, TITLE, WORDS, headline
 from .monitor import system_report
-
-TITLE = "Network Shield"
-#: This machine as a person names it ("this Mac", "this computer"). WHY (Linux round L8,
-#: BB-LINUX-PENDING-b23ba7): the passwordless-sudo notice told a Linux user "Any program on this Mac".
-HERE = machine_words()
-SEE = "Open Blackbox to see the details."
-#: kind → (what happened, what to do), both safe on a lock screen.
-WORDS: dict[str, tuple[str, str]] = {
-    "ssh-session-new": ("Someone signed in remotely", f"A new SSH session started on {HERE}. Open Blackbox to see who."),
-    "remote-session-new": ("Someone connected remotely", f"A new remote session started on {HERE}. Open Blackbox to see who."),
-    "ssh-session-ended": ("A remote session ended", SEE),
-    "remote-session-ended": ("A remote session ended", SEE),
-    "remote-auth-failed": ("Failed sign-in attempt", "Someone failed to sign in remotely. Open Blackbox to see from where."),
-    "remote-auto-blocked": ("Password guessing blocked", "Blackbox blocked an address that kept failing to sign in. " + SEE),
-    "remote-service-changed": ("Remote access setting changed", SEE),
-    "remote-login-changed": ("Remote Login switched", SEE),
-    "remote-end-refused": ("A remote session could not be ended", SEE),
-    "file-changed": ("A login file changed", f"A file that controls who can sign in to {HERE} changed. " + SEE),
-    "firewall-restored": ("Threat Firewall put back", "Something removed the Threat Firewall's rules; Blackbox put them back. " + SEE),
-    "dns-shield-restored": ("DNS Shield put back", "This machine's DNS had stopped going through DNS Shield; Blackbox pointed it back. " + SEE),
-    "connection-cut": ("Malicious connection cut", "Blackbox ended a connection to an address on the threat list. " + SEE),
-    "connection-seen": ("Connection to a listed threat",
-                        f"A program on {HERE} is talking to an address on the threat list. " + SEE),
-    "listener-new": ("A program is accepting connections", "A program started listening for connections from the network. " + SEE),
-    "listener-closed": ("A program stopped accepting connections", SEE),
-    "persistence-new": ("New startup item", f"Something set itself to run when {HERE} starts. " + SEE),
-    "persistence-changed": ("A startup item changed", SEE),
-    "persistence-removed": ("A startup item was removed", SEE),
-    "dns-changed": ("DNS settings changed", SEE),
-    "proxy-set": ("A proxy was set", "Your traffic may be going through a proxy. " + SEE),
-    "proxy-removed": ("A proxy was removed", SEE),
-    "vpn-added": ("A VPN was added", SEE),
-    "firewall-changed": ("The macOS firewall changed", SEE),
-    "helper-modified": ("Blackbox's helper was changed", "Something changed Blackbox's network helper. " + SEE),
-}
-
-
-#: A new program on the PATH is not something set to run at start (KI-615: a broker install was
-#: titled "New startup item"): its own words, by the alert's item kind.
-PATH_WORDS: dict[str, tuple[str, str]] = {
-    "persistence-new": ("New program on your PATH", "A new program can now be run by name. " + SEE),
-    "persistence-changed": ("A program on your PATH changed", SEE),
-    "persistence-removed": ("A program left your PATH", SEE),
-}
-
+from .ssh_access import events as ssh_events, freeze_parts, freeze_state
 
 #: The end of a remote session: kept in the history and the shield's page, but its notice is
 #: "lifecycle" (shown only when the person turned those on) — the start was the news. WHY
 #: (KI-PENDING-b3bd8e): every short SSH call raised "connected" + "ended" on the screen.
-_ENDS = frozenset({"ssh-session-ended", "remote-session-ended"})
+#: So is a connection nobody signed in on (a port scan makes many): the login, if one comes, is the news.
+_QUIET = frozenset({"ssh-session-ended", "remote-session-ended", "remote-connection-new", "remote-connection-ended"})
+#: The freeze alert kinds. They are offered through :func:`freeze_alerts` (whatever the shield's switch) and left OUT
+#: of :func:`shield_alerts`, so the notifier is told of a freeze once, with the shield on or off (BB-411).
+_FREEZE_KINDS = frozenset(ssh_events.FREEZE_ALERT_KINDS.values())
+
+
+def _alert(row: dict) -> ShieldAlert:
+    """One alert row (``{kind, ts, severity, text}``) as a ShieldAlert with its lock-screen-safe title and text."""
+    kind, full = str(row.get("kind") or ""), str(row.get("text") or "")
+    what, then = headline(row)
+    ts = float(row.get("ts") or 0)
+    key = f"network:{kind}:{ts:.3f}:{hashlib.sha256(full.encode('utf-8')).hexdigest()[:10]}"
+    return ShieldAlert(key=key, kind=kind, ts=ts, severity=str(row.get("severity") or "info"),
+                       title=f"{TITLE} · {what}", text=then, detail=full,
+                       category="lifecycle" if kind in _QUIET else "security")
 
 
 def _standing() -> list[ShieldAlert]:
@@ -82,15 +54,44 @@ def _standing() -> list[ShieldAlert]:
 
 
 def shield_alerts() -> list[ShieldAlert]:
-    """Network Shield's latest alerts, each with its lock-screen-safe title and text."""
-    found = _standing()
-    for row in api.alerts():
-        kind, full = str(row.get("kind") or ""), str(row.get("text") or "")
-        words = PATH_WORDS if row.get("item_kind") == "path-program" else WORDS
-        what, then = words.get(kind) or WORDS.get(kind, ("Network Shield alert", SEE))
-        ts = float(row.get("ts") or 0)
-        key = f"network:{kind}:{ts:.3f}:{hashlib.sha256(full.encode('utf-8')).hexdigest()[:10]}"
-        found.append(ShieldAlert(key=key, kind=kind, ts=ts, severity=str(row.get("severity") or "info"),
-                                 title=f"{TITLE} · {what}", text=then, detail=full,
-                                 category="lifecycle" if kind in _ENDS else "security"))
-    return found
+    """Network Shield's latest alerts, each with its lock-screen-safe title and text. The freeze is NOT here — it is
+    offered whatever the switch (:func:`freeze_alerts`), so it is not told twice when the shield is on."""
+    return _standing() + [_alert(row) for row in api.alerts() if str(row.get("kind")) not in _FREEZE_KINDS]
+
+
+def freeze_alerts() -> list[ShieldAlert]:
+    """The freeze's alerts, offered to the notifier WHATEVER Network Shield's switch: a freeze runs with the shield
+    off — an organisation's machine's default — so the notice can not wait on the switch (BB-411, LES-225). The end
+    and any tampering are the events; the freeze IN FORCE now is a standing alert keyed on its id, so it is told once
+    and survives the notifier's cold start (``notify.wording.TOLD_AT_START``), never read back from a cursor (LES-166).
+    The wording follows what the freeze actually DOES now (``freeze_parts().network``), not just whether a request
+    was taken, so it is true on every system (BB-411, BB-425):
+
+    * ``in_effect`` — the helper confirmed the network is closed: "its network is cut except for what must stay
+      reachable, and AI agents are paused" (key ``freeze-in-force``, told once).
+    * ``not_supported`` — a system that does not close the network on a freeze (macOS): the freeze IS in force — AI
+      agents are paused — and the network stays open BY DESIGN, so it is settled, not "waiting to be confirmed
+      closed" (key ``freeze-in-force``: it never becomes a network cut here).
+    * otherwise (``waiting``/``unconfirmed``/``failed``) — only asked for, or the helper has not confirmed: "AI agents
+      are paused; the network is not confirmed closed yet" (key ``freeze-asked``), so the real "network cut" notice is
+      still told once the helper confirms."""
+    out = [_alert(row) for row in ssh_events.freeze_alerts() if row["kind"] != "freeze-started"]
+    state = freeze_state()
+    if state.frozen:
+        where = f" ({state.trigger.replace('_', ' ')})" if state.trigger else ""
+        network = freeze_parts(state).network
+        if network == "not_supported":
+            key, title = f"network:freeze-in-force:{state.freeze_id}", "This computer is frozen"
+            text = f"{HERE} is frozen: AI agents are paused; on this computer the network stays open. " + SEE
+            detail = (f"This computer is frozen{where}: AI agents are paused. Blackbox does not close the network on "
+                      "this computer, so it stays open.")
+        elif network == "in_effect":
+            key, title, text = f"network:freeze-in-force:{state.freeze_id}", WORDS["freeze-started"][0], WORDS["freeze-started"][1]
+            detail = f"This computer is frozen{where}: its network is cut except for what must stay reachable, and AI agents are paused."
+        else:
+            key, title = f"network:freeze-asked:{state.freeze_id}", "This computer is being frozen"
+            text = f"{HERE} is being frozen: AI agents are paused; the network is not confirmed closed yet. " + SEE
+            detail = f"This computer is being frozen{where}: AI agents are paused, but nothing confirms yet that the network is closed."
+        out.append(ShieldAlert(key=key, kind="freeze-started", ts=float(state.since or 0), severity="critical",
+                               title=f"{TITLE} · {title}", text=text, detail=detail, category="security"))
+    return out

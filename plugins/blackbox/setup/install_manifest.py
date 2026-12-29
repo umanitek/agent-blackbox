@@ -70,7 +70,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from ..kernel import constants, shell_path, system_helper as system_helper_paths
-from ..kernel.bounded_files import read_small_text
+from ..kernel.bounded_files import read_small_text, replace_as_read
 from . import command_files, platform
 from .host_removal import PERSONS_PLACES, HostRemoval, PersonsPlaces, parts_removal, removal_for, tree_size
 
@@ -111,6 +111,15 @@ class InstallManifest:
     @property
     def has_host(self) -> bool:
         return bool(self.host or self.appended)
+
+    @property
+    def set_up_hermes(self) -> bool:
+        """Whether the installer set Hermes up (its checkout is listed), not only a cache or a shell line beside the person's own."""
+        return any((path / "hermes_cli").is_dir() for path in self.host)
+
+    def takes(self, folder: Path) -> bool:
+        """Whether *folder* goes with the host: it, or a folder above it, is on the list."""
+        return any(path == folder or path in folder.parents for path in self.host)
 
 
 #: Where systemd-logind keeps one file per lingering user (the installer's BLACKBOX_LINGER_DIR).
@@ -261,7 +270,11 @@ def _take_out(target: Path, block: str, report: list[str]) -> None:
         return
     kept = data.replace(added, b"", 1)
     if kept:
-        target.write_bytes(kept)
+        try:
+            replace_as_read(target, kept, data)
+        except OSError as exc:
+            report.append(f"could not take the installer's lines out of {target} ({exc.strerror or exc})")
+            return
     else:
         target.unlink()
     report.append(f"took the installer's lines out of {target}")

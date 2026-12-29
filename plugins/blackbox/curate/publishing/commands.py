@@ -13,7 +13,7 @@ action, so the curator service never signs one). The flow:
    reads the subjects the verified graph holds for the identifier (F-031: a
    legacy row does not live at ``threat_uri(identifier)``), shows exactly what
    would be signed and a confirmation code. Nothing is signed yet.
-2. Amos re-runs it with ``--code <code>`` (and ``--to <curator B>``): the first
+2. The curator re-runs it with ``--code <code>`` (and ``--to <curator B>``): the first
    signature; the proposal is stored and sent.
 3. Curator B — or the machine holding the break-glass key — runs ``inbox`` then
    ``approve <id>``: the second signature (a correction reduces enforcement, so
@@ -82,7 +82,7 @@ def _add_signing_options(parser: Any) -> None:
 
 def cmd_correct(args: argparse.Namespace, *, context: Optional[CurateContext] = None,
                 lookup: Optional[SubjectLookup] = None, store: Optional[ProposalStore] = None) -> int:
-    """``curate correct``: one correction, shown and then signed under Amos's code."""
+    """``curate correct``: one correction, shown and then signed under the curator's code."""
     identifier = canonical_address(args.identifier)
     ctx = context or build_context(getattr(args, "compiled_ruleset", None), authority="verified")
     _require_correction_rights(ctx)

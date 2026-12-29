@@ -25,9 +25,60 @@ from typing import Any, Mapping
 from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
 from ...kernel.redaction import redact_secret_values
 from . import links, refusals, store
-from .model import LAUNCHES, Action, Instance
+from .model import END_ENDED, END_FINISHED, END_PROCESS_EXIT, END_QUIET, END_SESSION_ENDED, LAUNCHES, Action, Instance
 
-__all__ = ["links", "record", "refusals", "store", "sub_key"]
+__all__ = ["ENTRY_ID_CHARS", "entry_id", "instance_of", "links", "record", "refusals", "store", "sub_key"]
+
+#: An entry id's length (hex).
+ENTRY_ID_CHARS = 16
+
+
+def entry_id(instance_key: str, action: Any) -> str:
+    """The id of one entry of *instance_key*'s timeline (an :class:`~.model.Action` or its row): a short sha256 of the
+    instance key, its time (``repr``), its kind, its tool and its summary. WHY never its place: a timeline is trimmed,
+    and a place shifts with it, so a read by place could answer another entry (DEC-290, as an occurrence for a
+    finding). WHY the tool and summary too (the engine owner's review): one sweep records several kernel refusals at one time
+    and of one kind; each is its own entry. The ONE id: the v1 timeline (``AgentAction.entry_id``) and the kept-prompt
+    read both use this."""
+    def field(name: str, default: Any) -> Any:
+        return action.get(name, default) if isinstance(action, Mapping) else getattr(action, name, default)
+    seed = "|".join((instance_key, repr(float(field("ts", 0) or 0)), *(str(field(name, "") or "") for name in ("kind", "tool", "what"))))
+    return hashlib.sha256(seed.encode("utf-8", "surrogatepass")).hexdigest()[:ENTRY_ID_CHARS]
+
+#: How much later than its session's start the agent process may have started (clock steps): a process that began
+#: after its instance's session is a reused pid, not that agent.
+STARTED_SLACK_SECONDS = 5.0
+
+
+def instance_of(agent: str, pid: int) -> str:
+    """The session instance of *agent* that a connection from process *pid* belongs to: the running instance whose
+    agent process is *pid* or its nearest ancestor (of several open on one process, the latest started) — and that
+    process started no later than the session (a pid and its
+    start time, never the pid alone: LES-PENDING-b5fd23). "" when none can be told (the caller then shows nothing).
+    Read-only: it opens, closes or records nothing (engine SDK U1)."""
+    import psutil
+    try:
+        chain = [psutil.Process(int(pid)), *psutil.Process(int(pid)).parents()]
+    except (psutil.Error, ValueError, OSError):
+        return ""
+    running: dict[int, Instance] = {}
+    for each in store.all_instances():
+        if each.agent != agent or each.kind != "session" or each.ended is not None or not each.pid:
+            continue
+        # /clear or a resume can leave two open sessions on one agent process: the connection is the newest's
+        # (the engine owner's review), whatever order the store keeps them in.
+        if each.pid not in running or each.started > running[each.pid].started:
+            running[each.pid] = each
+    for process in chain:
+        found = running.get(process.pid)
+        if found is None:
+            continue
+        try:
+            started_in_time = process.create_time() <= found.started + STARTED_SLACK_SECONDS
+        except (psutil.Error, OSError):
+            return ""
+        return found.key if started_in_time else ""
+    return ""
 
 MAX_WHAT = 200
 MAX_TASK = 200
@@ -52,7 +103,7 @@ def _what(event: Mapping[str, Any]) -> str:
 
 #: Ends Blackbox INFERRED (the agent never said so): a later event from a different, live agent
 #: process means the same session id runs again (``opencode --session``, a resumed run).
-INFERRED_ENDS = ("process-exit", "quiet")
+INFERRED_ENDS = (END_PROCESS_EXIT, END_QUIET)
 #: The event that starts each kind of instance — the only one that reopens an ended instance.
 _STARTS = {"session": "session_start", "sub-agent": "subagent_start"}
 
@@ -174,7 +225,7 @@ def _count(instance: Instance, kind: str, decision: str, findings: int, event: M
 
 
 def _end(instance: Instance, reason: str) -> None:
-    instance.ended, instance.end_reason = time.time(), (reason or "ended")[:40]
+    instance.ended, instance.end_reason = time.time(), (reason or END_ENDED)[:40]
 
 
 def _open_sub(session: Instance, event: Mapping[str, Any]) -> Instance:
@@ -225,15 +276,15 @@ def _end_spawned(session: Instance, event: Mapping[str, Any]) -> None:
         return
     found = store.get(links.claimed_by(str(event.get("tool_call_id") or "")) or "")
     if found is not None and found.ended is None:
-        _end(found, "finished")
+        _end(found, END_FINISHED)
         store.put(found)
 
 
 def _close_session(session: Instance, why: str) -> None:
-    _end(session, why or "ended")
+    _end(session, why or END_ENDED)
     for item in store.all_instances():
         if item.parent == session.key and item.ended is None:
-            _end(item, "session-ended")
+            _end(item, END_SESSION_ENDED)
             store.put(item)
 
 
@@ -261,7 +312,7 @@ def record(event: Mapping[str, Any], session_key: str, *, decision: str = "", fi
     if not late:
         _waiting(target, kind, str(event.get("why") or ""))
         if kind == "subagent_stop" and target is not session:
-            _end(target, str(event.get("why") or "finished"))
+            _end(target, str(event.get("why") or END_FINISHED))
         if kind == "stop":
             _close_session(session, str(event.get("why") or ""))
         if kind == "post_tool" and target is session:

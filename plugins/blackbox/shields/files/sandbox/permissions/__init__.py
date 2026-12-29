@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import os
 
-from .....kernel import constants, persistence_places, settings as kernel_settings
+from .....kernel import agent_hosts, constants, persistence_places, settings as kernel_settings
 from .....kernel.config import load_blackbox_config
 from ... import mode as mode_module
 from . import answers, catalogue, egress_ports, grants, requests
@@ -112,22 +112,24 @@ def _scope_of(settings: Settings, permission: str, agent: str, folder: str, targ
 
 
 def _open(permission: str, scope: Scope, instance: str, what: str, pid: int, detail: str = "", target: str = "",
-          waiting: bool = False) -> bool:
+          waiting: bool = False, claim: str = "") -> bool:
     opened = requests.raise_request(permission, scope.agent, instance, scope.project, what, pid, detail=detail, target=target,
-                                    waiting=waiting)
+                                    waiting=waiting, claim=claim)
     if opened is not None:
         answers.requested(opened)
     return opened is not None
 
 
-def ask(permission: str, agent: str, instance: str, folder: str, what: str, pid: int = 0, even_on_allow: bool = False) -> bool:
+def ask(permission: str, agent: str, instance: str, folder: str, what: str, pid: int = 0, even_on_allow: bool = False,
+        claim: str = "") -> bool:
     """Opens a request for *permission* when it is on "ask" for *agent* in *folder* (*even_on_allow*:
-    on "allow" too — a broker that must not act unasked); True when one was opened."""
+    on "allow" too — a broker that must not act unasked); True when one was opened. *claim*: the agent's own words
+    when it wrote the ask itself (shown marked as its claim, limited per agent: ``requests``)."""
     settings = current()
     mode = settings.mode(BY_ID[permission], agent, folder)
     if permission in NOT_ASKED_WHOLE or (mode is not Mode.ASK and not (even_on_allow and mode is Mode.ALLOW)):
         return False
-    return _open(permission, _scope_of(settings, permission, agent, folder), instance, what, pid)
+    return _open(permission, _scope_of(settings, permission, agent, folder), instance, what, pid, claim=claim)
 
 
 #: What a broker does with a request (:func:`broker_decision`).
@@ -185,10 +187,14 @@ _FIRST_FOR_KIND = {catalogue.KIND_OPEN_APP: "open-apps"}
 NOT_ASKED_WHOLE = frozenset({"keychain"})
 
 
-def _asked_for(kind: str) -> str:
-    """The permission a refusal of *kind* asks for ("" when none can be asked)."""
+def _asked_for(kind: str, agent: str) -> str:
+    """The permission a refusal of *kind* asks for ("" when none can be asked). WHY not the Hermes agent for a broker's
+    (BB-355): a bare refusal carries no request the broker could run, so Hermes was refused again whatever the answer."""
     wanted = _FIRST_FOR_KIND.get(kind) or next((each.id for each in PERMISSIONS if kind in each.refusal_kinds), "")
-    return wanted if wanted and BY_ID[wanted].controllable and wanted not in NOT_ASKED_WHOLE else ""
+    if not wanted or not BY_ID[wanted].controllable or wanted in NOT_ASKED_WHOLE:
+        return ""
+    unreachable = BY_ID[wanted].route is Route.BROKER and not BY_ID[wanted].acts_on_answer   # stopping a process is done on the answer
+    return "" if agent == agent_hosts.HERMES_ID and unreachable else wanted
 
 
 #: How a refusal goes on (``agent_hooks.answer_retry_with``): the person is asked and an allow applies at once (a broker
@@ -200,7 +206,7 @@ def retry_route(kind: str, agent: str, folder: str) -> str:
     """How a refusal of *kind* for *agent* in *folder* goes on: :data:`RETRY_NOW` or :data:`RETRY_RESTART` while its
     permission is on "ask" there (the person is asked), "" otherwise (blocked by the person, or nothing to ask). An
     agent Blackbox could not name is judged by the strictest rule (LES-159)."""
-    wanted = _asked_for(kind)
+    wanted = _asked_for(kind, agent)
     if not wanted:
         return ""
     settings = current()
@@ -213,7 +219,7 @@ def retry_route(kind: str, agent: str, folder: str) -> str:
 def refused(kind: str, agent: str, instance: str, folder: str, pid: int = 0) -> bool:
     """A sandbox refusal of *kind* seen on *agent*'s call: asks the person when the permission it
     means is on "ask" (:func:`ask`); True when a request was opened."""
-    wanted = _asked_for(kind)
+    wanted = _asked_for(kind, agent)
     if not wanted:
         return False
     return ask(wanted, agent, instance, folder, BY_ID[wanted].name, pid)

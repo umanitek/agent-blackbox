@@ -23,6 +23,10 @@ fails closed). It reports:
 All are ``critical`` local findings (category ``network``) (``shields.check`` makes every shield finding local-only),
 so Block mode refuses the call and the agent is told which host and why. Fails open: an
 unreadable call yields nothing.
+
+What it does NOT see: the traffic. A script or program the call starts that builds the address itself, or reads the
+site's name from somewhere else (a file), is not judged here, and the sandbox's proxy does not read ``agent_hosts``.
+Every text a person reads says so (``mode.CHECK_LIMIT``).
 """
 
 from __future__ import annotations
@@ -218,7 +222,7 @@ def detect(tool_name: str, args: Any, mode: ShieldMode) -> list[Finding]:
             findings.append(finding(BLOCKED_ID, tool_name, host, "is on your Network Shield block list"))
         elif lockdown and not _local(host) and not _covered(host, agent_hosts):
             findings.append(finding(LOCKDOWN_ID, tool_name, host,
-                                     "is not on the hosts AI agents may reach (agent network lockdown)"))
+                                     "is not on the hosts you allow (agent network lockdown)"))
     return findings
 
 

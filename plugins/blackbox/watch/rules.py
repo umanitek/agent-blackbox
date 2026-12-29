@@ -25,13 +25,15 @@ import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from ..kernel import threat_ids
+
 SECTION = "watch_rules"
 HOST, PACKAGE = "host", "package"
 KINDS = (HOST, PACKAGE)
 WATCH, ENFORCE = "watch", "enforce"
 STATES = (WATCH, ENFORCE)
-#: The ecosystems a package rule may name (``detection.parse_dependency_installs`` names them so).
-ECOSYSTEMS = ("npm", "pypi", "cargo", "rubygems", "homebrew", "go", "nuget", "maven", "composer")
+#: The ecosystems a package rule may name: the kernel's one vocabulary (``threat_ids.PACKAGE_ECOSYSTEMS``).
+ECOSYSTEMS = threat_ids.PACKAGE_ECOSYSTEMS
 #: The most rules the person keeps (each call is checked against all of them).
 MAX_RULES = 500
 MAX_NOTE_CHARS = 200

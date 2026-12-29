@@ -90,7 +90,8 @@ def test_a_loaded_launch_agent_for_this_install_is_the_node_s_service(cfg, tmp_p
 def _installer_launcher(home: Path, name: str, *programs: str) -> str:
     """The launcher exactly as the installer writes it (its real write_service_launcher)."""
     text = (REPO / "scripts" / "blackbox-install.sh").read_text(encoding="utf-8")
-    function = re.search(r"^write_service_launcher\(\) \{.*?\n\}", text, re.MULTILINE | re.DOTALL).group(0)
+    function = "\n".join(re.search(rf"^{name}\(\) \{{.*?\n\}}", text, re.MULTILINE | re.DOTALL).group(0)
+                         for name in ("through_engine_link", "shell_quoted", "entry_check_command", "write_service_launcher"))
     script = f"{function}\nBLACKBOX_HOME={shlex.quote(str(home))}\nwrite_service_launcher " + " ".join(
         shlex.quote(part) for part in (name, *programs))
     # Popen, not run: the `manager` fixture stubs subprocess.run for launchctl.

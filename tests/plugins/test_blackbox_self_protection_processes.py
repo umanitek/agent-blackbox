@@ -39,6 +39,7 @@ from plugins.blackbox.guard import reporting as guard_reporting
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.kernel import own_processes
 from plugins.blackbox.ruleset import Ruleset
+from _blackbox_long_installed import long_installed
 
 REPO = Path(__file__).resolve().parents[2]
 DASHBOARD = own_processes.OwnProcess(pid=4242, group=4240, name="python3",
@@ -163,7 +164,7 @@ def test_with_the_dashboard_down_a_refused_call_is_still_refused(home, monkeypat
 
 
 def test_the_installed_runner_copy_judges_with_the_plugin_it_names(home, tmp_path):
-    folder = Path(agent_hooks._runner()).parent
+    folder = Path(agent_hooks.install_runner()).parent
     where = json.loads((folder / judge_here.JUDGE_HERE_FILE).read_text(encoding="utf-8"))
     assert Path(where["plugin"]) == REPO / "plugins" / "blackbox" and where["hermes_home"] == str(home / ".hermes")
     payload = {"session_id": "l1", "cwd": str(home), "hook_event_name": "PreToolUse", "tool_name": "Bash",
@@ -175,8 +176,9 @@ def test_the_installed_runner_copy_judges_with_the_plugin_it_names(home, tmp_pat
 
 
 def test_genuine_breakage_still_fails_open(home, tmp_path):
-    folder = Path(agent_hooks._runner()).parent
+    folder = Path(agent_hooks.install_runner()).parent
     (folder / judge_here.JUDGE_HERE_FILE).write_text(json.dumps({"plugin": str(tmp_path / "gone")}), encoding="utf-8")
+    long_installed(folder)
     payload = {"session_id": "l1", "cwd": str(home), "hook_event_name": "PreToolUse", "tool_name": "Bash",
                "tool_input": {"command": "rm -rf ~/.hermes/plugins/blackbox"}, "tool_use_id": "t5"}
     done = subprocess.run([sys.executable, str(folder / "runner.py"), "claude-code", "pre_tool", DOWN], input=json.dumps(payload),

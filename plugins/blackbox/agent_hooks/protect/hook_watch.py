@@ -24,13 +24,16 @@ Usage::
 
     remember(key, fingerprint(host, home))      # after Blackbox's own install
     lost = changed(key, fingerprint(host, home))  # paths gone or changed since ([] = intact)
+    lost = lost or cut_off(host, home)           # or Blackbox's hook waits below the one floor
     finding(host.name, lost, restored=True)     # the HIGH finding the notifications show
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -38,17 +41,14 @@ from typing import Any, Mapping
 
 from ...kernel import constants
 from ...kernel.agent_hosts import Host
-from ...kernel.bounded_files import read_json_object, write_json_object
-from .config_edit import MARK
+from ...kernel.bounded_files import KeptJson, atomic_write
+from .config_edit import HOOK_WAIT_FLOOR_SECONDS, MARK, invalid_entries
+
+logger = logging.getLogger(__name__)
 
 #: The finding every restoration (or failed one) is recorded as; never shared (source ``custom``).
 HOOK_CHANGED_ID = "self-protection:agent-hook-changed"
 TITLE = "Blackbox's hook in an AI agent was removed or changed outside Blackbox"
-#: What the hook launcher leaves when it finds no Python to run the hook with: the agent went on
-#: unchecked (fail-open), so the next look records :data:`NO_PYTHON_ID` once and clears the mark.
-NO_PYTHON_FILE = "no-python"
-NO_PYTHON_ID = "self-protection:agent-hook-no-python"
-NO_PYTHON_TITLE = "An AI agent's actions went unchecked: Blackbox's hook found no Python to run"
 #: The fingerprint key of an agent config Blackbox only adds entries to.
 COMMANDS_KEY = "commands"
 #: The most bytes of one hook file hashed (Blackbox's own are a few KB).
@@ -63,6 +63,11 @@ def _baseline_path() -> Path:
     return _folder() / "hook-baseline.json"
 
 
+_baseline = KeptJson(_baseline_path, "the agent hooks baseline")
+#: The interpreter changes said that could not be noted on disk, by the file they belong in: said once all the same.
+_seen_unsaved: dict[Path, str] = {}
+
+
 def _sha(path: Path) -> str:
     """The SHA-256 of *path*'s first :data:`MAX_HOOK_BYTES` ("" when it is not a readable file)."""
     try:
@@ -70,6 +75,39 @@ def _sha(path: Path) -> str:
             return ""
         with open(path, "rb") as handle:
             return hashlib.sha256(handle.read(MAX_HOOK_BYTES)).hexdigest()
+    except OSError:
+        return ""
+
+
+#: A Blackbox plugin's wait for the runner: the ``timeout`` of the runner call itself, as ``own_files``' templates
+#: write it (``spawnSync(argv[0], argv.slice(1), { …, timeout: <ms> })``). WHY only that call: any other timeout in
+#: the file is not the wait, and a shorter one would be rewritten and said on every look. A template whose call
+#: changes shape stops matching, and the upgrade test of ``test_blackbox_hook_wait_floor`` fails.
+_PLUGIN_WAIT = re.compile(r"spawnSync\(argv\[0\], argv\.slice\(1\), \{[^{}\n]{0,200}?\btimeout: (\d{1,9}) \}\)")
+#: The most of one of Blackbox's hook files read for its wait (they are a few KiB).
+MAX_WAIT_READ_BYTES = 256 * 1024
+#: The agent styles whose hook files are Blackbox's own (the rest: a config Blackbox adds entries to).
+_OWN_FILE_STYLES = ("scripts", "plugin", "own-json")
+
+
+def cut_off(host: Host, home: Path) -> list[str]:
+    """What of Blackbox's hook for *host* waits below the one floor (``config_edit.HOOK_WAIT_FLOOR_SECONDS``),
+    in :func:`changed`'s terms ([] = none): each of Blackbox's own plugin files with a shorter wait for the
+    runner, or ``commands`` when the agent's own loader would cut Blackbox's config entries short or skip
+    them (``config_edit.invalid_entries``). WHY (a fail-open window): an agent or plugin that stops waiting
+    RUNS the call, and neither a wait an agent wrote into its config nor a plugin an older Blackbox wrote
+    changes :func:`fingerprint` — so the watch asks this too, whatever the sweep's opt-in says."""
+    if host.style not in _OWN_FILE_STYLES:
+        return [COMMANDS_KEY] if invalid_entries(host, home) else []
+    floor_ms = HOOK_WAIT_FLOOR_SECONDS * 1000
+    return [str(path) for path in own_paths(host, home)
+            if not path.is_symlink() and _ours(path) and any(int(ms) < floor_ms for ms in _PLUGIN_WAIT.findall(_head(path)))]
+
+
+def _head(path: Path) -> str:
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as handle:
+            return handle.read(MAX_WAIT_READ_BYTES)
     except OSError:
         return ""
 
@@ -101,13 +139,13 @@ def fingerprint(host: Host, home: Path, commands: list[str]) -> dict[str, str]:
     *commands* (Blackbox's entries in the agent's config, ``installed_commands``) for an agent
     config Blackbox only adds to. {} when nothing of Blackbox's is installed."""
     found = {str(path): _sha(path) for path in own_paths(host, home) if _ours(path) and not path.is_symlink()}
-    if host.style not in ("scripts", "plugin", "own-json") and commands:
+    if host.style not in _OWN_FILE_STYLES and commands:
         found[COMMANDS_KEY] = hashlib.sha256("\n".join(sorted(commands)).encode("utf-8")).hexdigest()
     return {path: sha for path, sha in found.items() if sha}
 
 
 def _read() -> dict[str, dict[str, str]]:
-    data = read_json_object(_baseline_path()) or {}
+    data = _baseline.read()
     return {key: dict(value) for key, value in data.items() if isinstance(value, dict)}
 
 
@@ -119,7 +157,7 @@ def remember(key: str, prints: Mapping[str, str]) -> None:
         data[key] = dict(prints)
     else:
         data.pop(key, None)
-    write_json_object(_baseline_path(), data, what="the agent hooks baseline")
+    _baseline.save(data)
 
 
 def known(key: str) -> dict[str, str]:
@@ -186,34 +224,6 @@ def finding(agent: str, lost: list[str], restored: bool, moved: list[str], still
                                            "foreign_loaded": list(still)[:20]}}
 
 
-def no_python_mark() -> Path:
-    """The file the hook launcher writes the time into when it finds no Python (see the launcher)."""
-    return _folder() / NO_PYTHON_FILE
-
-
-def take_no_python_finding(python_now: str = "") -> dict[str, Any] | None:
-    """The HIGH finding for the launcher's no-Python mark, and the mark cleared; None without one.
-    *python_now*: the Python the rewritten launcher finds now ("" = none).
-
-    WHY: a hook that can not run lets the agent go on (fail-open), and nothing showed it — after an
-    update removed the Python the launcher named, every call passed in Block without a trace. It
-    says whether checking resumed and gives a fix every install has (FIX-0591: it named
-    `blackbox setup`, which an install a companion app drives does not have)."""
-    mark = no_python_mark()
-    try:
-        when = mark.read_text(encoding="utf-8-sig").strip()[:40]
-        mark.unlink()
-    except OSError:
-        return None
-    advice = ("Checking resumed: the hooks have a Python again." if python_now else
-              "The hooks still have no Python: reinstall Blackbox, or the app that installed it.")
-    return {"identifier": NO_PYTHON_ID, "category": "self-protection", "severity": "high", "title": NO_PYTHON_TITLE,
-            "tool_name": "", "evidence": f"last at {when or 'an unknown time'}: the hook launcher found no Python and let "
-                                         f"the agent go on. {advice}"[:400],
-            "confirmed": False, "source": "custom", "fields": {"last": when}}
-
-
-
 #: The finding for an interpreter that runs the hooks whose binary no longer hashes as recorded.
 INTERPRETER_CHANGED_ID = "self-protection:hook-interpreter-changed"
 
@@ -227,10 +237,13 @@ def take_interpreter_changed_finding() -> dict[str, Any] | None:
     seen_path = _folder() / "interpreter-changes-seen"
     now = ",".join(sorted(f"{path}={runner_record.digest(path)}" for path in changed))
     seen = seen_path.read_text(encoding="utf-8-sig").strip() if seen_path.exists() else ""
-    if not changed or now == seen:
+    if not changed or now in (seen, _seen_unsaved.get(seen_path)):
         return None
-    seen_path.parent.mkdir(parents=True, exist_ok=True)
-    seen_path.write_text(now, encoding="utf-8")
+    try:
+        atomic_write(seen_path, now)
+    except OSError:
+        logger.warning("blackbox: that the hooks' Python changed is said, but could not be noted", exc_info=True)
+        _seen_unsaved[seen_path] = now
     return {"identifier": INTERPRETER_CHANGED_ID, "category": "self-protection", "severity": "high",
             "title": "The program that runs the agents' hooks changed", "tool_name": "",
             "evidence": f"{', '.join(changed)[:200]} is not the binary Blackbox recorded: the hook events it sends are "
@@ -238,6 +251,6 @@ def take_interpreter_changed_finding() -> dict[str, Any] | None:
             "confirmed": False, "source": "custom", "fields": {"interpreters": changed}}
 
 
-__all__ = ["COMMANDS_KEY", "HOOK_CHANGED_ID", "INTERPRETER_CHANGED_ID", "NO_PYTHON_FILE", "NO_PYTHON_ID", "TITLE", "changed", "finding",
-           "fingerprint", "known", "no_python_mark", "own_paths", "quarantine", "remember", "safe",
-           "take_interpreter_changed_finding", "take_no_python_finding"]
+__all__ = ["COMMANDS_KEY", "HOOK_CHANGED_ID", "INTERPRETER_CHANGED_ID", "MAX_WAIT_READ_BYTES", "TITLE", "changed", "cut_off", "finding",
+           "fingerprint", "known", "own_paths", "quarantine", "remember", "safe",
+           "take_interpreter_changed_finding"]

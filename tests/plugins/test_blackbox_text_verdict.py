@@ -1,5 +1,5 @@
 """guard.text_verdict: a coding agent's prompt or tool output, checked for prompt injection with
-the same rules as a tool call (2026-11-21, Amos: "use the verified threat graph to block prompt
+the same rules as a tool call (2026-11-21, product decision: "use the verified threat graph to block prompt
 injections" for Claude Code, Codex, Cursor, Gemini CLI …). Only a VERIFIED pattern can block,
 only in Block mode; a built-in heuristic match only flags; the text never leaves the process."""
 

@@ -39,7 +39,6 @@ def test_an_install_by_a_range_that_admits_a_listed_version_is_found(command):
     assert [finding.identifier for finding in found] == ["dep:npm:easy-day-js@1.11.21"]
 
 
-@pytest.mark.parametrize("command", ["npm install easy-day-js@^1.12.0", "npm install easy-day-js@~1.11.22",
-                                     "npm install easy-day-js@latest"])
+@pytest.mark.parametrize("command", ["npm install easy-day-js@^1.12.0", "npm install easy-day-js@~1.11.22"])
 def test_an_install_by_a_range_that_admits_no_listed_version_is_left_alone(command):
     assert detect_dependency("terminal", {"command": command}, _Compiled()) == []

@@ -1,6 +1,6 @@
 """All or nothing: an install either finishes completely or leaves the machine as it was.
 
-Amos, 2026-10-17: a one-line install on a Mac stopped half-way (Docker Desktop never came up,
+Product decision, 2026-10-17: a one-line install on a Mac stopped half-way (Docker Desktop never came up,
 no terminal to accept the built-in store) and left Hermes installed with no Blackbox in it.
 These tests run the installer's real install-record, rollback, pre-flight and store-port
 functions in a sandbox HOME, break the install on purpose, and check what is left.
@@ -64,7 +64,7 @@ RECORD = _function("run_with_timeout") + RECORD   # docker_answers calls it; it 
 # stubs, one unstubbed call reached the real launchd and unloaded a real Blackbox node on
 # the Mac that ran this suite (2026-10-17). Ordinary tools are linked in one by one; every
 # tool that can touch the machine's services is a stub that only records its call.
-_ORDINARY_TOOLS = ("awk", "cat", "chmod", "cksum", "cp", "cut", "dirname", "grep", "head", "ls", "mkdir",
+_ORDINARY_TOOLS = ("awk", "cat", "chmod", "cksum", "cp", "mv", "cut", "dirname", "grep", "head", "ls", "mkdir",
                    "mktemp", "ps", "rm", "sed", "sleep", "sort", "tail", "touch", "tr", "id", "wc", "date",
                    # the lock's release takes the folders it made (rmdir); the rollback looks inside a
                    # folder that holds the lock (find): without them both silently did nothing here.
@@ -72,7 +72,9 @@ _ORDINARY_TOOLS = ("awk", "cat", "chmod", "cksum", "cp", "cut", "dirname", "grep
                    # rollback_leftovers compares each restored file with its copy (diff) and the
                    # checkout layout with the one before (cmp): without them every file read as
                    # "not restored" (fix wave 7).
-                   "diff", "cmp")
+                   "diff", "cmp",
+                   # the node's folder is moved and, on a rollback, moved back; a folder is put back by renames
+                   "mv", "df", "readlink", "basename", "ln")
 _SERVICE_TOOLS = ("launchctl", "systemctl", "loginctl", "osascript", "docker", "pgrep", "open")
 
 
@@ -112,6 +114,9 @@ BLACKBOX_HOME="$HERMES_HOME/blackbox"
 BLACKBOX_DKG_HOME="$BLACKBOX_INSTALL_ROOT/.dkg"
 BLACKBOX_DKG_CLI_DIR="$BLACKBOX_INSTALL_ROOT/dkg"
 BLACKBOX_DKG_BIN="$BLACKBOX_DKG_CLI_DIR/node_modules/.bin/dkg"
+BLACKBOX_DKG_DAEMON_URL=http://127.0.0.1:9320
+BLACKBOX_DKG_RUNTIME_WAIT_SECONDS=2
+{_assignment("BLACKBOX_DKG_LAUNCHD_LABEL")}
 BLACKBOX_SYSTEMD_DIR="$HOME/system-units"
 BLACKBOX_LINGER_DIR="$HOME/linger"
 BLACKBOX_HELPER_HOME="$HOME/helper"
@@ -129,6 +134,7 @@ blackbox_dkg_answers() {{ return 1; }}
 blackbox_has_dkg_state() {{ return 1; }}
 blackbox_dkg_control() {{ echo "dkg-control $*" >>"$HOME/calls"; }}
 blackbox_dkg() {{ echo "dkg $*" >>"$HOME/calls"; }}
+{_function("blackbox_answers_within")}
 {RECORD}
 {body}
 """
@@ -185,7 +191,8 @@ false   # any failing step (set -e)
 """)
 
     assert result.returncode != 0
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
+    assert "Running the installer again uses them." in result.stdout   # what the check does not look at is said (BB-INSTALL-021)
     assert _tree(paths["home"]) - {"calls"} == before
     assert zshrc.read_text(encoding="utf-8") == "export MINE=1\n"
 
@@ -207,7 +214,7 @@ false   # any failing step (set -e)
 """)
 
     assert result.returncode != 0
-    assert "Nothing from this install attempt was left behind." in result.stdout, result.stdout + result.stderr
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout, result.stdout + result.stderr
     assert _tree(paths["home"]) - {"calls"} == before
 
 
@@ -239,7 +246,7 @@ def test_an_upgrade_that_fails_keeps_existing_state_and_restores_rewritten_files
 
     result = _run(paths, """
 install_record_begin
-echo "model: changed" >"$HERMES_HOME/config.yaml"
+own_settings_write eval 'echo "model: changed" >"$HERMES_HOME/config.yaml"'
 echo '{"apiPort": 9999}' >"$BLACKBOX_DKG_HOME/config.json"
 exit 7
 """)
@@ -300,7 +307,7 @@ while :; do sleep 0.1; done
             process.communicate()
 
     assert process.returncode == 130
-    assert "Nothing from this install attempt was left behind." in stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in stdout
     assert not paths["root"].exists()
 
 
@@ -417,7 +424,7 @@ ensure_blackbox_dkg_config
 def test_a_new_node_gets_a_free_oxigraph_port_beside_another_dkg_node(tmp_path: Path) -> None:
     store = _oxigraph_config(tmp_path, busy={7878}, running=False, existing=None)
 
-    assert store == {"backend": "oxigraph-server", "options": {"port": 7879}}
+    assert store == {"backend": "oxigraph-server", "options": {"port": 7879, "walRestartThresholdBytes": 2147483648}}
 
 
 def test_a_new_node_never_takes_the_dkg_default_store_port(tmp_path: Path) -> None:
@@ -441,7 +448,7 @@ def test_a_running_blackbox_node_keeps_its_store_port(tmp_path: Path) -> None:
 
     store = _oxigraph_config(tmp_path, busy={7878}, running=True, existing=existing)
 
-    assert store == {"backend": "oxigraph-server"}
+    assert store == {"backend": "oxigraph-server", "options": {"walRestartThresholdBytes": 2147483648}}, "no port is written"
 
 
 def _prompt(answer: bytes | None, seconds: int = 5) -> tuple[int, str]:
@@ -776,6 +783,33 @@ false
     assert "the previous install's" in (launchers / "Blackbox").read_text(encoding="utf-8")
 
 
+def test_a_failed_reinstall_restores_the_read_fronts_launcher_and_takes_a_new_one_away(tmp_path: Path) -> None:
+    """BBD-025's follow-up: the store read front starts from its own service launcher, bin/"Blackbox Read Front"
+    (write_service_launcher), so it is one of the files a run rewrites: a failed re-install puts the previous
+    install's launcher back, and one this run made new is taken away."""
+    paths = _sandbox(tmp_path)
+    launchers = paths["hermes"] / "blackbox" / "bin"
+    launchers.mkdir(parents=True)
+    (launchers / "Blackbox Read Front").write_text("#!/bin/sh\n# the previous install's\n", encoding="utf-8")
+    result = _run(paths, """
+install_record_begin
+printf 'new\\n' >"$BLACKBOX_HOME/bin/Blackbox Read Front"
+false
+""")
+    assert result.returncode != 0 and "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout, result.stdout
+    assert "the previous install's" in (launchers / "Blackbox Read Front").read_text(encoding="utf-8")
+
+    (tmp_path / "fresh").mkdir()
+    fresh = _sandbox(tmp_path / "fresh")
+    (fresh["hermes"] / "blackbox" / "bin").mkdir(parents=True)
+    _run(fresh, """
+install_record_begin
+printf 'new\\n' >"$BLACKBOX_HOME/bin/Blackbox Read Front"
+false
+""")
+    assert not (fresh["hermes"] / "blackbox" / "bin" / "Blackbox Read Front").exists()
+
+
 def test_a_failed_install_uninstalls_the_system_helper_it_added_and_keeps_one_that_was_there(tmp_path: Path) -> None:
     """KI-629: the helper and the notifier are inside the all-or-nothing install. A later failure
     uninstalls a helper THIS run added (through itself) and takes its new notifier away; a helper
@@ -788,7 +822,7 @@ echo plist >"$BLACKBOX_HELPER_DAEMON"
 false
 """)
     assert result.returncode != 0
-    assert "Nothing from this install attempt was left behind." in result.stdout, result.stderr
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout, result.stderr
     assert f"sudo {paths['home']}/helper/blackbox-netd uninstall" in (paths["home"] / "calls").read_text(encoding="utf-8")
     assert not (paths["hermes"] / "blackbox" / "notifier").exists()
 
@@ -820,7 +854,7 @@ install_record_begin
 printf '# >>> Blackbox agent sandbox >>>\\nexport PATH="$HOME/x:$PATH"\\n# <<< Blackbox agent sandbox <<<\\n' >"$HOME/.zshenv"
 false
 """)
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
     assert not (paths["home"] / ".zshenv").exists() and _tree(paths["home"]) - {"calls"} == before
 
 
@@ -834,7 +868,7 @@ mkdir -p "$HERMES_HOME/installs/env/venv" "$HERMES_HOME/cache/uv" "$HERMES_HOME/
 echo soul >"$HERMES_HOME/SOUL.md"
 false
 """)
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
     assert sorted(p.name for p in paths["hermes"].iterdir()) == ["config.yaml"]
     assert (paths["hermes"] / "config.yaml").read_text(encoding="utf-8") == "model: mine\n"
 
@@ -860,5 +894,5 @@ BLACKBOX_AGENT_HOME_BEFORE=''
 install_record_begin
 false
 """)
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
     assert list(paths["hermes"].iterdir()) == []

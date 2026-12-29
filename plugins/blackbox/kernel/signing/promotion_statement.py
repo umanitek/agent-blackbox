@@ -310,20 +310,30 @@ def is_the_report(ref: ReportRef, text: str) -> bool:
 #: published, and ``vm/publish`` selects it by that name.
 _LIFECYCLE = "urn:dkg:assertion:"
 _DKG_ONTOLOGY = "http://dkg.io/ontology/"
+_XSD_INTEGER = "http://www.w3.org/2001/XMLSchema#integer"
 
 
 def sealed_names_sparql(graph: str, copies: Iterable[ReportCopy], limit: int) -> str:
     """The lifecycle records this node keeps with their author's seal (``dkg:swmShareComplete``)
     for the assets holding *copies*: ``?lifecycle``, ``?ka`` (the asset number), ``?name``. "" when
-    nothing is safe to embed."""
+    nothing is safe to embed.
+
+    Each copy is looked up by its asset number (the record's ``dkg:kaId``, an ``xsd:integer`` the
+    node writes) and its record's beginning, one pattern per ``GRAPH``. WHY (LES-334): read by the
+    beginning alone, every lifecycle record was compared with every copy's (a cross join on
+    Oxigraph 0.5.8), and the LIMIT filled up with the author's OTHER assets, so on a node with many
+    of them the wanted record could be cut off. :func:`sealed_name` keeps only a row whose number is
+    the copy's, so no answer it accepts is lost."""
     prefix = _data_prefix(graph)
-    starts = sorted({_lifecycle_start(graph, copy) for copy in copies})
-    if not prefix or not starts:
+    pairs = sorted({(copy.number, _lifecycle_start(graph, copy)) for copy in copies if copy.number.isascii() and copy.number.isdigit()})
+    if not prefix or not pairs:
         return ""
-    values = " ".join(sparql_text.sparql_string_literal(start) for start in starts)
-    return (f"SELECT ?lifecycle ?ka ?name WHERE {{ VALUES ?start {{ {values} }} "
-            f"GRAPH <{prefix}_meta> {{ ?lifecycle <{_DKG_ONTOLOGY}kaId> ?ka ; <{_DKG_ONTOLOGY}assertionName> ?name ; "
-            f"<{_DKG_ONTOLOGY}swmShareComplete> ?complete }} FILTER(STRSTARTS(LCASE(STR(?lifecycle)), ?start)) "
+    values = " ".join(f'("{number}"^^<{_XSD_INTEGER}> {sparql_text.sparql_string_literal(start)})' for number, start in pairs)
+    meta = f"GRAPH <{prefix}_meta>"
+    return (f"SELECT ?lifecycle ?ka ?name WHERE {{ VALUES (?ka ?start) {{ {values} }} "
+            f"{meta} {{ ?lifecycle <{_DKG_ONTOLOGY}kaId> ?ka . }} FILTER(STRSTARTS(LCASE(STR(?lifecycle)), ?start)) "
+            f"{meta} {{ ?lifecycle <{_DKG_ONTOLOGY}assertionName> ?name . }} "
+            f"{meta} {{ ?lifecycle <{_DKG_ONTOLOGY}swmShareComplete> ?complete . }} "
             f"FILTER(STR(?complete) = \"true\") }} LIMIT {int(limit)}")
 
 

@@ -18,7 +18,8 @@ from datetime import UTC, datetime
 import pytest
 
 from plugins.blackbox.dashboard import sync_meter
-from plugins.blackbox.dashboard.sync_meter import (
+from plugins.blackbox.sync import meter as the_meter
+from plugins.blackbox.sync.meter import (
     STALL_SECONDS,
     SyncMeter,
     SyncProgressWatch,
@@ -106,8 +107,8 @@ def test_the_meter_route_carries_the_phase(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    monkeypatch.setattr(sync_meter, "WATCH", SyncProgressWatch(clock=_Clock()))
-    monkeypatch.setattr(sync_meter, "read_sync_meter", lambda cfg, **kwargs: _meter(downloaded=0))
+    monkeypatch.setattr(the_meter, "WATCH", SyncProgressWatch(clock=_Clock()))
+    monkeypatch.setattr(the_meter, "read_sync_meter", lambda cfg, **kwargs: _meter(downloaded=0))
     app = FastAPI()
     sync_meter.register_sync_meter_routes(app, load_config=lambda: object(), node_reachable=lambda cfg: True,
                                           verified_rules=lambda cfg: 0)
@@ -151,7 +152,7 @@ def _older_read_route(monkeypatch, tmp_path, lookups):
     from fastapi.testclient import TestClient
 
     from plugins.blackbox import ruleset
-    from plugins.blackbox.dashboard.sync_meter import download_counts
+    from plugins.blackbox.sync.meter import download_counts
 
     clock = _Clock()
     clock.now = time.time()
@@ -161,19 +162,19 @@ def _older_read_route(monkeypatch, tmp_path, lookups):
         f"{stamp} system 7a27ac23 [DKGAgent] VM reconcile pass timing for \"{_VM_GRAPH}\": source=periodic "
         "gapSincePreviousPassMs=50697 scanMs=1603 recoverMs=65128 totalMs=66818 processed=10 reconciled=2 "
         "pending=0 continue=1\n", encoding="utf-8")
-    monkeypatch.setattr(sync_meter, "CACHE_SECONDS", 0.0)
+    monkeypatch.setattr(the_meter, "CACHE_SECONDS", 0.0)
     monkeypatch.setattr(download_counts, "REFRESH_SECONDS", 0.0)
-    monkeypatch.setattr(sync_meter, "WATCH", SyncProgressWatch(clock=clock))
+    monkeypatch.setattr(the_meter, "WATCH", SyncProgressWatch(clock=clock))
     monkeypatch.setattr(ruleset, "verified_download_totals",
                         lambda client, graph, timeout=None: ruleset.DownloadTotals(assets=_HELD, triples=1))
     monkeypatch.setattr(ruleset, "verified_progress", lambda graph: {
         "context_graph_id": graph, "assets_total": _COMPILED, "assets_compiled": _COMPILED, "at": read_at})
-    monkeypatch.setattr(sync_meter, "lookup_status", lambda *args, **kwargs: dict(lookups))
+    monkeypatch.setattr(the_meter, "lookup_status", lambda *args, **kwargs: dict(lookups))
     cfg = type("Cfg", (), {"context_graph_id": _VM_GRAPH, "dkg_url": "http://127.0.0.1:1", "dkg_home": str(tmp_path)})()
     app = FastAPI()
     sync_meter.register_sync_meter_routes(app, load_config=lambda: cfg, node_reachable=lambda c: True,
                                           verified_rules=lambda c: 0,
-                                          count_reader=sync_meter.DownloadCountReader(start=lambda work: work()))
+                                          count_reader=the_meter.DownloadCountReader(start=lambda work: work()))
     return TestClient(app), clock, read_at
 
 
@@ -184,7 +185,7 @@ def test_live_lookups_show_an_older_full_reads_count_with_its_date_never_stalled
     body = client.get("/api/verified-sync").json()
 
     day = datetime.fromtimestamp(read_at, UTC)
-    assert body["phase"] != "stalled" and sync_meter.WATCH.first_sync() != "stalled"
+    assert body["phase"] != "stalled" and the_meter.WATCH.first_sync() != "stalled"
     assert "281 of 2,815" in body["phase_text"] and f"last full read {day:%b} {day.day}" in body["phase_text"]
     assert "%" not in body["phase_text"] and body["percent_compiled"] is None
 
@@ -195,7 +196,7 @@ def test_without_live_lookups_the_same_unmoving_count_is_still_a_stall(monkeypat
     clock.now += STALL_SECONDS + 60
     body = client.get("/api/verified-sync").json()
 
-    assert body["phase"] == "stalled" and sync_meter.WATCH.first_sync() == "stalled"
+    assert body["phase"] == "stalled" and the_meter.WATCH.first_sync() == "stalled"
 
 
 # Review of 6cfc8bf401: a read from another year was named without its year, a date in the future read as an ordinary

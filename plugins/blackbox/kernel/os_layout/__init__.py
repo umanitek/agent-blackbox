@@ -1,5 +1,5 @@
 """Which operating system a file of the plugin belongs to, so a copy carries only this machine's
-(per-OS structure, Amos 2026-11-21).
+(per-OS structure, product decision 2026-11-21).
 
 The rule: inside a folder named ``platform``, an entry whose name up to its first dot is an
 operating system's folder name — ``macos``, ``macos.py``, ``windows``, ``linux.py`` — belongs to
@@ -45,6 +45,11 @@ def machine_words(sys_platform: Optional[str] = None) -> str:
     return "this Mac" if os_folder(sys_platform) == "macos" else "this computer"
 
 
+def system_words(sys_platform: Optional[str] = None) -> str:
+    """How a sentence for a person names this operating system: "macOS", "Linux", else "this system"."""
+    return {"macos": "macOS", "linux": "Linux"}.get(os_folder(sys_platform), "this system")
+
+
 def _other_os_folders(sys_platform: Optional[str]) -> list[str]:
     here = os_folder(sys_platform)
     return [name for name in OS_FOLDERS.values() if name != here]
@@ -71,4 +76,5 @@ def other_os_patterns(root: str, sys_platform: Optional[str] = None) -> list[str
             for name in _other_os_folders(sys_platform) for suffix in ("", ".*")]
 
 
-__all__ = ["OS_FOLDERS", "PLATFORM_FOLDER", "machine_words", "os_folder", "other_os_entries", "other_os_patterns"]
+__all__ = ["OS_FOLDERS", "PLATFORM_FOLDER", "machine_words", "os_folder", "other_os_entries", "other_os_patterns",
+           "system_words"]

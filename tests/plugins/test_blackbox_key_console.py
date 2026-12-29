@@ -120,6 +120,15 @@ def test_a_code_works_once_and_only_near_now(console):
     assert console.factor.consume(console.code())            # the next step's code is fresh
 
 
+@pytest.mark.parametrize("digits", ["\u0661\u0662\u0663\u0664\u0665\u0666", "\uff11\uff12\uff13\uff14\uff15\uff16",
+                                    "\u0967\u0968\u0969\u096a\u096b\u096c"], ids=["arabic-indic", "fullwidth", "devanagari"])
+def test_a_code_of_digits_outside_ascii_is_refused_never_an_error(console, digits):
+    """Six characters ``str.isdigit`` calls digits, but outside ASCII, are a wrong code: the comparison raised
+    TypeError, so the root signer's second factor failed with an error instead of refusing (kernel.secret_compare)."""
+    assert not console.factor.consume(digits)
+    assert console.factor.consume(console.code())            # the factor still takes the right code after it
+
+
 def test_enrolment_is_once_and_an_unenrolled_factor_refuses(console, tmp_path):
     with pytest.raises(RootSignerError):
         console.factor.enroll()
@@ -287,7 +296,7 @@ from plugins.blackbox.curate.console.session import (
     hash_login_passphrase,
 )
 
-LOGIN = "amos@example.com"
+LOGIN = "alex@example.com"
 MAGIC_DNS = "curator-a.tail1234.ts.net"
 CONSOLE_PASSPHRASE = "console login passphrase"
 _CONSOLE_HASH = hash_login_passphrase(CONSOLE_PASSPHRASE)   # scrypt once per module, not per test
@@ -338,6 +347,8 @@ def test_wrong_or_missing_tailscale_login_is_refused_even_when_signed_in(gated):
         assert http.get("/api/session", headers={"Tailscale-User-Login": LOGIN + " "}).status_code == 403
         assert http.get("/api/session").status_code == 403
         assert http.get("/login", headers={"Tailscale-User-Login": "mallory@example.com"}).status_code == 403
+        # a login header that is not ASCII is refused like any other wrong login, never an error
+        assert http.get("/api/session", headers={"Tailscale-User-Login": "amös@example.com".encode()}).status_code == 403
 
 
 def test_magic_dns_host_only_a_loopback_host_is_refused_even_with_a_valid_session(gated):

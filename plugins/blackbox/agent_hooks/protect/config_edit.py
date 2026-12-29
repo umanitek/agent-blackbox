@@ -26,14 +26,24 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
-from ...kernel.bounded_files import atomic_write
+from ...kernel.bounded_files import atomic_write, read_bytes, replace_as_read
 from ...kernel.agent_hosts import TOOL_KINDS, Host
+from .judge_here import BUDGET_SECONDS
 
 #: In every command Blackbox writes, and in nothing a user writes.
 MARK = "agent-hooks/runner.py"
 BACKUP_SUFFIX = ".blackbox-backup"
 #: The largest config read (an agent's settings file).
 MAX_CONFIG_BYTES = 2 * 1024 * 1024
+#: What a hook run takes beyond the runner's budget: its interpreter's start and exit (up to 2.5 s
+#: at load 12 on the Linux round L7 VM, ``judge_here.BUDGET_SECONDS``).
+RUNNER_OVERHEAD_SECONDS = 2.5
+#: The least wait, in seconds, an agent may be told to give Blackbox's hook: an entry below it is
+#: reported as cut off (:func:`invalid_entries`) and rewritten (the sweep; the hook watch, whatever
+#: the sweep's opt-in says). WHY derived: an agent that stops waiting RUNS the call, so the floor
+#: covers the runner's WHOLE budget — a floor of 3 s let a 3-6.5 s wait pass as fine while a local
+#: verdict (the dashboard down) could never reach the agent. One definition: it moves with the budget.
+HOOK_WAIT_FLOOR_SECONDS = BUDGET_SECONDS + RUNNER_OVERHEAD_SECONDS
 
 
 @dataclass(frozen=True)
@@ -43,24 +53,35 @@ class EditResult:
     error: str = ""
 
 
-def _read(path: Path) -> tuple[Optional[dict[str, Any]], str]:
+class _Config(dict):   # type: ignore[type-arg]
+    """An agent's parsed settings, and the bytes they were read from (None: no file): what a write must still find there."""
+
+    seen: Optional[bytes] = None
+
+
+def _read(path: Path) -> tuple[Optional[_Config], str]:
     if not path.exists():
-        return {}, ""
+        return _Config(), ""
     try:
         if path.stat().st_size > MAX_CONFIG_BYTES:
             return None, "the config file is too large to edit safely"
-        data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
+        seen = read_bytes(path) or b""
+        data = json.loads(seen.decode("utf-8-sig") or "{}")
     except (OSError, ValueError, RecursionError):
         return None, "the config file is not plain JSON, so Blackbox left it untouched"
-    return (data, "") if isinstance(data, dict) else (None, "the config file is not a JSON object")
+    if not isinstance(data, dict):
+        return None, "the config file is not a JSON object"
+    config = _Config(data)
+    config.seen = seen
+    return config, ""
 
 
-def _write(path: Path, data: dict[str, Any]) -> None:
+def _write(path: Path, data: _Config) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = path.with_name(path.name + BACKUP_SUFFIX)
     if path.exists() and not backup.exists():
         atomic_write(backup, path.read_bytes())
-    atomic_write(path, json.dumps(data, indent=2) + "\n")
+    replace_as_read(path, json.dumps(data, indent=2) + "\n", data.seen)
 
 
 def _ours(entry: Any) -> bool:
@@ -155,7 +176,7 @@ def _made_by_blackbox(path: Path, host: Host, data: dict[str, Any]) -> bool:
     return not backup.exists() and all(key in host.extra and value == host.extra[key] for key, value in data.items())
 
 
-def _put_back(path: Path, data: dict[str, Any]) -> None:
+def _put_back(path: Path, data: _Config) -> None:
     """Writes the config without Blackbox's entries and takes Blackbox's backup of it away. When
     that config is the one the backup kept (the person changed nothing since), the backup's own
     BYTES go back — their formatting too (uninstall leaves the person's files byte-identical)."""
@@ -165,7 +186,7 @@ def _put_back(path: Path, data: dict[str, Any]) -> None:
         same = original is not None and json.loads(original.decode("utf-8-sig") or "{}") == data
     except (ValueError, RecursionError):
         same = False
-    atomic_write(path, original if same and original is not None else json.dumps(data, indent=2) + "\n")
+    replace_as_read(path, original if same and original is not None else json.dumps(data, indent=2) + "\n", data.seen)
     if original is not None:
         backup.unlink()
 
@@ -212,7 +233,7 @@ def _hook_problem(host: Host, event: str, group: dict[str, Any], hook: dict[str,
     seconds = limit.seconds(hook.get(limit.key))
     if seconds is None:
         return f"{event}: {limit.key} is not a number"
-    if seconds < limit.floor(event):
+    if seconds < limit.floor(HOOK_WAIT_FLOOR_SECONDS, event):
         unit = "milliseconds" if limit.per_second == 1000 else "seconds"
         return (f"{event}: {limit.key} is {hook.get(limit.key)} — {host.name} reads it in {unit}, so the hook is cut off "
                 f"after {seconds:g} s, before Blackbox can answer")

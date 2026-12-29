@@ -13,10 +13,12 @@ profile under ``~/.hermes`` → ``~/.hermes``; a custom or Docker root's ``<root
 Usage::
 
     constants.hermes_root() / "config.yaml"     # the one set of Blackbox settings
+    home_deleted(constants.hermes_home())        # ask Hermes nothing about it: its code would make the home again
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 
@@ -31,3 +33,10 @@ def hermes_root() -> Path:
         return Path(get_default_hermes_root(home=home))
     except (ImportError, AttributeError, OSError, ValueError, TypeError):   # an older Hermes, or a home it cannot read
         return home
+
+
+def home_deleted(home: Path) -> bool:
+    """Nothing at *home*, in a folder that is there. WHY asked: Hermes's own code makes the home it reads, so asking it
+    about one the person deleted brings that home back. A link to a drive that is away is not deleted: Hermes's reader
+    fails on it, and the last good settings stand in."""
+    return not os.path.lexists(home) and home.parent.is_dir()

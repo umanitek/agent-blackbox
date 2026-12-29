@@ -231,4 +231,4 @@ def test_with_no_verified_graph_a_graph_bound_query_is_refused_and_a_plain_one_r
     from plugins.blackbox.ruleset.live import asset_integrity
     monkeypatch.setattr(shapes, "verified_graphs", lambda: frozenset())
     assert _refused(asset_integrity.count_sparql([PART_A]))
-    assert _refused(network_lists._PROBE_QUERY) == ""
+    assert _refused(network_lists.PROBE_QUERY) == ""

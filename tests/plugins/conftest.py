@@ -26,6 +26,17 @@ def _no_system_protection_helper(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _source_not_just_changed(monkeypatch):
+    """A program file changed in the last minute means an upgrade is under way (``kernel.upgrade_window``), and a
+    broken judgement is then refused, not told. What a test proves must not depend on when this checkout was edited."""
+    for name in ("plugins.blackbox", "hermes_plugins.blackbox"):
+        for part, attribute, value in ((".kernel.upgrade_window", "RECENT_SECONDS", 0.0), (".guard.judgement.failure", "_upgrade", (0.0, False))):
+            if (module := sys.modules.get(name + part)) is not None:
+                monkeypatch.setattr(module, attribute, value)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _fresh_community_membership(monkeypatch):
     """Blackbox keeps per-process subscribe/join state (community/membership/);
     each test starts from a fresh one so retry windows never leak between tests.
@@ -81,7 +92,7 @@ def _no_real_dashboard_pulse(monkeypatch):
     in three full runs on 2026-10-07: "assert 3 == 0" community threats). Real
     beats stay out of tests unless a test injects its own beat."""
     from plugins.blackbox.dashboard import pulse_driver
-    monkeypatch.setattr(pulse_driver, "beat_once", lambda: None)
+    monkeypatch.setattr(pulse_driver, "beat_once", lambda *_: None)
     yield
 
 

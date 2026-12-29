@@ -26,6 +26,8 @@ Usage::
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 from ...detection import PERSON_PROTECTED, Finding, protected_path_touches
@@ -56,4 +58,13 @@ def detect(tool_name: str, args: Any) -> list[Finding]:
     return []
 
 
-__all__ = ["KEPT_OUT", "READ_ONLY", "detect"]
+def rule_on(path: str, agent: str, folder: str) -> str:
+    """The rule on absolute *path* for *agent* working in *folder*: :data:`KEPT_OUT`, :data:`READ_ONLY` or "" (none).
+    Names a refusal the sandbox already made (``agent_hooks.name_folder_rules_with``); it refuses nothing itself."""
+    limits = permissions.folder_limits(permissions.current(), agent, folder)
+    real = Path(os.path.realpath(path))
+    return next((rule for folders, rule in ((limits.hidden, KEPT_OUT), (limits.read_only, READ_ONLY))
+                 if any(real.is_relative_to(place) for place in folders)), "")
+
+
+__all__ = ["KEPT_OUT", "READ_ONLY", "detect", "rule_on"]

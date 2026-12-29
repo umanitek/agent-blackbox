@@ -185,15 +185,58 @@ def record(part: Optional[dict[str, Any]], now: float) -> None:
         state = read_json_object(_path()) or {}
         state.update({key: part[key] for key in ("level", "control", "inventory", "freeze", "organisation")}, at=now)
         write_json_object(_path(), state, what="SSH access's helper report")
+    # BB-425: stamp a freeze-start record with whether the network was closed, from the helper's own word
+    # (``freeze.supported`` False on a system that can not close it, e.g. macOS), so the record reads true
+    # for this machine instead of always "the network is cut" (:func:`events.text_of`).
+    freeze_status = part.get("freeze") or {}
+    network_open = freeze_status.get("supported") is False
+    for event in part["events"]:
+        if event.get("kind") == "freeze_started":
+            event["network_open"] = network_open
     keep(part["events"])
     for request_id in part["answered"]:
         requests.answered(request_id)
         requests.taken(request_id)
     removals.answered(part["answered"])
     held = part["freeze"]
+    requests.end_lapsed(now)   # before ``taken``: a freeze reported only now may have been taken after its own time
     if held and held.get("freeze_id"):
         requests.taken(held["freeze_id"])
-    frozen_mark.sync(freeze(now) or requests.pending_freeze(now))
+    # BB-412: a freeze lifted here while the helper was away is remembered; if the helper comes back still holding it
+    # AT THE SAME LEVEL, send the unfreeze again (one request id, so the helper acts on it once). Forget it once the
+    # helper answered that request (and still holds the freeze: a refused lift), or holds the freeze no longer, or an
+    # order raised it to another level keeping its id (a local lift can not lift that) — so it is never sent on and on.
+    held_id = str(held["freeze_id"]) if held and held.get("frozen") and held.get("freeze_id") else ""
+    resend = requests.remembered_lift(held_id) if held_id else None
+    if resend is not None and resend.get("by") == "timer" and held.get("auto_release_at"):
+        resend = None   # the helper holds it WITH an end (an order's time starts when it is taken): that one counts
+    if resend is not None and resend.get("level") == str(held.get("level") or "") and resend.get("request_id") not in part["answered"]:
+        requests.ask_unfreeze(resend["freeze_id"], str(resend.get("by") or ""), str(resend.get("signature_hex") or ""),
+                              str(resend.get("release_code") or ""),
+                              {key: resend[key] for key in ("command_id", "expires_at", "machine_id") if key in resend},
+                              request_id=str(resend.get("request_id") or "") or None)
+    else:
+        requests.forget_lift(str((held or {}).get("freeze_id") or ""), now)
+    # A report of no freeze is a FreezeState too (truthy): read ``frozen``, or a freeze still waiting for the helper is
+    # missed and the agents run until the helper takes it.
+    reported = freeze(now)
+    if reported is not None and reported.frozen:
+        frozen_mark.put(reported)
+    else:
+        frozen_mark.sync_waiting(requests.pending_freeze(now))
+
+
+def lifted_here(freeze_id: str) -> None:
+    """Freeze *freeze_id* was lifted without the helper (silent or removed): its last report no longer says frozen.
+    WHY: a report never replaced kept the machine "frozen" after the lift, and the next freeze then paused nobody.
+    A helper that comes back still holding it reports so, and is believed (:func:`record`)."""
+    with _lock:
+        kept = read_json_object(_path()) or {}
+        held = kept.get("freeze")
+        if isinstance(held, dict) and held.get("frozen") and held.get("freeze_id") == freeze_id:
+            kept["freeze"] = {"supported": held.get("supported", True), "applied": False, "in_effect": False, "error": None,
+                              "frozen": False, "freeze_id": freeze_id}
+            write_json_object(_path(), kept, what="SSH access's helper report")
 
 
 def state(now: Optional[float] = None) -> dict[str, Any]:

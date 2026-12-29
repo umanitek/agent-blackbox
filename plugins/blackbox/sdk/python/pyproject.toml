@@ -1,0 +1,7 @@
+# How the package is built; what the package is stands in setup.cfg.
+# WHY there: setuptools reads a package's details in this file only from version 61. macOS's own pip3 (21.2.4)
+# builds with Apple's setuptools 58, whatever version is asked for here, and installed an empty "UNKNOWN-0.0.0".
+
+[build-system]
+requires = ["setuptools>=58"]
+build-backend = "setuptools.build_meta"

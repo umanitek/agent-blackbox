@@ -1,6 +1,6 @@
 """While this machine is frozen, every AI agent tool call is refused — in every mode, whatever
 Network Shield's switch says. The guard asks :func:`findings` on each call (``shields.check``):
-one ``lstat`` of the frozen mark (:mod:`.frozen_mark`), microseconds, no network.
+one ``lstat`` of the frozen mark (:mod:`.frozen_mark`; read only while it is there), microseconds, no network.
 
 The refusal rides the channel an organisation's orders use: ``matched`` is
 ``detection.MANAGER_ORDER`` for a freeze the organisation made (or an automatic one under its

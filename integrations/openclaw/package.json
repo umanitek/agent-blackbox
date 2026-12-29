@@ -31,7 +31,7 @@
     "check:sdk": "npm install --no-save --no-audit --no-fund --ignore-scripts openclaw@latest && tsc --noEmit && npx tsx test/parity.mjs && npx tsx test/report.mjs"
   },
   "devDependencies": {
-    "esbuild": "0.25.10",
+    "esbuild": "0.28.1",
     "typescript": "^5.6.0"
   }
 }

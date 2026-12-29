@@ -52,6 +52,8 @@ USER_BIN_DIRS = (".npm-global/bin", ".local/bin", ".bun/bin", ".claude/local", "
 #: Blackbox installs), and shown in the instance tree beside the coding agents
 #: (``agent_hooks.hermes_sessions``). Not in :data:`HOSTS`: nothing here installs or sweeps it.
 HERMES_ID = "hermes"
+#: Blackbox's own words for an agent a record could not name (a shield event with no framework, an ask with no agent).
+UNKNOWN_AGENT = "An AI agent"
 #: Written in every placeholder the Linux sandbox makes for an agent's missing hook file (an empty
 #: "no hooks" form, so an agent in the sandbox can not create the file: security finding, HIGH). The
 #: hook installer replaces such a file as its own, and never reads it as Blackbox's hook installed.
@@ -73,21 +75,31 @@ def product_name(agent: str) -> str:
 PROTECTION_SANDBOXED = "sandboxed (kernel-enforced)"
 PROTECTION_SHELLS = "terminal tool sandboxed; execute_code hooks only"
 PROTECTION_HOOKS = "hooks only — a script it writes can still reach protected files"
+#: Each level's name, as a program branches on it (the v1 contract's ``protection``), and its words (``protection_label``).
+PROTECTION_LABELS = {"sandboxed": PROTECTION_SANDBOXED, "shells": PROTECTION_SHELLS, "hooks": PROTECTION_HOOKS}
 
 #: The decision recorded when Blackbox decided to stop an agent's action but its answer reached
 #: the agent's hook only after the hook's limit — the agent was NOT stopped (fail-open), so it is
 #: never counted or announced as "stopped" (KI-PENDING-f5765e, 2026-11-22).
 DECISION_TOO_LATE = "too-late"
+#: The mark (audit detail, finding row) and the words on what is known only from a note no hook proved it wrote.
+NOT_VERIFIED = "not_verified"
+NOT_VERIFIED_SAID = "Not verified: this comes from a note left while Blackbox did not answer, and another program could have written it."
+#: The mark (audit detail) on a call its hook decided in time and Blackbox recorded only later, from the hook's own note: the row
+#: can stand after the call's end.
+RECORDED_LATE = "recorded_late"
 EVENTS = ("session_start", "prompt", "pre_tool", "post_tool", "turn_end", "stop", "subagent_start", "subagent_stop",
           "config_change", "attention")
 #: The kinds a ``nested`` group's tool matcher applies to. WHY: Gemini CLI compares a lifecycle
 #: event's matcher as an EXACT string ("startup"), so a tool regex there never matches — the
 #: lifecycle groups carry no matcher (every agent treats a missing matcher as "every occurrence").
 TOOL_KINDS = ("pre_tool", "post_tool")
-#: How long an agent should wait for Blackbox's hook, in SECONDS (the runner itself gives up after
-#: 2.5 s, so anything shorter than :data:`HOOK_WAIT_FLOOR_SECONDS` cuts the verdict off).
+#: How long an agent should wait for Blackbox's hook, in SECONDS. The runner answers within its
+#: budget of 6.5 s from the hook's start, whatever happens (``agent_hooks`` ``protect.judge_here.BUDGET_SECONDS``:
+#: up to 4 s for the dashboard, then its own judgement); the rest of the 10 s is the interpreter's start
+#: and exit on a busy machine. The least wait that still lets the verdict arrive is the runner's to
+#: say (``agent_hooks`` ``protect.config_edit.HOOK_WAIT_FLOOR_SECONDS``, handed to :meth:`HookTimeout.floor`).
 HOOK_WAIT_SECONDS = 10
-HOOK_WAIT_FLOOR_SECONDS = 3
 
 
 @dataclass(frozen=True)
@@ -118,10 +130,11 @@ class HookTimeout:
             return None
         return raw / self.per_second
 
-    def floor(self, event: str = "") -> float:
-        """The least wait (seconds) that still lets Blackbox's verdict arrive for *event*."""
+    def floor(self, least: float, event: str = "") -> float:
+        """The least wait (seconds) that still lets Blackbox's verdict arrive for *event*: *least*
+        (the runner's own floor), or the agent's documented cap for *event* when that is lower."""
         cap = dict(self.caps).get(event)
-        return min(HOOK_WAIT_FLOOR_SECONDS, cap / self.per_second) if cap is not None else HOOK_WAIT_FLOOR_SECONDS
+        return min(least, cap / self.per_second) if cap is not None else least
 
 
 @dataclass(frozen=True)
@@ -325,6 +338,8 @@ from . import runner_record  # the interpreters that run the hooks, their hashes
 from . import hermes_catalog  # the saved catalogue that decides whether Hermes loads Blackbox
 from . import agent_installs  # each agent's install as Blackbox recorded it (BB-074)
 from . import keychain_items  # each agent's own keychain items (BB-114)
+from . import not_protected  # the words for agents found here that Blackbox does not protect yet (LES-067)
+from .session_keys import instance_key, session_key  # an agent session's one key (agent_hooks records, audit's events, the engine)
 
 
 def host(agent_id: str) -> Optional[Host]:
@@ -347,5 +362,5 @@ _PACKAGES = tuple(package for one in HOSTS for package in one.packages)
 _COMMANDS = tuple(program for one in HOSTS for program in one.programs if program.islower())
 
 
-__all__ = ["BY_ID", "DECISION_TOO_LATE", "EVENTS", "HERMES_ID", "HERMES_NAME", "HOOK_WAIT_FLOOR_SECONDS", "HOOK_WAIT_SECONDS", "HOSTS", "PLACEHOLDER_MARK", "PROTECTION_HOOKS", "PROTECTION_SANDBOXED", "PROTECTION_SHELLS", "TOOL_KINDS", "USER_BIN_DIRS",
-           "HookTimeout", "Host", "agent_installs", "hermes_catalog", "hook_callers", "hook_switches", "host", "installs", "is_agents_program", "keychain_items", "other_homes", "product_name", "runner_record"]
+__all__ = ["BY_ID", "DECISION_TOO_LATE", "EVENTS", "HERMES_ID", "HERMES_NAME", "HOOK_WAIT_SECONDS", "HOSTS", "NOT_VERIFIED", "NOT_VERIFIED_SAID", "PLACEHOLDER_MARK", "PROTECTION_HOOKS", "PROTECTION_LABELS", "PROTECTION_SANDBOXED", "PROTECTION_SHELLS", "RECORDED_LATE", "TOOL_KINDS", "UNKNOWN_AGENT", "USER_BIN_DIRS",
+           "HookTimeout", "Host", "agent_installs", "hermes_catalog", "hook_callers", "hook_switches", "host", "installs", "instance_key", "is_agents_program", "keychain_items", "not_protected", "other_homes", "product_name", "runner_record", "session_key"]

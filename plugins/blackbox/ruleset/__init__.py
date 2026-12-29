@@ -20,6 +20,8 @@ and serves it to the hot path. Callers use this surface only:
 * :func:`build_from_rows`, :func:`fetch_tier` —
   compile / paging entry points used by the dashboard and tests.
 * ``RulesetRefresh*`` — refresh outcomes callers branch on.
+* :func:`rule_detail` / :func:`rule_for` — what the graph says about one rule by its
+  identifier (the compiled rule, then the node's point lookup of its subject).
 * :mod:`.live` — the live verified lookups (DKG-lookup): ``rs.live_lookup()``
   asks the node's local store at check time instead of a compiled dict.
 
@@ -37,6 +39,7 @@ from __future__ import annotations
 
 from .community_tier import EMPTY_READ_WITNESS_SECONDS as COMMUNITY_EMPTY_READ_WITNESS_SECONDS
 from .compiler import Ruleset, build_from_rows
+from .disk_cache import MAP_UNREAD, UnreadMap, map_readable   # False inside an agent's sandbox: the map is closed to agents
 from .errors import RulesetRefreshIncomplete, RulesetRefreshLockUnavailable, RulesetRefreshUnavailable
 from .fetching import fetch_local_records, fetch_tier
 import time
@@ -45,10 +48,11 @@ from typing import Optional
 from ..kernel.dkg_client import DkgClient
 
 from . import live
+from . import browse_page   # the graph browse page (the dashboard's /api/graph and v1's threats.browse)
 from .partitions import DownloadTotals, GrowthWatch, verified_download_totals
 from .partitions import progress as verified_progress
 from .partitions import older_full_read as verified_older_full_read
-from .pulse_beat import pulse, request_refresh_now
+from .pulse_beat import pulse, request_refresh_now, store_not_answering
 from .reader_queries import SAMPLE_GRAPH, ReaderQuery, reader_queries
 from .refresh_cycle import get, peek, refresh
 
@@ -59,9 +63,12 @@ from .direct.view import ready_sample, page as graph_page, lookup as graph_looku
 
 from .direct.semantic import semantic_candidates, INDEX_SPEC as semantic_index_spec
 from .direct.client import local_url as local_graph_url
+from .value_lookup import UnreadableValue, ValueLookup, lookup_value
+from .one_rule import rule_detail, rule_for
 
 __all__ = [
     "COMMUNITY_EMPTY_READ_WITNESS_SECONDS",
+    "MAP_UNREAD",
     "SAMPLE_GRAPH",
     "DetectionRead",
     "DownloadTotals",
@@ -73,6 +80,10 @@ __all__ = [
     "RulesetRefreshIncomplete",
     "RulesetRefreshLockUnavailable",
     "RulesetRefreshUnavailable",
+    "UnreadMap",
+    "UnreadableValue",
+    "ValueLookup",
+    "browse_page",
     "build_from_rows",
     "fetch_local_records",
     "fetch_tier",
@@ -81,6 +92,8 @@ __all__ = [
     "graph_page",
     "live",
     "local_graph_url",
+    "lookup_value",
+    "map_readable",
     "network_indicators",
     "peek",
     "pulse",
@@ -91,8 +104,11 @@ __all__ = [
     "refresh_direct_community",
     "refresh_if_due",
     "request_refresh_now",
+    "rule_detail",
+    "rule_for",
     "semantic_candidates",
     "semantic_index_spec",
+    "store_not_answering",
     "validate_config",
     "verified_download_totals",
     "verified_older_full_read",
@@ -103,7 +119,8 @@ __all__ = [
 def network_indicators(config=None, wait: bool = True) -> Optional[live.NetworkIndicators]:
     """Every verified malicious domain and IP (Network Shield's lists), read with the live
     lookup's own scope from the current generation; None until any could be read. *wait* False
-    never blocks (a page); True waits for a running build (the enforcer's plan).
+    never blocks (a page); True waits for a running build, minutes while the graph
+    arrives: only on a background thread, never inside a request (BB-373).
     See :mod:`.live.network_lists`."""
     return live.network_indicators(peek(config).verified_scope, wait=wait)
 

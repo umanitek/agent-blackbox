@@ -1,7 +1,7 @@
 """File Shield's setting: on or off, the files and folders the person protected from every AI
 agent, and the folders where new files arrive (watched).
 
-Founder direction (Amos, 2026-11-21): File Shield is an active defence, not a reactive watcher —
+Product decision (2026-11-21): File Shield is an active defence, not a reactive watcher —
 an item the person protects can not be touched by any AI agent by any route (file tools, shell,
 code, MCP tools, any agent), in Audit mode as well as Block mode (their own explicit rule). Adding
 an item applies at once; removing one turns protection down and waits for the person's approval
@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping, Optional
 
 from ..contract import SettingField, SettingOption, ShieldMode
-from ..setting_lists import EVERY_CHOICE, ListRule, StoredLists, asked_wrongly, full, kept, saved, saved_lists
+from ..setting_lists import EVERY_CHOICE, ListRule, StoredLists, asked_wrongly, full, kept, saved, saved_lists, saved_section
 
 SHIELD_ID = "file-shield"
 OPT_PROTECTED = "protected"
@@ -253,8 +253,8 @@ def from_entry(entry: Mapping[str, Any]) -> ShieldMode:
     """The mode as the ``blackbox`` config entry states it (defaults when absent), each stored list
     read entry by entry (``setting_lists.kept``): a bad entry is dropped alone and named in the
     mode's ``problems``, every good one stays in force. The protected items are listed as stored, each
-    with the place it protects (:class:`StoredItem`)."""
-    section = _section(entry)
+    with the place it protects (:class:`StoredItem`). A section there but unreadable raises (never read as "off")."""
+    section = saved_section(entry, SHIELD_ID) or {}
     where = f"shields.{SHIELD_ID}."
     listed = kept(section.get(OPT_PROTECTED) or [], listed_text, MAX_PROTECTED, where + OPT_PROTECTED)
     items = tuple(StoredItem(text) for text in listed.values)
@@ -271,7 +271,8 @@ def from_entry(entry: Mapping[str, Any]) -> ShieldMode:
 def current() -> ShieldMode:
     """The mode in force now, read from the Hermes config like every other setting."""
     from ...kernel.config import shield_entry   # plugins.entries.blackbox, once per shields snapshot
-    return from_entry(shield_entry())
+    from ..modes import guarded   # a corrupt section keeps the last good mode (or the protective default), never "off"
+    return guarded(SHIELD_ID, lambda: from_entry(shield_entry()))
 
 
 #: Why a list is refused, per option.
@@ -339,8 +340,8 @@ def declined_after(now: ShieldMode, sandboxed: list[str]) -> list[str]:
 
 
 #: The plain line the dashboard shows under the sandbox choice (founder wording, 2026-11-22).
-SANDBOX_HELP = ("Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings or your shell "
-                "startup files, or reach protected items. Turn off per agent if a tool you need doesn't work. "
+SANDBOX_HELP = ("Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings, or reach "
+                "protected items. Turn off per agent if a tool you need doesn't work. "
                 "Taking one off asks you first; a running agent keeps its protection until you restart it.")
 
 

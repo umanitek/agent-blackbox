@@ -4,22 +4,48 @@
 use super::*;
 use super::filter_keeper::{FilterKeeper, Kept};
 
+/// One plan read: what came back, and the exact bytes of an accepted plan (saved for the next start).
+pub(super) struct PlanRead {
+    fetched: link::Fetched<Plan>,
+    body: Option<Vec<u8>>,
+}
+
+/// Puts *lists* in the *resolver* and, when the names changed while DNS Shield is on (*active*), has the system *forget* the
+/// answers it cached. WHY (BB-350): a name looked up shortly before it was blocked went on resolving from macOS's own cache
+/// for minutes, never asking the resolver. After the swap, never before: a lookup between the two would be cached again.
+/// Off, there is nothing to forget: switching DNS Shield on does it.
+fn swap_lists(resolver: &dns::Resolver, lists: dns::Blocklists, active: bool, forget: impl FnOnce()) {
+    // Compared under the read lock, so lookups go on meanwhile (a complete list holds over a million names).
+    let changed = active && resolver.lists.read().map(|current| *current != lists).unwrap_or(true);
+    if let Ok(mut current) = resolver.lists.write() {
+        *current = lists;
+    }
+    if changed {
+        forget();
+    }
+}
+
 impl Helper {
-    /// Pulls the plan and applies it when it changed. Keeps the last plan when the plugin is away
-    /// or cannot prove it is Blackbox's plugin ([`link`]): nothing is ever undone for that.
-    pub(super) fn follow_plan(&self) {
+    /// Reads the plan (it may wait up to `PLAN_TIMEOUT` on a busy dashboard): the main loop runs
+    /// this on its own thread ([`super::plan_read`]) and hands the answer to [`Helper::take_plan`].
+    pub(super) fn read_plan(&self) -> PlanRead {
         let have: String = self.applied.lock().map(|applied| applied.clone()).unwrap_or_default()
             .chars().filter(char::is_ascii_alphanumeric).collect();
-        let (fetched, body) = {
-            let mut link = self.link.lock().unwrap();
-            let fetched = link.plan::<Plan>(PLAN_PATH, &format!("have={have}"), PLAN_TIMEOUT);
-            (fetched, link.take_body())
-        };
+        let mut link = self.link.lock().unwrap();
+        let fetched = link.plan::<Plan>(PLAN_PATH, &format!("have={have}"), PLAN_TIMEOUT);
+        PlanRead { fetched, body: link.take_body() }
+    }
+
+    /// Applies a plan [`Helper::read_plan`] read, when it changed. Keeps the last plan when the plugin
+    /// is away or cannot prove it is Blackbox's plugin ([`link`]): nothing is ever undone for that. True when a plan
+    /// was read, changed or not.
+    pub(super) fn take_plan(&self, read: PlanRead) -> bool {
+        let PlanRead { fetched, body } = read;
         let plan = match fetched {
             link::Fetched::Plan(plan) => plan,
             link::Fetched::Refused(why) => {
                 *self.last_error.lock().unwrap() = Some(why);
-                return;
+                return false;
             }
         };
         if plan.unchanged {
@@ -28,32 +54,25 @@ impl Helper {
             // because only a CHANGED plan cleared it). What the last apply could not do still shows.
             let failures = self.failures.lock().map(|f| f.clone()).unwrap_or_default();
             *self.last_error.lock().unwrap() = failures.still_failing();
-            return;
+            return true;
         }
         let complete = !plan.keep_verified;
         self.apply_plan(plan);
-        // Only a complete plan replaces the saved one: after a restart an incomplete one (graph
-        // down) would come back without the lists it kept.
-        if let (true, Some(body)) = (complete, body) {
-            last_plan::save(Path::new(HOME), &body);
+        if let Some(body) = body {
+            last_plan::save(Path::new(HOME), &body, complete);
         }
-    }
-
-    /// At start, before the first plan arrives: the last plan this helper applied, again — so a
-    /// restart or an upgrade leaves no gap in which DNS Shield refuses nothing and the firewall's
-    /// table is empty (E2E 2026-11-21: ~60 s). End requests are NOT carried over: a session the
-    /// person ended before the restart is not ended again by an old plan.
-    pub(super) fn apply_saved_plan(&self) {
-        if let Some(mut plan) = last_plan::load(Path::new(HOME)) {
-            plan.remote.end.clear();
-            plan.ssh_access.remove.clear();   // a key removal is never done again by an old plan
-            self.apply_plan(plan);
-        }
+        true
     }
 
     /// Applies *plan*: the resolver's lists, DNS, the filter, watching; records the version.
-    /// An incomplete plan (`keep_verified`) keeps the verified lists last applied first.
     fn apply_plan(&self, mut plan: Plan) {
+        self.take_lists(&mut plan);
+        self.put_in_force(&plan);
+    }
+
+    /// Moves *plan*'s lists into the resolver, first adding the verified lists last applied to an incomplete plan
+    /// (`keep_verified`).
+    pub(super) fn take_lists(&self, plan: &mut Plan) {
         if let Ok(kept) = self.kept.lock() {
             plan.keep_from(&kept);
         }
@@ -61,11 +80,16 @@ impl Helper {
         if let Ok(mut kept) = self.kept.lock() {
             *kept = plan.kept(&lists);   // the resolver's own set, shared: never a second copy (KI-675)
         }
-        let plan = &plan;
+        swap_lists(&self.resolver, lists, self.state.lock().map(|state| state.dns_active).unwrap_or(false), || {
+            if let Err(error) = self.enforcer.forget_dns_answers() {
+                eprintln!("blackbox-netd: a name just listed may resolve from the system's cache until it expires: {error}");
+            }
+        });
+    }
+
+    /// The rest of a plan whose lists the resolver holds ([`Helper::take_lists`]).
+    pub(super) fn put_in_force(&self, plan: &Plan) {
         let mut errors = vec![];
-        if let Ok(mut current) = self.resolver.lists.write() {
-            *current = lists;
-        }
         self.dns_wanted.store(plan.dns.enabled, Ordering::SeqCst);
         let dns_error = self.set_dns(plan.dns.enabled);
         let filter_error = self.set_filter(plan);
@@ -151,6 +175,9 @@ impl Helper {
     /// servers), and if the resolver died, put the Mac's own DNS back at once and say so — the
     /// next plan turns it on again only when the resolver answers.
     pub(super) fn keep_dns_safe(&self) {
+        if self.resolver_coming_up() {
+            return;   // not a dead resolver: the system's own DNS would answer for every blocked name
+        }
         let (active, partly) = self.state.lock().map(|state| (state.dns_active, !state.dns_active && !state.saved_dns.is_empty()))
             .unwrap_or((false, false));
         let wanted = self.dns_wanted.load(Ordering::SeqCst);
@@ -179,6 +206,14 @@ impl Helper {
             let error = self.set_dns(false).unwrap_or_default();
             *self.applied.lock().unwrap() = String::new();   // re-apply the plan in full next time
             self.note(Part::Dns, Some(format!("DNS Shield's resolver stopped answering; the Mac's own DNS was put back {error}").trim().to_string()));
+            return;
+        }
+        if let Some(why) = self.enforcer.dns_refusal() {
+            // The person's DNS settings changed under DNS Shield and nothing (or not everything) resolves through it
+            // any more: their own DNS back, read as off, with the reason. Each later cycle asks again.
+            let error = self.set_dns(false).map(|error| format!("{why} (the system's own DNS could not be put back: {error})"));
+            self.note(Part::Dns, Some(error.unwrap_or(why)));
+            self.wake.now();   // the page reads on until the next report: the person hears it now
             return;
         }
         self.keep_dns_in_effect();
@@ -340,5 +375,43 @@ enum Part {
 fn keep_originals(state: &mut State, found: platform::SavedDns) {
     for (service, servers) in found {
         state.saved_dns.entry(service).or_insert(servers);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dns::{Blocklists, Names, Resolver};
+    use std::cell::Cell;
+
+    fn blocking(names: &[&str]) -> Blocklists {
+        Blocklists { block: names.iter().map(|name| Box::from(*name)).collect::<Names>(), ..Default::default() }
+    }
+
+    /// How often [`swap_lists`] had the system's cached answers forgotten, *active* being DNS Shield on.
+    fn forgotten(resolver: &Resolver, lists: Blocklists, active: bool, refused: &str) -> u32 {
+        let times = Cell::new(0);
+        swap_lists(resolver, lists, active, || {
+            assert!(resolver.lists.read().unwrap().verdict(refused).is_some(), "forgotten before the resolver refuses it: cached again");
+            times.set(times.get() + 1);
+        });
+        times.get()
+    }
+
+    /// BB-350: a name looked up shortly before it was blocked went on resolving from the system's own cache for minutes.
+    #[test]
+    fn a_newly_blocked_name_has_the_systems_cached_answers_forgotten() {
+        let resolver = Resolver::new(vec![]);
+        assert_eq!(forgotten(&resolver, blocking(&["bad.example"]), true, "bad.example"), 1);
+        assert_eq!(forgotten(&resolver, blocking(&["bad.example", "worse.example"]), true, "worse.example"), 1);
+        let graph = Blocklists { verified: Arc::new(["listed.example"].into_iter().map(Box::from).collect()), ..blocking(&["bad.example"]) };
+        assert_eq!(forgotten(&resolver, graph, true, "listed.example"), 1, "a sync's new name too");
+    }
+
+    #[test]
+    fn a_plan_with_the_same_names_or_with_dns_shield_off_leaves_the_cache() {
+        let resolver = Resolver::new(vec![]);
+        assert_eq!(forgotten(&resolver, blocking(&["bad.example"]), false, "bad.example"), 0, "off: pointing DNS here forgets them");
+        assert_eq!(forgotten(&resolver, blocking(&["bad.example"]), true, "bad.example"), 0, "a plan that changed something else");
     }
 }

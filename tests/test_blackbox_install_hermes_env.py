@@ -122,9 +122,9 @@ def _saved_mode(tmp_path: Path, saved: str | None, requested_env: str | None) ->
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     if requested_env is not None:
         env["BLACKBOX_MODE"] = requested_env
-    body = (_function("write_blackbox_mode") + "\n" + _function("configure_blackbox_mode") + "\n"
+    body = (_function("edit_hermes_settings") + "\n" + _function("write_blackbox_mode") + "\n" + _function("configure_blackbox_mode") + "\n"
             + f'VENV_DIR="{tmp_path / "venv"}"; HERMES_HOME="{home}"\nconfigure_blackbox_mode')
-    result = subprocess.run(["bash", "-c", "set -uo pipefail\nok() { echo \"OK $*\"; }\nwarn() { echo \"WARN $*\"; }\nheading() { :; }\n" + body],
+    result = subprocess.run(["bash", "-c", "set -uo pipefail\nok() { echo \"OK $*\"; }\nwarn() { echo \"WARN $*\"; }\nheading() { :; }\nown_settings_write() { \"$@\"; }\n" + body],
                             capture_output=True, text=True, env=env, cwd=REPO_ROOT, check=False)
     assert "WARN" not in result.stdout, result.stdout + result.stderr
     return yaml_files.load_yaml(home / "config.yaml")["plugins"]["entries"]["blackbox"]["mode"]

@@ -1,6 +1,6 @@
 """Network Shield's depth (plugins/blackbox/shields/network: watch.py, enforcement.py, monitor/).
 
-Founder direction (Amos, 2026-11-21): detailed network stats with CPU per app, connections in and
+Product decision (2026-11-21): detailed network stats with CPU per app, connections in and
 out, SSH and hosts-file monitoring with an alert on every new SSH session, SSH lockdown, and
 malicious connections cut automatically.
 

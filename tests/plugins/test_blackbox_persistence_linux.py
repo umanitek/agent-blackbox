@@ -54,8 +54,9 @@ def _refused(tool: str, args: dict) -> bool:
 
 def test_every_linux_startup_place_is_refused_by_the_hook(home):
     folders, files, globs = places.startup_places(str(home), (), system="linux")
-    assert not globs and "/etc/systemd/system" in folders and str(home / ".ssh/authorized_keys") in files
-    targets = [folder + "/bb-test-item" for folder in folders] + files
+    assert "/etc/systemd/system" in folders and str(home / ".ssh/authorized_keys") in files
+    targets = [folder + "/bb-test-item" for folder in folders] + files + [each.replace("*", "bb-profile") for each in globs]
+    assert str(home / ".config/Code/User/profiles/bb-profile/settings.json") in targets
     missed = [path for path in targets if not _refused("terminal", {"command": f"echo x >> '{path}'"})
               or not _refused("write_file", {"path": path, "content": "x"})]
     assert not missed, "\n".join(missed)

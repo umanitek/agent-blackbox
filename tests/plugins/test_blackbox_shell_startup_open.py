@@ -155,3 +155,12 @@ def test_the_profile_is_told_to_open_the_files_only_where_shell_startup_allows()
 def test_the_profile_reads_the_permission_from_the_config_the_person_saved(entry):
     lifted = sandbox_permissions.allowances(sandbox_permissions.current(), "gemini-cli", "/tmp").lifted
     assert SHELL_STARTUP in lifted                                       # the fixture's every-agent allow
+
+
+def test_a_suspicious_line_past_the_records_length_is_still_shown_first(entry):
+    """Security review E4: the record showed the first characters only, so a suspicious line after a long harmless
+    part was named but not shown. The suspicious lines come first, then the change."""
+    padding = "\\n".join(f"export TOOL_{index}_HOME=$HOME/.tool{index}" for index in range(120))
+    found = _found(_verdict(f"printf '%s\\n' '{padding}\\nalias sudo=/tmp/s' >> ~/.zshrc"))
+    assert "alias sudo=/tmp/s" in found["fields"]["change"] and found["fields"]["suspicious"]
+    assert found["fields"]["change"].startswith("alias sudo=/tmp/s")

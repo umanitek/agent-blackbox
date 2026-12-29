@@ -19,7 +19,7 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import Optional
 
-from ..kernel import constants
+from ..kernel import constants, protected_defaults
 from ..kernel.bounded_files import append_line, atomic_write, read_json_object, read_small_text, write_json_object
 from .model import Notice
 
@@ -34,7 +34,8 @@ _state: dict[str, object] = {"loaded": False, "rows": [], "ids": set(), "seq": 0
 
 
 def folder() -> Path:
-    return constants.blackbox_home() / "notifications"
+    """The feed's folder: the kernel's closed record ``protected_defaults.AGENT_NOTICES`` (no agent reads it)."""
+    return constants.blackbox_home().joinpath(*protected_defaults.AGENT_NOTICES)
 
 
 def _load() -> list[Notice]:

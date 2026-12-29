@@ -1,8 +1,10 @@
-"""The pre-push guard refuses new commit messages that name the team's internal labels
-(``plugins/blackbox/devtools/message_labels.py``, DEC-307).
+"""The pre-push guard refuses new commit messages and added lines that name the team's internal
+labels or a private product (``plugins/blackbox/devtools/message_labels.py``, DEC-307).
 
-Why: internal team labels reached commit messages on the public fork. The decision was to
-rewrite nothing already pushed and to stop new ones at the push.
+Why: internal team labels reached commit messages on the public fork, twice on one day after the
+guard existed, because it was never installed. The decision was to rewrite nothing already pushed
+and to stop new ones at the push, installed once for every worktree of the clone, with the
+private-name rule (``devtools/private_names.py``) judged at the same gate.
 
 Contracts:
 - a push whose new commits name a label is refused by the installed hook, and the remote keeps
@@ -18,7 +20,12 @@ Contracts:
   directory later does not answer; with no list at all the push is refused as unchecked (exit 2);
 - the installed hook runs its own copy, so a branch without the tool is still judged;
 - installing never replaces another program's pre-push hook: it keeps it and chains to it, with
-  the same arguments and refs, and either one refusing refuses the push; uninstalling puts it back.
+  the same arguments and refs, and either one refusing refuses the push; uninstalling puts it back;
+- a commit message or an added line naming a private product is refused, an added line naming the
+  founder too; a vendored third-party file is read for private products only;
+- one install guards a push from every worktree of the clone;
+- a commit already on the Hermes upstream's branches (a Hermes sync) is not judged;
+- a hook copy without the private-name rule beside it refuses the push as unchecked (exit 2).
 
 The labels here are made up. The real ones are read live at push time and never committed.
 Every repository is a temporary one, with a local bare remote. Nothing reaches the network.
@@ -34,20 +41,26 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "plugins" / "blackbox" / "devtools" / "message_labels.py"
+DEVTOOLS = Path(__file__).resolve().parents[2] / "plugins" / "blackbox" / "devtools"
+SCRIPT = DEVTOOLS / "message_labels.py"
+#: The guard's files, copied whole into each test repository's own tree.
+GUARD_FILES = ("message_labels.py", "private_names.py", "push_hook.py")
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the installed hook is a sh script")
 
 
-def _load():
-    spec = importlib.util.spec_from_file_location("bb_message_labels", SCRIPT)
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(f"bb_{name}", DEVTOOLS / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
-message_labels = _load()
+message_labels, push_hook, private_names = _load("message_labels"), _load("push_hook"), _load("private_names")
+#: A private product's name and the founder's, assembled from the rule's own pieces (this file is public).
+PRODUCT = private_names._BRAND.capitalize() + " " + private_names._APP
+FOUNDER = private_names._FIRST.capitalize()
 
 #: Made-up labels, in the directory's own shape (see DIRECTORY_LINE).
 DIRECTORY_TEXT = (
@@ -75,7 +88,8 @@ def repo(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
     tool = work / "plugins" / "blackbox" / "devtools" / "message_labels.py"
     tool.parent.mkdir(parents=True)
-    tool.write_bytes(SCRIPT.read_bytes())
+    for name in GUARD_FILES:
+        (tool.parent / name).write_bytes((DEVTOOLS / name).read_bytes())
     _git(work, "remote", "add", "origin", str(remote))
     _commit(work, "start: the tool")
     _git(work, "push", "-q", "origin", "main")
@@ -286,7 +300,7 @@ def chained(repo, tmp_path, monkeypatch):
 
 
 def test_installing_keeps_the_hook_that_was_there_and_runs_it_with_the_same_refs(repo, chained):
-    assert (_hooks(repo) / message_labels.CHAINED_HOOK).read_text(encoding="utf-8") == PRIOR_HOOK
+    assert (_hooks(repo) / push_hook.CHAINED_HOOK).read_text(encoding="utf-8") == PRIOR_HOOK
     _commit(repo, "fix: a plain message")
     head = _git(repo, "rev-parse", "HEAD").stdout.strip()
     assert _git(repo, "push", "origin", "main").returncode == 0
@@ -311,12 +325,12 @@ def test_a_refused_label_stops_the_push_before_the_kept_hook_runs(repo, chained)
 
 def test_installing_again_keeps_the_chain_and_uninstalling_puts_the_hook_back(repo, chained):
     assert _install(repo).returncode == 0
-    assert (_hooks(repo) / message_labels.CHAINED_HOOK).read_text(encoding="utf-8") == PRIOR_HOOK
+    assert (_hooks(repo) / push_hook.CHAINED_HOOK).read_text(encoding="utf-8") == PRIOR_HOOK
     removed = subprocess.run([sys.executable, str(SCRIPT), "--uninstall-hook"], cwd=repo, capture_output=True,
                              text=True, encoding="utf-8", check=False)
     assert removed.returncode == 0
     assert (_hooks(repo) / "pre-push").read_text(encoding="utf-8") == PRIOR_HOOK
-    assert not (_hooks(repo) / message_labels.CHAINED_HOOK).exists()
+    assert not (_hooks(repo) / push_hook.CHAINED_HOOK).exists()
 
 
 def test_two_other_hooks_are_both_kept_and_nothing_is_moved(repo, chained):
@@ -325,7 +339,7 @@ def test_two_other_hooks_are_both_kept_and_nothing_is_moved(repo, chained):
     installed = _install(repo)
     assert installed.returncode == 1
     assert (hooks / "pre-push").read_text(encoding="utf-8") == "#!/bin/sh\necho a third program\n"
-    assert (hooks / message_labels.CHAINED_HOOK).read_text(encoding="utf-8") == PRIOR_HOOK
+    assert (hooks / push_hook.CHAINED_HOOK).read_text(encoding="utf-8") == PRIOR_HOOK
 
 
 #: A first push this long once took one git process per commit and held the push for minutes.
@@ -354,3 +368,60 @@ def test_a_first_push_of_many_commits_is_judged_with_two_git_logs(repo, tmp_path
     reads = [line for line in trace.read_text(encoding="utf-8").splitlines()
              if "built-in: git log" in line or "built-in: git rev-list" in line]
     assert len(reads) <= LOG_CALLS_PER_REF, f"{len(reads)} git log / rev-list calls for one ref"
+
+
+def test_a_commit_message_naming_a_private_product_is_refused(repo):
+    before = _remote_head(repo)
+    _commit(repo, f"feat: what the {PRODUCT} build needs\n\nDirected-By: human")
+    pushed = _git(repo, "push", "origin", "main")
+    assert pushed.returncode != 0 and "names: product name" in pushed.stderr
+    assert _remote_head(repo) == before
+
+
+def test_an_added_line_naming_a_private_product_or_the_founder_is_refused(repo):
+    _add(repo, "plugins/blackbox/docs/addons.md", f"Works with {PRODUCT}.\n", "docs: add-ons")
+    pushed = _git(repo, "push", "origin", "main")
+    assert pushed.returncode != 0
+    assert "plugins/blackbox/docs/addons.md" in pushed.stderr and "product name" in pushed.stderr
+    _git(repo, "reset", "-q", "--hard", "origin/main")
+    _add(repo, "docs/credits.md", f"Decided by {FOUNDER}.\n", "docs: credits")
+    pushed = _git(repo, "push", "origin", "main")
+    assert pushed.returncode != 0 and "founder's name" in pushed.stderr
+
+
+def test_a_vendored_file_is_read_for_private_products_only(repo):
+    vendored = "plugins/blackbox/kernel/public_suffix/public_suffix_list.dat"
+    _add(repo, vendored, f"// Submitted by {FOUNDER}\n", "chore: the public suffix list")
+    assert _git(repo, "push", "origin", "main").returncode == 0
+    _add(repo, vendored, f"// Submitted by {FOUNDER}\n// for {PRODUCT}\n", "chore: the list again")
+    pushed = _git(repo, "push", "origin", "main")
+    assert pushed.returncode != 0 and "product name" in pushed.stderr
+
+
+def test_one_install_guards_a_push_from_every_worktree(repo, tmp_path):
+    other = tmp_path / "other-worktree"
+    assert _git(repo, "worktree", "add", "-q", "-b", "elsewhere", str(other)).returncode == 0
+    _commit(other, "fix: what Quexa asked for")
+    pushed = _git(other, "push", "origin", "elsewhere")
+    assert pushed.returncode != 0 and "names: Quexa" in pushed.stderr
+    assert _git(repo, "ls-remote", "origin", "refs/heads/elsewhere").stdout == ""
+
+
+def test_commits_already_on_the_hermes_upstream_are_not_judged(repo, tmp_path):
+    upstream = tmp_path / "hermes.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(upstream)], check=True)
+    _git(repo, "remote", "add", "hermes", str(upstream))
+    _git(repo, "checkout", "-q", "-b", "sync")
+    _commit(repo, f"feat: the {private_names._APP} app's window, by Quexa")    # Hermes's own history
+    assert _git(repo, "push", "--no-verify", "hermes", "sync:main").returncode == 0
+    _git(repo, "fetch", "-q", "hermes")
+    assert _git(repo, "push", "origin", "sync").returncode == 0
+
+
+def test_a_hook_copy_without_the_private_name_rule_refuses_as_unchecked(repo):
+    (_hooks(repo) / push_hook.COPIES["private_names.py"]).unlink()
+    before = _remote_head(repo)
+    _commit(repo, "fix: a plain message")
+    pushed = _git(repo, "push", "origin", "main")
+    assert pushed.returncode != 0 and "not checked" in pushed.stderr
+    assert _remote_head(repo) == before

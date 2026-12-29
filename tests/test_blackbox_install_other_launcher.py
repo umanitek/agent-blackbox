@@ -38,7 +38,7 @@ from tests.waiting import wait_until
 QUIET = ("banner detect_os check_install_user take_install_lock release_install_lock preflight_disk preflight_memory "
          "preflight_network preflight_store_choice check_git check_python ensure_node "
          "drop_stale_hermes_install_record narrow_checkout_after_setup link_hermes refresh_blackbox_plugin_copy "
-         "run_hermes_setup use_running_hermes install_dkg enable_and_configure configure_blackbox_mode "
+         "run_hermes_setup use_running_hermes install_dkg hermes_settings_are_readable note_earlier_settings enable_and_configure configure_blackbox_mode "
          "attach_all_agents confirm_plugin_enabled setup_llm sync_ruleset register_boot_service "
          "register_read_front_service start_dashboard register_dashboard_service register_curator_service "
          "register_curate_watch register_lab_tunnel register_key_console preflight_system_protection install_required_helper forget_helper_download linux_hooks_only_notice "
@@ -283,7 +283,7 @@ def test_a_rollback_puts_the_set_aside_launcher_back(machine, arrange):
 
     assert result.returncode != 0 and "the last check failed" in result.stdout, result.stdout + result.stderr
     assert _snapshot(machine["commands"]) == before
-    assert "Nothing from this install attempt was left behind." in result.stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in result.stdout
 
 
 def test_an_earlier_set_aside_file_is_never_overwritten(machine):
@@ -654,4 +654,4 @@ def test_a_signal_after_the_set_aside_puts_everything_back(machine, stop, code):
             process.communicate()
     assert process.returncode == code, stdout + stderr
     assert _snapshot(machine["commands"]) == before
-    assert "Nothing from this install attempt was left behind." in stdout
+    assert "Checked: the Blackbox program and your settings are as they were before this attempt." in stdout

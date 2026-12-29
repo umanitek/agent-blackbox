@@ -91,7 +91,23 @@ def test_a_browser_the_person_confirms_gets_a_strict_cookie_and_then_the_token(c
     _held, answer = _pair(client, monkeypatch, load_blackbox("approvals.system_prompt").CONFIRMED)
     cookie = answer.headers.get("set-cookie", "")
     assert answer.status_code == 200 and "HttpOnly" in cookie and "samesite=strict" in cookie.lower()
+    load_blackbox("dashboard.v1_routes").publish(client.app, 9700)   # the port is bound: the key file is written (G2)
     assert client.get("/api/session").json()["token"] == session_token.read() != ""
+
+
+def test_a_paired_browser_still_reads_when_another_remembered_entry_is_not_ascii(client, monkeypatch):
+    """The paired-browser check compares the cookie's hash with every remembered one: an entry that is not ASCII (a
+    damaged file) made the comparison raise, a 500 for every paired browser; it now matches nothing (the sweep)."""
+    import json
+    from _blackbox_loader import load_blackbox
+    constants, gate = load_blackbox("kernel.constants"), load_blackbox("dashboard.session_gate")
+    _held, answer = _pair(client, monkeypatch, load_blackbox("approvals.system_prompt").CONFIRMED)
+    assert answer.status_code == 200
+    remembered = constants.blackbox_home() / gate.BROWSERS_FILE
+    browsers = json.loads(remembered.read_text(encoding="utf-8"))["browsers"]
+    remembered.write_text(json.dumps({"browsers": ["é" * 64, *browsers]}), encoding="utf-8")
+    load_blackbox("dashboard.v1_routes").publish(client.app, 9700)
+    assert client.get("/api/session").status_code == 200
 
 
 def test_a_refused_password_pairs_nothing(client, monkeypatch):
@@ -112,10 +128,14 @@ def test_a_pairing_confirmed_in_a_terminal_is_claimed_once(client):
 
 
 def test_blackboxs_own_programs_read_the_token_from_an_owner_only_key_file(client):
+    """G2: the key file is written only once the port is bound (``v1_routes.publish``), never by create_app — a
+    second dashboard that fails to bind must not overwrite the running one's key."""
     from _blackbox_loader import load_blackbox
     session_token = load_blackbox("kernel.session_token")
     assert session_token.path().name.endswith(".key")              # both layers refuse *.key to agents
-    assert stat.S_IMODE(os.stat(session_token.path()).st_mode) == 0o600 and session_token.read()
+    assert not session_token.path().exists()                       # create_app alone writes no key
+    load_blackbox("dashboard.v1_routes").publish(client.app, 9700)
+    assert stat.S_IMODE(os.stat(session_token.path()).st_mode) == 0o600 and session_token.read() == client.app.state.change_token
 
 
 @pytest.mark.parametrize("path", ["/api/agent-hooks/event", "/api/shields/network-shield/api/enforcer-report"])
@@ -145,9 +165,13 @@ def test_no_test_can_show_the_person_a_real_password_dialog():
     """LES-120 on every module copy: the real prompter run inside a test never reaches the person."""
     from _blackbox_loader import load_blackbox
     for prompt in (load_blackbox("approvals.system_prompt"), __import__("plugins.blackbox.approvals.system_prompt", fromlist=["x"])):
-        for system in ("Darwin", "Linux"):
+        with pytest.raises(OSError, match="LES-120"):
+            prompt.PROMPTERS["Darwin"]("test")   # ask() reads the OSError as "refused"
+        if prompt.admin_prompt.system_pkexec():   # Linux's runs only the system's own pkexec, which is refused here too
             with pytest.raises(OSError, match="LES-120"):
-                prompt.PROMPTERS[system]("test")   # ask() reads the OSError as "refused"
+                prompt.PROMPTERS["Linux"]("test")
+        else:   # none on this machine: nothing runs, and the dialog says it could not be shown
+            assert prompt.PROMPTERS["Linux"]("test") == prompt.NOT_SHOWN
     import subprocess
     with pytest.raises(OSError, match="LES-120"):
         subprocess.Popen(["/usr/bin/osascript", "-e", "beep"])   # a direct Popen is refused too
@@ -283,31 +307,36 @@ def test_the_prompt_names_the_signer_not_the_file_name():
 
 @pytest.mark.skipif(not (sys.platform == "darwin" or sys.platform.startswith("linux")), reason="the connection-owner lookup is macOS's and Linux's")
 def test_a_real_connection_names_the_process_that_holds_it(tmp_path, monkeypatch):
-    """No fake: the kernel says THIS process holds a real loopback connection, and it may not pair. On
-    Linux the lookup reads only this process's real /proc entry (CI, PR #75: on GitHub's runner a
-    related process of the same user can not be read, so the whole host rightly answers could-not-tell;
-    the rule for those is proven in test_blackbox_linux_sender_fast_path)."""
+    """No fake: the kernel says a real child process holds a real loopback connection, and it may not pair. On
+    Linux the lookup reads only that process's real /proc entry (CI, PR #75: on GitHub's runner a related
+    process of the same user can not be read, so the whole host rightly answers could-not-tell; the rule for
+    those is proven in test_blackbox_linux_sender_fast_path). WHY a child holds the client end, not this process:
+    the Linux lookup never names the process it runs in, which is the dashboard's (A1)."""
     import functools
     import os
     import socket
+    import subprocess
     from plugins.blackbox.agent_hooks import who_asks
     from plugins.blackbox.agent_hooks.observe import asker as asker_module
-    if sys.platform.startswith("linux"):
-        from plugins.blackbox.agent_hooks.observe.platform.linux import connections
-        from tests.plugins.test_blackbox_linux_sender_fast_path import own_view
-        view, cgroups = own_view(tmp_path / "proc", os.getpid())
-        monkeypatch.setattr(asker_module.platform, "connection_owner",
-                            functools.partial(connections.connection_owner, proc_root=view, cgroup_root=cgroups))
     server = socket.create_server(("127.0.0.1", 0))
     client = socket.create_connection(server.getsockname())
     accepted, _address = server.accept()
+    ports = (client.getsockname()[1], server.getsockname()[1])
+    holder = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, pass_fds=[client.fileno()])
+    client.close()   # only the child holds the client end now
     try:
-        asker = who_asks(client.getsockname()[1], server.getsockname()[1])
-        assert asker.pid == os.getpid() and not asker.browser and not asker.may_pair
-        assert f"(pid {os.getpid()})" in asker.label
+        if sys.platform.startswith("linux"):
+            from plugins.blackbox.agent_hooks.observe.platform.linux import connections
+            from tests.plugins.test_blackbox_linux_sender_fast_path import own_view
+            view = own_view(tmp_path / "proc", holder.pid)
+            monkeypatch.setattr(asker_module.platform, "connection_owner",
+                                functools.partial(connections.connection_owner, proc_root=view))
+        asker = who_asks(*ports)
+        assert asker.pid == holder.pid and not asker.browser and not asker.may_pair
+        assert f"(pid {holder.pid})" in asker.label
     finally:
+        holder.communicate(b"", timeout=30)
         accepted.close()
-        client.close()
         server.close()
 
 
@@ -554,3 +583,13 @@ def test_a_paired_cookie_in_a_browser_no_agent_started_gets_the_token(bare_clien
     _paired_cookie(bare_client)
     _as(monkeypatch, _browser())
     assert bare_client.get("/api/session").json()["token"]
+
+
+def test_the_asker_records_its_processs_start_time_in_the_lookup_that_found_it(monkeypatch):
+    """The security review, AO3 (Low): a check that pins the asking process by its start time holds the start time read
+    as the connection's owner was found, never one read later, when the pid may hold another process."""
+    from plugins.blackbox.agent_hooks.observe import asker
+    reads = []
+    monkeypatch.setattr(asker, "_create_time", lambda pid: reads.append(pid) or 1_700_000_000.5)
+    found = _scenario(monkeypatch, {800: MAIN, 812: [CHROME, "--type=utility"]}, {})
+    assert found.started == 1_700_000_000.5 and reads[0] == 812

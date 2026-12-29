@@ -131,16 +131,16 @@ def test_allowlist_entries_match_case_insensitively():
 
 
 def test_token_is_compared_in_constant_time(loopback_client, monkeypatch):
-    from plugins.blackbox.kernel import browser_boundary
+    from plugins.blackbox.kernel import secret_compare   # the one comparison the boundary uses
 
     calls = []
-    real = browser_boundary.secrets.compare_digest
+    real = secret_compare.hmac.compare_digest
 
     def spy(presented, expected):
         calls.append((presented, expected))
         return real(presented, expected)
 
-    monkeypatch.setattr(browser_boundary.secrets, "compare_digest", spy)
+    monkeypatch.setattr(secret_compare.hmac, "compare_digest", spy)
     assert loopback_client.post("/change", headers={"X-Blackbox-Token": "guess"}).status_code == 403
     assert calls == [(b"guess", PROCESS_TOKEN.encode())]   # as bytes: any header value compares, never raises
 

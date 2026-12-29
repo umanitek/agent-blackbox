@@ -41,10 +41,10 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_private_key,
 )
 
-from . import constants, signing
+from . import constants, key_files, signing
 from .bounded_files import create_once
 
-KEY_FILE_NAME = "reporter_key.pem"
+KEY_FILE_NAME = key_files.REPORTER
 _KEY_FILE_MODE = 0o600
 
 

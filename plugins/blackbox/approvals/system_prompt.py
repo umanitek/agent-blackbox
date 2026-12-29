@@ -8,8 +8,10 @@ password. So the page's "Confirm" asks the core to show that prompt, naming the 
 change is approved only when the person types the password.
 
 * macOS: ``osascript -e 'do shell script "/usr/bin/true" with prompt "…" with administrator privileges'``
-* Linux: ``pkexec /bin/true`` (the desktop's polkit agent asks, in the system's own words; the page and
-  ``blackbox approve`` show the reasons)
+* Linux: ``pkexec <confirm program>`` (the desktop's polkit agent asks; the page and ``blackbox approve`` show the
+  reasons). The program is ``kernel.admin_prompt.confirm_program``: the no-op the system protection helper places, which
+  Blackbox's own polkit action names so the dialog says Blackbox's message, else ``/bin/true`` (polkit's "run
+  /bin/true", as before)
 * anywhere else: unavailable. The change then waits for a paired companion app.
 
 Nothing privileged runs: the authenticated command is ``true``. One prompt at a time, and each
@@ -32,15 +34,18 @@ Usage::
 
 from __future__ import annotations
 
+import os
 import platform
 import re
-import shutil
 import subprocess
 import threading
 from typing import Callable, Sequence
 
+from ..kernel import admin_prompt
 from ..kernel.display_safety import show_hidden
 
+#: macOS's dialog program, run by its own path (never one found on PATH).
+OSASCRIPT = "/usr/bin/osascript"
 #: How long the person has to answer the prompt.
 PROMPT_TIMEOUT_SECONDS = 120
 #: The most text the reasons of one change may take in the prompt. A change whose reasons take more is
@@ -87,12 +92,18 @@ def prompt_text(reasons: Sequence[str]) -> str:
 
 def _mac(text: str) -> str:
     script = f'do shell script "/usr/bin/true" with prompt "{text}" with administrator privileges'
-    done = subprocess.run(["/usr/bin/osascript", "-e", script], capture_output=True, timeout=PROMPT_TIMEOUT_SECONDS, check=False)
+    done = subprocess.run([OSASCRIPT, "-e", script], capture_output=True, timeout=PROMPT_TIMEOUT_SECONDS, check=False)
     return _outcome(done, _MAC_NO_INTERACTION)
 
 
 def _linux(_text: str) -> str:
-    done = subprocess.run(["pkexec", "/bin/true"], capture_output=True, timeout=PROMPT_TIMEOUT_SECONDS, check=False)
+    # WHY the system's own pkexec, never PATH's: a program named pkexec earlier on the dashboard's PATH would answer 0,
+    # and the change would count as the person's confirmation (kernel.admin_prompt vouches for the one it names).
+    pkexec = admin_prompt.system_pkexec()
+    if not pkexec:
+        return NOT_SHOWN
+    program = admin_prompt.confirm_program() or "/bin/true"
+    done = subprocess.run([pkexec, program], capture_output=True, timeout=PROMPT_TIMEOUT_SECONDS, check=False)
     return _outcome(done, (_LINUX_NO_AGENT,))
 
 
@@ -108,9 +119,9 @@ PROMPTERS: dict[str, Prompter] = {"Darwin": _mac, "Linux": _linux}
 
 def _prompter() -> Prompter | None:
     system = platform.system()
-    if system == "Darwin" and shutil.which("osascript"):
+    if system == "Darwin" and os.access(OSASCRIPT, os.X_OK):   # the one _mac runs, by its path
         return PROMPTERS["Darwin"]
-    if system == "Linux" and shutil.which("pkexec"):
+    if system == "Linux" and admin_prompt.system_pkexec():
         return PROMPTERS["Linux"]
     return None
 

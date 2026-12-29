@@ -130,7 +130,7 @@ def older_full_read(compiled: object, held: object, read_at: object, *, lookups_
     and, never moving, "stalled" over checks that answered. Only *lookups_live* — the lookup state
     that proves verified checks are answered now — makes it an older read; any other state (paused,
     loading, unknown) keeps it as progress, so a real stall is still reported (LES-159).
-    Callers: the meter (``dashboard.sync_meter``: phase, percent, stall watch) and ``blackbox status``.
+    Callers: the meter (``sync.meter``: phase, percent, stall watch) and ``blackbox status``.
     """
     if not (lookups_live and isinstance(compiled, int) and isinstance(held, int) and compiled < held):
         return ""

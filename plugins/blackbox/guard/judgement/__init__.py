@@ -7,11 +7,12 @@ Usage::
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Callable, Iterable, Optional
 
 from ... import detection, killlist, shields, watch
-from ...kernel import action_context, scan_windows
-from ...kernel.config import BlackboxConfig
+from ...kernel import action_context, scan_windows, yaml_files
+from ...kernel.config import BlackboxConfig, settings_could_not_tell, shield_entry
 from .. import dependency_files
 
 Check = Callable[[str, Any], Iterable[detection.Finding]]
@@ -55,11 +56,25 @@ def checks(cfg: BlackboxConfig, rs: Any, notes: list[str]) -> list[tuple[str, Ch
     ]
 
 
+def _without_settings(tool_name: str) -> list[detection.Finding]:
+    """The refusal of a call while the person's settings can not be read and none read before stand in: what they
+    protected is not known (``kernel.config.settings_could_not_tell``)."""
+    entry = shield_entry()
+    if not settings_could_not_tell(entry):
+        return []
+    advice = "Try again in a moment. If it stays, the settings file (config.yaml) is empty or has a mistake in it: put it right."
+    if getattr(entry, "reason", "") == yaml_files.NO_LIBRARY:
+        advice = f"{yaml_files.NO_LIBRARY[0].upper()}{yaml_files.NO_LIBRARY[1:]}. {yaml_files.NO_LIBRARY_ADVICE}"
+    return [replace(detection.unread_finding(tool_name, ["Blackbox's settings"], every_mode=True),
+                    title="Blackbox could not read its settings, so this action was not checked",
+                    advice=advice)]
+
+
 def raw_findings(cfg: BlackboxConfig, rs: Any, tool_name: str, args: Any,
                  active: shields.ShieldsSnapshot, notes: Optional[list[str]] = None) -> list[detection.Finding]:
     """All raw findings for one call. A check that raises never ends the others, and the call is then held as not read
     (``detection.run_call_check``). What could not be checked is added to *notes* (None: not kept)."""
-    raw = detection.detect_all(tool_name, args, rs, discover=cfg.discover)
+    raw = [*_without_settings(tool_name), *detection.detect_all(tool_name, args, rs, discover=cfg.discover)]
     raw += shields.check(tool_name, args, active)
     for label, check, every_mode, plain in checks(cfg, rs, [] if notes is None else notes):
         raw += detection.run_call_check(label, check, tool_name, args, every_mode=every_mode, plain=plain)

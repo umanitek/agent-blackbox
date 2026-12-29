@@ -8,6 +8,7 @@ from __future__ import annotations
 import hermes_yaml as yaml
 import pytest
 
+from plugins.blackbox.attach import is_attached
 from plugins.blackbox.attach.hermes_homes import detach_hermes
 
 
@@ -28,7 +29,8 @@ def test_detaching_forgets_the_updates_record_and_keeps_other_plugins(tmp_path, 
     assert report["ok"] and report["disabled"]
     plugins = _plugins(home)
     assert plugins["disabled_by_update"] == {"third": {"enabled": True, "reason": "y"}}
-    assert "blackbox" not in plugins["enabled"] and [n for n in enabled if n == "other"] == plugins["enabled"]
+    assert plugins["enabled"] == enabled   # the plugin stays for its command; its hooks are out (BB-244)
+    assert not is_attached("hermes", home)
     assert plugins["disabled"] == ["blackbox", "third"]
 
 

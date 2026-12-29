@@ -247,8 +247,8 @@ def _function(source: str, name: str) -> str:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's functions")
-@pytest.mark.parametrize("source, name", [("dashboard/static/index.html", "saveRefusal"), ("dashboard/static/agent_coverage.js", "why"),
-                                          ("desktop/plugin.js", "refusalWords")])
+# The dashboard's own attach modal reads v1's errors instead (test_blackbox_dashboard_attach_modal).
+@pytest.mark.parametrize("source, name", [("dashboard/static/agent_coverage.js", "why"), ("desktop/plugin.js", "refusalWords")])
 def test_each_page_says_why_a_save_was_refused(source, name):
     bodies = [{"errors": ["too long"]}, {"error": "not a switch"}, {"targets": [{"target": "/x", "ok": True}, {"target": "/y", "error": "its folder changed"}]}]
     script = ("const asList = v => (Array.isArray(v) ? v : []), asObject = v => (v && typeof v === 'object' ? v : {});\n"

@@ -126,3 +126,19 @@ def plain_startup_append(line: str) -> bool:
         return False
     text = "\n".join(words[1:-2]).replace("\\n", "\n")
     return not shell_path.undoing_lines(text) and not guard_commands.sets_environment(text)
+
+
+#: Where one command of a line ends and the next begins, read past quotes and escapes (an unclosed quote runs to the end).
+_COMMAND_END = re.compile(r"""\\.|'[^']*(?:'|$)|"(?:\\.|[^"\\])*(?:"|$)|(?P<end>&&|\|\||;)""")
+
+
+def without_plain_appends(line: str) -> str:
+    """*line* with each command that is a :func:`plain_startup_append` written as ``true``, so the others on it are judged by
+    themselves (``echo 'alias x=y' >> ~/.zshrc && ls``, BB-199). A line that opens a heredoc is handed back as it is."""
+    if ">>" not in line or "<<" in line:
+        return line
+    ends = [found for found in _COMMAND_END.finditer(line) if found.group("end")]
+    starts = [0, *(found.end() for found in ends)]
+    commands = [line[start:stop] for start, stop in zip(starts, [*(found.start() for found in ends), len(line)])]
+    judged = ["true" if plain_startup_append(command) else command for command in commands]
+    return " ".join(part for pair in zip(judged, [*(found.group("end") for found in ends), ""]) for part in pair).rstrip()

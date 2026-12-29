@@ -30,6 +30,20 @@ def test_a_fresh_install_lists_the_default_protected_paths_as_built_in():
     assert built_in["*.pem"]["kind"] == "pattern"
     # Says what is enforced: a default path is flagged, not refused, in Audit mode.
     assert "flagged in Audit" in built_in["*.pem"]["enforced"]
+
+
+def test_the_old_protected_read_keeps_its_shape_for_an_installed_companion_app():
+    """The contract review: v1's ``ProtectedItem`` now gives ``enforced`` as a bool and its words as ``enforcement``,
+    but the old read (``/api/shields/file-shield/api/protected``) is what an installed companion app reads, and the
+    engine does not update it: a built-in row's ``enforced`` stays its words, and a row of the person's has no
+    ``enforced`` or ``enforcement`` key."""
+    api.protect(None, {"path": "~/Documents/Taxes"})
+    view = api.protected_view(None)
+    own = next(row for row in view["items"] if not row.get("built_in"))
+    assert set(own) == {"item", "kind", "exists", "hits"}
+    built_in = next(row for row in view["items"] if row.get("built_in"))
+    assert built_in["enforced"] == "Refused in Block mode, flagged in Audit mode" and "enforcement" not in built_in
+    assert set(built_in) == {"item", "kind", "exists", "hits", "built_in", "enforced"}
     with pytest.raises(ShieldApiError) as refused:   # not File Shield's to remove
         api.unprotect(None, {"path": "~/.aws/credentials"})
     assert refused.value.status == 400 and "by default" in str(refused.value)

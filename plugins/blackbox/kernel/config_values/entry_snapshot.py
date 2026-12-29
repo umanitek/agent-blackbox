@@ -13,8 +13,11 @@ but ONLY while the files Hermes merged are exactly the ones it was made from: th
 Hermes's own change key of the user's ``config.yaml`` and of the managed scope's ``config.yaml``
 (``hermes_cli.config._load_config_cache_sig``: ``utils.file_signature`` of each — mtime, size,
 inode, ctime), and any difference sends the reader to Hermes's merge as before. No snapshot is
-kept when either file holds a ``${…}`` reference (Hermes expands those from the READING process's
-environment, which differs between processes) or when Hermes answered its unreadable-file stand-in.
+kept when Blackbox's own entry in either file holds a ``${…}`` reference (Hermes expands those from the READING
+process's environment, which differs between processes; one elsewhere in the file changes nothing here) or when Hermes answered its unreadable-file stand-in.
+
+The AI reviewer's key is never in it (a config an earlier version wrote can still hold one): no process that reads
+the snapshot runs the reviewer.
 
 Security: the snapshot lives in Blackbox's data folder, which an agent may not change (read-only
 inside the sandbox, a guarded place for every hook) — the same protection as the config itself.
@@ -34,7 +37,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from .. import constants
+from .. import constants, yaml_files
 from ..bounded_files import atomic_write, read_small_text
 
 logger = logging.getLogger(__name__)
@@ -58,10 +61,10 @@ def signature(config_path: Path) -> Optional[list[int]]:
     try:
         from hermes_cli import managed_scope   # light: Hermes's own seam for the managed folder
         from utils import file_signature
-    except Exception:   # health: allow BLE001 -- standalone: read the config the slow way
+        managed = managed_scope.get_managed_dir()
+    except Exception:   # health: allow BLE001 -- standalone, or a Hermes that moved them: read the config the slow way
         return None
     key: list[int] = []
-    managed = managed_scope.get_managed_dir()
     for path in (config_path, managed / "config.yaml" if managed else None):
         try:
             key += list(file_signature(path.stat())) if path else [0, 0, 0, 0]
@@ -87,27 +90,59 @@ def read(config_path: Path) -> Optional[dict[str, Any]]:
     return snapshot["entry"]
 
 
+def kept(config_path: Path) -> Optional[dict[str, Any]]:
+    """The entry kept last of *config_path*, whatever that file holds now ({}: the person had no settings); None when no copy is
+    kept. Only for a reader that can not tell what the file holds, or that finds the settings lost (``saved_entry``)."""
+    try:
+        snapshot = json.loads(read_small_text(str(_path()), MAX_SNAPSHOT_BYTES, nofollow=True) or "null")
+    except ValueError:
+        return None
+    if not isinstance(snapshot, dict) or snapshot.get("of", str(config_path)) != str(config_path):   # 1.9.2's names no file
+        return None
+    entry = snapshot.get("entry")
+    return entry if isinstance(entry, dict) else None
+
+
+def last_kept(config_path: Path) -> Optional[dict[str, Any]]:
+    """:func:`kept`, None where it holds no settings: those from before are the person's, the defaults never are."""
+    return kept(config_path) or None
+
+
 def _expands(path: Optional[Path]) -> bool:
+    """Whether Hermes expands a reference in Blackbox's entry of *path* (yes when that can not be told). WHY only the entry:
+    one ``${…}`` in any other section lost the copy, and a hook that may not read the config then took Block for Audit."""
     text = read_small_text(str(path), MAX_CONFIG_BYTES) if path else None
-    return text is None or "${" in text
+    if text is None or "${" not in text:
+        return text is None
+    try:
+        return "${" in json.dumps(yaml_files.blackbox_entry(yaml_files.load_for_edit(path)), default=str)
+    except (yaml_files.UnreadableYaml, TypeError, ValueError):
+        return True
 
 
 def keep(key: Optional[list[int]], config_path: Path, entry: dict[str, Any]) -> None:
     """Save *entry* — read through Hermes from *config_path* after :func:`signature` answered *key* —
     for the processes that read :func:`read`. Writes only when it changed, only into an existing
-    Blackbox home, and never when Hermes expanded ``${…}`` in those files."""
+    Blackbox home, and never when Hermes expanded ``${…}`` in Blackbox's entry there. An empty *entry* never replaces kept
+    settings: it may be another program that lost them, and that copy is the only one."""
+    if isinstance(entry.get("llm"), dict) and "api_key" in entry["llm"]:
+        entry = {**entry, "llm": {name: value for name, value in entry["llm"].items() if name != "api_key"}}
     if key is None or _written["key"] == (key, entry) or not constants.blackbox_home().is_dir():
+        return
+    if not entry and last_kept(config_path):
+        _written["key"] = (key, entry)
         return
     try:
         from hermes_cli import managed_scope
         managed = managed_scope.get_managed_dir()
         if _expands(config_path) or (managed and (managed / "config.yaml").exists() and _expands(managed / "config.yaml")):
             _path().unlink(missing_ok=True)
+            _written["key"] = (key, entry)   # looked at: the next read of the same files does not parse them again
             return
-        atomic_write(_path(), json.dumps({"key": key, "entry": entry}), mode=0o600)
+        atomic_write(_path(), json.dumps({"key": key, "of": str(config_path), "entry": entry}), mode=0o600)
         _written["key"] = (key, entry)
     except (OSError, TypeError, ValueError):
         logger.debug("blackbox: the settings snapshot was not saved", exc_info=True)
 
 
-__all__ = ["HERMES_CONFIG_MODULE", "SNAPSHOT_NAME", "keep", "read", "signature"]
+__all__ = ["HERMES_CONFIG_MODULE", "SNAPSHOT_NAME", "keep", "kept", "last_kept", "read", "signature"]

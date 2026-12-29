@@ -1,6 +1,5 @@
 """Admit compatible fresh defaults and preserve existing trust and protection settings."""
 import os
-from hermes_cli.config import require_readable_config_before_write
 from ..kernel import constants, yaml_files
 from ..sync import snapshot_defaults, validate_snapshot_profile
 from ..kernel.snapshot_config import DKG_CORE_CHAIN_CACHE, REGISTERED_BASE_CORES, snapshot_config
@@ -55,7 +54,7 @@ def _entry():
     if path.is_symlink():
         raise ValueError("Configure the snapshot profile in the linked config file explicitly")
     try:
-        data = require_readable_config_before_write(path)
+        data = yaml_files.load_for_edit(path)   # never Hermes's own reader: written back, its answer loses every comment
     except Exception as exc:
         raise ValueError("Existing config.yaml could not be read; it was not changed") from exc
     target = data

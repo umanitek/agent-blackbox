@@ -1,0 +1,631 @@
+{
+ "about": [
+  "Where every call of the engine SDK lives, and the v1 operation it reaches: the one table both clients are held to",
+  "(tests/plugins/test_blackbox_sdk_placement.py). A key is the call's path in the Python client; the TypeScript client's is the",
+  "same path camel-cased (agents.sessions.kept_prompts -> agents.sessions.keptPrompts). 'op' is the v1 operation (routes.ROUTES);",
+  "'args' / 'kwargs' are example arguments for the Python call, 'ts' the TypeScript call's when they differ ('args' else).",
+  "'agent' lists the calls an agent's client has; the person's client has every call. 'not_a_call' names the operations no",
+  "namespace call reaches, and why."
+ ],
+ "not_a_call": {
+  "health.get": "bb.health(), on the client itself",
+  "check.run": "bb.check(), on the client itself",
+  "hooks.event": "the hook runner's own route, not for programs"
+ },
+ "agent": [
+  "findings.list",
+  "findings.get",
+  "events.read",
+  "events.stream",
+  "events.on",
+  "agents.sessions.list",
+  "agents.sessions.get",
+  "agents.sessions.actions",
+  "permissions.list",
+  "permissions.asks.list",
+  "permissions.asks.request",
+  "threats.status",
+  "threats.lookup"
+ ],
+ "calls": {
+  "activity.list": {
+   "op": "activity.recent"
+  },
+  "agents.auto_protection": {
+   "op": "agents.attach_coverage"
+  },
+  "agents.connected": {
+   "op": "agents.connected"
+  },
+  "agents.coverage": {
+   "op": "agents.coverage"
+  },
+  "agents.forget": {
+   "op": "agents.forget",
+   "args": [
+    "x"
+   ]
+  },
+  "agents.list": {
+   "op": "agents.list"
+  },
+  "agents.map": {
+   "op": "agents.map"
+  },
+  "agents.process": {
+   "op": "agents.process",
+   "args": [
+    1
+   ]
+  },
+  "agents.profile": {
+   "op": "agents.profile",
+   "args": [
+    "x",
+    "x"
+   ]
+  },
+  "agents.profiles": {
+   "op": "agents.profiles"
+  },
+  "agents.protect": {
+   "op": "agents.protect",
+   "args": [
+    "x"
+   ]
+  },
+  "agents.protect_all": {
+   "op": "agents.protect_all"
+  },
+  "agents.rescan": {
+   "op": "agents.rescan"
+  },
+  "agents.sessions.actions": {
+   "op": "agents.instance_actions",
+   "args": [
+    "x"
+   ]
+  },
+  "agents.sessions.delete_prompt_text": {
+   "op": "settings.delete_prompt_text"
+  },
+  "agents.sessions.export": {
+   "op": "settings.export_history"
+  },
+  "agents.sessions.facets": {
+   "op": "agents.history_facets"
+  },
+  "agents.sessions.get": {
+   "op": "agents.instance",
+   "args": [
+    "x"
+   ]
+  },
+  "agents.sessions.graph": {
+   "op": "findings.local_graph"
+  },
+  "agents.sessions.kept_prompt": {
+   "op": "agents.kept_prompt",
+   "args": [
+    "x",
+    "e"
+   ]
+  },
+  "agents.sessions.kept_prompts": {
+   "op": "agents.kept_prompts",
+   "args": [
+    "x",
+    [
+     "e"
+    ]
+   ]
+  },
+  "agents.sessions.list": {
+   "op": "agents.instances"
+  },
+  "agents.sessions.prompt_text": {
+   "op": "agents.prompt_text"
+  },
+  "agents.sessions.stop_for_restart": {
+   "op": "permissions.stop_for_restart",
+   "args": [
+    "x"
+   ]
+  },
+  "agents.set_hooks": {
+   "op": "agents.set_hooks",
+   "args": [
+    "x"
+   ]
+  },
+  "agents.unprotected": {
+   "op": "agents.unprotected"
+  },
+  "approvals.answer": {
+   "op": "approvals.answer",
+   "args": [
+    "x"
+   ],
+   "kwargs": {
+    "approve": true,
+    "proof": "p"
+   },
+   "ts": [
+    "x",
+    {
+     "approve": true,
+     "proof": "p"
+    }
+   ]
+  },
+  "approvals.challenge": {
+   "op": "approvals.challenge",
+   "args": [
+    "x"
+   ]
+  },
+  "approvals.confirm": {
+   "op": "approvals.confirm",
+   "args": [
+    "x"
+   ]
+  },
+  "approvals.get": {
+   "op": "approvals.get",
+   "args": [
+    "x"
+   ]
+  },
+  "approvals.list": {
+   "op": "approvals.waiting"
+  },
+  "approvals.pair": {
+   "op": "approvals.pair",
+   "args": [
+    "k"
+   ]
+  },
+  "approvals.pairing": {
+   "op": "approvals.pairing"
+  },
+  "events.on": {
+   "op": "events.read"
+  },
+  "events.read": {
+   "op": "events.read"
+  },
+  "events.stream": {
+   "op": "events.read"
+  },
+  "findings.get": {
+   "op": "findings.get",
+   "args": [
+    "x"
+   ]
+  },
+  "findings.list": {
+   "op": "findings.recent"
+  },
+  "findings.occurrence": {
+   "op": "findings.occurrence",
+   "args": [
+    "x"
+   ]
+  },
+  "findings.watch_suggestion": {
+   "op": "findings.watch",
+   "args": [
+    "x"
+   ]
+  },
+  "jobs.get": {
+   "op": "jobs.get",
+   "args": [
+    "x"
+   ]
+  },
+  "jobs.wait": {
+   "op": "jobs.get",
+   "args": [
+    "x"
+   ]
+  },
+  "jobs.watch": {
+   "op": "jobs.get",
+   "args": [
+    "x"
+   ]
+  },
+  "notifications.allow": {
+   "op": "notifications.allow"
+  },
+  "notifications.feed": {
+   "op": "notifications.feed"
+  },
+  "notifications.lease": {
+   "op": "notifications.lease",
+   "args": [
+    "h",
+    30
+   ]
+  },
+  "notifications.mark_delivered": {
+   "op": "notifications.delivered",
+   "args": [
+    1
+   ]
+  },
+  "notifications.notifier": {
+   "op": "notifications.notifier"
+  },
+  "notifications.test": {
+   "op": "notifications.test"
+  },
+  "overview.get": {
+   "op": "overview.get"
+  },
+  "permissions.accept_open_place": {
+   "op": "permissions.open_place_accept",
+   "kwargs": {
+    "path": "x"
+   },
+   "ts": [
+    {
+     "path": "x"
+    }
+   ]
+  },
+  "permissions.asks.answer": {
+   "op": "permissions.answer",
+   "args": [
+    "x",
+    "once"
+   ]
+  },
+  "permissions.asks.held_back": {
+   "op": "permissions.held_back"
+  },
+  "permissions.asks.list": {
+   "op": "permissions.requests"
+  },
+  "permissions.asks.request": {
+   "op": "permissions.request",
+   "args": [
+    "x"
+   ]
+  },
+  "permissions.catalogue": {
+   "op": "permissions.catalogue"
+  },
+  "permissions.clear": {
+   "op": "permissions.clear",
+   "ts": [
+    {}
+   ]
+  },
+  "permissions.clear_folder": {
+   "op": "permissions.folders_clear",
+   "ts": [
+    {}
+   ]
+  },
+  "permissions.clear_open_place": {
+   "op": "permissions.open_place_clear",
+   "kwargs": {
+    "path": "x"
+   },
+   "ts": [
+    {
+     "path": "x"
+    }
+   ]
+  },
+  "permissions.list": {
+   "op": "permissions.list"
+  },
+  "permissions.set": {
+   "op": "permissions.set",
+   "args": [
+    "x",
+    "allow"
+   ]
+  },
+  "permissions.set_folder": {
+   "op": "permissions.folders_set",
+   "args": [
+    "x",
+    "read"
+   ]
+  },
+  "protection.get": {
+   "op": "protection.get"
+  },
+  "protection.set": {
+   "op": "protection.set",
+   "kwargs": {
+    "stopped": true
+   },
+   "ts": [
+    {
+     "stopped": true
+    }
+   ]
+  },
+  "settings.get": {
+   "op": "settings.get"
+  },
+  "settings.set": {
+   "op": "settings.update",
+   "kwargs": {
+    "mode": "audit"
+   },
+   "ts": [
+    {
+     "mode": "audit"
+    }
+   ]
+  },
+  "shields.addition": {
+   "op": "shields.addition",
+   "args": [
+    "x",
+    "n"
+   ]
+  },
+  "shields.additions": {
+   "op": "shields.additions",
+   "args": [
+    "x"
+   ]
+  },
+  "shields.change_addition": {
+   "op": "shields.change_addition",
+   "args": [
+    "x",
+    "n",
+    {}
+   ]
+  },
+  "shields.event": {
+   "op": "shields.event",
+   "args": [
+    "x",
+    "e"
+   ]
+  },
+  "shields.events": {
+   "op": "shields.events",
+   "args": [
+    "x"
+   ]
+  },
+  "shields.files.add": {
+   "op": "shields.files.protect",
+   "args": [
+    "/p"
+   ]
+  },
+  "shields.files.changes": {
+   "op": "shields.files.changes"
+  },
+  "shields.files.list": {
+   "op": "shields.files.protected"
+  },
+  "shields.files.refusals": {
+   "op": "shields.files.refusals"
+  },
+  "shields.files.remove": {
+   "op": "shields.files.unprotect",
+   "args": [
+    "/p"
+   ]
+  },
+  "shields.files.sandbox.get": {
+   "op": "shields.files.sandbox"
+  },
+  "shields.files.sandbox.open": {
+   "op": "shields.files.open",
+   "args": [
+    "cursor"
+   ]
+  },
+  "shields.get": {
+   "op": "shields.get",
+   "args": [
+    "x"
+   ]
+  },
+  "shields.list": {
+   "op": "shields.list"
+  },
+  "shields.network.accept_list_size": {
+   "op": "shields.network.accept_list_size",
+   "args": [
+    "x"
+   ]
+  },
+  "shields.network.address": {
+   "op": "shields.network.address",
+   "args": [
+    "127.0.0.1"
+   ]
+  },
+  "shields.network.blocked": {
+   "op": "shields.network.blocks"
+  },
+  "shields.network.freeze.get": {
+   "op": "shields.network.freeze"
+  },
+  "shields.network.freeze.lift": {
+   "op": "shields.network.unfreeze",
+   "kwargs": {
+    "release_code": "c"
+   },
+   "ts": [
+    {
+     "releaseCode": "c"
+    }
+   ]
+  },
+  "shields.network.freeze.lift_signed": {
+   "op": "shields.network.unfreeze",
+   "args": [
+    "ab"
+   ]
+  },
+  "shields.network.freeze.start": {
+   "op": "shields.network.freeze_machine"
+  },
+  "shields.network.lists": {
+   "op": "shields.network.lists"
+  },
+  "shields.network.overview": {
+   "op": "shields.network.overview"
+  },
+  "shields.network.posture.exposure": {
+   "op": "shields.network.exposure"
+  },
+  "shields.network.posture.fix": {
+   "op": "shields.network.posture_fix",
+   "args": [
+    "f"
+   ]
+  },
+  "shields.network.posture.get": {
+   "op": "shields.network.posture"
+  },
+  "shields.network.posture.refresh": {
+   "op": "shields.network.posture_refresh"
+  },
+  "shields.network.posture.set_tamper_guard": {
+   "op": "shields.network.tamper_guard",
+   "kwargs": {
+    "on": true
+   },
+   "ts": [
+    {
+     "on": true
+    }
+   ]
+  },
+  "shields.network.remote.block": {
+   "op": "shields.network.block_address",
+   "args": [
+    "127.0.0.2"
+   ]
+  },
+  "shields.network.remote.end_session": {
+   "op": "shields.network.end_session",
+   "args": [
+    "s"
+   ]
+  },
+  "shields.network.remote.get": {
+   "op": "shields.network.remote"
+  },
+  "shields.network.remote.set": {
+   "op": "shields.network.remote_settings",
+   "kwargs": {
+    "lock": true
+   },
+   "ts": [
+    {
+     "lock": true
+    }
+   ]
+  },
+  "shields.network.remote.unblock": {
+   "op": "shields.network.unblock",
+   "args": [
+    "127.0.0.2"
+   ]
+  },
+  "shields.network.ssh.approve": {
+   "op": "shields.network.approve_key",
+   "args": [
+    "fp"
+   ]
+  },
+  "shields.network.ssh.get": {
+   "op": "shields.network.ssh"
+  },
+  "shields.network.ssh.remove": {
+   "op": "shields.network.remove_key",
+   "args": [
+    "u",
+    "fp"
+   ]
+  },
+  "shields.network.ssh.set": {
+   "op": "shields.network.ssh_settings",
+   "kwargs": {
+    "level": "keys"
+   },
+   "ts": [
+    {
+     "level": "keys"
+    }
+   ]
+  },
+  "shields.network.ssh.unapprove": {
+   "op": "shields.network.unapprove_key",
+   "args": [
+    "fp"
+   ]
+  },
+  "shields.network.system": {
+   "op": "shields.network.system"
+  },
+  "shields.network.traffic": {
+   "op": "shields.network.traffic"
+  },
+  "shields.set_settings": {
+   "op": "shields.update_settings",
+   "args": [
+    "x"
+   ],
+   "kwargs": {
+    "enabled": true
+   },
+   "ts": [
+    "x",
+    {
+     "enabled": true
+    }
+   ]
+  },
+  "shields.settings": {
+   "op": "shields.settings",
+   "args": [
+    "x"
+   ]
+  },
+  "threats.accept_listing": {
+   "op": "threats.accept_listing"
+  },
+  "threats.browse": {
+   "op": "threats.browse"
+  },
+  "threats.community": {
+   "op": "threats.community"
+  },
+  "threats.lookup": {
+   "op": "threats.lookup",
+   "args": [
+    "x"
+   ]
+  },
+  "threats.rule": {
+   "op": "threats.rule",
+   "args": [
+    "x"
+   ]
+  },
+  "threats.status": {
+   "op": "threats.status"
+  },
+  "threats.sync": {
+   "op": "threats.sync"
+  }
+ }
+}

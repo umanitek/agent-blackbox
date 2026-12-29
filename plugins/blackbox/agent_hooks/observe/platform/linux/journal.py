@@ -163,7 +163,7 @@ def _journal_page(tag: str, cursor_file: str, seconds: float) -> list[dict[str, 
     if done.returncode != 0:
         return None
     marks = []
-    for line in done.stdout.splitlines():
+    for line in done.stdout.split("\n"):   # an entry's text may hold every other line break
         try:
             entry = json.loads(line)
         except ValueError:

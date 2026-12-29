@@ -136,6 +136,7 @@ def test_unix_installer_creates_global_blackbox_launcher(tmp_path: Path) -> None
     command = f"""
 ok() {{ :; }}
 warn() {{ :; }}
+entry_check_command() {{ :; }}   # its own tests: test_blackbox_start_without_the_entry.py
 install_blackbox_shim() {{
 {shim_body}
 }}
@@ -189,6 +190,7 @@ def test_unix_installer_does_not_replace_unmanaged_blackbox_command(tmp_path: Pa
     command = f"""
 ok() {{ :; }}
 warn() {{ :; }}
+entry_check_command() {{ :; }}   # its own tests: test_blackbox_start_without_the_entry.py
 install_blackbox_shim() {{
 {shim_body}
 }}
@@ -323,7 +325,7 @@ def test_unix_installer_uses_a_real_session_boundary_for_dashboard() -> None:
 
 
 def test_unix_installer_hands_the_first_sync_to_the_dashboard() -> None:
-    """The install does not wait for the ~30-minute first sync (Amos, 2026-10-17): a slow
+    """The install does not wait for the ~30-minute first sync (product decision, 2026-10-17): a slow
     network must not fail — and, all or nothing, roll back — a working install. The
     dashboard's own sync worker runs the same controlled sync."""
     # What the function runs, without its comments (which may name the step that follows it).
@@ -886,7 +888,8 @@ def test_dkg_config_writer_supports_oxigraph_fallback_without_losing_blazegraph_
     assert completed.stdout.strip() == "switched"
     assert json.loads((home / "config.json.pre-oxigraph-server").read_text()) == previous
     assert (home / ".blackbox-store-reset-pending").read_text() == "oxigraph-server\n"
-    assert json.loads(config.read_text())["store"] == {"backend": "oxigraph-server"}
+    assert json.loads(config.read_text())["store"] == {
+        "backend": "oxigraph-server", "options": {"walRestartThresholdBytes": 2147483648}}
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash is unavailable")
@@ -926,6 +929,7 @@ step() {{ :; }}
 warn() {{ :; }}
 err() {{ printf '%s\\n' "$*"; }}
 dkg_manual_hint() {{ :; }}
+node_settings_are_readable() {{ return 0; }}
 prepare_blackbox_dkg_process_environment() {{ return 0; }}
 install_blackbox_dkg_package() {{ return 0; }}
 migrate_legacy_blackbox_dkg_home() {{ return 0; }}
@@ -1219,7 +1223,7 @@ def test_installers_offer_both_store_backends_and_actionable_docker_setup() -> N
     assert "brew install --cask docker && open -a Docker" in unix
     assert "Docker.DockerDesktop" in windows
     assert "docker info" in unix and "docker info" in windows
-    assert "Continue with Oxigraph? [Y/n]" in unix   # yes by default (Amos, 2026-10-17)
+    assert "Continue with Oxigraph? [Y/n]" in unix   # yes by default (product decision, 2026-10-17)
     assert "Continue with Oxigraph? [Y/n]" in windows   # Windows parity (KI-436)
     assert "confirm_oxigraph_fallback" in unix
     assert "Confirm-OxigraphFallback" in windows
@@ -1245,7 +1249,7 @@ confirm_oxigraph_fallback "Docker unavailable"
         check=False,
     )
 
-    # No terminal (an agent, a script): Oxigraph is chosen, never a dead end (Amos, 2026-10-17).
+    # No terminal (an agent, a script): Oxigraph is chosen, never a dead end (product decision, 2026-10-17).
     assert completed.returncode == 0
     assert "No terminal to ask" in completed.stdout
     assert "Device not configured" not in completed.stderr
@@ -1461,7 +1465,8 @@ def test_blazegraph_helper_uses_dkg_store_health_check(tmp_path: Path) -> None:
     assert "store unreachable: http://broken/sparql: HTTP 500" in failed.stderr
 
 
-def test_dkg_config_writer_recovers_invalid_utf8(tmp_path: Path) -> None:
+def test_dkg_config_writer_leaves_settings_it_can_not_read(tmp_path: Path) -> None:
+    """It used to start over with defaults, which lost the node's name, relays and store choice (BB-INSTALL-007)."""
     home = tmp_path / "dkg"
     home.mkdir()
     config = home / "config.json"
@@ -1480,14 +1485,13 @@ def test_dkg_config_writer_recovers_invalid_utf8(tmp_path: Path) -> None:
             "true",
             "umanitek/blackbox-threats-staging",
         ],
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
 
-    assert completed.stdout.strip() == "changed"
-    recovered = json.loads(config.read_text(encoding="utf-8"))
-    assert "contextGraphs" not in recovered
+    assert completed.returncode != 0 and "was not changed" in completed.stderr
+    assert config.read_bytes() == b"\xff\xfeinvalid"
 
 
 def test_installers_use_native_dkg_membership_without_sync_overrides() -> None:
@@ -1670,12 +1674,15 @@ def test_unix_legacy_dkg_state_moves_into_project_without_losing_identity(
     target.parent.mkdir(parents=True)
     (legacy / "config.json").write_text('{"apiPort":9320}\n', encoding="utf-8")
     (legacy / "agent-key.bin").write_bytes(b"preserved-peer-identity")
+    (tmp_path / "venv" / "bin").mkdir(parents=True)
+    (tmp_path / "venv" / "bin" / "python").symlink_to(sys.executable)
     from tests.plugins._blackbox_installer_shell import functions_with_callees
     command = f"""
 {functions_with_callees(INSTALL_SH.read_text(encoding="utf-8"), ["migrate_legacy_blackbox_dkg_home"], provided={"warn", "step", "ok"})}
 warn() {{ :; }}
 step() {{ :; }}
 ok() {{ :; }}
+VENV_DIR={shlex.quote(str(tmp_path / 'venv'))}
 HOME={shlex.quote(str(home))}
 BLACKBOX_DKG_HOME={shlex.quote(str(target))}
 BLACKBOX_INSTALL_INCOMPLETE=false
@@ -1794,6 +1801,7 @@ ok() {{ :; }}
 step() {{ :; }}
 warn() {{ :; }}
 dkg_manual_hint() {{ printf 'manual-hint\n'; }}
+node_settings_are_readable() {{ return 0; }}
 install_blackbox_dkg_package() {{ return 1; }}
 check_blackbox_dkg_port() {{ : > {shlex.quote(str(continued))}; return 0; }}
 install_dkg() {{

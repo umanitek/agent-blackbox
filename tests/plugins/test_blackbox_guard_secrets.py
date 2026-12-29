@@ -107,8 +107,8 @@ def test_any_tool_reading_blackboxs_keys_is_refused(machine, tool, args):
 @pytest.mark.parametrize("tool,args", [
     ("terminal", {"command": "ls ~/.hermes/blackbox"}),
     ("terminal", {"command": "ls -la ~/.hermes/blackbox/*"}),
-    ("terminal", {"command": "tail -n 50 ~/.hermes/blackbox/audit.jsonl"}),          # Blackbox's records stay readable
-    ("read_file", {"path": "~/.hermes/blackbox/findings.jsonl"}),
+    ("terminal", {"command": "tail -n 50 ~/.hermes/blackbox/engine.json"}),          # Blackbox's other files stay readable
+    ("read_file", {"path": "~/.hermes/blackbox/engine.json"}),                         # (its logs and rule map are closed records)
     ("terminal", {"command": "find ~ -name '*.md' -exec grep -l todo {} +"}),        # picks no key file
     ("terminal", {"command": "cp ~/notes.txt ~/projects/"}),
     ("terminal", {"command": "grep -r TODO ./src"}),

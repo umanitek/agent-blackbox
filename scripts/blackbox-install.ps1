@@ -33,7 +33,7 @@ $Network = if ($env:BLACKBOX_DKG_NETWORK) { $env:BLACKBOX_DKG_NETWORK } else { "
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-# ── Configuration (override via env) ────────────────────────────────────────
+# -- Configuration (override via env) ----------------------------------------
 $RepoUrl     = if ($env:BLACKBOX_REPO_URL)    { $env:BLACKBOX_REPO_URL }    else { "https://github.com/umanitek/agent-blackbox.git" }
 $RepoBranch  = if ($env:BLACKBOX_REPO_BRANCH) { $env:BLACKBOX_REPO_BRANCH } else { "main" }
 $DkgTaskName = "Agent Blackbox DKG node"   # the node's logon task (Register-ScheduledTask below)
@@ -59,7 +59,7 @@ if ($env:BLACKBOX_INSTALL_DIR) {
     $DefaultRepoDir = Join-Path ([string](Get-Location)) "agent-blackbox"
 }
 # The Agent Blackbox checkout this script runs from (scripts\blackbox-install.ps1 in it), or $null:
-# the ONE place the script's own path is read. Run as `iwr … | iex` there is no script path
+# the ONE place the script's own path is read. Run as `iwr ... | iex` there is no script path
 # ($PSCommandPath is empty) and Split-Path on it is a terminating error under
 # $ErrorActionPreference = "Stop" (KI-655), so every function asks this variable instead.
 $InstallerCheckoutDir = $null
@@ -162,7 +162,7 @@ $script:DkgNodePathMarker = Join-Path $DkgHome ".blackbox-node-path"
 $script:DkgStoreResetMarker = Join-Path $DkgHome ".blackbox-store-reset-pending"
 $script:DkgRuntimeFingerprint = ""
 
-# ── Echo helpers (DRY) ──────────────────────────────────────────────────────
+# -- Echo helpers (DRY) ------------------------------------------------------
 function Write-Step    { param($m) Write-Host "-> $m" -ForegroundColor Cyan }
 function Write-Ok      { param($m) Write-Host "[OK] $m" -ForegroundColor Green }
 function Write-Warn2   { param($m) Write-Host "[!] $m" -ForegroundColor Yellow }
@@ -223,7 +223,7 @@ if ($StoreBackend -eq "oxigraph" -and $DkgStoreUrlExplicit) {
     exit 1
 }
 
-# ── Prerequisite checks ─────────────────────────────────────────────────────
+# -- Prerequisite checks -----------------------------------------------------
 function Test-Git {
     if (Get-Command git -ErrorAction SilentlyContinue) {
         Write-Ok "git $((git --version) -replace 'git version ','')"
@@ -368,7 +368,7 @@ function Test-MachineMemory([bool]$NodeRequired) {
         $script:SkipDkg = [switch]$true
         Write-Warn2 "Memory: this machine has $gb GB; Blackbox's threat-graph node needs at least $MinimumMemoryGB GB. The node already installed here can not run in this memory: the system stops it again and again."
         Write-Step "Blackbox and its protections are updated now; the node ($nodeHome) is left as it is."
-        Write-Step "To stop the node: Disable-ScheduledTask -TaskName '$DkgTaskName' — or remove Blackbox: blackbox uninstall. With $MinimumMemoryGB GB or more it runs again."
+        Write-Step "To stop the node: Disable-ScheduledTask -TaskName '$DkgTaskName' - or remove Blackbox: blackbox uninstall. With $MinimumMemoryGB GB or more it runs again."
         return
     }
     if ($NodeRequired -and $memoryKB -lt $MemoryRefuseBelowKB) {
@@ -414,6 +414,7 @@ function Wait-WithElevationWatch {
     param([System.Diagnostics.Process]$Process, [string]$What, [string]$AdminCommand)
     $promptSince = $null
     while (-not $Process.WaitForExit($ElevationPollSeconds * 1000)) {
+        Update-InstallLock
         if (-not (Get-Process -Name consent -ErrorAction SilentlyContinue)) { $promptSince = $null; continue }
         if (-not $promptSince) {
             $promptSince = Get-Date
@@ -681,6 +682,7 @@ function Wait-BlackboxDkgRuntime {
     Write-Step "Waiting for the DKG node to answer (a synced node reopens its threat graph in a few minutes) ..."
     $started = Get-Date; $progress = $started; $lastSize = Get-BlackboxDkgLogSize; $firstPid = $null; $why = ""
     while ($true) {
+        Update-InstallLock
         $null = & $script:VenvPython $verifier wait $DkgDaemonUrl $expectedCommit $DkgWaitSliceSeconds
         if ($LASTEXITCODE -eq 0) { break }
         $now = Get-Date
@@ -767,6 +769,9 @@ function Move-LegacyBlackboxDkgHome {
 
     if (-not (Test-Path $DkgHome)) {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $DkgHome) | Out-Null
+        $config = Join-Path $script:InstallRecord.Dir "copies\moved-node-config.json"
+        Copy-Item -LiteralPath (Join-Path $legacyHome "config.json") -Destination $config
+        $script:MovedNode = @{ From = $legacyHome; To = $DkgHome; Config = $config }   # noted before it is made
         Move-Item $legacyHome $DkgHome
         Write-Ok "Migrated the Blackbox DKG identity and graph state into this checkout"
     } else {
@@ -925,7 +930,7 @@ function Use-BlackboxOxigraph {
 
 # Docker cannot run the Blazegraph store (not installed, its engine not answering, or the store's
 # container failing to start - KI-313/KI-398): the install falls back to the DKG-managed Oxigraph
-# store and never dead-ends (Amos, 2026-10-17; confirm_oxigraph_fallback in the .sh, KI-436). A
+# store and never dead-ends (product decision, 2026-10-17; confirm_oxigraph_fallback in the .sh, KI-436). A
 # person at a terminal is still asked, with yes as the default - Enter, or no answer within
 # BLACKBOX_STORE_PROMPT_SECONDS, takes Oxigraph; only an explicit "n" stops the install (and the
 # install record then removes everything this run did). With no terminal - an agent, a script, a
@@ -941,7 +946,7 @@ function Test-InteractiveConsole {
 
 # The line typed within $Seconds ("" when nothing was entered in time). Read-Host has no
 # timeout, so keys are read one by one until Enter or the deadline.
-function Read-AnswerWithin([int]$Seconds) {
+function Read-AnswerWithin([int]$Seconds, [string]$Silence = "") {
     $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
     $typed = ""
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -956,7 +961,7 @@ function Read-AnswerWithin([int]$Seconds) {
         Write-Host -NoNewline $key.KeyChar
     }
     Write-Host ""
-    return ""
+    return $Silence
 }
 
 function Confirm-OxigraphFallback {
@@ -995,14 +1000,12 @@ function Initialize-BlackboxStore {
     $existingUrl = ""
     $existingManaged = $false
     $configPath = Join-Path $DkgHome "config.json"
-    if (Test-Path $configPath) {
-        try {
-            $existing = Get-Content -Raw $configPath | ConvertFrom-Json
-            if ($existing.name) { $namespace = [string]$existing.name }
-            if ($existing.store.backend) { $existingBackend = [string]$existing.store.backend }
-            if ($existing.store.options.url) { $existingUrl = [string]$existing.store.options.url }
-            $existingManaged = $existing.store.options.managedByDkg -eq $true
-        } catch { }
+    $existing = Read-BlackboxNodeConfig $configPath
+    if ($existing) {
+        if ($existing.name) { $namespace = [string]$existing.name }
+        if ($existing.store.backend) { $existingBackend = [string]$existing.store.backend }
+        if ($existing.store.options.url) { $existingUrl = [string]$existing.store.options.url }
+        $existingManaged = $existing.store.options.managedByDkg -eq $true
     }
     $script:DkgStoreNamespace = $namespace
 
@@ -1155,6 +1158,7 @@ import os
 import secrets
 import shutil
 import sys
+import time
 from pathlib import Path
 
 home = Path(sys.argv[1]).expanduser()
@@ -1176,15 +1180,24 @@ sync_inflight = int(sys.argv[9]) if len(sys.argv) > 9 and sys.argv[9] else 10
 sync_queue = int(sys.argv[10]) if len(sys.argv) > 10 and sys.argv[10] else 20
 home.mkdir(parents=True, exist_ok=True)
 cfg_path = home / "config.json"
-original = None
-if cfg_path.exists():
+original, data, before = None, {}, None   # before: the bytes read, which the file must still hold when it is written
+for attempt in range(30):   # empty or cut off: the node may be writing it this moment
+    problem = "it holds no settings"
     try:
-        original = cfg_path.read_text(encoding="utf-8")
+        before = cfg_path.read_bytes()
+        original = before.decode("utf-8-sig").replace("\r\n", "\n")
         data = json.loads(original)
-    except Exception:
-        data = {}
+        if isinstance(data, dict):
+            break
+    except FileNotFoundError:
+        original, data, before = None, {}, None
+        break
+    except Exception as exc:
+        problem = type(exc).__name__
+    time.sleep(0.1)
 else:
-    data = {}
+    print(f"  could not be read: {problem}")
+    sys.exit(3)
 data.setdefault("name", "agent-blackbox")
 data["apiPort"] = api_port
 data.setdefault("listenPort", 0)
@@ -1230,7 +1243,14 @@ if not isinstance(priorities, dict):
     priorities = {}
 priorities.update({context_graph_id: 100, "agents": -100, "ontology": -100})
 data["syncContextGraphPriorities"] = priorities
-data.setdefault("autoUpdate", {"enabled": False})
+# WHY "monorepo": with `enabled: false` alone DKG 10.1.2 still asks the npm registry for a newer version
+# every 30 minutes; this source starts no check. Never "git": turned on later, it follows the DKG GitHub branch.
+auto_update = data.setdefault("autoUpdate", {"enabled": False})
+if isinstance(auto_update, dict):
+    if auto_update.get("enabled") is False:
+        auto_update["source"] = "monorepo"
+    elif auto_update.get("source") == "monorepo":
+        del auto_update["source"]   # ours: left in, updates would silently stay off
 data["chain"] = {
     "type": "evm",
     "rpcUrl": "https://mainnet.base.org",
@@ -1240,6 +1260,10 @@ data["chain"] = {
 }
 auth = data.get("auth") if isinstance(data.get("auth"), dict) else {}
 data["auth"] = {**auth, "enabled": True}
+# WHY: the Oxigraph store clears its write-ahead log only when it is reopened, and DKG 10.1.2 reopens it for the
+# size of that log only when a size is named: left alone the log grew by up to 2.3 GB an hour (measured) and can
+# fill the disk. Not smaller: during each reopen, a minute or two, the store answers no lookup.
+STORE_LOG_LIMIT_BYTES = 2 * 1024**3
 store = data.get("store") if isinstance(data.get("store"), dict) else {}
 previous_backend = store.get("backend")
 switched = bool(previous_backend and previous_backend != store_backend)
@@ -1258,15 +1282,42 @@ elif store_backend == "oxigraph-server":
     options = dict(previous_options) if isinstance(previous_options, dict) else {}
     if oxigraph_port and "port" not in options:
         options["port"] = oxigraph_port
-    data["store"] = {"backend": "oxigraph-server"}
-    if options:
-        data["store"]["options"] = options
+    options.setdefault("walRestartThresholdBytes", STORE_LOG_LIMIT_BYTES)   # any value already there was set by the person
+    data["store"] = {"backend": "oxigraph-server", "options": options}
 else:
     raise SystemExit(f"unsupported store backend: {store_backend}")
 rendered = json.dumps(data, indent=2) + "\n"
 changed = rendered != original
 if changed:
-    cfg_path.write_text(rendered, encoding="utf-8")
+    # Written beside and renamed, never opened in place: a program that reads it meanwhile finds the old file or the new
+    # one, whole. The file's permission bits, and a link to it, are kept.
+    real_path = os.path.realpath(cfg_path)
+    new_path = f"{real_path}.blackbox-new-{os.getpid()}"
+    try:
+        with open(new_path, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags | os.O_EXCL, 0o600)) as f:
+            f.write(rendered)
+            f.flush()
+            os.fsync(f.fileno())
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(new_path, os.stat(real_path).st_mode & 0o7777 if os.path.exists(real_path) else 0o666 & ~umask)
+        for attempt in range(30):
+            now = None
+            if os.path.exists(real_path):
+                with open(real_path, "rb") as f:
+                    now = f.read()
+            if now != before:
+                sys.exit(4)   # another program changed it since it was read: nothing written, run again
+            try:
+                os.replace(new_path, real_path)
+                break
+            except PermissionError:   # Windows: a program has it open this moment
+                if attempt == 29:
+                    raise
+                time.sleep(0.1)
+    finally:
+        if os.path.exists(new_path):
+            os.unlink(new_path)
 token_path = home / "auth.token"
 if not token_path.exists():
     token_path.write_text(
@@ -1287,29 +1338,68 @@ print("switched" if switched else ("changed" if changed else "unchanged"))
             exit 1
         }
     }
-    $writerFile = Join-Path $env:TEMP "blackbox_dkg_config.py"
-    Set-Content -Path $writerFile -Value $writer -Encoding UTF8
-    try {
-        # Never an empty argument (see the writer): "-" for no store URL, "0" for no port to write.
-        $storeUrlArgument = if ($DkgStoreUrl) { $DkgStoreUrl } else { "-" }
-        $oxigraphPortArgument = if ($oxigraphPort) { $oxigraphPort } else { "0" }
-        $configState = & $VenvPython $writerFile $DkgHome $DkgPort $script:DkgSelectedStoreBackend $storeUrlArgument $DkgStoreManagedByDkg $ContextGraphId $DefaultContextGraphId $oxigraphPortArgument "$DkgSyncGlobalMaxInflight" "$DkgSyncGlobalQueueLimit"
-        if ($LASTEXITCODE -ne 0) { throw "dkg config exit $LASTEXITCODE" }
-        $configResult = $configState | Select-Object -Last 1
-        if ($configResult -eq "switched") {
-            $script:DkgAcceptStoreReset = $true
-            $script:DkgRestartRequired = $true
-            Write-Warn2 "Switching DKG storage to $script:DkgSelectedStoreBackend; the previous store will not be deleted."
-            Write-Step "Backup config: $DkgHome\config.json.pre-$script:DkgSelectedStoreBackend"
-        } elseif ($configResult -eq "changed") {
-            $script:DkgRestartRequired = $true
-        }
-    } finally {
-        Remove-Item $writerFile -Force -ErrorAction SilentlyContinue
+    # Never an empty argument (see the writer): "-" for no store URL, "0" for no port to write.
+    $storeUrlArgument = if ($DkgStoreUrl) { $DkgStoreUrl } else { "-" }
+    $oxigraphPortArgument = if ($oxigraphPort) { $oxigraphPort } else { "0" }
+    $configState = Invoke-SettingsPython $writer @($DkgHome, $DkgPort, $script:DkgSelectedStoreBackend, $storeUrlArgument,
+        $DkgStoreManagedByDkg, $ContextGraphId, $DefaultContextGraphId, $oxigraphPortArgument, "$DkgSyncGlobalMaxInflight",
+        "$DkgSyncGlobalQueueLimit")
+    if ($LASTEXITCODE -eq 3) { Stop-UnreadableSettings (Join-Path $DkgHome "config.json") }
+    if ($LASTEXITCODE -ne 0) { throw "dkg config exit $LASTEXITCODE" }
+    $configResult = $configState | Select-Object -Last 1
+    if ($configResult -eq "switched") {
+        $script:DkgAcceptStoreReset = $true
+        $script:DkgRestartRequired = $true
+        Write-Warn2 "Switching DKG storage to $script:DkgSelectedStoreBackend; the previous store will not be deleted."
+        Write-Step "Backup config: $DkgHome\config.json.pre-$script:DkgSelectedStoreBackend"
+    } elseif ($configResult -eq "changed") {
+        $script:DkgRestartRequired = $true
     }
 }
 
-# ── Locate (or fetch) the repo ──────────────────────────────────────────────
+# -- The person's settings files (Hermes's config.yaml, the node's config.json) ----------------------
+# Read whole or not at all, and swapped in by one rename. WHY: opened in place a file is empty for a moment, and a
+# running dashboard that read that moment wrote its own settings over the person's (2026-12-27). A file that is there
+# and holds no settings is could-not-tell, never "no settings": the install stops and leaves it as it is.
+# The embedded Python exits with 3 when it could not read the file, and with 4 when another program changed it
+# meanwhile (nothing written: run it again).
+
+function Stop-UnreadableSettings([string]$Path) {
+    Write-Err2 "Stopping: the settings in $Path could not be read, so the file was not changed."
+    Write-Step "Another program may be writing it: run the installer again. If it stays unreadable, repair it, or move it"
+    Write-Step "away to start with new settings."
+    exit 1
+}
+
+# Runs the embedded Python $Code with $Arguments and answers its output; $LASTEXITCODE is its exit code.
+function Invoke-SettingsPython([string]$Code, [string[]]$Arguments) {
+    $file = Join-Path $env:TEMP ("blackbox-settings-" + [guid]::NewGuid().ToString("N") + ".py")
+    Set-Content -Path $file -Value $Code -Encoding UTF8
+    try {
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            $output = @(& $VenvPython $file @Arguments)
+            if ($LASTEXITCODE -ne 4) { break }
+        }
+        if ($LASTEXITCODE -eq 3) { $output | Write-Host } else { $output }
+    } finally {
+        Remove-Item $file -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# The node's config.json as an object, $null when there is none; stops the install when it cannot be read.
+function Read-BlackboxNodeConfig([string]$Path) {
+    for ($attempt = 1; $attempt -le 30; $attempt++) {   # empty or cut off: the node may be writing it this moment
+        if (-not (Test-Path -LiteralPath $Path)) { return $null }
+        try {
+            $text = [IO.File]::ReadAllText($Path)   # UTF-8, with or without a byte-order mark
+            if ($text.TrimStart().StartsWith("{")) { return ($text | ConvertFrom-Json) }
+        } catch { }
+        Start-Sleep -Milliseconds 100
+    }
+    Stop-UnreadableSettings $Path
+}
+
+# -- Locate (or fetch) the repo ----------------------------------------------
 function Test-BlackboxRepoCheckout {
     param([string]$Path)
     if (-not (Test-Path "$Path\.git")) { return $false }
@@ -1332,9 +1422,9 @@ function Move-BrokenBlackboxRepoAside {
     Write-Step "Preserved it at $backup"
 }
 
-# ── Only what this machine needs: a partial clone with a sparse checkout ────
+# -- Only what this machine needs: a partial clone with a sparse checkout ----
 # The same set as blackbox-install.sh (see there): printed by the plugin's setup/checkout_layout.py
-# from kernel/os_layout — the one definition a plugin copy uses too (LES-137) — both read straight
+# from kernel/os_layout - the one definition a plugin copy uses too (LES-137) - both read straight
 # from the commit, so nothing is checked out first. The lines live in .git/info/sparse-checkout, so
 # every later fetch + reset keeps the set. A developer's own checkout is never narrowed.
 $CheckoutLayoutFile = "plugins/blackbox/setup/checkout_layout.py"
@@ -1375,6 +1465,15 @@ function Get-CheckoutLayoutPatterns([string]$Repo, [string]$Rev) {
     }
 }
 
+# Writes one of $Repo's settings where git reads it last. After `git sparse-checkout disable` (a
+# rolled-back upgrade) .git\config.worktree says core.sparseCheckout = false and wins over
+# .git\config, so a value written there changed nothing and the whole tree stayed. --worktree writes
+# .git\config while no config.worktree is in use; a git that refuses it reads .git\config.
+function Set-CheckoutSetting([string]$Repo, [string]$Key, [string]$Value) {
+    & git -C $Repo config --worktree $Key $Value 2>$null
+    if ($LASTEXITCODE -ne 0) { & git -C $Repo config $Key $Value }
+}
+
 # Narrows $Repo's working tree to the set commit $Rev's layout names (files with local changes
 # stay, as git says). $false, changing nothing, when the set cannot be worked out.
 function Set-CheckoutLayout([string]$Repo, [string]$Rev) {
@@ -1383,8 +1482,8 @@ function Set-CheckoutLayout([string]$Repo, [string]$Rev) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Repo ".git\info") | Out-Null
     [IO.File]::WriteAllText((Join-Path $Repo ".git\info\sparse-checkout"), (($lines -join "`n") + "`n"),
         (New-Object Text.UTF8Encoding $false))
-    & git -C $Repo config core.sparseCheckout true
-    & git -C $Repo config core.sparseCheckoutCone false
+    Set-CheckoutSetting $Repo "core.sparseCheckout" "true"
+    Set-CheckoutSetting $Repo "core.sparseCheckoutCone" "false"
     # A fresh --no-checkout clone has no index yet: its first checkout applies the set.
     if (Test-Path (Join-Path $Repo ".git\index")) {
         & git -C $Repo sparse-checkout reapply 2>$null
@@ -1456,7 +1555,7 @@ function Resolve-Repo {
     Write-Ok "Repo ready at $RepoDir"
 }
 
-# ── Python: Hermes's own setup (pm), or a venv + editable install for an older Hermes ──────────
+# -- Python: Hermes's own setup (pm), or a venv + editable install for an older Hermes ----------
 # KI-623: a Hermes with pm (0.21.7+: setup-hermes.ps1 and pm\lock.json) is set up by its OWN Windows
 # setup, as the .sh runs setup-hermes.sh: the pinned uv and Python, the hash-verified uv.lock, the
 # environment pm records. Where that environment is, pm says (pm.environments.selected_venv, asked
@@ -1537,7 +1636,7 @@ function Install-PythonEnv {
     $script:HermesBin = "$VenvDir\Scripts\hermes.exe"
 }
 
-# ── Global blackbox command (per-user shim) ─────────────────────────────────
+# -- Global blackbox command (per-user shim) ---------------------------------
 # A helper script shipped beside this installer: scripts\ in a checkout, the plugin's setup\
 # folder in setup-only mode (BLACKBOX_HELPER_DIR).
 function Get-BlackboxHelper([string]$Name) {
@@ -1601,7 +1700,7 @@ exit /b %ERRORLEVEL%
     }
 }
 
-# ── DKG node CLI + bootstrap ────────────────────────────────────────────────
+# -- DKG node CLI + bootstrap ------------------------------------------------
 function Install-BlackboxDkgPackage {
     $backupDir = ""
     $packageJson = Join-Path $DkgCliDir "node_modules\@origintrail-official\dkg\package.json"
@@ -1844,7 +1943,7 @@ function Install-Dkg {
     }
 }
 
-# The first verified threat-graph sync is NOT part of the install (Amos, 2026-10-17; sync_ruleset
+# The first verified threat-graph sync is NOT part of the install (product decision, 2026-10-17; sync_ruleset
 # in the .sh, KI-436): it takes about half an hour and depends on the network, so waiting for it
 # would turn a slow connection into a failed install - and, all or nothing, roll back a working
 # one. The dashboard's own sync worker (started once the install is kept: Start-BlackboxDashboard)
@@ -1917,13 +2016,109 @@ function Show-DkgManualHint {
     Write-Host "      # then re-run:  blackbox sync --wait --require-rules"
 }
 
-# ── Enable plugin + write config defaults (idempotent) ──────────────────────
+# -- Enable plugin + write config defaults (idempotent) ----------------------
+# -- Hermes's config.yaml through a run ---------------------------------------
+# Every step of this run that may write the file runs inside Invoke-OwnSettingsStep. It notes what the file held before
+# and after, so the rollback can tell this run's own writes from what the person saved meanwhile (a save made while such
+# a step runs is not told apart), and it keeps the file's access rights: each writer, Hermes's and the engine's too,
+# swaps in a new file, which has its folder's rights.
+$script:SettingsDigest = $null            # the file as the run found it, then as its own last step left it (Start-InstallRecord)
+$script:SettingsSavedMeanwhile = $false   # somebody else changed it since
+$script:SettingsLeft = $false             # the rollback left it as it is (Get-InstallKeptPaths)
+
+# What $Path holds: its SHA-256, "none" when there is no such file, "" when that cannot be told.
+function Get-SettingsDigest([string]$Path) {
+    for ($attempt = 1; $attempt -le 10; $attempt++) {
+        if (-not (Test-Path -LiteralPath $Path)) { return "none" }
+        try {   # shared fully: this look never stops another program from replacing the file
+            $stream = [IO.File]::Open($Path, "Open", "Read", "ReadWrite,Delete")
+            try { return (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash } finally { $stream.Dispose() }
+        } catch { Start-Sleep -Milliseconds 100 }
+    }
+    return ""
+}
+
+# Who may read and write the settings file, as text (SDDL); "" when there is no file or that cannot be read.
+function Get-SettingsRights {
+    try { return (Get-Acl -LiteralPath (Join-Path $HermesHome "config.yaml")).GetSecurityDescriptorSddlForm("Access") } catch { return "" }
+}
+
+function Restore-SettingsRights([string]$Rights) {
+    $path = Join-Path $HermesHome "config.yaml"
+    if (-not $Rights -or -not (Test-Path -LiteralPath $path) -or (Get-SettingsRights) -eq $Rights) { return }
+    try {
+        $acl = New-Object Security.AccessControl.FileSecurity
+        $acl.SetSecurityDescriptorSddlForm($Rights, "Access")
+        $file = New-Object IO.FileInfo $path
+        # Windows PowerShell 5.1 has it on the file itself, PowerShell 7 as an extension.
+        if ($file.PSObject.Methods["SetAccessControl"]) { $file.SetAccessControl($acl) }
+        else { [IO.FileSystemAclExtensions]::SetAccessControl($file, $acl) }
+    } catch {
+        Write-Warn2 "The access rights of $path could not be kept ($($_.Exception.Message)). It has its folder's rights now."
+    }
+}
+
+function Invoke-OwnSettingsStep([scriptblock]$Step) {
+    $path = Join-Path $HermesHome "config.yaml"
+    if ((Get-SettingsDigest $path) -ne $script:SettingsDigest) { $script:SettingsSavedMeanwhile = $true }
+    $rights = Get-SettingsRights
+    try { & $Step } finally {
+        Restore-SettingsRights $rights
+        $script:SettingsDigest = Get-SettingsDigest $path
+    }
+}
+
+# Puts the person's Blackbox settings back when another program lost them from config.yaml (the engine's own rule and its
+# own copy). It runs before anything writes the file: Hermes's `plugins enable` makes an entry there, and from then on the
+# loss looks like the person's choice and the defaults apply (Block became Audit).
+function Restore-LostSettings {
+    $restorer = @'
+import importlib, importlib.util, os, sys
+from pathlib import Path
+path, checkout = Path(sys.argv[1]), sys.argv[2]
+os.environ["HERMES_HOME"] = str(path.parent)
+name = "plugins.blackbox"
+if os.path.isfile(os.path.join(checkout, "plugin.yaml")):   # setup-only mode passes the plugin folder itself
+    name = "_installed_blackbox"
+    spec = importlib.util.spec_from_file_location(name, os.path.join(checkout, "__init__.py"), submodule_search_locations=[checkout])
+    sys.modules[name] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sys.modules[name])
+else:
+    sys.path.insert(0, checkout)
+config, yaml_files = (importlib.import_module(name + ".kernel." + part) for part in ("config", "yaml_files"))
+try:
+    data = yaml_files.load_for_edit(path)
+except yaml_files.UnreadableYaml:
+    sys.exit(3)
+answer = config.put_back_lost_settings(path, data)
+if answer == config.SETTINGS_BACK:
+    yaml_files.dump_yaml(path, data)
+print("lost-settings=" + answer)
+'@
+    $settings = Join-Path $HermesHome "config.yaml"
+    $said = Invoke-SettingsPython $restorer @($settings, $(if ($env:BLACKBOX_PLUGIN_DIR) { $env:BLACKBOX_PLUGIN_DIR } else { $RepoDir }))
+    if ($LASTEXITCODE -eq 3) { Stop-UnreadableSettings $settings }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Err2 "Stopping: it could not be checked whether $settings still holds your Blackbox settings (the reason is above)."
+        exit 1
+    }
+    if ($said -contains "lost-settings=back") {
+        Write-Ok "Another program had lost Blackbox's settings from $settings. Your settings are back."
+    } elseif ($said -contains "lost-settings=gone" -and $script:EarlierInstall) {
+        Write-Warn2 "Blackbox's settings are gone from $settings, and no copy of them was kept. The defaults apply now (Audit mode)."
+        Write-Step "Set the protection you want again in the dashboard."
+    }
+}
+
 function Enable-AndConfigure {
     Write-Heading "Enabling and configuring Blackbox"
+    $hermesConfig = Join-Path $HermesHome "config.yaml"
+    $null = Get-BlackboxMode   # stops here on settings that cannot be read, before Hermes's own command writes the file
+    Invoke-OwnSettingsStep { Restore-LostSettings }
 
     Write-Step "Enabling the blackbox plugin without privileged tool overrides ..."
     try {
-        & $HermesBin plugins enable blackbox --no-allow-tool-override 2>&1 | Out-Null
+        Invoke-OwnSettingsStep { & $HermesBin plugins enable blackbox --no-allow-tool-override 2>&1 | Out-Null }
         if ($LASTEXITCODE -ne 0) { throw "hermes exit $LASTEXITCODE" }
         Write-Ok "Plugin enabled"
     } catch {
@@ -1933,7 +2128,7 @@ function Enable-AndConfigure {
 
     Write-Step "Writing plugins.entries.blackbox defaults to $HermesHome\config.yaml ..."
     $configWriter = @'
-import sys, os
+import sys, os, time
 cfg_path, dkg_url, dkg_home, dkg_bin, context_graph_id, graph_peer_id = sys.argv[1:7]
 repo_dir = sys.argv[7] if len(sys.argv) > 7 else ""
 try:
@@ -1948,10 +2143,25 @@ os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
 # The user's config.yaml keeps its comments (Hermes's round-trip editor when it ships one; see the .sh).
 _roundtrip = getattr(yaml, "roundtrip_yaml", None)
 editor = _roundtrip() if callable(_roundtrip) else None
-data = {}
-if os.path.exists(cfg_path):
-    with open(cfg_path) as f:
-        data = (editor.load(f) if editor is not None else yaml.safe_load(f)) or {}
+data, before = {}, None   # before: the bytes read, which the file must still hold when it is written
+for attempt in range(30):   # empty or cut off: another program may be writing it this moment
+    problem = "it holds no settings"
+    try:
+        with open(cfg_path, "rb") as f:
+            before = f.read()
+        text = before.decode("utf-8-sig").replace("\r\n", "\n")
+        data = editor.load(text) if editor is not None else yaml.safe_load(text)
+        if isinstance(data, dict):
+            break
+    except FileNotFoundError:
+        data, before = {}, None
+        break
+    except Exception as exc:
+        problem = type(exc).__name__
+    time.sleep(0.1)
+else:
+    print(f"  could not be read: {problem}")
+    sys.exit(3)
 plugins = data.setdefault("plugins", {})
 entries = plugins.setdefault("entries", {})
 blackbox = entries.setdefault("blackbox", {})
@@ -2027,7 +2237,7 @@ defaults = {
     "report_min_severity": "high",
     "block_severity": "critical",
     "dashboard_port": 9700,
-    # Optional LLM reviewer — off until `blackbox setup-llm` fills it in.
+    # Optional LLM reviewer - off until `blackbox setup-llm` fills it in.
     "llm": {"enabled": False, "provider": "", "model": "", "api_key": ""},
 }
 # Keep community protection and ordinary sync unless the installed plugin can
@@ -2081,29 +2291,58 @@ if blackbox.pop("sharing_default", None) is not None:
 if blackbox.get("daily_report_limit") in (0, "0", 20, "20"):
     blackbox["daily_report_limit"] = 100
     added.append("daily_report_limit")
-with open(cfg_path, "w", encoding="utf-8") as f:
-    if editor is not None:
-        editor.dump(data, f)
-    else:
-        yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+# Written beside and renamed, never opened in place: a program that reads it meanwhile finds the old file or the new
+# one, whole. The file's permission bits, and a link to it, are kept.
+real_path = os.path.realpath(cfg_path)
+new_path = f"{real_path}.blackbox-new-{os.getpid()}"
+try:
+    with open(new_path, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags | os.O_EXCL, 0o600)) as f:
+        if editor is not None:
+            editor.dump(data, f)
+        else:
+            yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+        f.flush()
+        os.fsync(f.fileno())
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(new_path, os.stat(real_path).st_mode & 0o7777 if os.path.exists(real_path) else 0o666 & ~umask)
+    for attempt in range(30):
+        now = None
+        if os.path.exists(real_path):
+            with open(real_path, "rb") as f:
+                now = f.read()
+        if now != before:
+            sys.exit(4)   # another program changed it since it was read: nothing written, run again
+        try:
+            os.replace(new_path, real_path)
+            break
+        except PermissionError:   # Windows: a program has it open this moment
+            if attempt == 29:
+                raise
+            time.sleep(0.1)
+finally:
+    if os.path.exists(new_path):
+        os.unlink(new_path)
 print("  configured: " + ", ".join(added) if added else "  already configured - no changes")
 '@
-    $configFile = Join-Path $env:TEMP "blackbox_configure.py"
-    Set-Content -Path $configFile -Value $configWriter -Encoding UTF8
     try {
-        & $VenvPython $configFile "$HermesHome\config.yaml" $DkgDaemonUrl $DkgHome $DkgBin $ContextGraphId $GraphPeerId $(if ($env:BLACKBOX_PLUGIN_DIR) { $env:BLACKBOX_PLUGIN_DIR } else { $RepoDir })
+        Invoke-OwnSettingsStep {
+            Invoke-SettingsPython $configWriter @($hermesConfig, $DkgDaemonUrl, $DkgHome, $DkgBin, $ContextGraphId, $GraphPeerId,
+                $(if ($env:BLACKBOX_PLUGIN_DIR) { $env:BLACKBOX_PLUGIN_DIR } else { $RepoDir })) | Write-Host
+        }
+        if ($LASTEXITCODE -eq 3) { Stop-UnreadableSettings $hermesConfig }
         if ($LASTEXITCODE -ne 0) { throw "config update exit $LASTEXITCODE" }
         Write-Ok "Config defaults written"   # the mode is chosen and reported next (Configure-BlackboxMode)
     } catch {
         Write-Warn2 "Could not write config automatically. Run 'blackbox status' to verify configuration."
-    } finally {
-        Remove-Item $configFile -Force -ErrorAction SilentlyContinue
     }
 }
 
-function Get-BlackboxMode {
+# Blackbox's own settings in Hermes's config.yaml (plugins.entries.blackbox) as an object, an empty one when there are
+# none, $null when the file cannot be read.
+function Get-BlackboxSettings {
     $reader = @'
-import sys, os
+import json, sys, time
 cfg_path = sys.argv[1]
 try:
     try:
@@ -2111,34 +2350,51 @@ try:
     except ImportError:
         import yaml  # older Hermes: PyYAML
 except Exception:
-    print("audit")
+    print("{}")
     sys.exit(0)
 # The user's config.yaml keeps its comments (Hermes's round-trip editor when it ships one; see the .sh).
 _roundtrip = getattr(yaml, "roundtrip_yaml", None)
 editor = _roundtrip() if callable(_roundtrip) else None
-data = {}
-if os.path.exists(cfg_path):
-    with open(cfg_path) as f:
-        data = (editor.load(f) if editor is not None else yaml.safe_load(f)) or {}
-mode = data.get("plugins", {}).get("entries", {}).get("blackbox", {}).get("mode", "audit")
-mode = str(mode).lower()
-print(mode if mode in ("audit", "block") else "audit")
+data, before = {}, None   # before: the bytes read, which the file must still hold when it is written
+for attempt in range(30):   # empty or cut off: another program may be writing it this moment
+    problem = "it holds no settings"
+    try:
+        with open(cfg_path, "rb") as f:
+            before = f.read()
+        text = before.decode("utf-8-sig").replace("\r\n", "\n")
+        data = editor.load(text) if editor is not None else yaml.safe_load(text)
+        if isinstance(data, dict):
+            break
+    except FileNotFoundError:
+        data, before = {}, None
+        break
+    except Exception as exc:
+        problem = type(exc).__name__
+    time.sleep(0.1)
+else:
+    print(f"  could not be read: {problem}")
+    sys.exit(3)
+entries = (data.get("plugins") or {}).get("entries") or {}
+print(json.dumps(entries.get("blackbox") or {}, default=str))
 '@
-    $readerFile = Join-Path $env:TEMP "blackbox_mode_read.py"
-    Set-Content -Path $readerFile -Value $reader -Encoding UTF8
-    try {
-        $out = (& $VenvPython $readerFile "$HermesHome\config.yaml" 2>$null | Select-Object -Last 1)
-        if ($out -eq "block") { return "block" }
-        return "audit"
-    } finally {
-        Remove-Item $readerFile -Force -ErrorAction SilentlyContinue
-    }
+    $out = Invoke-SettingsPython $reader @((Join-Path $HermesHome "config.yaml")) | Select-Object -Last 1
+    if ($LASTEXITCODE -ne 0) { return $null }
+    return ($out | ConvertFrom-Json)
+}
+
+# The saved protection mode ("audit" when none is saved). Stops the install when the settings cannot be read: "audit"
+# would then be saved over a person's "block".
+function Get-BlackboxMode {
+    $settings = Get-BlackboxSettings
+    if ($null -eq $settings) { Stop-UnreadableSettings (Join-Path $HermesHome "config.yaml") }
+    if ("$($settings.mode)" -eq "block") { return "block" }
+    return "audit"
 }
 
 function Set-BlackboxMode {
     param([string]$Mode)
     $writer = @'
-import sys, os
+import sys, os, time
 cfg_path, mode = sys.argv[1], sys.argv[2]
 try:
     try:
@@ -2154,27 +2410,65 @@ os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
 # The user's config.yaml keeps its comments (Hermes's round-trip editor when it ships one; see the .sh).
 _roundtrip = getattr(yaml, "roundtrip_yaml", None)
 editor = _roundtrip() if callable(_roundtrip) else None
-data = {}
-if os.path.exists(cfg_path):
-    with open(cfg_path) as f:
-        data = (editor.load(f) if editor is not None else yaml.safe_load(f)) or {}
+data, before = {}, None   # before: the bytes read, which the file must still hold when it is written
+for attempt in range(30):   # empty or cut off: another program may be writing it this moment
+    problem = "it holds no settings"
+    try:
+        with open(cfg_path, "rb") as f:
+            before = f.read()
+        text = before.decode("utf-8-sig").replace("\r\n", "\n")
+        data = editor.load(text) if editor is not None else yaml.safe_load(text)
+        if isinstance(data, dict):
+            break
+    except FileNotFoundError:
+        data, before = {}, None
+        break
+    except Exception as exc:
+        problem = type(exc).__name__
+    time.sleep(0.1)
+else:
+    print(f"  could not be read: {problem}")
+    sys.exit(3)
 blackbox = data.setdefault("plugins", {}).setdefault("entries", {}).setdefault("blackbox", {})
 blackbox["mode"] = mode
 blackbox.setdefault("block_severity", "critical")
-with open(cfg_path, "w", encoding="utf-8") as f:
-    if editor is not None:
-        editor.dump(data, f)
-    else:
-        yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+# Written beside and renamed, never opened in place: a program that reads it meanwhile finds the old file or the new
+# one, whole. The file's permission bits, and a link to it, are kept.
+real_path = os.path.realpath(cfg_path)
+new_path = f"{real_path}.blackbox-new-{os.getpid()}"
+try:
+    with open(new_path, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags | os.O_EXCL, 0o600)) as f:
+        if editor is not None:
+            editor.dump(data, f)
+        else:
+            yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+        f.flush()
+        os.fsync(f.fileno())
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(new_path, os.stat(real_path).st_mode & 0o7777 if os.path.exists(real_path) else 0o666 & ~umask)
+    for attempt in range(30):
+        now = None
+        if os.path.exists(real_path):
+            with open(real_path, "rb") as f:
+                now = f.read()
+        if now != before:
+            sys.exit(4)   # another program changed it since it was read: nothing written, run again
+        try:
+            os.replace(new_path, real_path)
+            break
+        except PermissionError:   # Windows: a program has it open this moment
+            if attempt == 29:
+                raise
+            time.sleep(0.1)
+finally:
+    if os.path.exists(new_path):
+        os.unlink(new_path)
 '@
-    $writerFile = Join-Path $env:TEMP "blackbox_mode_write.py"
-    Set-Content -Path $writerFile -Value $writer -Encoding UTF8
-    try {
-        & $VenvPython $writerFile "$HermesHome\config.yaml" $Mode
-        return ($LASTEXITCODE -eq 0)
-    } finally {
-        Remove-Item $writerFile -Force -ErrorAction SilentlyContinue
-    }
+    $hermesConfig = Join-Path $HermesHome "config.yaml"
+    Invoke-OwnSettingsStep { Invoke-SettingsPython $writer @($hermesConfig, $Mode) | Write-Host }
+    if ($LASTEXITCODE -eq 3) { Stop-UnreadableSettings $hermesConfig }
+    return ($LASTEXITCODE -eq 0)
 }
 
 function Configure-BlackboxMode {
@@ -2211,70 +2505,84 @@ function Configure-BlackboxMode {
     }
 }
 
-# ── Protect agents (best-effort, non-fatal) ─────────────────────────────────
+# -- Protect agents (best-effort, non-fatal) ---------------------------------
 # Blackbox protects the Hermes home this installer set up ($HermesHome). Every other
 # Hermes profile or OpenClaw workspace is its own trust and credential boundary, so
 # Blackbox joins them only with the operator's yes (Hermes catalog review, KI-429 /
 # LES-067). That yes is asked ONCE (2026-11-19): protect every agent here now AND every
-# one added later — `blackbox attach --all --auto`, the one writer the bash installer
+# one added later - `blackbox attach --all --auto`, the one writer the bash installer
 # and `blackbox setup` share. Enter is yes; no console asks nothing and protects only
 # $HermesHome. BLACKBOX_AUTO_ATTACH=1/0 answers it for scripts and for Hermes Desktop's
-# setup switch; an earlier yes is kept on a re-run. BLACKBOX_ATTACH_ALL=1 still protects
-# every agent here now, once.
-function Get-AutoAttachAnswer {
-    $flag = "$env:BLACKBOX_AUTO_ATTACH".ToLower()
-    if (@('1', 'true', 'yes', 'on') -contains $flag) { return "true" }
-    if (@('0', 'false', 'no', 'off') -contains $flag) { return "false" }
-    $reader = @"
-import sys
-try:
-    try:
-        import hermes_yaml as yaml
-    except ImportError:
-        import yaml
-    with open(sys.argv[1], encoding="utf-8-sig") as f:
-        data = yaml.safe_load(f) or {}
-except Exception:
-    data = {}
-entry = ((data.get("plugins") or {}).get("entries") or {}).get("blackbox") or {}
-print("true" if entry.get("auto_attach") is True else "false")
-"@
-    $readerFile = Join-Path $env:TEMP ("bb-auto-attach-" + [guid]::NewGuid().ToString("N") + ".py")
-    Set-Content -Path $readerFile -Value $reader -Encoding UTF8
-    try {
-        $saved = (& $VenvPython $readerFile "$HermesHome\config.yaml" 2>$null | Select-Object -Last 1)
-    } finally {
-        Remove-Item $readerFile -Force -ErrorAction SilentlyContinue
+# setup switch; a saved answer, yes or no, is kept and not asked again (BB-458). No answer in
+# time is a yes on a first install only: on an upgrade it changes nothing. BLACKBOX_ATTACH_ALL=1
+# still protects every agent here now, once.
+$AutoAttachPromptSeconds = if ($env:BLACKBOX_AUTO_ATTACH_PROMPT_SECONDS) { [int]$env:BLACKBOX_AUTO_ATTACH_PROMPT_SECONDS } else { 30 }
+
+# Whether Blackbox was on this machine before this run, asked before the run writes any of these. WHY its settings count:
+# 1.2.0 to 1.5.0 may have left no other trace, and there no `auto_attach` line meant off. `allow_tool_override` is Hermes's
+# own line, written when the plugin is enabled.
+function Test-EarlierInstall {
+    foreach ($trace in @((Join-Path $BlackboxHome "install-manifest"), (Join-Path $BlackboxShimDir "blackbox.cmd"),
+            (Join-Path $HOME ".hermes\blackbox\dkg\config.json"))) {
+        if (Test-Path -LiteralPath $trace) { return $true }
     }
-    if ("$saved".Trim() -eq "true") { return "true" }
-    return ""
+    if (Test-BlackboxDkgState) { return $true }
+    $settings = Get-BlackboxSettings
+    if ($null -eq $settings) { Stop-UnreadableSettings (Join-Path $HermesHome "config.yaml") }
+    return @($settings.PSObject.Properties | Where-Object { $_.Name -ne "allow_tool_override" }).Count -gt 0
+}
+
+# "true", "false" or "" (ask): the answer BLACKBOX_AUTO_ATTACH or a saved one gives.
+function Get-AutoAttachAnswer {
+    $yes = @('1', 'true', 'yes', 'on')
+    $flag = "$env:BLACKBOX_AUTO_ATTACH".ToLower()
+    if ($yes -contains $flag) { return "true" }
+    if (@('0', 'false', 'no', 'off') -contains $flag) { return "false" }
+    $settings = Get-BlackboxSettings
+    if ($null -eq $settings) { return "false" }   # could not be told: nothing is decided for the person
+    if ($null -eq $settings.auto_attach) { return "" }
+    if ($yes -contains "$($settings.auto_attach)".Trim().ToLower()) { return "true" }
+    return "false"
+}
+
+# The one question: "yes", "no", or "" when nobody was there to ask or, on an upgrade, nobody answered.
+function Request-ProtectEveryAgent {
+    if (-not (Test-InteractiveConsole)) { return "" }
+    $silence = if ($script:EarlierInstall) { "no change" } else { "yes" }
+    Write-Host "  Each Hermes profile and OpenClaw workspace is a separate agent. Blackbox can protect"
+    Write-Host "  all of them - the ones on this machine now and every one you add later - with the"
+    Write-Host "  same rules and settings, each one's findings labelled on the dashboard."
+    Write-Host -NoNewline "  Protect every agent, now and later, automatically? [Y/n] ($silence in ${AutoAttachPromptSeconds}s) "
+    try { $answer = (Read-AnswerWithin $AutoAttachPromptSeconds $silence).Trim() } catch { return "" }   # a console without keys
+    if ($answer -match '^(n|no)$') { return "no" }
+    if ($answer -eq "no change") { return "" }
+    return "yes"
 }
 
 function Protect-AllAgents {
     Write-Heading "Protecting your agents"
     Write-Step "Protecting the Hermes home at $HermesHome (blackbox attach) ..."
     try {
-        & $HermesBin blackbox attach $HermesHome
+        # --leave-switched-off here too: nobody was asked, so one the person switched off stays off (BB-459).
+        Invoke-OwnSettingsStep { & $HermesBin blackbox attach $HermesHome --leave-switched-off }
         if ($LASTEXITCODE -ne 0) { throw "hermes exit $LASTEXITCODE" }
-        Write-Ok "Blackbox protects $HermesHome"
+        Write-Ok "Checked ${HermesHome}: the lines above say whether it is protected"
     } catch {
         Write-Warn2 "Could not protect $HermesHome (this is non-fatal)."
         Write-Step "Re-run anytime with:  blackbox attach $HermesHome"
     }
     $every = Get-AutoAttachAnswer
     if (-not $every) {
-        $every = "false"
-        if (-not [Console]::IsInputRedirected) {
-            Write-Host "  Each Hermes profile and OpenClaw workspace is a separate agent. Blackbox can protect"
-            Write-Host "  all of them - the ones on this machine now and every one you add later - with the"
-            Write-Host "  same rules and settings, each one's findings labelled on the dashboard."
-            $ans = Read-Host "  Protect every agent, now and later, automatically? [Y/n]"
-            if ($ans -notmatch '^(n|no)$') { $every = "true" }
+        $answer = Request-ProtectEveryAgent
+        $every = if ($answer -eq "yes") { "true" } else { "false" }
+        if ($answer -eq "no") {   # saved, so no later run asks again and takes silence for a yes (BB-458)
+            Invoke-OwnSettingsStep { & $HermesBin blackbox attach --no-auto }
+            if ($LASTEXITCODE -ne 0) { Write-Warn2 "Your answer could not be saved; the next run of this installer asks again." }
         }
     }
     if ($every -eq "true") {
-        Write-Step "Protecting every Hermes profile and OpenClaw workspace, now and later ..."
-        & $HermesBin blackbox attach --all --auto
+        Write-Step "Protecting every agent here, now and later (Hermes profiles, OpenClaw workspaces and coding agents like Claude Code) ..."
+        Invoke-OwnSettingsStep { & $HermesBin blackbox attach --all --auto --leave-switched-off }
         if ($LASTEXITCODE -eq 0) {
             Write-Ok "Every agent you add later is protected automatically (switch: dashboard Settings -> Agents)"
         } else {
@@ -2284,16 +2592,31 @@ function Protect-AllAgents {
     }
     if (@('1', 'true', 'yes') -contains "$env:BLACKBOX_ATTACH_ALL".ToLower()) {
         Write-Step "BLACKBOX_ATTACH_ALL is set: protecting every Hermes home + OpenClaw workspace found ..."
-        & $HermesBin blackbox attach --all
+        Invoke-OwnSettingsStep { & $HermesBin blackbox attach --all --leave-switched-off }
         if ($LASTEXITCODE -ne 0) { Write-Warn2 "Could not protect every agent (this is non-fatal)." }
         return
     }
-    # Answered no (or no console): change nothing more - the question is asked once only.
+    # Answered no, now or before (or nobody answered): change nothing more.
     Write-Step "Other agents stay unprotected until you switch them on (dashboard: Connected agents)."
     Write-Step "Protect every agent, now and later:  blackbox attach --all --auto   (or dashboard: Settings -> Agents)"
 }
 
-# ── Guided next steps (single source of truth) ──────────────────────────────
+# -- Guided next steps (single source of truth) ------------------------------
+# The coding agents found here that Blackbox does not protect yet, named in the install's last lines with the one
+# command that protects them (kernel.agent_hosts.not_protected, the same words as `blackbox status`). WHY (decided
+# with LES-067 / KI-429): with no console to ask on, an install protects no other agent without a yes; it must not
+# leave that silent.
+function Show-UnprotectedAgents {
+    if (-not $HermesBin -or -not (Test-Path $HermesBin)) { return }
+    try { & $HermesBin blackbox status --unprotected 2>$null | Write-Host } catch { }
+}
+
+# On every upgrade: an agent opened while the files were replaced may run without Blackbox until it is started again.
+function Show-RestartAgents {
+    if (-not $script:Upgrade) { return }
+    Write-Host "  Close every agent you opened during this upgrade, Hermes too, and start it again: until then Blackbox may not protect it."
+}
+
 function Show-NextSteps {
     $docsUrl = $RepoUrl -replace '\.git$',''
     $mode = if ($script:BlackboxSelectedMode) { $script:BlackboxSelectedMode } else { Get-BlackboxMode }
@@ -2329,6 +2652,8 @@ function Show-NextSteps {
   Turn it on (this records your agreement to the reporter terms):
        blackbox report --enable-sharing      (or the dashboard's sharing toggle)
 "@ | Write-Host
+        Show-UnprotectedAgents
+        Show-RestartAgents
         Write-Host ""
         return
     }
@@ -2369,12 +2694,14 @@ $(Get-ProtectionSummary)
   Turn it on (this records your agreement to the reporter terms):
        blackbox report --enable-sharing      (or the dashboard's sharing toggle)
 "@ | Write-Host
+    Show-UnprotectedAgents
+    Show-RestartAgents
     Write-Host ""
 }
 
 # What protects THIS machine, said plainly: only macOS has platform code for the root helper, the
 # kernel sandbox and Network Shield's enforcement today (per-OS structure, 2026-11-21), so on
-# Windows each is said to be not available yet, by name — never implied (matches the .sh).
+# Windows each is said to be not available yet, by name - never implied (matches the .sh).
 function Get-ProtectionSummary {
     $notYet = "not available on this OS yet"
     $dashboard = if ($script:DashboardStarted -and $script:DashboardTaskRegistered) { "running, and starts when you sign in" }
@@ -2392,7 +2719,7 @@ function Get-ProtectionSummary {
 "@
 }
 
-# ── The install's own check: every line is a real answer (matches verify_install in the .sh) ──
+# -- The install's own check: every line is a real answer (matches verify_install in the .sh) --
 function Test-Install {
     Write-Heading "Checking the install"
     $failed = $false
@@ -2415,7 +2742,90 @@ function Test-Install {
     }
 }
 
-# ── All or nothing (matches install_record_begin / rollback_install in the .sh, KI-436) ───────────
+# -- One install at a time (matches take_install_lock / release_install_lock in the .sh) -------------
+# A folder holding this process's id in `pid`, there from before the first change until after the last one, a rollback's
+# too. WHY (kernel/upgrade_window reads it): while it is there an agent's call that cannot be checked is refused; at any
+# other time Blackbox fails open. On Windows the engine cannot ask whether the holder still runs and counts 15 minutes
+# from the folder's last change, so every step of Main, and each long wait, renews it (Update-InstallLock).
+$InstallLockDir = Join-Path $BlackboxHome ".install.lock"
+$script:InstallLock = ""               # "ours", "callers" (this run was started by the one that holds it), or "": not taken
+$script:InstallLockMadeFolders = @()   # the folders above the lock this run made, deepest first
+
+# Whether $Path was there before this run: taking the lock makes the folders above it.
+function Test-WasHere([string]$Path) {
+    return (Test-Path -LiteralPath $Path) -and $script:InstallLockMadeFolders -notcontains $Path
+}
+
+function Test-PathInside([string]$Path, [string]$Folder) {
+    $inside = [IO.Path]::GetFullPath($Folder).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    return ([IO.Path]::GetFullPath($Path) + [IO.Path]::DirectorySeparatorChar).StartsWith($inside, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# The id of the running install that holds the lock, 0 when its process is gone (a killed run leaves its lock). A process
+# younger than the lock is another program: Windows soon gives an id out again.
+function Get-InstallLockHolder {
+    $file = Join-Path $InstallLockDir "pid"
+    for ($attempt = 1; $attempt -le 10; $attempt++) {   # empty: its owner is writing it this moment
+        $text = try { [IO.File]::ReadAllText($file).Trim() } catch { "" }
+        if ($text) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($text -notmatch '^\d{1,9}$' -or [int]$text -eq $PID) { return 0 }
+    $process = Get-Process -Id ([int]$text) -ErrorAction SilentlyContinue
+    if (-not $process) { return 0 }
+    try { if ($process.StartTime.ToUniversalTime() -gt [IO.File]::GetLastWriteTimeUtc($file).AddSeconds(2)) { return 0 } } catch { }
+    return [int]$text   # also when its start time is not ours to read: another account's install
+}
+
+function Enter-InstallLock {
+    $folder = $BlackboxHome
+    while ($folder -and -not (Test-Path -LiteralPath $folder)) {
+        $script:InstallLockMadeFolders += $folder
+        $folder = Split-Path -Parent $folder
+    }
+    New-Item -ItemType Directory -Force -Path $InstallLockDir | Out-Null
+    $file = Join-Path $InstallLockDir "pid"
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        try {
+            $stream = [IO.File]::Open($file, [IO.FileMode]::CreateNew)   # one run alone can make it
+            try { $id = [Text.Encoding]::ASCII.GetBytes("$PID`n"); $stream.Write($id, 0, $id.Length) } finally { $stream.Dispose() }
+            $script:InstallLock = "ours"
+            return
+        } catch [IO.IOException] { }
+        $holder = Get-InstallLockHolder
+        if ($holder -and "$holder" -eq $env:BLACKBOX_INSTALL_LOCK_HOLDER) {
+            $script:InstallLock = "callers"
+            $script:InstallLockMadeFolders = @("$env:BLACKBOX_INSTALL_LOCK_MADE" -split '\|' | Where-Object { $_ })
+            Update-InstallLock
+            return
+        }
+        if ($holder) {
+            Write-Err2 "Another Blackbox install is already running (process $holder). Wait for it to finish, then run this again."
+            exit 1   # nothing has changed yet: no record, so no rollback
+        }
+        Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    }
+    Write-Err2 "Another Blackbox install started at the same moment. Run this again when it has finished."
+    exit 1
+}
+
+function Update-InstallLock {
+    if (-not $script:InstallLock) { return }
+    try { [IO.Directory]::SetLastWriteTimeUtc($InstallLockDir, [DateTime]::UtcNow) } catch { }   # best effort: it counts from the last one
+}
+
+# The last thing a run does. Folders the lock made go too while they are empty: a refused run changed nothing.
+function Exit-InstallLock {
+    if ($script:InstallLock -eq "ours") { Remove-Item -LiteralPath $InstallLockDir -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($script:InstallLock -ne "callers") {
+        foreach ($folder in $script:InstallLockMadeFolders) {
+            try { [IO.Directory]::Delete($folder) } catch { break }   # not empty: in use, and so are all above it
+        }
+    }
+    $script:InstallLock = ""
+}
+
+# -- All or nothing (matches install_record_begin / rollback_install in the .sh, KI-436) -----------
 # Before the first change, the run notes what is there: each place it may create (absent: removed
 # on a rollback), each file it may rewrite (copied: put back), the user PATH entry, the sign-in
 # tasks, the checkout's commit and file set, and whether Blackbox's node was running. Any failure
@@ -2423,6 +2833,7 @@ function Test-Install {
 # around Main), and the rollback says only what it checked is gone (KI-609's lesson).
 $script:InstallRecord = $null
 $script:InstallCommitted = $false
+$script:MovedNode = $null   # @{ From; To; Config }: the node's folder this run moved (Move-LegacyBlackboxDkgHome)
 $StartupTaskNames = @($DkgTaskName, $DashboardTaskName)
 $BlackboxShimDir = Join-Path $HOME ".local\bin"   # the per-user `blackbox` command (Install-BlackboxCommand)
 
@@ -2449,7 +2860,17 @@ function Test-InstallPathRemovable([string]$Path) {
     return $full -ne ([IO.Path]::GetFullPath($HOME).TrimEnd('\', '/'))
 }
 
+# When an upgrade began, as the time of an empty file (agent_hooks.hermes_load UPGRADE_BEGAN; note_upgrade_began in the .sh):
+# the dashboard looks from this moment on for a Hermes that started without Blackbox while its files were replaced.
+$script:Upgrade = $false
+function Set-UpgradeBegan {
+    if (-not (Test-WasHere $BlackboxHome)) { return }
+    $script:Upgrade = $true
+    try { [IO.File]::WriteAllText((Join-Path $BlackboxHome "upgrade-began"), "") } catch { }
+}
+
 function Start-InstallRecord {
+    Set-UpgradeBegan
     $dir = Join-Path ([IO.Path]::GetTempPath()) ("blackbox-install-" + [guid]::NewGuid().ToString("n"))
     New-Item -ItemType Directory -Force -Path (Join-Path $dir "copies") | Out-Null
     $record = [ordered]@{ Dir = $dir; Absent = @(); Saved = @(); Tasks = @(); RepoHead = ""; SparseBefore = $null
@@ -2457,19 +2878,22 @@ function Start-InstallRecord {
     # A missing path is noted with the top-most missing folder above it (.local when even that
     # is missing), so a rollback leaves no empty folders behind - as install_record_note does.
     foreach ($path in @(Get-InstallCreatedPaths) + @(Get-InstallRewrittenPaths)) {
-        if (Test-Path -LiteralPath $path) { continue }
+        if (Test-WasHere $path) { continue }
         $top = $path
-        while (($parent = Split-Path -Parent $top) -and -not (Test-Path -LiteralPath $parent) -and (Test-InstallPathRemovable $parent)) {
+        while (($parent = Split-Path -Parent $top) -and -not (Test-WasHere $parent) -and (Test-InstallPathRemovable $parent)) {
             $top = $parent
         }
         $record.Absent += @($top, $path) | Select-Object -Unique
     }
     $index = 0
+    $settings = Join-Path $HermesHome "config.yaml"
+    $script:SettingsDigest = "none"
     foreach ($path in @(Get-InstallRewrittenPaths)) {
         if (-not (Test-Path -LiteralPath $path)) { continue }
         $copy = Join-Path $dir "copies\$index"
         Copy-Item -LiteralPath $path -Destination $copy -Recurse -Force
         $record.Saved += [pscustomobject]@{ Path = $path; Copy = $copy }
+        if ($path -eq $settings) { $script:SettingsDigest = Get-SettingsDigest $copy }
         $index++
     }
     if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
@@ -2496,6 +2920,101 @@ function Complete-InstallRecord {
     if ($script:InstallRecord) { Remove-Item -LiteralPath $script:InstallRecord.Dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# Puts the saved $Copy back at $Path: made whole beside it first, then swapped in, so a full disk or a locked file
+# leaves what is there. Answers whether $Path is as it was saved.
+function Restore-InstallPath([string]$Copy, [string]$Path) {
+    $folder = Test-Path -LiteralPath $Copy -PathType Container
+    $isFile = Test-Path -LiteralPath $Path -PathType Leaf
+    if (-not $folder -and $isFile) {
+        if ((Get-FileHash -LiteralPath $Path).Hash -eq (Get-FileHash -LiteralPath $Copy).Hash) { return $true }
+        # Saved while another program was writing it: an empty copy is not the person's settings.
+        if ((Split-Path -Leaf $Path) -like "config.*" -and (Get-Item -LiteralPath $Copy -Force).Length -eq 0) { return $false }
+    }
+    $parent = Split-Path -Parent $Path
+    # A folder's temporary names go beside its parent folder, never inside it: plugins\ holds only plugins.
+    $beside = Join-Path $(if ($folder) { Split-Path -Parent $parent } else { $parent }) (".blackbox-rollback-" + [guid]::NewGuid().ToString("N"))
+    try {
+        New-Item -ItemType Directory -Force -Path $parent | Out-Null
+        Copy-Item -LiteralPath $Copy -Destination $beside -Recurse -Force
+        if ($folder) {
+            $there = Test-Path -LiteralPath $Path
+            if ($there) { Move-Item -LiteralPath $Path -Destination "$beside-old" }
+            try { Move-Item -LiteralPath $beside -Destination $Path } catch {
+                if ($there) { Move-Item -LiteralPath "$beside-old" -Destination $Path }
+                throw
+            }
+            if ($there) { Remove-Item -LiteralPath "$beside-old" -Recurse -Force -ErrorAction SilentlyContinue }
+        } elseif ($isFile) {
+            for ($attempt = 1; ; $attempt++) {
+                try { [IO.File]::Replace($beside, $Path, [NullString]::Value); break } catch {
+                    if ($attempt -ge 30) { throw }   # a program has it open: tried for 3 s
+                    Start-Sleep -Milliseconds 100
+                }
+            }
+        } else {
+            [IO.File]::Move($beside, $Path)
+        }
+        return $true
+    } catch {
+        Write-Warn2 "Could not put $Path back: $($_.Exception.Message)"
+        return $false
+    } finally {
+        if (Test-Path -LiteralPath $beside) { Remove-Item -LiteralPath $beside -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# Puts the node this run moved out of the oldest layout back, with the settings it had. WHY first: it lies in a folder
+# this run made, which the rollback deletes, and it holds the only copy of the node's keys.
+function Restore-MovedNode {
+    $moved = $script:MovedNode
+    if (-not $moved -or -not (Test-Path -LiteralPath $moved.To)) { return $true }
+    try {
+        if (Test-Path -LiteralPath $moved.From) { throw "there is a folder at $($moved.From) again" }
+        Move-Item -LiteralPath $moved.To -Destination $moved.From
+        $script:MovedNode = $null
+    } catch {
+        Write-Warn2 "The threat-graph node could not go back to $($moved.From): $($_.Exception.Message)"
+        Write-Step "It is kept, with its keys, at $($moved.To)"
+        return $false
+    }
+    return Restore-InstallPath $moved.Config (Join-Path $moved.From "config.json")
+}
+
+# What a rollback must not delete inside a folder it removes: the lock (held until the run ends), a node that could
+# not go back, and settings somebody else saved.
+function Get-InstallKeptPaths {
+    if ($script:InstallLock) { $InstallLockDir }
+    if ($script:MovedNode -and (Test-Path -LiteralPath $script:MovedNode.To)) { $script:MovedNode.To }
+    if ($script:SettingsLeft) { Join-Path $HermesHome "config.yaml" }
+}
+
+function Remove-InstallPath([string]$Path) {
+    $kept = @(Get-InstallKeptPaths)
+    if ($kept | Where-Object { Test-PathInside $Path $_ }) { return }
+    if (-not ($kept | Where-Object { Test-PathInside $_ $Path })) {
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+        return
+    }
+    foreach ($entry in @(Get-ChildItem -LiteralPath $Path -Force)) { Remove-InstallPath $entry.FullName }
+}
+
+# Whether $Path is still here after the rollback: a folder that holds only the way to the lock goes with the lock.
+function Test-InstallPathLeft([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    if (-not $script:InstallLock -or -not (Test-PathInside $InstallLockDir $Path)) { return $true }
+    foreach ($entry in @(Get-ChildItem -LiteralPath $Path -Force)) {
+        if (Test-PathInside $entry.FullName $InstallLockDir) { continue }
+        if (Test-InstallPathLeft $entry.FullName) { return $true }
+    }
+    return $false
+}
+
+# Whether config.yaml holds what somebody else saved during this run: the file from before the run would undo that.
+function Test-SettingsSavedMeanwhile {
+    $now = Get-SettingsDigest (Join-Path $HermesHome "config.yaml")
+    return $now -ne "none" -and ($script:SettingsSavedMeanwhile -or $now -ne $script:SettingsDigest)
+}
+
 function Undo-Install {
     $record = $script:InstallRecord
     Write-Host ""
@@ -2512,27 +3031,41 @@ function Undo-Install {
     }
     if ($script:AddedUserPath) { Remove-UserPathEntry $script:AddedUserPath }
     if ($script:AddedNodePath) { Remove-UserPathEntry $script:AddedNodePath }
+    Update-InstallLock
+    $allRestored = Restore-MovedNode
     Undo-InstallCheckout $record
+    $settings = Join-Path $HermesHome "config.yaml"
+    if (Test-SettingsSavedMeanwhile) {
+        $script:SettingsLeft = $true
+        Write-Warn2 "$settings was changed by you or another program while this ran, so it is left as it is now."
+        $before = @($record.Saved | Where-Object { $_.Path -eq $settings })
+        if ($before) { Write-Step "As it was before this run: $($before[0].Copy)"; $allRestored = $false }
+        else { Write-Step "There was no such file before this run." }
+    }
     foreach ($saved in @($record.Saved)) {
+        if ($script:SettingsLeft -and $saved.Path -eq $settings) { continue }
         if (-not (Test-InstallPathRemovable $saved.Path)) { continue }
-        Remove-Item -LiteralPath $saved.Path -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $saved.Path) | Out-Null
-        Copy-Item -LiteralPath $saved.Copy -Destination $saved.Path -Recurse -Force
+        if (-not (Restore-InstallPath $saved.Copy $saved.Path)) { $allRestored = $false }
     }
     foreach ($path in @($record.Absent | Sort-Object -Property Length -Descending)) {
-        if ((Test-InstallPathRemovable $path) -and (Test-Path -LiteralPath $path)) {
-            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
-        }
+        if ((Test-InstallPathRemovable $path) -and (Test-Path -LiteralPath $path)) { Remove-InstallPath $path }
     }
     $left = @(Get-InstallLeftovers $record)
     if ($left.Count -eq 0) {
-        Write-Ok "Nothing from this install attempt was left behind."
+        Write-Ok "Checked: the Blackbox program and your settings are as they were before this attempt."
     } else {
         Write-Warn2 "Not everything could be put back; still here:"
         foreach ($line in $left) { Write-Host "    $line" }
     }
+    # Always said: Get-InstallLeftovers does not look at these (BB-INSTALL-021, BB-INSTALL-022).
+    Write-Step "Some newer Blackbox files may remain, and coding agents protected during this attempt may still have"
+    Write-Step "Blackbox's hooks in their settings. Running the installer again uses them."
     Write-Step "Fix the reason shown above, then run the installer again."
-    Remove-Item -LiteralPath $record.Dir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($allRestored) {
+        Remove-Item -LiteralPath $record.Dir -Recurse -Force -ErrorAction SilentlyContinue
+    } else {
+        Write-Step "Your saved copies are kept in $($record.Dir)"
+    }
 }
 
 # An existing checkout this run moved or narrowed goes back to the commit and file set it had.
@@ -2553,7 +3086,7 @@ function Undo-InstallCheckout($Record) {
 # What the rollback could not undo, one line each (nothing when the machine is as it was).
 function Get-InstallLeftovers($Record) {
     foreach ($path in @($Record.Absent)) {
-        if ((Test-InstallPathRemovable $path) -and (Test-Path -LiteralPath $path)) { $path }
+        if ((Test-InstallPathRemovable $path) -and (Test-InstallPathLeft $path)) { $path }
     }
     foreach ($saved in @($Record.Saved)) {
         if (-not (Test-Path -LiteralPath $saved.Path)) { "$($saved.Path) (not restored)"; continue }
@@ -2584,14 +3117,14 @@ function Remove-UserPathEntry([string]$Entry) {
     [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "User")
 }
 
-# ── The install manifest (matches install_manifest_begin / _write in the .sh) ──────────────────
+# -- The install manifest (matches install_manifest_begin / _write in the .sh) ------------------
 # What this run put on the machine that was not there before, so `blackbox uninstall` removes
 # exactly that (setup/install_manifest.py): the checkout and the Hermes home it created (offered on
 # the person's yes), and the user-PATH entry it added (taken off on every uninstall).
 function Start-InstallManifest {
     $script:ManifestAbsent = @()
     foreach ($path in @($DefaultRepoDir, $HermesHome) + @($NodeUserDir | Where-Object { $_ })) {
-        if (-not (Test-Path -LiteralPath $path)) { $script:ManifestAbsent += $path }
+        if (-not (Test-WasHere $path)) { $script:ManifestAbsent += $path }
     }
 }
 
@@ -2616,9 +3149,11 @@ function Write-InstallManifest {
     if ($new.Count -gt 0) {
         [IO.File]::AppendAllText($file, (($new -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
     }
+    # Its time is when this install or upgrade finished (agent_hooks.hermes_load), as the .sh touches it.
+    if (Test-Path -LiteralPath $file) { (Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow }
 }
 
-# ── Start on sign-in (Windows parity with the Linux/macOS boot services) ────
+# -- Start on sign-in (Windows parity with the Linux/macOS boot services) ----
 # The Linux/macOS installer registers the DKG node and the dashboard as boot
 # services (KI-022, KI-296: the dashboard refreshes the rules and drives the
 # community pulse). On Windows nothing came back after a restart or sign-out.
@@ -2709,7 +3244,7 @@ function Register-BlackboxStartupTasks {
     }
 }
 
-# ── A Hermes that is already installed (Hermes Desktop, Hermes's own installer) ─────────────────
+# -- A Hermes that is already installed (Hermes Desktop, Hermes's own installer) -----------------
 # Mirrors existing_foreign_hermes / install_into_existing_hermes in the .sh (see there for the
 # story): another Hermes gets Blackbox as a plugin from the Hermes catalog and `hermes blackbox
 # setup`; no second Hermes is installed. Our own Agent Blackbox checkouts keep the standalone path.
@@ -2782,7 +3317,12 @@ function Install-IntoExistingHermes([string]$Hermes) {
     $setupArgs = @("blackbox", "setup")
     if ($StoreBackend -ne "auto") { $setupArgs += @("--store", $StoreBackend) }
     Write-Step "Running: hermes $($setupArgs -join ' ')"
-    & $Hermes @setupArgs
+    # Setup runs this installer again: that run works under this one's lock, and knows which folders the lock made.
+    $env:BLACKBOX_INSTALL_LOCK_HOLDER = "$PID"
+    $env:BLACKBOX_INSTALL_LOCK_MADE = $script:InstallLockMadeFolders -join '|'
+    try { & $Hermes @setupArgs } finally {
+        Remove-Item Env:BLACKBOX_INSTALL_LOCK_HOLDER, Env:BLACKBOX_INSTALL_LOCK_MADE -ErrorAction SilentlyContinue
+    }
     $setupExit = $LASTEXITCODE
     if ($ourCheckout) {
         if ($setupExit -eq 0) {
@@ -2795,11 +3335,12 @@ function Install-IntoExistingHermes([string]$Hermes) {
     exit $setupExit
 }
 
-# ── Main ────────────────────────────────────────────────────────────────────
+# -- Main --------------------------------------------------------------------
 function Main {
     Write-Banner
     Write-Heading "Checking your system"
     Write-Ok "Detected Windows ($env:PROCESSOR_ARCHITECTURE)"
+    Enter-InstallLock   # before the first change; the finally below gives it back after the last
     if (-not $SetupOnly) { Start-InstallManifest }
     $existingHermes = $null
     if (-not $SetupOnly -and -not (Test-RunsFromBlackboxCheckout)) { $existingHermes = Find-ExistingForeignHermes }
@@ -2814,13 +3355,20 @@ function Main {
         Resolve-Python
         Test-NodeJs
 
+        Update-InstallLock
         Resolve-Repo
+        Update-InstallLock
         Install-PythonEnv
     }
+    $null = Get-BlackboxMode   # stops here on settings that cannot be read, before the node is touched
+    $script:EarlierInstall = Test-EarlierInstall   # before this run writes one of its signs, or touches the node
     Install-BlackboxCommand
+    Update-InstallLock
     Install-Dkg
+    Update-InstallLock
     Enable-AndConfigure
     Configure-BlackboxMode
+    Update-InstallLock
     Protect-AllAgents
     Sync-Ruleset
     Register-BlackboxStartupTasks
@@ -2838,5 +3386,5 @@ function Main {
 try {
     Main
 } finally {
-    if ($script:InstallRecord -and -not $script:InstallCommitted) { Undo-Install }
+    try { if ($script:InstallRecord -and -not $script:InstallCommitted) { Undo-Install } } finally { Exit-InstallLock }
 }

@@ -1,5 +1,5 @@
 # blackbox-netd release binaries — the installer checks each download against these SHA-256 values.
-# Release tag: blackbox-helper-v0.2.0 (assets named as below). Regenerate this file with every new build.
+# Release tag: blackbox-helper-v0.3.0 (assets named as below). Regenerate this file with every new build.
 #
 # HOW IT IS REGENERATED. No script writes it: this file is the installer's trust anchor (the
 # repository, not the download server), so it changes only together with a release the owner
@@ -24,14 +24,14 @@
 #      this file. That one program is also the sandbox launcher and the collector (installed under
 #      those names by the helper's own install), so there is no other Linux asset. Blackbox CI builds
 #      both targets on every helper change and uploads nothing.
-# STATE (2026-12-18): the four files below are 0.2.0's, built from one release commit. The Mac files
+# STATE (2026-12-26): the four files below are 0.3.0's, built from one release commit. The Mac files
 # carry an ad-hoc signature (no Developer ID yet). Signing changes a file's bytes, so if the published
 # Mac files are ever Developer-ID signed, these lines are rebuilt from the signed files with --sign.
-# Step 4 holds for all four: the owner uploads them to blackbox-helper-v0.2.0 before this file
+# Step 4 holds for all four: the owner uploads them to blackbox-helper-v0.3.0 before this file
 # reaches anyone who installs. A locally built helper is installed with
 # BLACKBOX_HELPER_PATH + BLACKBOX_HELPER_SHA256.
-version 0.2.0
-6e5a2364d82c3a69548f655ea918e399cd80de3336c21af98bfeaf1c9fbed7dc  blackbox-netd-darwin-arm64
-faf1f26fdd36461812beef4f1f94083c0f89f14da5bd320fdede71fc24b6e765  blackbox-netd-darwin-x86_64
-652e9043b36eaaeb1b13496b0c1d3c89fae9fab02850a036c6fecde600b98bfa  blackbox-netd-linux-arm64
-37f718541fbd5c336a23d0de106e141ac5249b933b209cffa60f63702289e40d  blackbox-netd-linux-x86_64
+version 0.3.0
+631f5521127b252ea10b54bbd31dc2f383ce74310f8b2fc5b8f037810b954733  blackbox-netd-darwin-arm64
+67b460626c2c65e141d82b289d11a478d3d79e9cb512b264932cf32dec69c61c  blackbox-netd-darwin-x86_64
+6db632745f2206b215e0b50c061b0bbf271ddece9fa36295397c22f4331367b4  blackbox-netd-linux-arm64
+cff979cd063f33caf4ef01a9b44baf044869b34e0c0f1496089821050a215558  blackbox-netd-linux-x86_64

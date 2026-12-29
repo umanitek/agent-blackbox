@@ -26,7 +26,7 @@ from plugins.blackbox.shields.files import api
 from plugins.blackbox.shields.files.sandbox import permissions, platform
 from plugins.blackbox.shields.files.sandbox.brokered import keychain_items
 from plugins.blackbox.shields.files.sandbox.packages import jobs
-from plugins.blackbox.shields.files.sandbox.permissions import BY_ID, grants, judge, requests
+from plugins.blackbox.shields.files.sandbox.permissions import BY_ID, TARGET_ITEM, grants, judge, requests
 from plugins.blackbox.shields.shield_api import InstanceRef, Peer, ShieldApiError, ShieldContext
 
 CLAUDE_PID, CODEX_PID = 4242, 5353
@@ -260,7 +260,7 @@ def test_a_keychain_refusal_never_offers_to_open_the_whole_keychain_once(monkeyp
     with_kind = dataclasses.replace(BY_ID["keychain"], refusal_kinds=("keychain",))
     monkeypatch.setitem(BY_ID, "keychain", with_kind)
     monkeypatch.setattr(permissions, "PERMISSIONS", tuple(with_kind if each.id == "keychain" else each for each in permissions.PERMISSIONS))
-    assert permissions._asked_for("keychain") != "keychain"
+    assert permissions._asked_for("keychain", "claude-code") != "keychain"
     assert permissions.ask("keychain", "claude-code", "s-1", "/", "security find-generic-password") is False
     assert requests.pending() == []
 
@@ -306,3 +306,35 @@ def test_the_ask_for_another_tools_item_says_it_is_not_the_agents_own(entry, ran
     assert _status(["find-generic-password", "-w", "-s", "Docker Credentials"]) == 423
     [request] = requests.pending()
     assert "another tool's item" in request.what and "not Claude Code's own" in request.what
+
+
+@pytest.mark.parametrize("item, own", [
+    ("Claude Code-credentials-1a2b3c4d", True),     # its sign-in for a config folder of its own (8 hex of its hash)
+    ("Claude Code-9f8e7d6c", True),                 # its API key for such a folder
+    ("Claude Code-credentials-anything", False),    # security review Q1: no longer any suffix
+    ("Claude Code-credentials-1a2b3c4d5", False), ("Claude Code-credentials-1A2B3C4D", False),
+    ("Claude Code-credentials-", False), ("Claude Code-credentials-1a2b3c4d/x", False),
+])
+def test_claude_codes_config_folder_items_are_its_own_only_in_their_exact_shape(item, own):
+    from plugins.blackbox.kernel import agent_hosts
+    assert agent_hosts.keychain_items.own_item("claude-code", item) is own
+    assert agent_hosts.keychain_items.own_item("codex", item) is False
+
+
+# -- security review B3: an item name in look-alike letters is shown spelt out ------------------------------------------
+
+LOOKALIKE = "D\u043e\u0441ker Credentials"   # Cyrillic о and с in "Docker"
+
+
+def test_the_target_words_spell_out_an_item_name_in_other_letters():
+    from plugins.blackbox.shields.files.sandbox.permissions.model import target_words
+    words = target_words(TARGET_ITEM, f"read/generic/{LOOKALIKE}")
+    assert "<U+043E>" in words and "<U+0441>" in words
+    assert target_words(TARGET_ITEM, "read/generic/Docker Credentials") == "reading the keychain item “Docker Credentials”"
+
+
+@MACOS_KEYCHAIN
+def test_the_ask_for_an_item_in_other_letters_spells_it_out(entry, ran):
+    assert _status(["find-generic-password", "-w", "-s", LOOKALIKE]) == 423
+    [request] = requests.pending()
+    assert "<U+043E>" in request.what and "<U+0441>" in request.what

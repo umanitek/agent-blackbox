@@ -510,8 +510,9 @@ blackbox_helper() {
 }
 
 # The node unit's memory lines below 8 GB (empty on 8 GB and up): Oxigraph runs as the node's child,
-# so the cap holds both; MemoryHigh reclaims first, MemoryMax keeps a kill inside Blackbox's cgroup.
-# The cap is the backstop; two lines make a kill both rarer and cheaper (BB-028, round 6):
+# so the cap holds both and MemoryMax keeps a kill inside Blackbox's cgroup. No MemoryHigh: over it the
+# kernel stalls node and store together until the node's supervisor kills the node (BB-LINUX-158,
+# sync/process_limits.py). The cap is the backstop; the other lines make a kill rarer and cheaper (BB-028, round 6):
 #   MALLOC_ARENA_MAX - the pinned Oxigraph (0.5.8, linux_gnu) allocates through glibc malloc, which
 #     gives each of RocksDB's busy threads its own arena (up to 8 per core); freed memory stays in
 #     them as anonymous memory. Two arenas hold the store's anonymous growth to what it uses.
@@ -519,11 +520,17 @@ blackbox_helper() {
 #     it, so a store killed at the cap took the node down and its sync with it. With continue the
 #     node lives, respawns its store (DKG's Oxigraph supervisor) and its durable sync resumes from
 #     its checkpoints. A killed node still restarts (Restart=on-failure).
+#   DKG_CATCHUP_MAX_CONCURRENT_PEERS - how many peers the node reads the graph's shared memory from at once.
+#     The node reads it ONLY from the environment (default 4). Without this line the service ran 3 at a time:
+#     they filled its sync slots, re-read up to 1.4 million rows into memory and timed out, while the verified
+#     download waited with nothing running: about 120 of 2,815 assets an hour (4 GB, 2026-12-25). Holding shared
+#     memory back is no way out: after a restart the node itself starts a catch-up that includes it.
 blackbox_dkg_memory_cap_lines() {
     local malloc_arenas=2
-    [ -n "${BLACKBOX_DKG_MEMORY_HIGH_MB:-}" ] && [ -n "${BLACKBOX_DKG_MEMORY_MAX_MB:-}" ] || return 0
-    printf 'MemoryHigh=%sM\nMemoryMax=%sM\nOOMPolicy=continue\nEnvironment=MALLOC_ARENA_MAX=%s\n' \
-        "$BLACKBOX_DKG_MEMORY_HIGH_MB" "$BLACKBOX_DKG_MEMORY_MAX_MB" "$malloc_arenas"
+    [ -n "${BLACKBOX_DKG_MEMORY_MAX_MB:-}" ] || return 0
+    printf 'MemoryMax=%sM\nOOMPolicy=continue\nEnvironment=MALLOC_ARENA_MAX=%s\n' \
+        "$BLACKBOX_DKG_MEMORY_MAX_MB" "$malloc_arenas"
+    printf 'Environment=DKG_CATCHUP_MAX_CONCURRENT_PEERS=%s\n' "${BLACKBOX_DKG_CATCHUP_MAX_CONCURRENT_PEERS:-1}"
 }
 
 blackbox_store_port_tool() {
@@ -558,10 +565,9 @@ prepare_blackbox_dkg_process_environment() {
     # The node's memory cap below 8 GB (sync/process_limits.memory_cap, BB-PENDING-980c58): the
     # systemd unit carries it, so the store's growth in a first sync is held inside Blackbox's cgroup.
     local cap=""
-    BLACKBOX_DKG_MEMORY_HIGH_MB="" BLACKBOX_DKG_MEMORY_MAX_MB=""
-    if cap="$("$VENV_DIR/bin/python" "$helper" memory-cap)" && [[ "$cap" =~ ^[1-9][0-9]*\ [1-9][0-9]*$ ]]; then
-        BLACKBOX_DKG_MEMORY_HIGH_MB="${cap%% *}"
-        BLACKBOX_DKG_MEMORY_MAX_MB="${cap##* }"
+    BLACKBOX_DKG_MEMORY_MAX_MB=""
+    if cap="$("$VENV_DIR/bin/python" "$helper" memory-cap)" && [[ "$cap" =~ ^[1-9][0-9]*$ ]]; then
+        BLACKBOX_DKG_MEMORY_MAX_MB="$cap"
     fi
     # Record them so Blackbox's own node restarts (blackbox sync, the dashboard)
     # relaunch with the same limits (sync/process_limits.py). Not fatal: without
@@ -1023,6 +1029,63 @@ wait_for_blackbox_dkg_runtime() {
     ok "DKG daemon is ready on npm build ${expected_commit:0:12}"
 }
 
+# Whether the node's settings file $1 can be read whole; a missing one can (a new node). WHY before anything reads it
+# (BB-INSTALL-007): a damaged or empty file was read as "no settings" and defaults were written over it, so the node's
+# name, relays and store choice were lost. The node may be writing it right now, so it is read again for a few seconds.
+node_settings_are_readable() {
+    "$VENV_DIR/bin/python" - "$1" <<'PYEOF' && return 0
+import json
+import sys
+import time
+from pathlib import Path
+
+for _ in range(10):
+    try:
+        if isinstance(json.loads(Path(sys.argv[1]).read_bytes().decode("utf-8-sig")), dict):
+            raise SystemExit(0)
+    except FileNotFoundError:
+        raise SystemExit(0)
+    except (OSError, ValueError):
+        pass
+    time.sleep(0.5)
+raise SystemExit(1)
+PYEOF
+    err "The settings of Blackbox's DKG node can not be read: $1 is empty or damaged. It was not changed."
+    step "Put a good copy of that file back, or move it away to start with new settings, then run this installer again."
+    return 1
+}
+
+# The same for the person's Hermes settings (config.yaml). Whole = missing, or a mapping: the engine's own rule
+# (kernel/yaml_files.load_for_edit). With no YAML library nothing here writes the file, so it passes.
+hermes_settings_are_readable() {
+    "$VENV_DIR/bin/python" - "$HERMES_HOME/config.yaml" <<'PYEOF' && return 0
+import sys
+import time
+try:
+    try:
+        import hermes_yaml as yaml  # Hermes 0.21.7+
+    except ImportError:
+        import yaml
+except Exception:
+    raise SystemExit(0)
+
+for _ in range(6):   # empty or half there: another program may be writing it this moment
+    try:
+        with open(sys.argv[1], encoding="utf-8-sig") as f:
+            if isinstance(yaml.safe_load(f), dict):
+                raise SystemExit(0)
+    except FileNotFoundError:
+        raise SystemExit(0)
+    except Exception:
+        pass
+    time.sleep(0.5)
+raise SystemExit(1)
+PYEOF
+    err "Your Hermes settings can not be read: $HERMES_HOME/config.yaml is empty or damaged. It was not changed."
+    step "Put a good copy of that file back, or move it away to start with new settings, then run this installer again."
+    return 1
+}
+
 migrate_legacy_blackbox_dkg_home() {
     local legacy_home="$HOME/.hermes/blackbox/dkg"
     local legacy_bin="$HOME/.hermes/blackbox/dkg-cli/node_modules/.bin/dkg"
@@ -1030,6 +1093,9 @@ migrate_legacy_blackbox_dkg_home() {
     [ "$(cd "$(dirname "$BLACKBOX_DKG_HOME")" 2>/dev/null && pwd -P)/$(basename "$BLACKBOX_DKG_HOME")" != \
         "$(cd "$(dirname "$legacy_home")" 2>/dev/null && pwd -P)/$(basename "$legacy_home")" ] || return 0
     [ -f "$legacy_home/config.json" ] || return 0
+    if [ ! -e "$BLACKBOX_DKG_HOME" ] && ! node_settings_are_readable "$legacy_home/config.json"; then
+        exit 1   # before its node is stopped or moved
+    fi
 
     [ -f "$legacy_home/daemon.pid" ] && legacy_pid="$(tr -dc '0-9' <"$legacy_home/daemon.pid")"
     if [ -n "$legacy_pid" ] && kill -0 "$legacy_pid" 2>/dev/null; then
@@ -1055,7 +1121,8 @@ migrate_legacy_blackbox_dkg_home() {
     fi
 
     if [ ! -e "$BLACKBOX_DKG_HOME" ]; then
-        if ! move_node_folder "$legacy_home" "$BLACKBOX_DKG_HOME"; then
+        if ! install_record_node_move "$legacy_home" "$BLACKBOX_DKG_HOME" ||
+            ! move_node_folder "$legacy_home" "$BLACKBOX_DKG_HOME"; then
             BLACKBOX_INSTALL_INCOMPLETE=true
             BLACKBOX_THREAT_GRAPH_INCOMPLETE=true
             warn "The Blackbox DKG at $legacy_home could not be moved to $BLACKBOX_DKG_HOME; it is whole where it was, with its keys."
@@ -1262,7 +1329,7 @@ use_blackbox_oxigraph() {
 
 # Docker cannot run the Blazegraph store (not installed, its engine not answering, or the
 # store's container failing to start — KI-313/KI-398): the install falls back to the
-# DKG-managed Oxigraph store and never dead-ends (Amos, 2026-10-17). A person at a
+# DKG-managed Oxigraph store and never dead-ends (product decision, 2026-10-17). A person at a
 # terminal is still asked, with yes as the default — Enter, or no answer within
 # BLACKBOX_STORE_PROMPT_SECONDS, takes Oxigraph; only an explicit "n" stops the install
 # (and the install record then removes everything this run did). With no terminal —
@@ -1314,10 +1381,8 @@ import sys
 from pathlib import Path
 
 cfg = Path(sys.argv[1]).expanduser() / "config.json"
-try:
-    data = json.loads(cfg.read_text(encoding="utf-8"))
-except Exception:
-    data = {}
+# Only a missing file is a new node; one that can not be read ends this (node_settings_are_readable said so before).
+data = json.loads(cfg.read_bytes().decode("utf-8-sig")) if cfg.exists() else {}
 store = data.get("store") if isinstance(data.get("store"), dict) else {}
 options = store.get("options") if isinstance(store.get("options"), dict) else {}
 print(data.get("name") or "agent-blackbox")
@@ -1325,7 +1390,7 @@ print(store.get("backend") or "")
 print(options.get("url") or "")
 print("true" if options.get("managedByDkg") is True else "false")
 PYEOF
-    )"
+    )" || return 1
     namespace="$(printf '%s\n' "$existing_state" | sed -n '1p')"
     BLACKBOX_DKG_STORE_NAMESPACE="$namespace"
     existing_backend="$(printf '%s\n' "$existing_state" | sed -n '2p')"
@@ -1560,15 +1625,38 @@ sync_inflight = int(sys.argv[9]) if len(sys.argv) > 9 and sys.argv[9] else 10
 sync_queue = int(sys.argv[10]) if len(sys.argv) > 10 and sys.argv[10] else 20
 home.mkdir(parents=True, exist_ok=True)
 cfg_path = home / "config.json"
-original = None
-if cfg_path.exists():
+# Only a missing file is a new node. One that can not be read whole ends the install with nothing written: never
+# defaults over what the person set (BB-INSTALL-007).
+held = cfg_path.read_bytes() if cfg_path.exists() else None
+original, data = None, {}
+if held is not None:
     try:
-        original = cfg_path.read_text(encoding="utf-8")
+        original = held.decode("utf-8-sig")
         data = json.loads(original)
-    except Exception:
-        data = {}
-else:
-    data = {}
+        if not isinstance(data, dict):
+            raise ValueError("it holds no settings")
+    except ValueError as why:
+        raise SystemExit(f"{cfg_path} can not be read ({why}); it was not changed")
+
+
+def swap_in(text):
+    """The settings made whole beside and renamed into place, only while the file still holds what was read."""
+    target = Path(os.path.realpath(cfg_path))
+    staged = target.with_name(f".{target.name}.blackbox-{os.getpid()}")
+    try:
+        with open(staged, "w", encoding="utf-8") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        if held is not None:
+            shutil.copymode(target, staged)
+        if (target.read_bytes() if target.exists() else None) != held:
+            raise SystemExit(f"{cfg_path} was changed by another program meanwhile; it was not changed. Run this again.")
+        os.replace(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 
 data.setdefault("name", "agent-blackbox")
 data["apiPort"] = api_port
@@ -1621,17 +1709,22 @@ data["syncContextGraphPriorities"] = priorities
 # whatever the registry serves next. The node reads every entry but `enabled: false` as on, and
 # nothing says who wrote one. So one found on is turned off ONCE, and said; the mark records that
 # Blackbox did it. Found on again beside the mark, somebody turned it on since: their choice, kept.
+# WHY "monorepo": with `enabled: false` alone DKG 10.1.2 still asks the npm registry for a newer version
+# every 30 minutes; this source starts no check. Never "git": turned on later, it follows the DKG GitHub branch.
+NO_VERSION_CHECK_SOURCE = "monorepo"
 auto_update_mark = home / ".blackbox-auto-update-off"
 auto_update = data.get("autoUpdate")
 auto_update_settings = auto_update if isinstance(auto_update, dict) else {}
 auto_update_on = auto_update is not None and auto_update_settings.get("enabled") is not False
 if auto_update_on and auto_update_mark.exists():
+    if auto_update_settings.get("source") == NO_VERSION_CHECK_SOURCE:
+        del auto_update_settings["source"]   # ours: left in, updates would silently stay off
     print(f"The DKG node's auto-update stays on, as it was set in {cfg_path}.", file=sys.stderr)
 else:
-    data["autoUpdate"] = {**auto_update_settings, "enabled": False}
+    data["autoUpdate"] = {**auto_update_settings, "enabled": False, "source": NO_VERSION_CHECK_SOURCE}
     if auto_update_on:
         print("The DKG node's auto-update is now off: Blackbox installs one DKG release and checks it. "
-              f"To keep auto-update on, set autoUpdate.enabled to true in {cfg_path}; "
+              f"To keep auto-update on, set autoUpdate.enabled to true and remove autoUpdate.source in {cfg_path}; "
               "the installer will not turn it off again.", file=sys.stderr)
 data["chain"] = {
     "type": "evm",
@@ -1642,6 +1735,10 @@ data["chain"] = {
 }
 auth = data.get("auth") if isinstance(data.get("auth"), dict) else {}
 data["auth"] = {**auth, "enabled": True}
+# WHY: the Oxigraph store clears its write-ahead log only when it is reopened, and DKG 10.1.2 reopens it for the
+# size of that log only when a size is named: left alone the log grew by up to 2.3 GB an hour (measured) and can
+# fill the disk. Not smaller: during each reopen, a minute or two, the store answers no lookup.
+STORE_LOG_LIMIT_BYTES = 2 * 1024**3
 store = data.get("store") if isinstance(data.get("store"), dict) else {}
 previous_backend = store.get("backend")
 switched = bool(previous_backend and previous_backend != store_backend)
@@ -1660,15 +1757,14 @@ elif store_backend == "oxigraph-server":
     options = dict(previous_options) if isinstance(previous_options, dict) else {}
     if oxigraph_port and "port" not in options:
         options["port"] = oxigraph_port
-    data["store"] = {"backend": "oxigraph-server"}
-    if options:
-        data["store"]["options"] = options
+    options.setdefault("walRestartThresholdBytes", STORE_LOG_LIMIT_BYTES)   # any value already there was set by the person
+    data["store"] = {"backend": "oxigraph-server", "options": options}
 else:
     raise SystemExit(f"unsupported store backend: {store_backend}")
 rendered = json.dumps(data, indent=2) + "\n"
 changed = rendered != original
 if changed:
-    cfg_path.write_text(rendered, encoding="utf-8")
+    swap_in(rendered)
 if not auto_update_mark.exists():
     auto_update_mark.write_text("Blackbox turned this node's auto-update off.\n", encoding="utf-8")
 
@@ -1684,7 +1780,7 @@ if not token_path.exists():
     changed = True
 print("switched" if switched else ("changed" if changed else "unchanged"))
 PYEOF
-    )"
+    )" || { err "The settings of Blackbox's DKG node were not written (the reason is above)."; exit 1; }
     if [ "$config_state" = "switched" ]; then
         BLACKBOX_DKG_ACCEPT_STORE_RESET=true
         BLACKBOX_DKG_RESTART_REQUIRED=true
@@ -1869,6 +1965,15 @@ checkout_layout_patterns() {
     return "$status"
 }
 
+# `set_checkout_setting REPO KEY VALUE` writes one of the checkout's settings where git reads it last.
+# WHY: once `git sparse-checkout disable` ran (a rolled-back upgrade), .git/config.worktree says
+# core.sparseCheckout = false and wins over .git/config, so a value written there changed nothing and the
+# whole tree stayed. `--worktree` writes .git/config while no config.worktree is in use; a git that
+# refuses it (before 2.20, or with more worktrees) reads .git/config.
+set_checkout_setting() {
+    blackbox_git -C "$1" config --worktree "$2" "$3" 2>/dev/null || blackbox_git -C "$1" config "$2" "$3"
+}
+
 # `apply_checkout_layout REPO REV` narrows REPO's working tree to the set REV's layout names.
 # Files with local changes stay (git says which); returns 1, changing nothing, when the set
 # cannot be worked out (no Python yet, or REV predates the layout).
@@ -1877,8 +1982,8 @@ apply_checkout_layout() {
     patterns="$(checkout_layout_patterns "$repo" "$rev")" && [ -n "$patterns" ] || return 1
     mkdir -p "$repo/.git/info"
     printf '%s\n' "$patterns" >"$repo/.git/info/sparse-checkout"
-    blackbox_git -C "$repo" config core.sparseCheckout true
-    blackbox_git -C "$repo" config core.sparseCheckoutCone false
+    set_checkout_setting "$repo" core.sparseCheckout true
+    set_checkout_setting "$repo" core.sparseCheckoutCone false
     # An index exists once anything is checked out: re-apply the set to it (`reapply` is git
     # 2.27+; read-tree does the same on older ones). A fresh --no-checkout clone has none yet:
     # its first checkout applies the set.
@@ -1934,11 +2039,36 @@ blackbox_git() {
 # rules write, and the person's name. Anything else — a filter driver, an include, an alias, a
 # hook or fsmonitor setting — stops the update before git runs there.
 BLACKBOX_REPO_CONFIG_SAFE='^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|sparsecheckout|sparsecheckoutcone)|remote\.origin\.(url|fetch|promisor|partialclonefilter|tagopt)|branch\.[A-Za-z0-9._/-]+\.(remote|merge)|extensions\.(partialclone|objectformat|worktreeconfig)|user\.(name|email)|gc\.auto)$'
+# The one address, in the four spellings Hermes knows as official (hermes_cli/update_cmd_git.py
+# OFFICIAL_REPO_URLS), and the one fetch rule its "upstream" remote may have.
+BLACKBOX_UPSTREAM_URL='^(https://github\.com/|git@github\.com:)NousResearch/hermes-agent(\.git)?$'
+BLACKBOX_UPSTREAM_FETCH='^\+refs/heads/\*:refs/remotes/upstream/\*$'
 
-# Prints the keys of the checkout *dir*'s own settings files that are not on the safe list; returns
-# 1 when there are any (or a file can not be read), 0 when every key is known safe.
+# Whether KEY, not on the safe list, may still stay in the settings file FILE: a key git or `hermes
+# update` writes there, with nothing but the values they write. A yes/no value starts nothing:
+# index.sparse (`git sparse-checkout disable` leaves it in config.worktree), the three of a partial
+# clone (hermes_cli/gitlock.py), core.autocrlf. The "upstream" remote is the one `hermes update` offers
+# to add; the installer fetches from origin alone. By name, never a whole section: gc.*, maintenance.*
+# and remote.* hold keys that start a program.
+blackbox_repo_setting_is_known() {
+    local file="$1" key="$2" allowed
+    case "$key" in
+        index.sparse | core.autocrlf | fetch.writecommitgraph | gc.writecommitgraph | maintenance.commit-graph.enabled)
+            git config --file "$file" --no-includes --bool --get-all "$key" >/dev/null 2>&1   # fails on any other value
+            return ;;
+        remote.upstream.url) allowed="$BLACKBOX_UPSTREAM_URL" ;;
+        remote.upstream.fetch) allowed="$BLACKBOX_UPSTREAM_FETCH" ;;
+        *) return 1 ;;
+    esac
+    git config --file "$file" --no-includes --get-all "$key" >/dev/null 2>&1 || return 1
+    [ "$(git config --file "$file" --no-includes --get-all "$key" | grep -cvE -- "$allowed")" = 0 ]   # every value
+}
+
+# Prints the keys of the checkout *dir*'s own settings files that are not on the safe list, one line
+# each with the file it is in; returns 1 when there are any (or a file can not be read), 0 when every
+# key is known safe.
 blackbox_repo_config_is_plain() {
-    local dir="$1" file keys unsafe=""
+    local dir="$1" file keys key unsafe=""
     # A commondir file sends git to ANOTHER folder's settings, which this check would never read
     # (review): the installer's checkout never has one.
     if [ -e "$dir/.git/commondir" ] || [ -L "$dir/.git/commondir" ]; then
@@ -1951,10 +2081,14 @@ blackbox_repo_config_is_plain() {
             printf '%s\n' "$file"
             return 1
         fi
-        unsafe="$unsafe$(printf '%s\n' "$keys" | tr '[:upper:]' '[:lower:]' | grep -Ev "$BLACKBOX_REPO_CONFIG_SAFE" | grep -v '^$' || true)"
+        while IFS= read -r key; do
+            [ -n "$key" ] || continue
+            blackbox_repo_setting_is_known "$file" "$key" && continue
+            unsafe="$unsafe$key (in $file)"$'\n'
+        done < <(printf '%s\n' "$keys" | grep -Ev "$BLACKBOX_REPO_CONFIG_SAFE" | sort -u)
     done
     [ -z "$unsafe" ] && return 0
-    printf '%s\n' "$unsafe" | sort -u
+    printf '%s' "$unsafe"
     return 1
 }
 
@@ -1990,8 +2124,8 @@ resolve_repo() {
         local unsafe_keys
         if ! unsafe_keys="$(blackbox_repo_config_is_plain "$REPO_DIR")"; then
             err "This checkout's git settings hold something that would run during the update; nothing was updated:"
-            printf '    %s\n' $unsafe_keys >&2
-            step "Remove those settings from $REPO_DIR/.git/config (or move the checkout aside), then run the installer again."
+            printf '%s\n' "$unsafe_keys" | sed 's/^/    /' >&2
+            step "Remove them from the file named there (or move the checkout $REPO_DIR aside), then run the installer again."
             return 1
         fi
         # An update installs only from the repository this installer names (REPO_URL), never from
@@ -2060,6 +2194,7 @@ resolve_repo() {
             return 1
         fi
         BLACKBOX_CHECKOUT_MANAGED=true
+        stop_dashboard_that_copies_in_place "$REPO_DIR"   # the last step before the checkout's files change
         # This machine's set, from the commit being installed, BEFORE the tree moves to it: an
         # earlier installer's full checkout is converted here, and the move then brings only
         # what this machine needs (files with local changes stay, as git says).
@@ -2105,13 +2240,27 @@ resolve_repo() {
 }
 
 # ── Prerequisite checks (guidance, not silent failure) ──────────────────────
+# Whether git runs, not only whether there is one: every Mac has /usr/bin/git, and without Apple's developer
+# tools it only asks to install them (BB-416).
+git_runs() {
+    command -v git >/dev/null 2>&1 && git --version >/dev/null 2>&1
+}
+
 check_git() {
-    if command -v git >/dev/null 2>&1 && git --version >/dev/null 2>&1; then
+    if git_runs; then
         ok "git $(git --version | awk '{print $3}')"
     else
-        err "git not found."
+        if ! command -v git >/dev/null 2>&1; then
+            err "git not found."
+        elif [ "$OS" = macos ] && ! xcode-select -p >/dev/null 2>&1; then
+            err "git can not run without Apple's developer tools, and this Mac does not have them yet."
+        else
+            err "git does not run: $(git --version 2>&1 | head -n 1)"
+            step "Fix that, then run the installer again."
+            exit 1
+        fi
         case "$OS" in
-            macos) step "Install: xcode-select --install   (or: brew install git)" ;;
+            macos) step "Install: xcode-select --install   (or: brew install git), then run the installer again." ;;
             linux) step "Install: sudo apt install git   (or your distro's package manager)" ;;
         esac
         exit 1
@@ -2537,9 +2686,36 @@ minimal_python_env() {
     ok "Blackbox installed (editable, with dashboard extras)"
 }
 
+# ── Blackbox's entry in Hermes's settings, checked before a start (BB-379) ───
+# $1 as one word of a POSIX shell script.
+shell_quoted() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# The command that puts a lost entry back before `hermes blackbox …` runs (attach/entry_watch/before_start.py),
+# with Hermes's own Python and its bytecode in Blackbox's home. Prints nothing when it can not run here.
+#   entry_check_command shell   a line for a shell script, which goes on whatever the check does
+#   entry_check_command unit    the bare command, only when a systemd unit reads its paths as plain
+entry_check_command() {
+    local python script cache="$BLACKBOX_HOME/pycache"   # blackbox_pycache's folder
+    python="$(through_engine_link "${VENV_DIR:-}/bin")/python"
+    script="$(through_engine_link "${BLACKBOX_PLUGIN_DIR:-${REPO_DIR:-}/plugins/blackbox}")/attach/entry_watch/before_start.py"
+    [ -x "$python" ] && [ -f "$script" ] || return 0
+    if [ "$1" = unit ]; then
+        blackbox_unit_values_plain "$python" "$cache" "$script" >/dev/null || return 0
+        printf '%s -X pycache_prefix=%s -P %s\n' "$python" "$cache" "$script"
+    else
+        # Both are looked for again at each run: a rolled-back upgrade leaves this line and takes the check away.
+        printf '[ ! -x %s ] || [ ! -f %s ] || %s -X pycache_prefix=%s -P %s </dev/null || :\n' "$(shell_quoted "$python")" \
+            "$(shell_quoted "$script")" "$(shell_quoted "$python")" "$(shell_quoted "$cache")" "$(shell_quoted "$script")"
+    fi
+}
+
 # ── hermes + blackbox commands on PATH (~/.local/bin) ────────────────────────
 # The `blackbox` command: a small script beside `hermes` that runs `hermes blackbox`.
 # An existing `blackbox` that this installer did not write is left alone.
+# WHY the check first (BB-379): with Blackbox's entry gone from Hermes's settings, Hermes has no
+# `blackbox` command, so `blackbox status` failed too. The check puts the entry back.
 install_blackbox_shim() {
     local link_dir="$1"
     local blackbox_bin="$link_dir/blackbox"
@@ -2547,12 +2723,14 @@ install_blackbox_shim() {
        ! grep -q 'managed-by: agent-blackbox-installer' "$blackbox_bin" 2>/dev/null; then
         warn "Not replacing existing command at $blackbox_bin; remove or rename it, then re-run the installer."
     else
-        cat > "$blackbox_bin" <<'SH'
-#!/bin/sh
-# managed-by: agent-blackbox-installer
+        {
+            printf '#!/bin/sh\n# managed-by: agent-blackbox-installer\n'
+            entry_check_command shell
+            cat <<'SH'
 bin_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 exec "$bin_dir/hermes" blackbox "$@"
 SH
+        } > "$blackbox_bin"
         chmod 755 "$blackbox_bin"
         ok "Installed blackbox → hermes blackbox ($blackbox_bin)"
     fi
@@ -2800,6 +2978,7 @@ import importlib.util
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 repo = Path(sys.argv[1]).resolve()
@@ -2833,17 +3012,60 @@ def ignore_openclaw(_dir, names):
 # best effort, OUTSIDE plugins/ (Hermes never sees it as a plugin). Fails before the swap: the old
 # copy stays whole.
 aside = home / ".blackbox-plugin-refresh"
-staged, old_copy = aside / f"new-{os.getpid()}", aside / f"old-{os.getpid()}"
-shutil.rmtree(aside, ignore_errors=True)
+staged, run = aside / f"new-{os.getpid()}", f"{os.getpid()}-{time.time_ns()}"
+if (dest / "plugin.yaml").exists():   # else a stopped run may have left the only whole copy in there
+    shutil.rmtree(aside, ignore_errors=True)
+shutil.rmtree(staged, ignore_errors=True)
 aside.mkdir(parents=True, exist_ok=True)
 home.joinpath("plugins").mkdir(parents=True, exist_ok=True)
 shutil.copytree(src, staged, ignore=ignore_runtime)
 if openclaw_src.is_dir():
     shutil.copytree(openclaw_src, staged / "_openclaw", ignore=ignore_openclaw)
 (staged / ".blackbox-source-root").write_text(str(repo), encoding="utf-8")
-if dest.exists() or dest.is_symlink():
-    os.rename(dest, old_copy)
-os.rename(staged, dest)
+
+
+def there():
+    return dest.exists() or dest.is_symlink()
+
+
+def put_back(copy):
+    """*copy* (what was at dest first) at dest again, unless a whole copy is there by now."""
+    for _ in range(SWAP_ATTEMPTS):
+        if (dest / "plugin.yaml").exists():
+            return
+        shutil.rmtree(dest, ignore_errors=True)   # only the caches a hook wrote there meanwhile
+        try:
+            os.rename(copy, dest)
+            return
+        except OSError:
+            time.sleep(SWAP_PAUSE_S)
+    print(f"The Blackbox plugin that was there is kept in {copy}", file=sys.stderr)
+
+
+# WHY more than once (BB-INSTALL-004): a hook still running from the folder writes its Python cache between the two
+# renames, the folder is there again, and the second one fails ("Directory not empty"; 2 of about 45 swaps). Tried
+# again, and when it never gets through, the copy that was there goes back whole.
+SWAP_ATTEMPTS, SWAP_PAUSE_S = 5, 0.1
+first = None
+for attempt in range(1, SWAP_ATTEMPTS + 1):
+    if there():
+        moved = aside / f"old-{run}-{attempt}"
+        try:
+            os.rename(dest, moved)
+        except OSError:   # on a second try what was there first is already aside: it goes back
+            if first is not None:
+                put_back(first)
+            raise
+        first = first or moved
+    try:
+        os.rename(staged, dest)
+        break
+    except OSError:
+        if attempt == SWAP_ATTEMPTS or not there():
+            if first is not None:
+                put_back(first)
+            raise
+        time.sleep(SWAP_PAUSE_S)
 shutil.rmtree(aside, ignore_errors=True)
 PYEOF
     then
@@ -3168,6 +3390,7 @@ install_dkg() {
         dkg_manual_hint
         return 0
     fi
+    node_settings_are_readable "$BLACKBOX_DKG_HOME/config.json" || exit 1   # before the node is changed
     if ! prepare_blackbox_dkg_process_environment; then
         BLACKBOX_INSTALL_INCOMPLETE=true
         BLACKBOX_THREAT_GRAPH_INCOMPLETE=true
@@ -3280,7 +3503,7 @@ install_dkg() {
     fi
 }
 
-# The first verified threat-graph sync is NOT part of the install (Amos, 2026-10-17): it
+# The first verified threat-graph sync is NOT part of the install (product decision, 2026-10-17): it
 # takes about half an hour and depends on the network, so waiting for it would turn a slow
 # connection into a failed install — and, all or nothing, roll back a working one. The
 # dashboard's own sync worker (the dashboard is started next, by main) starts it about ten
@@ -3338,12 +3561,38 @@ blackbox_plugin_enabled() {
         >/dev/null 2>&1 </dev/null
 }
 
+# Runs the Python on standard input, which edits the person's Hermes settings, with "$@" as its arguments. It answers 75,
+# with nothing written, when the file changed after it was read; then it runs again on what the file holds now, so what
+# another program saved meanwhile stays and only our own keys are set again. Answers the Python's own exit code.
+edit_hermes_settings() {
+    local code attempt answer=0
+    code="$(cat)"
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        answer=0
+        own_settings_write "$VENV_DIR/bin/python" -c "$code" "$@" || answer=$?
+        [ "$answer" -eq 75 ] || break
+    done
+    return "$answer"
+}
+
+# Ends the install when edit_hermes_settings answered 75 to the last ($1); any other answer is handed back. The rollback
+# then leaves the file alone: putting the older one back would lose what the other program is saving.
+stop_if_settings_keep_changing() {
+    local settings="$HERMES_HOME/config.yaml"
+    [ "$1" -eq 75 ] || return "$1"
+    err "Another program keeps changing $settings, so Blackbox did not write its settings there. The file is left as that program wrote it."
+    step "Close what is changing it (Hermes, an editor, a sync tool), then run this installer again."
+    INSTALL_KEPT_SETTINGS="$settings"
+    exit 1
+}
+
 enable_and_configure() {
     heading "Enabling and configuring Blackbox"
+    put_back_lost_settings
 
     step "Enabling the blackbox plugin without privileged tool overrides ..."
     local enable_output=""
-    if enable_output="$("$HERMES_BIN" plugins enable blackbox --no-allow-tool-override 2>&1 </dev/null)"; then
+    if enable_output="$(own_settings_write "$HERMES_BIN" plugins enable blackbox --no-allow-tool-override 2>&1 </dev/null)"; then
         ok "Plugin enabled"
     elif blackbox_plugin_enabled; then
         # Judged by the end state, not the exit status alone (FIX-0588): a fresh install warned
@@ -3357,8 +3606,9 @@ enable_and_configure() {
     fi
 
     step "Writing plugins.entries.blackbox defaults to $HERMES_HOME/config.yaml ..."
-    if "$VENV_DIR/bin/python" - "$HERMES_HOME/config.yaml" "$DKG_NETWORK" "$BLACKBOX_CONTEXT_GRAPH_ID" "$BLACKBOX_GRAPH_PEER_ID" "$BLACKBOX_DKG_DAEMON_URL" "$BLACKBOX_DKG_HOME" "$BLACKBOX_DKG_BIN" "${BLACKBOX_PLUGIN_DIR:-$REPO_DIR}" <<'PYEOF'
-import sys, os
+    local edited=0
+    if edit_hermes_settings "$HERMES_HOME/config.yaml" "$DKG_NETWORK" "$BLACKBOX_CONTEXT_GRAPH_ID" "$BLACKBOX_GRAPH_PEER_ID" "$BLACKBOX_DKG_DAEMON_URL" "$BLACKBOX_DKG_HOME" "$BLACKBOX_DKG_BIN" "${BLACKBOX_PLUGIN_DIR:-$REPO_DIR}" <<'PYEOF'
+import io, sys, os, time
 cfg_path, network, context_graph_id, graph_peer_id, dkg_url, dkg_home, dkg_bin = sys.argv[1:8]
 repo_dir = (sys.argv[8:9] + [""])[0]   # optional (older callers pass seven arguments): the checkout
 try:
@@ -3375,10 +3625,23 @@ os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
 # it back with only our keys changed (Hermes Desktop's config is ~2,400 lines, mostly comments).
 _roundtrip = getattr(yaml, "roundtrip_yaml", None)
 editor = _roundtrip() if callable(_roundtrip) else None
-data = {}
-if os.path.exists(cfg_path):
-    with open(cfg_path, encoding="utf-8-sig") as f:
-        data = (editor.load(f) if editor is not None else yaml.safe_load(f)) or {}
+def held():   # the file's bytes now; None: there is none
+    try:
+        with open(cfg_path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+data, seen = {}, held()
+if seen is not None:
+    for attempt in range(30):   # empty: another program may be writing it anew this moment
+        text = io.StringIO((seen or b"").decode("utf-8-sig"), newline=None).read()   # line ends as text mode reads them
+        data = editor.load(text) if editor is not None else yaml.safe_load(text)
+        if data is not None:
+            break
+        time.sleep(0.1)
+        seen = held()
+    if data is None:   # an empty file is not proof that nothing was in it: never written over
+        sys.exit(f"  {cfg_path} holds no settings; it was not changed")
 
 plugins = data.setdefault("plugins", {})
 entries = plugins.setdefault("entries", {})
@@ -3516,11 +3779,31 @@ if blackbox.pop("sharing_default", None) is not None:
 if blackbox.get("daily_report_limit") in (0, "0", 20, "20"):
     blackbox["daily_report_limit"] = 100
     added.append("daily_report_limit")
-with open(cfg_path, "w", encoding="utf-8") as f:
-    if editor is not None:
-        editor.dump(data, f)
-    else:
-        yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+# Written beside and renamed: opened in place the file is empty for a moment, and the running dashboard (or Hermes) read
+# that as settings without Blackbox and wrote its own over them (an upgrade lost everything the person had set). The
+# file's permission bits, and a link to it, are kept.
+real_path = os.path.realpath(cfg_path)
+new_path = f"{real_path}.blackbox-new-{os.getpid()}"
+try:
+    with open(new_path, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags | os.O_EXCL, 0o600)) as f:
+        if editor is not None:
+            editor.dump(data, f)
+        else:
+            yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+        f.flush()
+        os.fsync(f.fileno())
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(new_path, os.stat(real_path).st_mode & 0o7777 if os.path.exists(real_path) else 0o666 & ~umask)
+    if os.path.exists(real_path):   # changed less than half a second ago: its writer may not be done
+        time.sleep(min(0.5, max(0.0, 0.5 - (time.time() - os.stat(real_path).st_mtime))))
+    if held() != seen:   # another program saved something since: edit_hermes_settings runs this again on what it holds now
+        sys.exit(75)
+    os.replace(new_path, real_path)
+except BaseException:
+    if os.path.exists(new_path):
+        os.unlink(new_path)
+    raise
 if added:
     print("  configured: " + ", ".join(added))
 else:
@@ -3529,6 +3812,8 @@ PYEOF
     then
         ok "Config defaults written"   # the mode is chosen and reported next (configure_blackbox_mode)
     else
+        edited=$?
+        stop_if_settings_keep_changing "$edited" || true
         warn "Could not write config automatically. Run 'blackbox status' to verify configuration."
     fi
 }
@@ -3565,8 +3850,8 @@ PYEOF
 # install, with nothing saved, gets audit).
 write_blackbox_mode() {
     local mode="$1"
-    "$VENV_DIR/bin/python" - "$HERMES_HOME/config.yaml" "$mode" <<'PYEOF'
-import sys, os
+    edit_hermes_settings "$HERMES_HOME/config.yaml" "$mode" <<'PYEOF'
+import io, sys, os, time
 cfg_path, mode = sys.argv[1], sys.argv[2]
 try:
     try:
@@ -3582,25 +3867,58 @@ os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
 # Comments kept, as in enable_and_configure (Hermes's round-trip editor when it ships one).
 _roundtrip = getattr(yaml, "roundtrip_yaml", None)
 editor = _roundtrip() if callable(_roundtrip) else None
-data = {}
-if os.path.exists(cfg_path):
-    with open(cfg_path, encoding="utf-8-sig") as f:
-        data = (editor.load(f) if editor is not None else yaml.safe_load(f)) or {}
+def held():   # the file's bytes now; None: there is none
+    try:
+        with open(cfg_path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+data, seen = {}, held()
+if seen is not None:
+    for attempt in range(30):   # empty: another program may be writing it anew this moment
+        text = io.StringIO((seen or b"").decode("utf-8-sig"), newline=None).read()   # line ends as text mode reads them
+        data = editor.load(text) if editor is not None else yaml.safe_load(text)
+        if data is not None:
+            break
+        time.sleep(0.1)
+        seen = held()
+    if data is None:   # an empty file is not proof that nothing was in it: never written over
+        sys.exit(f"  {cfg_path} holds no settings; it was not changed")
 blackbox = data.setdefault("plugins", {}).setdefault("entries", {}).setdefault("blackbox", {})
 saved = str(blackbox.get("mode") or "").lower()
 blackbox["mode"] = mode or (saved if saved in ("audit", "block") else "audit")
 blackbox.setdefault("block_severity", "critical")
-with open(cfg_path, "w", encoding="utf-8") as f:
-    if editor is not None:
-        editor.dump(data, f)
-    else:
-        yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+# Written beside and renamed: opened in place the file is empty for a moment, and the running dashboard (or Hermes) read
+# that as settings without Blackbox and wrote its own over them (an upgrade lost everything the person had set). The
+# file's permission bits, and a link to it, are kept.
+real_path = os.path.realpath(cfg_path)
+new_path = f"{real_path}.blackbox-new-{os.getpid()}"
+try:
+    with open(new_path, "w", encoding="utf-8", opener=lambda name, flags: os.open(name, flags | os.O_EXCL, 0o600)) as f:
+        if editor is not None:
+            editor.dump(data, f)
+        else:
+            yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+        f.flush()
+        os.fsync(f.fileno())
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(new_path, os.stat(real_path).st_mode & 0o7777 if os.path.exists(real_path) else 0o666 & ~umask)
+    if os.path.exists(real_path):   # changed less than half a second ago: its writer may not be done
+        time.sleep(min(0.5, max(0.0, 0.5 - (time.time() - os.stat(real_path).st_mtime))))
+    if held() != seen:   # another program saved something since: edit_hermes_settings runs this again on what it holds now
+        sys.exit(75)
+    os.replace(new_path, real_path)
+except BaseException:
+    if os.path.exists(new_path):
+        os.unlink(new_path)
+    raise
 print(blackbox["mode"])
 PYEOF
 }
 
 # Audit is the default (it records, never stops anything). With a terminal, the operator is asked
-# once, plainly, whether to block instead (2026-11-19, Amos: keep audit, ask at setup). No answer,
+# once, plainly, whether to block instead (2026-11-19, product decision: keep audit, ask at setup). No answer,
 # no terminal, or anything but yes keeps audit. BLACKBOX_MODE set by a script is never asked over.
 BLACKBOX_MODE_PROMPT_SECONDS="${BLACKBOX_MODE_PROMPT_SECONDS:-30}"
 ask_block_mode() {
@@ -3629,9 +3947,9 @@ configure_blackbox_mode() {
     local requested
     requested="$(printf '%s' "${BLACKBOX_MODE:-}" | tr '[:upper:]' '[:lower:]')"
     case "$requested" in audit|block) ;; *) requested="" ;; esac
-    BLACKBOX_SELECTED_MODE="$(write_blackbox_mode "$requested")"
+    BLACKBOX_SELECTED_MODE="$(write_blackbox_mode "$requested")" || stop_if_settings_keep_changing $?
     if [ -z "$requested" ] && [ "$BLACKBOX_SELECTED_MODE" = audit ] && ask_block_mode; then
-        BLACKBOX_SELECTED_MODE="$(write_blackbox_mode block)"
+        BLACKBOX_SELECTED_MODE="$(write_blackbox_mode block)" || stop_if_settings_keep_changing $?
     fi
     if [ -n "$BLACKBOX_SELECTED_MODE" ]; then
         ok "Blackbox runs in $BLACKBOX_SELECTED_MODE mode"
@@ -3646,81 +3964,144 @@ configure_blackbox_mode() {
 # other Hermes profile or OpenClaw workspace is its own trust and credential
 # boundary, so Blackbox joins them only with the operator's yes (Hermes catalog
 # review, KI-429 / LES-067: never a silent default). That yes is asked ONCE
-# (Amos, 2026-11-19: "every new profile and every new instance, automatically"):
+# (product decision, 2026-11-19: "every new profile and every new instance, automatically"):
 # protect every agent here now AND every one added later (`auto_attach: true`, kept
-# by the dashboard's sweep within a minute of a new agent appearing). Enter, or no
-# answer in time, is yes — the question is on screen; no terminal at all (a script)
-# asks nothing and protects only $HERMES_HOME. BLACKBOX_AUTO_ATTACH=1/0 answers it
-# for scripts and for `blackbox setup` (Hermes Desktop's switch); an earlier yes is kept on
-# a re-run. BLACKBOX_ATTACH_ALL=1 still protects every agent here now, once.
+# by the dashboard's sweep within a minute of a new agent appearing). Enter is yes, and on
+# a new install so is no answer in time — the question is on screen; no terminal at all (a
+# script) asks nothing and protects only $HERMES_HOME. BLACKBOX_AUTO_ATTACH=1/0 answers it
+# for scripts and for `blackbox setup` (Hermes Desktop's switch). An earlier answer, yes or no,
+# is kept on a re-run (BB-458: only a yes was, so an upgrade nobody watched turned a no into a
+# yes); with none saved, an upgrade nobody answers changes nothing. BLACKBOX_ATTACH_ALL=1 still protects every agent here now, once.
 BLACKBOX_AUTO_ATTACH_PROMPT_SECONDS="${BLACKBOX_AUTO_ATTACH_PROMPT_SECONDS:-30}"
 
-# Prints the saved plugins.entries.blackbox.auto_attach ("true"/"false"). Read only:
-# the one writer is `blackbox attach --auto / --no-auto` (shared with Windows and setup).
+# Blackbox's settings that another program lost from config.yaml (deleted, or made anew without them) go back from the copy
+# the engine keeps, by the engine's own rule, before anything here writes Blackbox into that file: the line `hermes plugins
+# enable` adds makes them count as not lost, and the defaults written next replaced them and the copy (Block became Audit).
+# A copy that is there and can not be put back ends the install, for the same reason.
+put_back_lost_settings() {
+    local script="${BLACKBOX_PLUGIN_DIR:-${REPO_DIR:-}/plugins/blackbox}/attach/entry_watch/before_start.py"
+    [ -f "$BLACKBOX_HOME/settings-snapshot.json" ] && [ -f "$script" ] || return 0
+    HERMES_HOME="$HERMES_HOME" BLACKBOX_HOME="$BLACKBOX_HOME" own_settings_write "$VENV_DIR/bin/python" \
+        -X pycache_prefix="$BLACKBOX_HOME/pycache" -P "$script" --settings "$HERMES_HOME/config.yaml" </dev/null && return 0
+    # Nothing was lost when the file, parsed, holds Blackbox's section or names it in plugins.enabled (the engine's rule);
+    # the word alone proves nothing: it can be in a comment. No answer stops the install too.
+    "$VENV_DIR/bin/python" - "$HERMES_HOME/config.yaml" <<'PYEOF' 2>/dev/null && return 0
+import sys
+try:
+    import hermes_yaml as yaml  # Hermes 0.21.7+
+except ImportError:
+    import yaml
+with open(sys.argv[1], encoding="utf-8-sig") as f:
+    plugins = yaml.safe_load(f)["plugins"]
+entry, enabled = (plugins.get("entries") or {}).get("blackbox"), plugins.get("enabled")
+raise SystemExit(0 if (isinstance(entry, dict) and entry) or (isinstance(enabled, list) and "blackbox" in enabled) else 1)
+PYEOF
+    err "Blackbox's settings are gone from $HERMES_HOME/config.yaml and could not be put back, so nothing was written there."
+    step "A copy of them is kept in $BLACKBOX_HOME/settings-snapshot.json. Run this installer again."
+    exit 1
+}
+
+# Blackbox's own settings in config.yaml, before this run writes any, prove an earlier install that left no other trace
+# (blackbox_was_installed): 1.2.0 to 1.5.0 kept no list of what they installed, and may have had no node. WHY it matters:
+# there no `auto_attach` line meant off, so silence must not turn it on (ask_protect_every_agent). `allow_tool_override`
+# is Hermes's own line, written when the plugin is enabled.
+note_earlier_settings() {
+    if "$VENV_DIR/bin/python" - "$HERMES_HOME/config.yaml" <<'PYEOF' 2>/dev/null
+import sys
+try:
+    import hermes_yaml as yaml  # Hermes 0.21.7+
+except ImportError:
+    import yaml
+with open(sys.argv[1], encoding="utf-8-sig") as f:
+    entry = yaml.safe_load(f)["plugins"]["entries"]["blackbox"]
+raise SystemExit(0 if set(entry) - {"allow_tool_override"} else 1)
+PYEOF
+    then
+        BLACKBOX_NEW_INSTALL=false
+    fi
+}
+
+# Prints the saved plugins.entries.blackbox.auto_attach: "true", "false", "" (no answer saved)
+# or "unreadable" (the file is there and can not be read whole). Read only: the one writer is `blackbox attach --auto / --no-auto` (shared with Windows and setup).
 saved_auto_attach() {
     "$VENV_DIR/bin/python" - "$HERMES_HOME/config.yaml" <<'PYEOF'
-import sys, os
+import sys
 try:
     try:
         import hermes_yaml as yaml  # Hermes 0.21.7+
     except ImportError:
         import yaml
     with open(sys.argv[1], encoding="utf-8-sig") as f:
-        data = yaml.safe_load(f) or {}
+        data = yaml.safe_load(f)
+    entry = ((data.get("plugins") or {}).get("entries") or {}).get("blackbox") or {}
+    saved = entry.get("auto_attach")
+except FileNotFoundError:
+    saved = None
 except Exception:
-    data = {}
-entry = ((data.get("plugins") or {}).get("entries") or {}).get("blackbox") or {}
-print("true" if entry.get("auto_attach") is True else "false")
+    print("unreadable")
+    raise SystemExit(0)
+if saved is not None:
+    print("true" if str(saved).strip().lower() in ("1", "true", "yes", "on") else "false")
 PYEOF
 }
 
-# 0 = protect every agent, now and later; 1 = not asked or declined.
+# 0 = protect every agent, now and later; 1 = the person said no; 2 = nobody answered.
 ask_protect_every_agent() {
-    local answer=""
+    local answer="" silence="no change"
+    [ "${BLACKBOX_NEW_INSTALL:-}" != true ] || silence=yes
     if ! { exec 9<>/dev/tty; } 2>/dev/null; then
-        return 1
+        return 2
     fi
     step "Each Hermes profile and OpenClaw workspace is a separate agent. Blackbox can protect"
     step "all of them — the ones on this machine now and every one you add later — with the"
     step "same rules and settings, each one's findings labelled on the dashboard."
-    printf "Protect every agent, now and later, automatically? [Y/n] (yes in %ss) " "$BLACKBOX_AUTO_ATTACH_PROMPT_SECONDS" >&9
-    IFS= read -r -t "$BLACKBOX_AUTO_ATTACH_PROMPT_SECONDS" answer <&9 || answer=""
+    printf "Protect every agent, now and later, automatically? [Y/n] (%s in %ss) " "$silence" "$BLACKBOX_AUTO_ATTACH_PROMPT_SECONDS" >&9
+    IFS= read -r -t "$BLACKBOX_AUTO_ATTACH_PROMPT_SECONDS" answer <&9 || answer="$silence"
     printf '\n' >&9
     exec 9>&-
     case "$answer" in
         n|N|no|NO|No) return 1 ;;
+        "no change") return 2 ;;
         *) return 0 ;;
     esac
 }
 
-# "true", "false" or "" (ask): the answer BLACKBOX_AUTO_ATTACH or an earlier yes gives.
+# "true", "false" or "" (ask): the answer BLACKBOX_AUTO_ATTACH or a saved one gives.
 auto_attach_answer() {
     case "$(printf '%s' "${BLACKBOX_AUTO_ATTACH:-}" | tr '[:upper:]' '[:lower:]')" in
         1|true|yes|on) echo true; return 0 ;;
         0|false|no|off) echo false; return 0 ;;
     esac
-    if [ "$(saved_auto_attach 2>/dev/null)" = true ]; then
-        echo true
-    fi
+    case "$(saved_auto_attach 2>/dev/null || echo unreadable)" in
+        true) echo true ;;
+        "") ;;
+        *) echo false ;;   # a saved no; or it could not be told, and then nothing is decided for the person
+    esac
 }
 
 attach_all_agents() {
     heading "Protecting your agents"
     step "Protecting the Hermes home at $HERMES_HOME (blackbox attach) ..."
-    if "$HERMES_BIN" blackbox attach "$HERMES_HOME"; then
-        ok "Blackbox protects $HERMES_HOME"
+    # --leave-switched-off here too: nobody was asked, so one the person switched off stays off (BB-459).
+    if own_settings_write "$HERMES_BIN" blackbox attach "$HERMES_HOME" --leave-switched-off; then
+        ok "Checked $HERMES_HOME: the lines above say whether it is protected"
     else
         warn "Could not protect $HERMES_HOME (this is non-fatal)."
         step "Re-run anytime with:  blackbox attach $HERMES_HOME"
     fi
-    local every
+    local every asked=0
     every="$(auto_attach_answer)"
     if [ -z "$every" ]; then
-        if ask_protect_every_agent; then every=true; else every=false; fi
+        ask_protect_every_agent || asked=$?
+        if [ "$asked" -eq 0 ]; then every=true; else every=false; fi
+        # A no is saved, so no later run asks again and takes silence for a yes (BB-458).
+        [ "$asked" -ne 1 ] || own_settings_write "$HERMES_BIN" blackbox attach --no-auto || warn "Your answer could not be saved; the next run of this installer asks again."
     fi
     if [ "$every" = true ]; then
-        step "Protecting every Hermes profile and OpenClaw workspace, now and later ..."
-        if "$HERMES_BIN" blackbox attach --all --auto; then
+        step "Protecting every agent here, now and later (Hermes profiles, OpenClaw workspaces and coding agents like Claude Code) ..."
+        # --leave-switched-off: this run is automatic (a saved answer, a variable, or a silence read as yes), so a
+        # coding agent the person switched off stays off; their own `blackbox attach --all` protects it again (BB-171).
+        if own_settings_write "$HERMES_BIN" blackbox attach --all --auto --leave-switched-off; then
             ok "Every agent you add later is protected automatically (switch: dashboard Settings → Agents)"
         else
             warn "Could not protect every agent (this is non-fatal). Turn it on in the dashboard: Settings → Agents."
@@ -3730,10 +4111,10 @@ attach_all_agents() {
     case "$(printf '%s' "${BLACKBOX_ATTACH_ALL:-}" | tr '[:upper:]' '[:lower:]')" in
         1|true|yes)
             step "BLACKBOX_ATTACH_ALL is set: protecting every Hermes home + OpenClaw workspace found ..."
-            "$HERMES_BIN" blackbox attach --all || warn "Could not protect every agent (this is non-fatal)."
+            own_settings_write "$HERMES_BIN" blackbox attach --all --leave-switched-off || warn "Could not protect every agent (this is non-fatal)."
             return 0 ;;
     esac
-    # Answered no (or no terminal): change nothing more — the question is asked once only.
+    # Answered no, now or before (or nobody answered): change nothing more.
     step "Other agents stay unprotected until you switch them on (dashboard: Connected agents)."
     step "Protect every agent, now and later:  blackbox attach --all --auto   (or dashboard: Settings → Agents)"
 }
@@ -3758,7 +4139,7 @@ setup_llm() {
 
     if [ "${#args[@]}" -gt 0 ]; then
         step "Using BLACKBOX_LLM_* settings."
-        if BLACKBOX_LLM_API_KEY="$BLACKBOX_LLM_API_KEY" "$HERMES_BIN" blackbox setup-llm "${args[@]}"; then
+        if BLACKBOX_LLM_API_KEY="$BLACKBOX_LLM_API_KEY" own_settings_write "$HERMES_BIN" blackbox setup-llm "${args[@]}"; then
             ok "LLM reviewer configured"
         else
             warn "LLM reviewer setup failed from BLACKBOX_LLM_* values."
@@ -3768,7 +4149,7 @@ setup_llm() {
     fi
 
     step "Trying existing Blackbox or Hermes LLM config."
-    if "$HERMES_BIN" blackbox setup-llm --auto; then
+    if own_settings_write "$HERMES_BIN" blackbox setup-llm --auto; then
         ok "LLM reviewer ready"
     else
         step "LLM reviewer not configured; this is optional and can be set up later:"
@@ -4143,7 +4524,23 @@ ${graph_note}
 EOF
     protection_summary
     print_sharing_notice
+    unprotected_agents_notice
+    restart_agents_notice
     echo ""
+}
+
+# On every upgrade: an agent opened while the files were replaced may run without Blackbox until it is started again.
+restart_agents_notice() {
+    [ "$BLACKBOX_UPGRADE" = true ] || return 0
+    echo "  Close every agent you opened during this upgrade, Hermes too, and start it again: until then Blackbox may not protect it."
+}
+
+# The coding agents found here that Blackbox does not protect yet, named in the install's last lines with the one command
+# that protects them (kernel.agent_hosts.not_protected, the same words as `blackbox status`). WHY (decided with LES-067 /
+# KI-429): with no terminal to ask on, an install protects no other agent without a yes; it must not leave that silent.
+unprotected_agents_notice() {
+    [ -n "${HERMES_BIN:-}" ] && [ -x "$HERMES_BIN" ] || return 0
+    "$HERMES_BIN" blackbox status --unprotected 2>/dev/null || true
 }
 
 # ── The agent's AI model (2026-11-19) ───────────────────────────────────────
@@ -4242,8 +4639,103 @@ preflight_install() {
     preflight_memory
     preflight_network
     preflight_store_choice
+    preflight_node_library
     preflight_system_protection   # last: it downloads
     ok "Pre-flight passed; installing"
+}
+
+# The folders the hook runner's lookup and the Python it runs sit under, without group or other write, on every
+# install and update (BB-LINUX-PENDING-934e04, LES-206). WHY: the SDK's listener proof (OpenClaw's verdict client)
+# runs that lookup only when no one else can change it or any folder above it, and a umask of 002 (Ubuntu's) leaves
+# ~/.hermes, Blackbox's home and Hermes's Python folders 0775. The proof accepts a group write from the person's own
+# private group, but a shared group would refuse it, so the folders this install made are narrowed here, every level:
+# Hermes's home, Blackbox's home and its agent-hooks, and each Python folder (tools/python-*, and the venvs under
+# installs/) down to its bin. Only folders of this user that are not links are touched; the home folder itself is
+# the person's choice and is left alone.
+narrow_runner_folders() {
+    local folder
+    for folder in "$HERMES_HOME" "$BLACKBOX_HOME" "$BLACKBOX_HOME/agent-hooks" "$HERMES_HOME/tools" \
+        "$HERMES_HOME"/tools/python-* "$HERMES_HOME"/tools/python-*/bin \
+        "$HERMES_HOME/installs" "$HERMES_HOME"/installs/* "$HERMES_HOME"/installs/*/environments \
+        "$HERMES_HOME"/installs/*/environments/* "$HERMES_HOME"/installs/*/environments/*/venv \
+        "$HERMES_HOME"/installs/*/environments/*/venv/bin; do
+        [ -d "$folder" ] && [ ! -L "$folder" ] && [ -O "$folder" ] || continue
+        chmod go-w "$folder" 2>/dev/null || warn "Could not remove group write from $folder; the SDK's listener proof may refuse it"
+    done
+}
+
+# Whether the system's linker lists libatomic.so.1. WHY into a variable first (LES-342): under pipefail,
+# `ldconfig -p | grep -q` fails when grep stops early, refusing a machine that has it.
+node_library_present() {
+    local listed
+    listed="$({ ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null; } || true)"
+    case "$listed" in *libatomic.so.1*) return 0 ;; esac
+    return 1
+}
+
+# How long apt-get waits for another program's package install (a new machine updates itself at its first
+# boot, BB-LINUX-173), and the pause before the second try.
+BLACKBOX_PACKAGE_LOCK_WAIT_SECONDS=120
+BLACKBOX_PACKAGE_RETRY_PAUSE_SECONDS=10
+
+# Install Node's system library with the package command given ("$@", run through sudo at the terminal):
+# 0 when the linker then lists it. A first failure is tried once more, for apt-get after reading its package
+# lists again (a new machine's can be missing or old). A refused sudo is not asked twice. When it still fails
+# it prints the last lines the command said, for the caller to show. Its messages go to stderr.
+install_node_library() {
+    local try said=""
+    for try in 1 2; do
+        if [ "$try" = 2 ]; then
+            step "That did not work; trying once more in $BLACKBOX_PACKAGE_RETRY_PAUSE_SECONDS seconds" >&2
+            sleep "$BLACKBOX_PACKAGE_RETRY_PAUSE_SECONDS"
+            [ "$1" != apt-get ] || sudo_with_tty apt-get update >/dev/null 2>&1 || true
+        fi
+        said="$(sudo_with_tty "$@" 2>&1)" || true
+        if node_library_present; then return 0; fi
+        [ "$(id -u)" = 0 ] || "$(system_sudo)" -n true 2>/dev/null || break
+    done
+    printf '%s\n' "$said" | tr '\r' '\n' | grep -v '^[[:space:]]*$' | tail -n 5 || true
+    return 1
+}
+
+# Linux: the Node that Hermes's setup stages links libatomic.so.1, which a minimal or desktop
+# install may lack (BB-LINUX-129: Ubuntu 24.04 arm64 had none). Hermes's setup tries `sudo -n`, which
+# fails wherever sudo asks a password, so the install went through the helper and a rollback first.
+# Here, before anything changes, the package is installed with the person's password at the
+# terminal (it is in BLACKBOX_SYSTEM_PACKAGES, so a rollback and `blackbox uninstall` name it), and
+# sudo is forgotten again at once; with no terminal, or no apt-get / dnf, the install stops naming
+# the command to run.
+preflight_node_library() {
+    [ "$(uname -s 2>/dev/null)" = Linux ] || return 0
+    if node_library_present; then
+        ok "Node's library libatomic.so.1: present"
+        return 0
+    fi
+    local install_command="" lock_wait="" said="" line
+    if command -v apt-get >/dev/null 2>&1; then
+        install_command="apt-get install -y libatomic1"
+        lock_wait="-o DPkg::Lock::Timeout=$BLACKBOX_PACKAGE_LOCK_WAIT_SECONDS"   # dnf waits by itself
+    elif command -v dnf >/dev/null 2>&1; then
+        install_command="dnf install -y libatomic"
+    fi
+    if [ -n "$install_command" ]; then
+        step "Node.js needs libatomic.so.1, which this machine lacks: installing it (sudo $install_command); sudo may ask for your password"
+        [ -z "$lock_wait" ] || step "If this machine is installing updates, this waits for them, up to $((BLACKBOX_PACKAGE_LOCK_WAIT_SECONDS / 60)) minutes at a time"
+        # shellcheck disable=SC2086 # the command's words are meant to split
+        said="$(install_node_library "${install_command%% *}" $lock_wait ${install_command#* })" || true
+        "$(system_sudo)" -k 2>/dev/null || true
+    fi
+    if node_library_present; then
+        ok "Node's library libatomic.so.1: installed"
+        return 0
+    fi
+    err "Node.js needs libatomic.so.1, and this machine does not have it."
+    if [ -n "$said" ]; then
+        step "What the install of it said last:"
+        while IFS= read -r line; do printf '    %s\n' "$line"; done <<<"$said"
+    fi
+    step "Install it (Debian/Ubuntu: sudo apt-get install -y libatomic1; Fedora/RHEL: sudo dnf install -y libatomic), then run the installer again."
+    exit 1
 }
 
 # One Blackbox checkout per machine. The hermes command an earlier install published runs that
@@ -4410,9 +4902,9 @@ install_uses_local_checkout() {
 
 preflight_network() {
     if [ "$BLACKBOX_SETUP_ONLY" != true ] && ! install_uses_local_checkout; then
-        # No git at all (a fresh Ubuntu install has none): say so, with how to install it. `git ls-remote`
+        # No git that runs (a fresh Ubuntu install has none): say so, with how to install it. `git ls-remote`
         # failing for want of git read as "check the internet connection" (FIX-0573).
-        command -v git >/dev/null 2>&1 || check_git
+        git_runs || check_git
         if ! GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code --heads "$REPO_URL" "$REPO_BRANCH" >/dev/null 2>&1; then
             err "Cannot reach branch $REPO_BRANCH of $REPO_URL."
             step "Check the internet connection (and BLACKBOX_REPO_URL / BLACKBOX_REPO_BRANCH), then run the installer again."
@@ -4567,6 +5059,10 @@ verify_install() {
 # only the files this run changes inside it are restored.
 INSTALL_RECORD_DIR=""
 INSTALL_RECORD_COMMITTED=false
+BLACKBOX_UPGRADE=false      # set when Blackbox was here before this run (note_upgrade_began)
+INSTALL_RECORD_KEEP=false   # set when a saved copy could not go back: the record then holds the only one
+INSTALL_KEPT_NODE=""        # the node's folder a rollback could not move back: never deleted
+INSTALL_KEPT_SETTINGS=""    # config.yaml when someone else saved it during this run: a rollback leaves it
 BLACKBOX_OPENED_DOCKER_DESKTOP=false   # set when this run opened Docker Desktop (rollback closes it)
 # The user's command folder: Hermes's setup can add tools there (uv, launchers) besides hermes.
 BLACKBOX_USER_BIN_DIR="$HOME/.local/bin"
@@ -4624,7 +5120,7 @@ install_rewritten_files() {
     printf '%s\n' "$HERMES_HOME/config.yaml" "$HERMES_HOME/.env" "$HERMES_HOME/plugins/blackbox" \
         "$BLACKBOX_DKG_HOME/config.json" "$BLACKBOX_DKG_HOME/.blackbox-auto-update-off" \
         "$BLACKBOX_DKG_CLI_DIR/package.json" "$BLACKBOX_DKG_CLI_DIR/package-lock.json" \
-        "$BLACKBOX_HOME/bin/Blackbox" "$BLACKBOX_HOME/bin/Blackbox Node" \
+        "$BLACKBOX_HOME/bin/Blackbox" "$BLACKBOX_HOME/bin/Blackbox Node" "$BLACKBOX_HOME/bin/Blackbox Read Front" \
         "$BLACKBOX_HOME/notifier" \
         "$BLACKBOX_HOME/store-read-front.json" "$BLACKBOX_HOME/store-read-front.expected"   # write_service_launcher; install_native_notifier (its Blackbox.app); register_read_front_service
     for label in $BLACKBOX_LAUNCHD_LABELS; do
@@ -4682,6 +5178,18 @@ install_record_note() {
     fi
 }
 
+# Noted before the node's folder $1 (its identity, keys and graph) moves to $2, a folder this run may have made: a
+# rollback moves it back first (rollback_node_folder). WHY (BB-INSTALL-005): it removed the new checkout with the only
+# copy of the keys in it. The settings this run rewrites inside it are saved too. Fails when they could not be.
+install_record_node_move() {
+    [ -n "$INSTALL_RECORD_DIR" ] || return 0
+    install_record_note "$1/config.json" rewritten
+    install_record_note "$1/.blackbox-auto-update-off" rewritten
+    install_record_note "$1/.blackbox-store-reset-pending" rewritten
+    grep -qF -- "$1/config.json" "$INSTALL_RECORD_DIR/saved" || return 1
+    printf '%s\t%s\n' "$1" "$2" >"$INSTALL_RECORD_DIR/node-moved"
+}
+
 # How long one npm network step (the DKG package's pack and install) may take, and npm's own
 # fetch limits (KI-665: a cut network hung `npm install` for 16 minutes with no timeout at all).
 BLACKBOX_NPM_STEP_SECONDS="${BLACKBOX_NPM_STEP_SECONDS:-600}"
@@ -4718,6 +5226,18 @@ INSTALL_LOCK_DIR="$BLACKBOX_HOME/.install.lock"
 # leaves no ~/.hermes/blackbox behind (BB-027, live round 6). A finished install's are not empty.
 INSTALL_LOCK_MADE_FOLDERS=""
 
+# Whether process $1, named in the lock, is the install that made it: it lives, and it started before the lock was made.
+# WHY the start: a killed install leaves its lock, and its number is given out again, so any later program that got it
+# would refuse every install. When either time can not be told, a living process counts. Two seconds for the rounding.
+install_lock_holder_lives() {
+    local elapsed made
+    kill -0 "$1" 2>/dev/null || return 1
+    elapsed="$(ps -o etime= -p "$1" 2>/dev/null | awk -F '[-:]' 'NF > 1 { print $NF + 60 * $(NF-1) + 3600 * (NF > 2 ? $(NF-2) : 0) + 86400 * (NF > 3 ? $(NF-3) : 0) }')" || return 0
+    made="$(stat -c %Y "$INSTALL_LOCK_DIR/pid" 2>/dev/null || stat -f %m "$INSTALL_LOCK_DIR/pid" 2>/dev/null)" || return 0
+    [ -n "$elapsed" ] && [ -n "$made" ] || return 0
+    [ $(($(date +%s) - elapsed)) -le $((made + 2)) ]
+}
+
 take_install_lock() {
     local missing
     missing="$(dirname "$INSTALL_LOCK_DIR")"
@@ -4729,7 +5249,7 @@ take_install_lock() {
     local holder
     if ! mkdir "$INSTALL_LOCK_DIR" 2>/dev/null; then
         holder="$(head -n 1 "$INSTALL_LOCK_DIR/pid" 2>/dev/null || true)"
-        if [ -n "$holder" ] && [ "$holder" != "$$" ] && kill -0 "$holder" 2>/dev/null; then
+        if [ -n "$holder" ] && [ "$holder" != "$$" ] && install_lock_holder_lives "$holder"; then
             err "Another Blackbox install is already running (process $holder). Wait for it to finish, then run this again."
             exit 1   # nothing has changed yet: no record, so no rollback
         fi
@@ -4752,13 +5272,46 @@ release_install_lock() {
     return 0
 }
 
+# Blackbox's services that run now, one "<manager> <name>" a line, asked of the service manager itself.
+# WHY not of the node's port (BB-249): a run that looks for the node in another folder or on another port
+# finds none there, and its rollback then left the person's node and read front stopped for good.
+install_services_running() {
+    local label name
+    if command -v launchctl >/dev/null 2>&1; then
+        for label in $BLACKBOX_LAUNCHD_LABELS; do
+            launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 && printf 'launchd %s\n' "$label"
+        done
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        for name in $BLACKBOX_SERVICE_NAMES; do
+            systemctl is-active --quiet "$name" 2>/dev/null && printf 'systemd %s\n' "$name"
+            systemctl --user is-active --quiet "$name" 2>/dev/null && printf 'systemd-user %s\n' "$name"
+        done
+    fi
+    return 0
+}
+
+# When an upgrade began, as the time of an empty file (agent_hooks.hermes_load UPGRADE_BEGAN). WHY: a Hermes started while
+# the plugin is replaced may not load it; the dashboard looks for such a session from this moment on, not from the end.
+note_upgrade_began() {
+    install_existed_before "$BLACKBOX_HOME" || return 0   # a first install: no agent ran with Blackbox before
+    BLACKBOX_UPGRADE=true
+    : >"$BLACKBOX_HOME/upgrade-began" 2>/dev/null || true
+}
+
 install_record_begin() {
     local path
+    note_upgrade_began
     INSTALL_RECORD_DIR="$(mktemp -d)"
     mkdir -p "$INSTALL_RECORD_DIR/copies"
     : >"$INSTALL_RECORD_DIR/absent"
     : >"$INSTALL_RECORD_DIR/saved"
     : >"$INSTALL_RECORD_DIR/started-pids"
+    # Its contents (install_record_note copies a link as a link): see own_settings_write.
+    if [ -f "$HERMES_HOME/config.yaml" ]; then
+        cat "$HERMES_HOME/config.yaml" >"$INSTALL_RECORD_DIR/settings-before" || true
+        cp "$INSTALL_RECORD_DIR/settings-before" "$INSTALL_RECORD_DIR/settings-known"
+    fi
     while IFS= read -r path; do install_record_note "$path" created; done < <(install_created_paths)
     while IFS= read -r path; do install_record_note "$path" rewritten; done < <(install_rewritten_files)
     system_packages_absent >"$INSTALL_RECORD_DIR/packages-absent"
@@ -4797,6 +5350,10 @@ install_record_begin() {
     # Blackbox's own node, not whatever else answers on its port (a foreign node is moved off).
     if blackbox_has_dkg_state && blackbox_dkg_answers 2>/dev/null; then
         : >"$INSTALL_RECORD_DIR/node-was-running"
+    fi
+    install_services_running >"$INSTALL_RECORD_DIR/services-running"
+    if ! rollback_ran_before blackbox-dashboard && [ -n "$(blackbox_dashboard_pids)" ]; then
+        : >"$INSTALL_RECORD_DIR/dashboard-ran-alone"
     fi
     if [ -n "${USER:-}" ] && [ -e "$BLACKBOX_LINGER_DIR/$USER" ]; then
         : >"$INSTALL_RECORD_DIR/linger-was-on"
@@ -4960,12 +5517,17 @@ install_record_commit() {
 
 install_record_on_exit() {
     local code=$?
-    trap - EXIT INT TERM
+    # First, before anything that takes time: ends the timer of a question Ctrl+C stopped. macOS's bash 3.2 leaves it armed,
+    # and loops for good when it runs out during the rollback (BB-INSTALL-015). WHY not `trap '' ALRM`: every program the
+    # rollback starts again would ignore that signal too.
+    IFS= read -r -t 1 _ </dev/null || true
+    trap - EXIT
+    trap '' INT TERM   # a second Ctrl+C never cuts the rollback short, nor a program it runs (BB-INSTALL-012)
     if [ -n "$INSTALL_RECORD_DIR" ] && [ "$INSTALL_RECORD_COMMITTED" != true ]; then
         [ "$code" -ne 0 ] || code=1
         set +e
         rollback_install
-        rm -rf "$INSTALL_RECORD_DIR"
+        [ "$INSTALL_RECORD_KEEP" = true ] || rm -rf "$INSTALL_RECORD_DIR"
     fi
     forget_helper_download
     release_install_lock
@@ -4977,25 +5539,35 @@ rollback_install() {
     err "Blackbox was not installed. Putting this machine back the way it was ..."
     rollback_system_protection   # first: the helper puts DNS and the firewall back before anything stops
     rollback_stop_started
+    # Before anything is put back: a dashboard running this run's code writes the startup files and launchers again.
+    [ "${INSTALL_ONLY_LOOKED:-false}" = true ] || stop_dashboard_and_wait "Stopping the Blackbox dashboard while the files are put back."
     rollback_services
     move_blazegraph back || warn "Could not bring back the Blazegraph container; the node's next start settles it."
     rollback_docker_store
     rollback_docker_desktop
+    rollback_node_folder   # before rollback_files, which removes the folder it was moved into
     rollback_launchers   # before rollback_files: a set-aside command goes back over the new one
+    rollback_keeps_saved_settings   # before rollback_files, which would put the earlier ones back
     rollback_files
     rollback_repo_head
     rollback_checkout_layout
     rollback_restart_previous
-    rollback_restart_dashboard
-    # Said only after looking (KI-609's lesson: a check mark is a check, never an assumption).
+    rollback_restart_services
+    # Said only after looking (KI-609's lesson: a check mark is a check, never an assumption), and before the old dashboard
+    # runs again: up to 1.5.0 it copies the plugin anew as it starts, which then read as "not restored".
     local left
     left="$(rollback_leftovers)"
+    rollback_restart_dashboard
+    rollback_confirm_services
     if [ -z "$left" ]; then
-        ok "Nothing from this install attempt was left behind."
+        ok "Checked: the Blackbox program and your settings are as they were before this attempt."
     else
         warn "Not everything could be put back; still here:"
         printf '%s\n' "$left" | sed 's/^/    /' >&2
     fi
+    # Always said: rollback_leftovers does not look at these (BB-INSTALL-021, BB-INSTALL-022).
+    step "Some newer Blackbox files may remain (its command, its system helper, the agents' sandbox), and coding agents"
+    step "protected during this attempt may still have Blackbox's hooks in their settings. Running the installer again uses them."
     step "Fix the reason shown above, then run the installer again."
 }
 
@@ -5008,12 +5580,14 @@ rollback_leftovers() {
         [ -n "$path" ] && install_path_removable "$path" && rollback_left "$path" && printf '%s\n' "$path"
     done <"$INSTALL_RECORD_DIR/absent"
     while IFS="$(printf '\t')" read -r path copy; do
-        if [ -n "$path" ] && install_path_removable "$path" && ! diff -rq "$copy" "$path" >/dev/null 2>&1; then
+        # Not Python's caches: what runs from the restored folder writes them there at once (BB-328).
+        if [ -n "$path" ] && [ "$path" != "$INSTALL_KEPT_SETTINGS" ] && install_path_removable "$path" && ! diff -rq -x __pycache__ "$copy" "$path" >/dev/null 2>&1; then
             printf '%s (not restored)\n' "$path"
         fi
     done <"$INSTALL_RECORD_DIR/saved"
+    [ -z "$INSTALL_KEPT_SETTINGS" ] || printf '%s (as it was saved while this ran)\n' "$INSTALL_KEPT_SETTINGS"
     rollback_new_in_hermes_home | while IFS= read -r path; do
-        rollback_left "$path" && printf '%s\n' "$path"
+        [ "$path" != "$INSTALL_KEPT_SETTINGS" ] && rollback_left "$path" && printf '%s\n' "$path"
     done
     while IFS="$(printf '\t')" read -r path copy; do
         install_path_exists "$copy" && printf '%s (not restored; kept as %s)\n' "$path" "$copy"
@@ -5116,24 +5690,156 @@ rollback_docker_desktop() {
     return 0
 }
 
-# Put back every rewritten file, then remove every path that did not exist, deepest first.
-# Puts the saved *copy* back at *path*. A folder is moved aside first by one rename and the copy put
-# in its place before the old one is deleted (KI-644, security round 7): `rm -rf` of the plugin copy
-# raced the running dashboard's fresh __pycache__ folders, failed, and `cp` then filled the survivor —
-# a copy mixing two commits, "(not restored)". The aside is beside the copy's parent folder, never
-# inside it (plugins/ holds only plugins).
-rollback_put_back() {
-    local path="$1" copy="$2" aside=""
-    if [ -d "$path" ] && [ ! -L "$path" ]; then
-        aside="$(dirname "$(dirname "$path")")/.blackbox-rollback-$$-$(basename "$path")"
-        rm -rf "$aside" 2>/dev/null
-        mv "$path" "$aside" 2>/dev/null || aside=""
+# The node's folder this run moved (install_record_node_move) goes back where it was, with its keys. When it can not,
+# it stays where it is and is named: nothing below deletes it.
+rollback_node_folder() {
+    local from to list
+    # node-copied: from another disk, so the first folder was never touched and the copy may go.
+    [ -s "$INSTALL_RECORD_DIR/node-moved" ] && [ ! -e "$INSTALL_RECORD_DIR/node-copied" ] || return 0
+    IFS="$(printf '\t')" read -r from to <"$INSTALL_RECORD_DIR/node-moved"
+    install_path_exists "$to" || return 0
+    if ! install_path_exists "$from" && mkdir -p "$(dirname "$from")" && mv "$to" "$from"; then
+        ok "Blackbox's DKG node is back at $from, with its keys."
+        return 0
     fi
-    [ -z "$aside" ] && rm -rf "$path"
-    mkdir -p "$(dirname "$path")"
-    cp -pRP "$copy" "$path" || warn "Could not restore $path (a copy is in $copy)."
-    [ -n "$aside" ] && rm -rf "$aside" 2>/dev/null
+    INSTALL_KEPT_NODE="$to"
+    warn "Blackbox's DKG node could not go back to $from. It is kept, with its keys, at $to."
+    for list in saved absent; do   # its settings stay beside its keys
+        grep -vF -- "$from/" "$INSTALL_RECORD_DIR/$list" >"$INSTALL_RECORD_DIR/$list.kept"
+        mv "$INSTALL_RECORD_DIR/$list.kept" "$INSTALL_RECORD_DIR/$list"
+    done
     return 0
+}
+
+# Runs "$@", a command of this installer's own that writes config.yaml, and remembers the file it left
+# ($INSTALL_RECORD_DIR/settings-known): a rollback puts the earlier file back only over the one found at the start or
+# one remembered here (BB-INSTALL-011). WHY only when the file was known just before: a write of ours on top of what
+# the person saved holds their change too, so it is not ours to take back.
+own_settings_write() {
+    local answer=0 known=false
+    settings_are_known && known=true
+    "$@" || answer=$?
+    if [ "$known" = true ] && [ "$answer" -eq 0 ] && [ -f "$HERMES_HOME/config.yaml" ]; then
+        cat "$HERMES_HOME/config.yaml" >"$INSTALL_RECORD_DIR/settings-known" || true
+    fi
+    return "$answer"
+}
+
+# Whether config.yaml is what this run found, or what it last wrote itself (neither there: it is).
+settings_are_known() {
+    [ -n "${INSTALL_RECORD_DIR:-}" ] || return 1
+    if [ -f "$HERMES_HOME/config.yaml" ]; then
+        cmp -s "$HERMES_HOME/config.yaml" "$INSTALL_RECORD_DIR/settings-known"
+    else
+        [ ! -e "$INSTALL_RECORD_DIR/settings-known" ]
+    fi
+}
+
+# config.yaml that someone else saved during this run (the dashboard, Hermes, an editor) stays as they saved it: the
+# earlier file would take a Block the person just switched on back to Audit (BB-INSTALL-011). An empty or missing file is
+# no saved setting. What this installer added to it may stay: settings for a Blackbox that is not there change nothing.
+rollback_keeps_saved_settings() {
+    local settings="$HERMES_HOME/config.yaml" before="$INSTALL_RECORD_DIR/settings-before"
+    if [ -z "$INSTALL_KEPT_SETTINGS" ]; then
+        [ -s "$settings" ] && ! settings_are_known || return 0
+        INSTALL_KEPT_SETTINGS="$settings"
+    fi
+    [ -n "$INSTALL_KEPT_NODE" ] || rollback_node_place_in_settings "$settings" "$before"
+    if [ -f "$before" ]; then
+        INSTALL_RECORD_KEEP=true
+        warn "$settings was changed while this ran, so it stays as it was saved. The one from before is kept as $before"
+        step "Copy that file somewhere safe if you still want it: a restart can clear that folder."
+    else
+        warn "$settings was saved while this ran, so it stays."
+    fi
+    return 0
+}
+
+# In settings that stay ($1), where this run put the node is again what the file from before ($2) says, or nothing: the
+# node is back there, and an older Blackbox would look for it in a folder that is gone. Only lines holding exactly this
+# run's own values; awk, because the environment with a YAML reader may be what failed.
+rollback_node_place_in_settings() {
+    local real="$1" before="$2" link attempt
+    while [ -L "$real" ]; do
+        link="$(readlink "$real")"
+        case "$link" in /*) real="$link" ;; *) real="$(dirname "$real")/$link" ;; esac
+    done
+    [ -f "$before" ] || before=/dev/null
+    for attempt in 1 2 3; do
+        cp -p "$real" "$real.blackbox-restore-$$" && cat "$real" >"$INSTALL_RECORD_DIR/settings-now" || break
+        OUR_HOME="$BLACKBOX_DKG_HOME" OUR_BIN="$BLACKBOX_DKG_BIN" OUR_URL="${BLACKBOX_DKG_DAEMON_URL%/}" awk '
+            function depth(line) { match(line, /^ */); return RLENGTH }
+            function key(line) { if (line !~ /^ +dkg_(home|bin|url):/) return ""; sub(/^ +/, "", line); sub(/:.*/, "", line); return line }
+            function value(line) { sub(/^[^:]*:[ \t]*/, "", line); sub(/[ \t\r]+$/, "", line); return line }
+            function plain(text) { return text ~ /^".*"$/ || text ~ /^\047.*\047$/ ? substr(text, 2, length(text) - 2) : text }
+            function done(line,    name) {
+                name = key(line)
+                if (first) { if (name != "" && !(name in earlier)) earlier[name] = value(line); return }
+                if (name != "" && plain(value(line)) == ours[name] && !(name in earlier)) return
+                if (name != "" && plain(value(line)) == ours[name]) line = substr(line, 1, depth(line)) name ": " earlier[name]
+                print line
+            }
+            function flush() { if (held != "") done(held); held = "" }
+            BEGIN { ours["dkg_home"] = ENVIRON["OUR_HOME"]; ours["dkg_bin"] = ENVIRON["OUR_BIN"]; ours["dkg_url"] = ENVIRON["OUR_URL"] }
+            FILENAME != file { flush(); file = FILENAME; first = (FILENAME == ARGV[1]) }
+            held != "" && /[^ ]/ && depth($0) > depth(held) { sub(/^ +/, ""); held = held " " $0; next }   # a long value goes on
+            { flush() }
+            key($0) != "" { held = $0; next }
+            { done($0) }
+            END { flush() }' "$before" "$INSTALL_RECORD_DIR/settings-now" >"$real.blackbox-restore-$$" || break
+        cmp -s "$real" "$INSTALL_RECORD_DIR/settings-now" || continue   # saved again meanwhile: from what it holds now
+        mv -f "$real.blackbox-restore-$$" "$real" && return 0
+    done
+    rm -f "$real.blackbox-restore-$$"
+    warn "Check dkg_home, dkg_bin and dkg_url in $1: they may name a node folder that is gone."
+    return 0
+}
+
+# Puts back every rewritten file, then removes every path that did not exist, deepest first.
+# Puts the saved *copy* back at *path*: made whole beside, then renamed into place, and what was there is deleted only
+# after that. So a program that reads it meanwhile never finds it half there, and when the copy can not be made (a full
+# disk) what is there stays. A folder's copy is made beside its PARENT folder (plugins/ holds only plugins).
+rollback_put_back() {
+    local path="$1" copy="$2" beside
+    mkdir -p "$(dirname "$path")"
+    if { [ -f "$copy" ] || [ -L "$copy" ]; } && [ ! -d "$path" ]; then
+        if cp -pP "$copy" "$path.blackbox-restore-$$" && mv -f "$path.blackbox-restore-$$" "$path"; then
+            return 0
+        fi
+        rm -f "$path.blackbox-restore-$$"
+    else
+        beside="$(dirname "$(dirname "$path")")/.blackbox-rollback-$$-$(basename "$path")"
+        rm -rf "$beside" "$beside".* 2>/dev/null
+        if cp -pRP "$copy" "$beside" && rollback_swap_in "$beside" "$path"; then
+            rm -rf "$beside".* 2>/dev/null
+            return 0
+        fi
+        rm -rf "$beside" 2>/dev/null
+    fi
+    INSTALL_RECORD_KEEP=true
+    warn "Could not restore $path (a copy is in $copy). Put it back before you restart this machine: a restart can clear that folder."
+    return 0
+}
+
+# Renames *staged* to *path*; what is there waits as "<staged>.<n>" until the caller deletes it. WHY more than once: a
+# hook still running from the folder writes its Python cache between the two renames, and `mv` then puts *staged* INTO
+# the folder that is there again (KI-644, BB-INSTALL-004). Fails with what was there first back in its place.
+rollback_swap_in() {
+    local staged="$1" path="$2" attempt inside
+    inside="$path/$(basename "$staged")"
+    for attempt in 1 2 3 4 5; do
+        if install_path_exists "$path"; then
+            mv "$path" "$staged.$attempt" 2>/dev/null || break
+        fi
+        mv "$staged" "$path" 2>/dev/null
+        install_path_exists "$inside" || install_path_exists "$staged" || return 0
+        if install_path_exists "$inside"; then mv "$inside" "$staged"; fi
+    done
+    if install_path_exists "$staged.1"; then
+        rm -rf "$path" 2>/dev/null
+        install_path_exists "$path" || mv "$staged.1" "$path"
+    fi
+    return 1
 }
 
 # The commands set_old_launchers_aside moved go back under their own names.
@@ -5151,7 +5857,7 @@ rollback_launchers() {
 rollback_files() {
     local path copy
     while IFS="$(printf '\t')" read -r path copy; do
-        if [ -z "$path" ] || ! install_path_removable "$path"; then
+        if [ -z "$path" ] || [ "$path" = "$INSTALL_KEPT_SETTINGS" ] || ! install_path_removable "$path"; then
             continue
         fi
         rollback_put_back "$path" "$copy"
@@ -5177,13 +5883,16 @@ rollback_files() {
 # Removes $1 whole, except the install lock when it lies inside: the lock is held until this run ends, and
 # release_install_lock then takes it and the folders it made (on a clean machine ~/.hermes and
 # ~/.hermes/blackbox: they were not there before, so they go; BB-LINUX-108's rollback side).
+# The node's folder that could not be moved back (INSTALL_KEPT_NODE), and settings
+# someone saved meanwhile (INSTALL_KEPT_SETTINGS), stay in the same way.
 rollback_remove() {
-    local entry
-    case "$INSTALL_LOCK_DIR/" in
-        "$1"/*) ;;
-        *) rm -rf "$1"; return 0 ;;
-    esac
-    [ "$1" != "$INSTALL_LOCK_DIR" ] || return 0
+    local entry kept holds=false
+    for kept in "$INSTALL_LOCK_DIR" "$INSTALL_KEPT_NODE" "$INSTALL_KEPT_SETTINGS"; do
+        [ -n "$kept" ] || continue
+        case "$1/" in "$kept"/*) return 0 ;; esac
+        case "$kept/" in "$1"/*) holds=true ;; esac
+    done
+    [ "$holds" = true ] || { rm -rf "$1"; return 0; }
     for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
         install_path_exists "$entry" && rollback_remove "$entry"
     done
@@ -5245,28 +5954,121 @@ rollback_checkout_layout() {
     return 0
 }
 
+# Whether the service UNIT (blackbox-dkg …) ran before this run, under any manager: a launchd label ends in
+# the systemd unit's name (ai.umanitek.blackbox-dkg).
+rollback_ran_before() {
+    grep -qE -- "[ .]$1\$" "$INSTALL_RECORD_DIR/services-running" 2>/dev/null
+}
+
 # An upgrade whose node was running before runs again on its restored settings: its service
 # re-reads the definition rollback_files put back (a restart would run the failed attempt's).
 rollback_restart_previous() {
-    [ -e "$INSTALL_RECORD_DIR/node-was-running" ] || return 0
-    blackbox_dkg_control reload >/dev/null 2>&1 || blackbox_dkg start >/dev/null 2>&1 ||
-        warn "Could not restart the Blackbox DKG node that was running before."
+    if [ -e "$INSTALL_RECORD_DIR/node-was-running" ]; then
+        blackbox_dkg_control reload >/dev/null 2>&1 || blackbox_dkg start >/dev/null 2>&1 ||
+            warn "Could not restart the Blackbox DKG node that was running before."
+    elif rollback_ran_before blackbox-dkg; then
+        # Its service ran, but not in the folder this run used (BB-249): through the service only. `dkg start`
+        # would start a node in this run's folder, the second one this rollback has just taken away.
+        blackbox_dkg_control reload >/dev/null 2>&1 ||
+            warn "Could not restart the Blackbox DKG node that was running before."
+    fi
     return 0
 }
 
-# A dashboard service that existed before this run is restarted once the files are back:
-# it may have loaded this run's code, and would keep running it beside the restored plugin
-# copy (KI-455). A service this run created is already gone (rollback_services + files).
-rollback_restart_dashboard() {
-    local supervisor
-    supervisor="$(blackbox_dashboard_supervisor)"
-    # An upgrade stops the dashboard (bootout) before it replaces the code, so a run that fails
-    # after that finds the LaunchAgent unloaded: still the person's service — its file is back
-    # (rollback_files) — so it is loaded again, never left off (KI-513).
-    if [ -z "$supervisor" ] && [ "$(uname -s 2>/dev/null)" = Darwin ] && command -v launchctl >/dev/null 2>&1 &&
-        [ -f "$HOME/Library/LaunchAgents/$BLACKBOX_DASHBOARD_LAUNCHD_LABEL.plist" ]; then
-        supervisor=launchd
+# Every other service that ran before runs again. The read front is reloaded, not only started: it runs the
+# definition it was loaded with, and this run may have pointed that at a folder that is gone (BB-249). The rest
+# (a curator node's own units) are started when they no longer run; one still running is not interrupted.
+rollback_restart_services() {
+    local manager name action
+    [ -s "$INSTALL_RECORD_DIR/services-running" ] || return 0
+    while read -r manager name; do
+        case "$name" in
+            *blackbox-dkg | *blackbox-dashboard) continue ;;   # rollback_restart_previous, rollback_restart_dashboard
+            blackbox-read-front) action=restart ;;
+            *) action=start ;;
+        esac
+        case "$manager" in
+            launchd) blackbox_launchd_reload "$name" ;;
+            systemd) systemctl daemon-reload; systemctl "$action" "$name" || systemctl is-active --quiet "$name" ;;
+            systemd-user) systemctl --user daemon-reload; systemctl --user "$action" "$name" ;;
+        esac </dev/null >/dev/null 2>&1 || warn "Could not start $name again; it ran before this install attempt."
+    done <"$INSTALL_RECORD_DIR/services-running"
+    return 0
+}
+
+# The URL of the node the restored service definition runs: its DKG_HOME's own port. WHY not this run's
+# BLACKBOX_DKG_DAEMON_URL alone: a run that made a second node carries that one's port (BB-249).
+rollback_node_url() {
+    local file home="" port=""
+    for file in "$HOME/Library/LaunchAgents/$BLACKBOX_DKG_LAUNCHD_LABEL.plist" \
+        "$BLACKBOX_SYSTEMD_DIR/blackbox-dkg.service" "$HOME/.config/systemd/user/blackbox-dkg.service"; do
+        [ -f "$file" ] || continue
+        home="$(sed -nE -e 's/^Environment="?DKG_HOME=([^"]*)"?$/\1/p' \
+            -e 's/.*<key>DKG_HOME<\/key>[[:space:]]*<string>([^<]*)<\/string>.*/\1/p' "$file" |
+            sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' | head -n 1)"
+        [ -z "$home" ] || break
+    done
+    if [ -n "$home" ] && [ -f "$home/config.json" ]; then
+        port="$(sed -nE 's/.*"apiPort"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p' "$home/config.json" | head -n 1)"
     fi
+    if [ -n "$port" ]; then printf 'http://127.0.0.1:%s' "$port"; else printf '%s' "$BLACKBOX_DKG_DAEMON_URL"; fi
+}
+
+# What ran before is said to run again only after it answered: the node, then a lookup through the read front.
+# The rules are compiled again on the way: a generation compiled while the front was away has no store to ask,
+# and every lookup stayed "could not tell" after the front was back (BB-249).
+rollback_confirm_services() {
+    local url hermes
+    [ -e "$INSTALL_RECORD_DIR/node-was-running" ] || rollback_ran_before blackbox-dkg || return 0
+    url="$(rollback_node_url)"
+    step "Waiting for the DKG node that ran before to answer again (up to $BLACKBOX_DKG_RUNTIME_WAIT_SECONDS seconds) ..."
+    if ! BLACKBOX_DKG_DAEMON_URL="$url" blackbox_answers_within "$BLACKBOX_DKG_RUNTIME_WAIT_SECONDS" blackbox_dkg_answers; then
+        warn "The DKG node that ran before does not answer at $url yet, so packages are not checked against the threat graph. Look again with: blackbox status"
+        return 0
+    fi
+    ok "The DKG node that ran before answers again at $url."
+    rollback_ran_before blackbox-read-front || return 0
+    hermes="${HERMES_BIN:-}"
+    [ -x "$hermes" ] || hermes="$HOME/.local/bin/hermes"
+    if [ -x "$hermes" ] && rollback_compile_rules "$hermes"; then
+        ok "Lookups in the threat graph answer again."
+    else
+        warn "Lookups in the threat graph do not answer yet. Compile the rules again with: blackbox sync"
+    fi
+    return 0
+}
+
+# Compiles the rules again with the restored Blackbox ($1: its hermes). An older Blackbox has no `recompile`
+# (exit 2, its usage): its `sync` compiles them.
+rollback_compile_rules() {
+    local code=0
+    rollback_run_restored "$1" blackbox read-front recompile --wait "$BLACKBOX_READ_FRONT_PROOF_WAIT_SECONDS" || code=$?
+    [ "$code" -eq 2 ] || return "$code"
+    rollback_run_restored "$1" blackbox sync
+}
+
+# Runs a command on the restored settings: this run's node folder and address are taken out of its environment,
+# where they would win over config.yaml.
+rollback_run_restored() (
+    unset BLACKBOX_DKG_HOME BLACKBOX_DKG_URL BLACKBOX_DKG_DAEMON_URL BLACKBOX_DKG_PORT DKG_HOME
+    export HERMES_HOME BLACKBOX_HOME
+    "$@" </dev/null >/dev/null 2>&1
+)
+
+# The dashboard that ran before this run runs again once the files are back, the way it ran: through its service, which
+# re-reads its restored definition (KI-455, KI-513), or on its own. One that was off stays off. WHY from the record: a
+# stopped LaunchAgent is unknown to launchd, so asking now would find no service.
+rollback_restart_dashboard() {
+    local supervisor="" hermes="$HOME/.local/bin/hermes"
+    [ "${INSTALL_ONLY_LOOKED:-false}" != true ] || return 0   # it was not stopped
+    if [ -e "$INSTALL_RECORD_DIR/dashboard-ran-alone" ]; then
+        [ -x "$hermes" ] || hermes="${HERMES_BIN:-$hermes}"
+        mkdir -p "$HERMES_HOME/logs"
+        rollback_run_restored run_detached "$HERMES_HOME/logs/blackbox-dashboard-install.log" "$hermes" blackbox dashboard ||
+            warn "Could not start the Blackbox dashboard again; start it with: blackbox dashboard"
+        return 0
+    fi
+    supervisor="$(sed -n 's/^\([a-z-]*\) .*blackbox-dashboard$/\1/p' "$INSTALL_RECORD_DIR/services-running" 2>/dev/null | head -n 1)"
     [ -n "$supervisor" ] || return 0
     blackbox_dashboard_control reload "$supervisor" >/dev/null 2>&1 ||
         warn "Could not restart the Blackbox dashboard; restart its $supervisor service."
@@ -5375,7 +6177,7 @@ register_boot_service() {
             if ! unplain="$(blackbox_unit_values_plain "$node_bin_dir" "$BLACKBOX_DKG_OXIGRAPH_PATH_DIR" "$BLACKBOX_SERVICE_SYSTEM_PATH" \
                     "$BLACKBOX_DKG_HOME" "$BLACKBOX_DKG_BIN" "${BLACKBOX_DKG_NODE_OPTIONS// /}" "$BLACKBOX_DKG_STORE_QUEUE_LIMIT" \
                     "$BLACKBOX_DKG_EXACT_BATCH_STREAM_ENABLED" "$BLACKBOX_DKG_VM_RECOVERY_PREFETCH_ENABLED" \
-                    "${BLACKBOX_DKG_MEMORY_HIGH_MB:-}" "${BLACKBOX_DKG_MEMORY_MAX_MB:-}")"; then
+                    "${BLACKBOX_DKG_MEMORY_MAX_MB:-}")"; then
                 warn "The DKG node's boot service was not written: a value it needs holds a character a systemd unit would read as syntax ($(printf '%q' "$unplain")). Install from a folder whose path is ASCII letters, digits and - _ . / only (no space)."
                 return 0
             fi
@@ -5451,6 +6253,10 @@ UNIT
             [ -n "$node_bin_dir" ] || { warn "$no_node"; return 0; }
             # Every Blackbox LaunchAgent runs with Umask 63 (0o077): a file its program makes is the
             # person's alone unless the program sets the mode itself (the audit log, the store, keys).
+            # And as ProcessType Interactive: an agent's command waits on all three (the dashboard's engine
+            # checks it; its lookup goes through the read front to this node's store). Without the key
+            # launchd runs a job below ordinary programs, and on a Mac with every CPU busy each command
+            # waited about 10 s (BB-223). The graph sync steps back by itself (sync/background/argv.py).
             local plist="$HOME/Library/LaunchAgents/$BLACKBOX_DKG_LAUNCHD_LABEL.plist"
             local written="$plist.new.$$"
             mkdir -p "$HOME/Library/LaunchAgents"
@@ -5473,6 +6279,7 @@ UNIT
   </dict>
   <key>RunAtLoad</key><true/>
   <key>Umask</key><integer>63</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardErrorPath</key><string>$(xml_escape "$(blackbox_dkg_launchd_error_log)")</string>
 </dict></plist>
@@ -5600,8 +6407,11 @@ write_service_launcher() {
     launcher="$dir/$name"
     {
         printf '#!/bin/sh\n# %s: started by launchd for Agent Blackbox. Rewritten by the installer.\n' "$name"
-        printf 'for program in'
-        for program in "$@"; do printf " '%s'" "$(printf '%s' "$program" | sed "s/'/'\\\\''/g")"; done
+        # Hermes has the `blackbox` command only while its settings name Blackbox: checked first (BB-379).
+        printf 'if [ "$1" = blackbox ]; then\n    :\n'
+        entry_check_command shell
+        printf 'fi\nfor program in'
+        for program in "$@"; do printf ' %s' "$(shell_quoted "$program")"; done
         printf '; do\n    [ -x "$program" ] && exec "$program" "$@"\ndone\n'
         printf 'echo "%s: no program to start was found" >&2\nexit 1\n' "$name"
     } > "$launcher.tmp"
@@ -5662,6 +6472,11 @@ register_dashboard_service() {
                 mkdir -p "$(dirname "$unit")"
                 private_umask="UMask=0077"
             fi
+            # Before the dashboard, a lost entry goes back into Hermes's settings (BB-379): without it
+            # Hermes has no `blackbox` command and the unit failed every 10 s for good. "-": its
+            # failure never stops the start.
+            local entry_check
+            entry_check="$(entry_check_command unit)"
             [ -f "$unit" ] && before="$(cat "$unit")"
             cat > "$unit" <<DASHUNIT
 [Unit]
@@ -5675,6 +6490,13 @@ Environment=HOME=$HOME
 Environment=HERMES_HOME=$HERMES_HOME
 Environment=PYTHONPYCACHEPREFIX=$(blackbox_pycache)
 Environment=PATH=$dashboard_path
+# Each reading of the graph's lists runs on a new thread, and glibc gives threads arenas of their own (up to
+# 8 per core) that keep what was freed: two arenas hold the dashboard near what it uses.
+Environment=MALLOC_ARENA_MAX=2
+# Blocks this large (the lists, the logs) go back to the system when freed. Unset, glibc raises the limit to 32 MB
+# by itself after the first one, keeps the later ones, and the dashboard grows as calls and rule refreshes mix.
+Environment=MALLOC_MMAP_THRESHOLD_=262144
+${entry_check:+ExecStartPre=-$entry_check}
 ExecStart=$HERMES_BIN blackbox dashboard
 $private_umask
 # always, not on-failure: a SIGTERM (kill's default) is a clean exit for systemd, and Linux round
@@ -5737,6 +6559,7 @@ DASHUNIT
   </dict>
   <key>RunAtLoad</key><true/>
   <key>Umask</key><integer>63</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>KeepAlive</key><true/>
 </dict></plist>
 DASHPLIST
@@ -5787,19 +6610,21 @@ register_read_front_service() {
     local os
     os="$(uname -s 2>/dev/null)"
     [ "$os" = Darwin ] || [ "$os" = Linux ] || return 0
-    local python="${VENV_DIR:-}/bin/python" plugin_dir="${BLACKBOX_PLUGIN_DIR:-$REPO_DIR/plugins/blackbox}" root
+    local plugin_dir="${BLACKBOX_PLUGIN_DIR:-$REPO_DIR/plugins/blackbox}"
     local label="$BLACKBOX_READ_FRONT_LAUNCHD_LABEL" port="$BLACKBOX_READ_FRONT_PORT" plist written
     local node_uid="" check="launchctl print gui/$(id -u)/$BLACKBOX_READ_FRONT_LAUNCHD_LABEL"
-    if [ ! -x "$python" ] || [ ! -f "$plugin_dir/sync/read_front/__main__.py" ]; then
-        warn "store read front not registered (no Blackbox Python or plugin here); lookups keep asking the node's store"
+    # WHY through hermes (BBD-025), as the dashboard runs: the recorded hermes runs the engine's code in every
+    # layout. A venv's python found none in an engine that ships its own interpreter (a bare tools/python its
+    # hermes launcher starts with the code on PYTHONPATH and a site bootstrap): `No module named 'plugins'`, so
+    # neither the front nor its proof ever ran. Neither launch puts a working folder on the import path (a venv's
+    # hermes starts from its script's folder; the bundled launcher runs -P), so a json.py planted where it starts
+    # never runs inside the front (BB-045).
+    if [ -z "${HERMES_BIN:-}" ] || [ ! -x "$HERMES_BIN" ] || [ ! -f "$plugin_dir/sync/read_front/command.py" ]; then
+        warn "store read front not registered (no hermes or Blackbox plugin here); lookups keep asking the node's store"
         return 0
     fi
-    root="$(cd "$plugin_dir/../.." && pwd)"   # the folder that holds plugins/blackbox: `-m plugins.blackbox…` runs from it
-    # WHY -P (BB-045): without it the working folder comes first on the import path, so a json.py or
-    # a package folder made in the root shadows the standard library inside the front. With it the
-    # root's code comes only through the venv's editable install, by the names the install mapped.
     if [ "$os" = Linux ]; then
-        node_uid="$(register_read_front_unit "$python" "$root" "$port")" || return 0
+        node_uid="$(register_read_front_unit "$port")" || return 0
         check="systemctl --user status $BLACKBOX_READ_FRONT_UNIT"
         [ -z "$node_uid" ] || check="systemctl status $BLACKBOX_READ_FRONT_UNIT"
     else
@@ -5812,9 +6637,8 @@ register_read_front_service() {
 <plist version="1.0"><dict>
   <key>Label</key><string>$label</string>
   <key>ProgramArguments</key><array>
-    <string>$(xml_escape "$python")</string><string>-P</string><string>-m</string><string>plugins.blackbox.sync.read_front</string><string>$port</string>
+    <string>$(xml_escape "$(write_service_launcher "Blackbox Read Front" "$HERMES_BIN" "$HOME/.local/bin/hermes")")</string><string>blackbox</string><string>read-front</string><string>serve</string><string>$port</string>
   </array>
-  <key>WorkingDirectory</key><string>$(xml_escape "$root")</string>
   <key>EnvironmentVariables</key><dict>
     <key>HERMES_HOME</key><string>$(xml_escape "$HERMES_HOME")</string>
     <key>BLACKBOX_HOME</key><string>$(xml_escape "$BLACKBOX_HOME")</string>
@@ -5823,6 +6647,7 @@ register_read_front_service() {
   </dict>
   <key>RunAtLoad</key><true/>
   <key>Umask</key><integer>63</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>KeepAlive</key><true/>
 </dict></plist>
 FRONTPLIST
@@ -5841,51 +6666,11 @@ FRONTPLIST
             fi
         fi
     fi
-    if (cd "$root" && HERMES_HOME="$HERMES_HOME" BLACKBOX_HOME="$BLACKBOX_HOME" BLACKBOX_DKG_HOME="$BLACKBOX_DKG_HOME" \
-        "$python" -P - "$port" "$BLACKBOX_DKG_HOME" "$BLACKBOX_READ_FRONT_PROOF_WAIT_SECONDS" "$node_uid" <<'PYEOF'
-import os
-import stat
-import sys
-import time
-
-from plugins.blackbox.kernel import constants, store
-from plugins.blackbox.sync import read_front
-
-port, dkg_home, wait = int(sys.argv[1]), sys.argv[2], float(sys.argv[3])
-node_uid = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
-deadline = time.monotonic() + wait
-why = store.prove_front(port, dkg_home)
-while why and time.monotonic() < deadline:   # launchd starts it in the background: give it its first seconds
-    time.sleep(1)
-    why = store.prove_front(port, dkg_home)
-if why:
-    print(why, file=sys.stderr)
-    sys.exit(1)
-read_front.enable(port, node_uid)
-if os.geteuid() == 0:
-    # A root install wrote the record and mark root-owned, owner-only: the person's readers must read
-    # them, so they go to the Blackbox home's owner. Through a descriptor opened without following a
-    # link, and never a file with a second hard link: the folder is the person's (and an agent's) to
-    # write, and a path swapped between a check and a root chown would hand them any file (review).
-    home = constants.blackbox_home()
-    owner = os.stat(home)
-    for name in (store.READ_FRONT_RECORD, store.FRONT_EXPECTED_MARK):
-        # The front IS in service by now: a file changed under the step (an agent deleted the mark,
-        # or put a link there) is said on its own, never read as "the front was not proven".
-        try:
-            descriptor = os.open(home / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError as exc:
-            print(f"the read front's {name} could not be handed to the person ({exc.strerror}); "
-                  "re-run the installer", file=sys.stderr)
-            continue
-        try:
-            found = os.fstat(descriptor)
-            if stat.S_ISREG(found.st_mode) and found.st_nlink == 1 and found.st_uid == 0:
-                os.fchown(descriptor, owner.st_uid, owner.st_gid)
-        finally:
-            os.close(descriptor)
-PYEOF
-    ); then
+    # The proof through the same command the service runs (BBD-025): it waits for the front to answer a fresh nonce
+    # with this node's proof, then writes its record and install mark (and, as root, hands them to the person).
+    if HERMES_HOME="$HERMES_HOME" BLACKBOX_HOME="$BLACKBOX_HOME" BLACKBOX_DKG_HOME="$BLACKBOX_DKG_HOME" \
+        PYTHONPYCACHEPREFIX="$(blackbox_pycache)" "$HERMES_BIN" blackbox read-front prove "$port" \
+        --dkg-home "$BLACKBOX_DKG_HOME" --wait "$BLACKBOX_READ_FRONT_PROOF_WAIT_SECONDS" ${node_uid:+--node-uid "$node_uid"}; then
         # What this machine enforces is said, never more (BB-LINUX-072, LES-166): on macOS the sandbox
         # profile closes the store's ports itself; on Linux that is the root helper's per-agent rule,
         # which switches on once a front is in service — so it is claimed only while the helper is
@@ -5918,8 +6703,15 @@ PYEOF
 # ProtectSystem, ProtectHome) "requires unprivileged user namespaces support" (systemd.exec(5)),
 # which AppArmor refuses on Ubuntu 23.10+ unless a profile allows it — the unit could fail to
 # start at all; NoNewPrivileges needs no namespace.
+# The command: the recorded hermes (BBD-025, as register_read_front_service says) in a user unit, run as the person.
+# THE ONE EXCEPTION to that launch definition, the system unit: it runs as the node's user with the person's home
+# read-only (ProtectHome=read-only), where hermes refuses to start (it keeps install state in HERMES_HOME), and a
+# hermes run as that user would leave lock files the person's own hermes can not write. A system unit exists only
+# on a Linux root install, which always has the real venv (the only engine shipping its own interpreter is the
+# macOS companion's), so it runs the environment's own python, from the install root, with -P (BB-045). Its
+# command is started in a plain venv by test_blackbox_install_read_front_layouts.py, so it can not rot.
 register_read_front_unit() {
-    local python="$1" root="$2" port="$3" unit_dir user uid="" hardening
+    local port="$1" unit_dir user uid="" hardening start workdir=""
     local name="$BLACKBOX_READ_FRONT_UNIT" written
     local -a ctl
     if [ -f "$BLACKBOX_SYSTEMD_DIR/blackbox-dkg.service" ]; then
@@ -5930,6 +6722,13 @@ register_read_front_unit() {
             warn "store read front not registered: the node's service is a system one, so its front needs the installer run as root" >&2
             return 1
         fi
+        local python="${VENV_DIR:-}/bin/python" plugin_dir="${BLACKBOX_PLUGIN_DIR:-$REPO_DIR/plugins/blackbox}"
+        if [ ! -x "$python" ]; then
+            warn "store read front not registered: its system service needs the environment's own python, not found here" >&2
+            return 1
+        fi
+        workdir="WorkingDirectory=$(cd "$plugin_dir/../.." && pwd)"
+        start="\"$python\" -P -m plugins.blackbox.sync.read_front $port"
         hardening="NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
@@ -5938,6 +6737,7 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 UMask=0077"
     elif [ -f "$HOME/.config/systemd/user/blackbox-dkg.service" ]; then
         unit_dir="$HOME/.config/systemd/user"; ctl=(systemctl --user)
+        start="\"$HERMES_BIN\" blackbox read-front serve $port"
         hardening="NoNewPrivileges=yes
 UMask=0077"
     else
@@ -5953,12 +6753,12 @@ After=blackbox-dkg.service
 [Service]
 Type=simple
 ${user:+User=$user}
-WorkingDirectory=$root
+$workdir
 Environment="HERMES_HOME=$HERMES_HOME"
 Environment="BLACKBOX_HOME=$BLACKBOX_HOME"
 Environment="BLACKBOX_DKG_HOME=$BLACKBOX_DKG_HOME"
 Environment="PYTHONPYCACHEPREFIX=$(blackbox_pycache)"
-ExecStart="$python" -P -m plugins.blackbox.sync.read_front $port
+ExecStart=$start
 $hardening
 Restart=always
 RestartSec=5
@@ -6449,9 +7249,20 @@ other_hermes_in_home() {
     printf '%s\n' "$dir/.hermes/bin/hermes"
 }
 
-# Stops Blackbox's dashboard: through its supervisor, then one setup started directly on its port —
-# only a process whose own command line ends in "blackbox dashboard" (the plugin's ownership rule,
-# dashboard/command.py); anything else on the port is left alone.
+# The pids of Blackbox's dashboard on its port, one a line: only a process whose own command line ends in
+# "blackbox dashboard" (the plugin's ownership rule, dashboard/command.py), never anything else there.
+blackbox_dashboard_pids() {
+    local pid=""
+    command -v lsof >/dev/null 2>&1 || return 0
+    for pid in $(lsof -tiTCP:"${BLACKBOX_DASHBOARD_PORT:-9700}" -sTCP:LISTEN 2>/dev/null); do
+        case "$(ps -o command= -p "$pid" 2>/dev/null)" in
+            *" blackbox dashboard"|*" blackbox dashboard "*) printf '%s\n' "$pid" ;;
+        esac
+    done
+    return 0
+}
+
+# Stops Blackbox's dashboard: through its supervisor, then one setup started directly on its port.
 stop_blackbox_dashboard() {
     local pid=""
     case "$(blackbox_dashboard_supervisor)" in
@@ -6459,11 +7270,46 @@ stop_blackbox_dashboard() {
         systemd-user) systemctl --user stop blackbox-dashboard >/dev/null 2>&1 || true ;;
         launchd) launchctl bootout "gui/$(id -u)/$BLACKBOX_DASHBOARD_LAUNCHD_LABEL" >/dev/null 2>&1 || true ;;
     esac
-    command -v lsof >/dev/null 2>&1 || return 0
-    for pid in $(lsof -tiTCP:"${BLACKBOX_DASHBOARD_PORT:-9700}" -sTCP:LISTEN 2>/dev/null); do
-        case "$(ps -o command= -p "$pid" 2>/dev/null)" in
-            *" blackbox dashboard"|*" blackbox dashboard "*) kill -TERM "$pid" 2>/dev/null || true ;;
-        esac
+    for pid in $(blackbox_dashboard_pids); do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+}
+
+# Stops the running dashboard of the release in checkout $1 when that release copies the plugin in place (up to 1.5.0;
+# 1.6.0 and later swap the copy in by rename and keep running: their hooks ask the dashboard during the upgrade).
+# WHY (BB-INSTALL-017): it sees the new checkout and copies the plugin itself, the folder deleted first. A session
+# started then had no Blackbox, and a restart in the middle left half a copy, which failed the whole upgrade.
+# A release it cannot read is left as it is. start_dashboard and register_dashboard_service start the new one;
+# rollback_restart_dashboard the old one. A stopped service stays stopped: launchd forgets it, systemd does not restart it.
+stop_dashboard_that_copies_in_place() {
+    local version
+    version="$(sed -n 's/^version:[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$1/plugins/blackbox/plugin.yaml" 2>/dev/null)" || return 0
+    case "$version" in 1.[0-5].*) ;; *) return 0 ;; esac
+    case "$BLACKBOX_AUTO_DASHBOARD" in 0|false|never|no) return 0 ;; esac   # this run would not start it again
+    stop_dashboard_and_wait "Stopping the Blackbox $version dashboard while its files are replaced; the new one starts at the end."
+}
+
+# Says $1, stops the dashboard and waits (at most BLACKBOX_DASHBOARD_STOP_TRIES seconds) until it is gone, with what this
+# run started itself: a dashboard still starting is not on its port yet. Nothing runs: nothing said.
+BLACKBOX_DASHBOARD_STOP_TRIES=20
+stop_dashboard_and_wait() {
+    local supervisor pids pid tries=0
+    supervisor="$(blackbox_dashboard_supervisor)"
+    [ "$supervisor" != systemd ] || can_write_system_units || return 0   # root's service: not ours to stop or start
+    pids="$(blackbox_dashboard_pids)"
+    [ -n "$supervisor$pids" ] || [ -s "$INSTALL_RECORD_DIR/started-pids" ] || return 0
+    step "$1"
+    stop_blackbox_dashboard
+    [ "$supervisor" != launchd ] || blackbox_launchd_wait_gone "gui/$(id -u)/$BLACKBOX_DASHBOARD_LAUNCHD_LABEL"
+    for pid in $pids $(cat "$INSTALL_RECORD_DIR/started-pids" 2>/dev/null); do
+        while kill -0 "$pid" 2>/dev/null; do
+            if [ "$tries" -ge "$BLACKBOX_DASHBOARD_STOP_TRIES" ]; then
+                warn "The dashboard did not stop; this goes on beside it."
+                return 0
+            fi
+            sleep 1
+            tries=$((tries + 1))
+        done
     done
 }
 
@@ -6553,6 +7399,7 @@ move_node_folder() {
         mv "$from" "$to"
         return
     fi
+    [ -z "$INSTALL_RECORD_DIR" ] || : >"$INSTALL_RECORD_DIR/node-copied"   # $from is only read from here on
     rm -rf "${incoming:?}"   # a copy an earlier run did not finish
     step "Copying the DKG node's folder to another disk; the old one is kept ..."
     cp -pR "$from" "$incoming" 2>/dev/null || true
@@ -6651,11 +7498,11 @@ BLACKBOX_HELPER_SYSTEMS="macos linux"   # each needs its files in the values bel
 # The helper this installer's release carries: the lines of plugins/blackbox/helper/release-manifest.txt
 # (a test keeps them equal). WHY here too: a first install has no checkout yet when the helper must be
 # checked, and this script already is what the person trusts; nothing else is fetched to learn them.
-BLACKBOX_HELPER_RELEASE="version 0.2.0
-6e5a2364d82c3a69548f655ea918e399cd80de3336c21af98bfeaf1c9fbed7dc  blackbox-netd-darwin-arm64
-faf1f26fdd36461812beef4f1f94083c0f89f14da5bd320fdede71fc24b6e765  blackbox-netd-darwin-x86_64
-652e9043b36eaaeb1b13496b0c1d3c89fae9fab02850a036c6fecde600b98bfa  blackbox-netd-linux-arm64
-37f718541fbd5c336a23d0de106e141ac5249b933b209cffa60f63702289e40d  blackbox-netd-linux-x86_64"
+BLACKBOX_HELPER_RELEASE="version 0.3.0
+631f5521127b252ea10b54bbd31dc2f383ce74310f8b2fc5b8f037810b954733  blackbox-netd-darwin-arm64
+67b460626c2c65e141d82b289d11a478d3d79e9cb512b264932cf32dec69c61c  blackbox-netd-darwin-x86_64
+6db632745f2206b215e0b50c061b0bbf271ddece9fa36295397c22f4331367b4  blackbox-netd-linux-arm64
+cff979cd063f33caf4ef01a9b44baf044869b34e0c0f1496089821050a215558  blackbox-netd-linux-x86_64"
 BLACKBOX_HELPER_PATH="${BLACKBOX_HELPER_PATH:-}"
 BLACKBOX_HELPER_SHA256="${BLACKBOX_HELPER_SHA256:-}"
 # Where the helper lives, per OS (the plugin's kernel/system_helper/platform/<os>.py names the same):
@@ -6833,7 +7680,7 @@ helper_obstacle() {
         return 0   # a machine set up without a password
     elif [ "$OS" = macos ] && ! id -Gn | tr ' ' '\n' | grep -qx admin; then
         echo "this account is not an administrator of this Mac"
-    elif ! blackbox_terminal_here; then
+    elif ! blackbox_terminal_here && ! root_runner_ok; then
         echo "nobody is at a terminal to type the administrator password"
     fi
 }
@@ -7030,10 +7877,13 @@ sudo_with_tty() {
 # WHY (security review 2026-12-03): the download folder is the person's own, its checksum was
 # checked as the person, and sudo then waits for a password — time for an agent running as them to
 # put another program at that path, which root would have run. Now the program root runs is the
-# one whose checksum root itself just checked.
+# one whose checksum root itself just checked. It unsets PKEXEC_UID first: through the dashboard's
+# password window on Linux, pkexec sets it in this root shell, and the helper's polkit gate refuses
+# a run that carries it (setup.elevate.ROOT_SCRIPT is this script word for word).
 helper_as_root_script() {
     cat <<'ROOT'
 set -eu
+unset PKEXEC_UID
 PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
 umask 077
 src="$1"; want="$2"; verb="$3"; shift 3
@@ -7050,6 +7900,58 @@ else
     "$dir/blackbox-netd" "$verb" "$@"
 fi
 ROOT
+}
+
+# With nobody at a terminal (setup started from the dashboard's Set up), the root step asks for the
+# administrator password through the system's own window instead of sudo (DEC-355). Its program is
+# this install's setup/elevate: it needs the click's single-use ticket, refuses an AI agent among its
+# parents and builds every word root runs itself. BLACKBOX_ROOT_RUNNER is honoured only when it
+# resolves to that very file, and the file and every folder above it are held by root or this person
+# and writable by no one else (a sticky folder root holds, like /tmp, is no one else's to change).
+root_runner_ok() {
+    [ -n "${BLACKBOX_ROOT_RUNNER:-}" ] && [ -n "${BLACKBOX_PLUGIN_DIR:-}" ] && [ -x "$VENV_DIR/bin/python" ] || return 1
+    "$VENV_DIR/bin/python" -I - "$BLACKBOX_ROOT_RUNNER" "$BLACKBOX_PLUGIN_DIR/setup/elevate/__main__.py" <<'PYEOF'
+import os, stat, sys
+given, own = (os.path.realpath(path) for path in sys.argv[1:3])
+if given != own or not os.path.isfile(own):
+    sys.exit(1)
+path = own
+while True:
+    facts = os.lstat(path)
+    shared_but_sticky = stat.S_ISDIR(facts.st_mode) and facts.st_mode & stat.S_ISVTX and facts.st_uid == 0
+    if facts.st_uid not in (0, os.getuid()) or (facts.st_mode & 0o022 and not shared_but_sticky):
+        sys.exit(1)
+    if os.path.dirname(path) == path:
+        sys.exit(0)
+    path = os.path.dirname(path)
+PYEOF
+}
+
+# Whether the root step goes through the system's window: not root, nobody at a terminal, and this
+# install's own elevate named (root_runner_ok).
+root_dialog_wanted() {
+    [ "$(id -u)" != 0 ] && ! blackbox_terminal_here && root_runner_ok
+}
+
+# The root step VERB through setup/elevate. The checked download is handed over in elevate's own
+# folder (elevate checks it against the manifest again, root checks its own copy once more), and the
+# plugin is loaded under a private name, as Hermes' own `plugins` package would shadow ours.
+root_step_with_dialog() {
+    local verb="$1" drop="$BLACKBOX_HOME/setup/helper-download" code=0
+    rm -rf "${drop:?}"
+    mkdir -p "$drop" && chmod 700 "$drop" && cp "$BLACKBOX_HELPER_FOLDER/blackbox-netd" "$drop/blackbox-netd" || return 1
+    BLACKBOX_HOME="$BLACKBOX_HOME" "$VENV_DIR/bin/python" -I - "$BLACKBOX_PLUGIN_DIR" "$verb" <<'PYEOF' || code=$?
+import importlib, importlib.util, os, sys
+plugin, verb = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location(
+    "_installed_blackbox", os.path.join(plugin, "__init__.py"), submodule_search_locations=[plugin])
+package = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = package
+spec.loader.exec_module(package)
+sys.exit(importlib.import_module("_installed_blackbox.setup.elevate.__main__").main([verb]))
+PYEOF
+    rm -rf "${drop:?}"
+    return "$code"
 }
 
 # `install_system_protection [upgrade]` installs the file preflight_system_protection checked — with "upgrade", a helper is already installed: a failure
@@ -7074,6 +7976,19 @@ install_system_protection() {
         step "Installing Blackbox's system protection helper."
     else
         step "Installing Blackbox's system protection helper. $BLACKBOX_ADMIN_PROMPT."
+    fi
+    if root_dialog_wanted; then
+        step "Your computer's own password window opens for it: Blackbox never sees the password."
+        if root_step_with_dialog install; then
+            forget_helper_download
+            ok "System protection is installed. Turn on DNS Shield and the Threat Firewall in the dashboard's Network Shield."
+            return 0
+        fi
+        # No second window to roll back (one window per click, never retried): the person is told to
+        # run setup at a terminal, which installs the helper again or removes what is left of it.
+        warn "System protection was not installed through the password window. Open a terminal and run: hermes blackbox setup"
+        forget_helper_download
+        return 1
     fi
     # Root never runs the file in this (the person's) folder: it copies it to a root-only place,
     # checks that copy's checksum itself and runs the copy (helper_as_root_script); the helper's own
@@ -7246,9 +8161,11 @@ main() {
         fi
         say_what_is_left_alone "Blackbox goes to $BLACKBOX_INSTALL_ROOT instead."
     fi
+    INSTALL_ONLY_LOOKED=true   # a refusal in these steps leaves the running dashboard alone (BB-LINUX-056)
     install_record_begin
     preflight_install
     install_required_helper   # first: the person is still here for the password, and a "no" has nothing to undo
+    INSTALL_ONLY_LOOKED=false
     if [ "$BLACKBOX_SETUP_ONLY" = true ]; then
         ensure_node
         use_running_hermes
@@ -7267,7 +8184,11 @@ main() {
         refresh_blackbox_plugin_copy
         run_hermes_setup
     fi
+    hermes_settings_are_readable || exit 1   # before the node or a setting is touched
+    put_back_lost_settings   # before the next line: an upgrade whose settings were lost is no new install
+    note_earlier_settings
     install_dkg
+    hermes_settings_are_readable || exit 1   # again: the node's step takes minutes
     enable_and_configure
     configure_blackbox_mode
     attach_all_agents
@@ -7293,6 +8214,7 @@ main() {
     linux_hooks_only_notice
     note_system_protection_skipped
     install_native_notifier
+    narrow_runner_folders
     verify_install
     install_record_commit
     move_blazegraph done || true

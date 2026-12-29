@@ -5,8 +5,42 @@ root-only folder, its program, its systemd unit, its public receipt, and the per
 from __future__ import annotations
 
 import os
+import shutil
 import stat
+import subprocess
 from pathlib import Path
+from typing import Optional
+
+#: How long the read-only `systemctl is-active` query may take (it starts nothing).
+_IS_ACTIVE_SECONDS = 5.0
+#: `systemctl is-active` exit codes that mean the unit is stopped (inactive / failed / not loaded). WHY only these
+#: (measured on real systems in code review): it also exits 1 when it can not reach the system bus — which the agent
+#: sandbox closes — so a non-zero code is NOT "stopped"; reading it so would call a working helper stopped.
+_STOPPED_CODES = (3, 4)
+
+
+def _active_from_code(code: int) -> Optional[bool]:
+    """Read `systemctl is-active`'s exit code: True active (0), False stopped (:data:`_STOPPED_CODES`), None when it
+    can not be told (1 = the system bus could not be reached, or any other code)."""
+    if code == 0:
+        return True
+    if code in _STOPPED_CODES:
+        return False
+    return None
+
+
+def running() -> Optional[bool]:
+    """Whether the helper's systemd unit is active right now, read-only (``systemctl is-active``, which starts
+    nothing): True active, False stopped, None when it can not be told (no ``systemctl``, the query failed, or the
+    system bus was unreachable). For ``blackbox status`` to say "installed, but not running" (BB-225)."""
+    systemctl = shutil.which("systemctl")
+    if not systemctl:
+        return None
+    try:
+        done = subprocess.run([systemctl, "is-active", "--quiet", LABEL], timeout=_IS_ACTIVE_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _active_from_code(done.returncode)
 
 HOME = Path("/var/lib/blackbox/netd")
 BINARY = Path("/usr/local/libexec/blackbox/blackbox-netd")
@@ -25,6 +59,27 @@ RECEIPT = Path("/var/lib/blackbox/netd-installed")
 #: The key's file name (``system_helper.KEY_FILE_NAME``; spelled here too: the package entry imports
 #: this module first).
 _KEY_FILE = "plan.key"
+
+
+#: The fixed key folder, below a home (BB-LINUX-094).
+_KEY_FOLDER = Path(".config") / "blackbox" / "helper"
+
+
+def account_key_folder() -> Optional[Path]:
+    """The FIXED key folder below this account's home as the password database names it (``~/.config/blackbox/helper``),
+    never ``$HOME`` and never ``$XDG_CONFIG_HOME``; None when the account is unknown or its home is not an absolute
+    folder below ``/``. Root writes the plan key here at Set up (``--key-for``). WHY neither variable: both are the
+    caller's to set, and an agent that set one (``XDG_CONFIG_HOME`` at a folder of its own with a planted key, which
+    :func:`user_key_folder`'s old-place rule would follow) would have root hand it the key that signs the helper's
+    plans (the 1.10 security sweep, finding 3). Once root wrote it here, :func:`user_key_folder` reads this one too."""
+    import pwd   # WHY here: a module that imports this one is also read on Windows (no pwd there)
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir   # windows-footgun: ok -- Linux only
+    except KeyError:
+        return None
+    if not home or not os.path.isabs(home) or os.path.normpath(home) == "/":
+        return None
+    return Path(os.path.normpath(home)) / _KEY_FOLDER
 
 
 def user_key_folder() -> Path:

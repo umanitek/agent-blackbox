@@ -78,7 +78,7 @@ def test_the_revision_is_the_catalogs_pinned_commit(tmp_path, monkeypatch, encod
 def test_setup_runs_the_bundled_installer_and_returns_its_exit_code(monkeypatch):
     ran = {}
 
-    def fake_run(command, env, stdin, check):
+    def fake_run(command, env, stdin, check, pass_fds=()):
         ran.update(command=command, env=env, stdin=stdin)
         return subprocess.CompletedProcess(command, 3)
 

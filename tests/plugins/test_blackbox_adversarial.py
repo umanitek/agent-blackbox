@@ -44,7 +44,7 @@ from plugins.blackbox.community.statements.author_budget import MAX_STATEMENTS_P
 from plugins.blackbox.community.statements.tombstones import MAX_PENDING_PER_AUTHOR
 from plugins.blackbox.curate import dossier, queue
 from plugins.blackbox.curate.intake import IntakeWatcher
-from plugins.blackbox.dashboard import safe_payloads
+from plugins.blackbox.ruleset import browse_page
 from plugins.blackbox.kernel import display_safety, health, signing, threat_ids
 from plugins.blackbox.kernel.config import BlackboxConfig
 from plugins.blackbox.kernel.signing import key_manifest as km
@@ -446,10 +446,10 @@ def test_hostile_payloads_are_refused_at_ingest_and_stripped_at_display():
     read = read_verified_reports(_Node(reports=[_row_signed_outside_the_builder(hostile_address)]), CFG)
     assert read.state is ReadState.ROWS and read.reports == ()
     # Defence in depth: should such text ever reach a display seam, every seam still strips it.
-    for rendered in (safe_payloads.safe_text(hostile_address), display_safety.term_safe(hostile_address),
+    for rendered in (browse_page.safe_text(hostile_address), display_safety.term_safe(hostile_address),
                      display_safety.log_safe(hostile_address)):
         assert "\x1b" not in rendered and "\x07" not in rendered
-    assert "hxxp://" in safe_payloads.safe_text(hostile_address)
+    assert "hxxp://" in browse_page.safe_text(hostile_address)
 
 
 def _row_signed_outside_the_builder(reporter_address: str):

@@ -20,6 +20,7 @@ pub mod control;
 pub mod freeze;
 pub mod judge;
 pub mod keys;
+pub mod logins;
 pub mod organisation;
 pub mod plan;
 

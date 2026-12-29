@@ -2,7 +2,7 @@
 
 * **Allow once** — a broker's permission: a single-use grant bound to the exact request
   (:mod:`.grants`, 120 s); a profile's permission: a one-launch profile the agent's launcher takes
-  at its next start (the Hermes agent: its next command); a broker that acts on the answer
+  at its next start (never offered to the Hermes agent, :func:`choices`); a broker that acts on the answer
   (stopping a process): done now. Both are handed to *act* (the facade's ``act_on``, so this
   package never imports the facade);
 * **Always for this agent here** (F3) — a rule: this permission allowed for this agent in this
@@ -28,7 +28,7 @@ from dataclasses import replace
 from typing import Any, Callable, Mapping
 
 from ..... import audit
-from .....kernel.agent_hosts import product_name
+from .....kernel.agent_hosts import HERMES_ID, UNKNOWN_AGENT, product_name
 from .....kernel.display_safety import Worded, named
 from .....kernel.settings import write_settings
 from ....shield_api import ShieldApiError
@@ -46,14 +46,17 @@ Act = Callable[[PermissionRequest], None]
 def choices(request: PermissionRequest) -> list[str]:
     """The answers offered for *request*: once, this agent type, every agent, deny, and ``always`` (F3). A permission
     that is never allowed for good (AppleScript, F5) offers once and deny only; a request from an agent Blackbox could
-    not name offers no "this agent type", so an unknown agent never becomes every agent."""
+    not name offers no "this agent type", so an unknown agent never becomes every agent. The Hermes agent is not offered
+    "once" for what the profile holds: the shell it starts by itself at each session would take the one-launch profile,
+    never the command the person allowed (BB-355)."""
     # A permission not offered yet takes no rule (the writer refuses one), so it is never offered for good either.
     permission = BY_ID[request.permission]
     if Mode.ALLOW not in permission.modes or not permission.controllable \
             or (request.target and not target_lasts(permission.targets, request.target)):
         return [Choice.ONCE.value, Choice.KEEP_BLOCKED.value]
     named_agent = [Choice.AGENT.value] if request.agent else []
-    return [Choice.ONCE.value, *named_agent, Choice.ALL.value, Choice.KEEP_BLOCKED.value, *([Choice.ALWAYS.value] if request.agent else [])]
+    once = [] if request.agent == HERMES_ID and permission.route is Route.PROFILE else [Choice.ONCE.value]
+    return [*once, *named_agent, Choice.ALL.value, Choice.KEEP_BLOCKED.value, *([Choice.ALWAYS.value] if request.agent else [])]
 
 
 def _rule_scope(request: PermissionRequest, choice: Choice, in_project: bool) -> Scope:
@@ -69,14 +72,10 @@ def _rule_scope(request: PermissionRequest, choice: Choice, in_project: bool) ->
 LASTING = (Choice.AGENT, Choice.ALL, Choice.ALWAYS)
 
 
-#: Who asked, when Blackbox could not tell which agent it was (a refusal seen with no agent name).
-UNKNOWN_AGENT = "An agent"
-
-
 def asker(request: PermissionRequest) -> str:
     """Who asks, in the words every screen shows: the agent's product name ("Claude Code"), or
-    :data:`UNKNOWN_AGENT` when the agent is not known — never a blank (the companion app's dialog
-    reads "An agent in <project> wants to use …" too) — with " in <project>" when it is known."""
+    the kernel's ``UNKNOWN_AGENT`` ("An AI agent") when the agent is not known — never a blank, and the one word
+    every surface and the read-only viewer use — with " in <project>" when it is known."""
     name = product_name(request.agent) if request.agent else UNKNOWN_AGENT
     return name + (f" in {request.project}" if request.project else "")
 
@@ -99,12 +98,19 @@ def row(request: PermissionRequest) -> dict[str, Any]:
     permission = BY_ID[request.permission]
     return {"id": request.id, "permission": request.permission, "name": permission.name, "cost": permission.cost,
             "agent": request.agent, "agent_name": product_name(request.agent) if request.agent else UNKNOWN_AGENT, "instance": request.instance,
-            "project": request.project, "what": request.what, "detail": request.detail, "created": request.created,
+            "project": request.project, "what": request.what, "claim": request.claim, "detail": request.detail,
+            "created": request.created,
             "choices": choices(request), "answers": answers,
             "default": Choice.AGENT.value if request.agent and lasting else Choice.ONCE.value,
             "project_choice": request.project if lasting else "",
             "target": request.target,
-            "text": f"{asker(request)} wants to use {permission.name}" + (f" for {named(target_words(BY_ID[request.permission].targets, request.target))}" if request.target else "") + "."}
+            "text": f"{asker(request)} wants to use {permission.name}" + (f" for {named(target_words(BY_ID[request.permission].targets, request.target))}" if request.target else "") + "."
+                    + _claimed(request)}
+
+
+def _claimed(request: PermissionRequest) -> str:
+    """The agent's own words, marked as its claim (review, security 9: the prompt was the agent's text), or ""."""
+    return f' It says: "{named(request.claim)}" (its own words: Blackbox did not check them).' if request.claim else ""
 
 
 def _request(body: Mapping[str, Any]) -> tuple[PermissionRequest, Choice]:
@@ -126,6 +132,9 @@ def weakening(body: Mapping[str, Any]) -> list[str]:
     if choice is Choice.KEEP_BLOCKED:
         return []
     quoted = f' ("{named(request.what)}")' if request.what else ""
+    if request.claim:   # the agent's own words, never quoted as Blackbox's (review, security 9)
+        quoted = f' (it says: "{named(request.claim)}")'
+
     name = BY_ID[request.permission].name + (f" for {named(target_words(BY_ID[request.permission].targets, request.target))}" if request.target else "")
     if choice is Choice.ONCE or choice is Choice.ALWAYS:
         who, how = asker(replace(request, project=named(request.project))), "once" if choice is Choice.ONCE else "from now on"

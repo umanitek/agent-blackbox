@@ -49,7 +49,9 @@ def gated(request, tmp_path, monkeypatch):
     from plugins.blackbox.dashboard import protection_routes, session_gate
     app = FastAPI()
     if request.param == "gated":
-        session_gate.install(app)   # writes the token to <home>/dashboard-change.key, as the dashboard does
+        from plugins.blackbox.kernel import session_token
+        # The token goes to <home>/dashboard-change.key once the port is bound (v1_routes.publish, G2), as here.
+        session_token.write(session_gate.install(app))
     protection_routes.register(app, lambda *args, **kwargs: None)
     port = _free_port()
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", lifespan="off"))

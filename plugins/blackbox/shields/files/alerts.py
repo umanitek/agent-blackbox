@@ -175,17 +175,18 @@ def _package_alerts() -> list[dict[str, Any]]:
 
 
 def _request_alerts() -> list[dict[str, Any]]:
-    """An agent wants a sandbox permission it does not have: the person is asked (no path, no command)."""
+    """An agent wants a sandbox permission it does not have: the person is asked (no path, no command). The answers are
+    not named: which ones there are differs per request (``permissions.answers.offered``; BB-355)."""
     return [_alert(f"permission-request:{request.id}", "permission-request", request.created, "medium", "", request.agent,
-                   f"{_agent_name(request.agent) if request.agent else sandbox.permissions.answers.UNKNOWN_AGENT} wants to use {sandbox.permissions.BY_ID[request.permission].name}. "
-                   "Open Blackbox to allow it once, always here, or keep it blocked.")
+                   f"{_agent_name(request.agent) if request.agent else agent_hosts.UNKNOWN_AGENT} wants to use {sandbox.permissions.BY_ID[request.permission].name}. "
+                   "Open Blackbox to answer.")
             for request in sandbox.permissions.requests.pending()]
 
 
 def _grant_alerts() -> list[dict[str, Any]]:
     """An agent inherits a privacy grant of its terminal (``sandbox.terminal_grants``): once per agent per set."""
     return [_alert(f"terminal-grants:{found.agent}:{'+'.join(found.grants)}", "terminal-grants", found.ts, "medium", "", found.agent,
-                   sandbox.terminal_grants.sentence(found, _agent_name(found.agent) if found.agent else "An agent"))
+                   sandbox.terminal_grants.sentence(found, _agent_name(found.agent) if found.agent else agent_hosts.UNKNOWN_AGENT))
             for found in sandbox.terminal_grants.held()]
 
 

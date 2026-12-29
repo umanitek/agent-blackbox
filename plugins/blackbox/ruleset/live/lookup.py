@@ -15,7 +15,7 @@ Safety:
 * a row counts only when its graph is in the scope, its subject is not
   suppressed and its identifier not revoked;
 * a store that no longer holds the assets verified before gives ``COULD_NOT_TELL``, never "clean"
-  (:func:`missing_from_store`);
+  (:func:`.presence.missing_from_store`);
 * a store that failed or timed out gives ``COULD_NOT_TELL`` — hits found
   before the failure are still hits, but the absence of a hit proves nothing;
 * every outcome is recorded in :data:`.health.HEALTH`, so a degraded store is
@@ -30,17 +30,17 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Optional, Sequence
+from typing import Any, Iterable, Optional, Sequence
 
 from ...kernel import constants
 from ...kernel import crypto_secrets, threat_ids
 from ...kernel.dkg_client import extract_binding
 from ...kernel.sparql_text import sparql_string_literal as literal
-from ...kernel.store import StoreClient, explain_failure
+from ...kernel.store import StoreClient, current_store_url, explain_failure
 from .. import row_adapters
 from ..partitions import rows_from_triples, superseded
-from .asset_facts import AssetFacts
 from .asset_integrity import WITNESSES, changed_reason, present_sparql
+from .presence import gone_from, gone_reason, missing_from_store
 from .health import HEALTH, LookupHealth
 from .scope import VerifiedScope
 
@@ -50,9 +50,6 @@ HIT = "hit"
 CLEAN = "clean"
 COULD_NOT_TELL = "could-not-tell"
 
-#: How long a process believes the verified assets asked for were all there (:func:`missing_from_store`).
-WITNESS_SECONDS = 5.0
-_all_there: dict[tuple[str, frozenset[str]], float] = {}
 #: Values per query. A 50-value IOC batch answered in 17 ms on the bench.
 CHUNK = 200
 #: Queries of one lookup asked at once (the store answers them side by side). WHY (security round
@@ -72,6 +69,8 @@ CHECKSUM_SPELLINGS = 64
 #: could-not-tell at once. Why: a wedged store (port open, not answering — the restart-recovery
 #: window) otherwise costs every tool call the 2 s timeout per chunk, dependency and IOC each.
 RETRY_AFTER_SECONDS = 10.0
+#: The longest a re-measure (:func:`remeasure`) waits for the store.
+REMEASURE_TIMEOUT_SECONDS = 5.0
 
 _DP = constants.DEFENDER_PREDICATES
 _BP = constants.BLACKBOX_PREDICATES
@@ -143,6 +142,22 @@ class VerifiedLookup:
         outcome = answer.outcome if not answer.known else HIT if rules else CLEAN
         return LookupAnswer(rules, outcome, answer.reason)
 
+    def packages(self, packages: Sequence[tuple[str, str]]) -> LookupAnswer:
+        """Public dependency rules of these ``(ecosystem, name)`` packages, ANY version: a whole-package rule and
+        every listed version (a person asking about a bare name, ``ruleset.lookup_value``). The same one query per
+        package as :meth:`dependencies`, keeping every key of the package instead of the asked-for ones."""
+        prefixes: set[str] = set()
+        tuples: list[tuple[str, str, str]] = []
+        for ecosystem, name in packages[:MAX_VALUES]:
+            ecosystem = ecosystem.strip().lower()
+            prefixes.add(threat_ids.dependency_key(ecosystem, name, ""))   # "eco:name@": every version's key
+            tuples += [(spelling, ecosystem, "*") for spelling in self.scope.spellings(ecosystem, name)]
+        answer = self._run(list(dict.fromkeys((pkg, eco) for pkg, eco, _version in tuples)), _dependency_sparql,
+                           "dependency", fallback_items=tuples)
+        rules = {key: rule for key, rule in answer.rules.items() if key.rpartition("@")[0] + "@" in prefixes}
+        outcome = answer.outcome if not answer.known else HIT if rules else CLEAN
+        return LookupAnswer(rules, outcome, answer.reason)
+
     def iocs(self, identifiers: Sequence[str]) -> LookupAnswer:
         """Public IOC rules among these ``ioc:type:value`` identifiers (already
         normalised by ``threat_ids.ioc_identifier``). The store is asked by
@@ -183,7 +198,7 @@ class VerifiedLookup:
         if answered and distrusted:
             self.health.record(False, distrusted, store_answers=True)
         else:
-            self.health.record(answered, answer.reason if answer.known else explain_failure(self.scope.store_url, answer.reason))
+            self.health.record(answered, answer.reason if answer.known else explain_failure(current_store_url(self.scope.store_url), answer.reason))
 
     def _while_degraded(self) -> Optional[LookupAnswer]:
         """The could-not-tell answer to give without asking, while the store does not answer and
@@ -326,32 +341,33 @@ def _ioc_sparql(values: Sequence[str]) -> str:
 }} LIMIT {ROW_LIMIT}"""
 
 
-def missing_from_store(store: StoreClient, facts: Mapping[str, AssetFacts], graphs: Iterable[str]) -> tuple[str, bool]:
-    """``(why, the store answered)``: why what a lookup did not find is not "clean" — some of the
-    assets this machine has verified are gone from the store, or the store did not answer the check.
-    ``("", True)`` when the ones asked are all there, or none is verified yet.
+def remeasure(scope: Any, *, store: Optional[Any] = None, health: LookupHealth = HEALTH) -> Optional[bool]:
+    """Ask the store once whether it answers again, while lookups are paused because it did not;
+    True / False is what it said (recorded like a lookup), None when nothing was due or a lookup recorded something newer
+    while the store was asked (:meth:`LookupHealth.record_measured`).
 
-    WHY: a wiped or emptied store answers every lookup with no rows, which read as clean until the
-    next refresh compared it. Asks :data:`WITNESSES` verified assets, chosen at random each time, so
-    a store that lost half of them is seen 255 times in 256. It is a check for a wiped store, not for
-    a careful cut: a few whole assets gone (one of 565: noticed 1 time in 70), or one rule cut from
-    an asset that is still there, are the refresh's to find (:func:`recheck`). A yes holds
-    :data:`WITNESS_SECONDS`."""
-    if not facts:
-        return "", True
-    key = (store.url, frozenset(graphs))
-    if time.monotonic() - _all_there.get(key, float("-inf")) < WITNESS_SECONDS:
-        return "", True
-    verified = [graph for graph in key[1] if (fact := facts.get(graph)) is not None and fact.fingerprint]
-    asked = random.sample(verified, min(WITNESSES, len(verified)))
-    if not asked:
-        return "", True
-    answer = store.select(present_sparql(asked))
+    BB-098 (LES-166): the breaker re-asked the store only when an agent's action made a lookup,
+    so after a store restart with no action, status and the dashboard said "paused" (and the
+    DEGRADED banner showed) for as long as nothing happened. A beat calls this. It asks only when
+    the breaker would (the store did not answer, the last try is :data:`RETRY_AFTER_SECONDS` old),
+    never for a store that answers while assets are distrusted (BB-095, the listing and integrity
+    proofs end that one), and reads the presence of :data:`WITNESSES` verified assets chosen at random, a shape the read
+    front relays. It reads the state every process shares (an agent's lookup may have paused them since this process
+    last looked), and ends a pause only when every asset asked is there: a store that answers without them (emptied)
+    is still not the graph (LES-159), and is recorded as the assets-missing state a lookup records (BB-095)."""
+    state = health.reload()
+    graphs = sorted(getattr(scope, "assertion_graphs", None) or ())
+    store_url = getattr(scope, "store_url", "") or ""
+    if (not state.degraded or state.store_answers or time.time() - state.last_at < RETRY_AFTER_SECONDS
+            or not getattr(scope, "ready", False) or not graphs or not (store or store_url)):
+        return None
+    asked = random.sample(graphs, min(WITNESSES, len(graphs)))
+    answer = (store or StoreClient(current_store_url(store_url))).select(present_sparql(asked),
+                                                                          timeout=REMEASURE_TIMEOUT_SECONDS)
     if not answer.known:
-        return answer.reason, False
-    gone = set(asked) - {extract_binding(row.get("g")) for row in answer.rows or []}
-    if gone:
-        return f"{len(gone)} of {len(asked)} verified assets asked for are gone from the local store", True
-    _all_there.clear()   # one entry: this process reads one store, and an old scope's answer is of no use
-    _all_there[key] = time.monotonic()
-    return "", True
+        recorded = health.record_measured(state, False, explain_failure(current_store_url(store_url), answer.reason))
+        return False if recorded else None
+    gone = gone_from(asked, answer.rows)
+    recorded = (health.record_measured(state, False, gone_reason(gone, asked), store_answers=True) if gone
+                else health.record_measured(state, True))
+    return (not gone) if recorded else None

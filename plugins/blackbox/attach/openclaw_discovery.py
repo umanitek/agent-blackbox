@@ -116,6 +116,40 @@ def _calendar_version(value: Any) -> Optional[tuple]:
     return tuple(int(part) for part in match.groups())
 
 
+#: What an earlier attach wrote when the person had no allow-list: Blackbox's own, never the person's (BB-156).
+BLACKBOX_ONLY_ALLOW = ["blackbox"]
+
+
+def loads_blackbox(data: dict[str, Any]) -> bool:
+    """Whether OpenClaw, reading the config *data*, loads Blackbox: its ``plugins.entries.blackbox`` is there and not
+    switched off, and ``plugins.allow`` is absent (every plugin may load) or names it."""
+    plugins = data.get("plugins")
+    if not isinstance(plugins, dict):
+        return False
+    entries, allow = plugins.get("entries"), plugins.get("allow")
+    entry = entries.get("blackbox") if isinstance(entries, dict) else None
+    allowed = allow is None or (isinstance(allow, list) and "blackbox" in allow)
+    return isinstance(entry, dict) and entry.get("enabled") is not False and allowed
+
+
 def _openclaw_version(data: dict[str, Any]) -> Optional[tuple]:
     meta = data.get("meta")
     return _calendar_version(meta.get("lastTouchedVersion")) if isinstance(meta, dict) else None
+
+
+#: What the person can set in OpenClaw's own settings alone (``openclaw.plugin.json``): Blackbox's settings have no such
+#: key, so every upgrade that wrote the entry anew dropped the person's choice.
+SET_THERE_ONLY = ("syncInterval", "discover", "osvLookup", "detection")
+
+
+def kept_entry(now: Any, wanted: dict[str, Any], *, guessed: bool) -> dict[str, Any]:
+    """*wanted*, the entry an attach writes, with what the person set in *now*, the entry that is there. *guessed*:
+    Blackbox's own settings could not be read, so *wanted* holds defaults; they never replace an entry (Block became
+    Audit), and fill in for a missing one only."""
+    if not isinstance(now, dict):
+        return wanted
+    theirs = now.get("config")
+    if guessed and isinstance(theirs, dict):
+        return {**wanted, "config": theirs}
+    own = {key: theirs[key] for key in SET_THERE_ONLY if key in theirs} if isinstance(theirs, dict) else {}
+    return {**wanted, "config": {**wanted["config"], **own}}

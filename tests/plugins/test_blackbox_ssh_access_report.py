@@ -78,3 +78,16 @@ def test_at_flag_with_no_freeze_sshd_is_not_controlled():
     now = time.time()
     report_part.record(report_part.validate({"level": "flag", "control": {"applied": False}, "freeze": None}, now), now)
     assert ssh_access.control_state(now).controlled is False
+
+
+def test_a_log_of_logins_that_can_not_be_read_is_told_with_its_reason():
+    """BB-230: a login too short for the live look is read from sshd's log; when it can not be, the person is told."""
+    now, why = time.time(), "the system journal is not being kept"
+    plan_part, organisation = load_blackbox("shields.network.ssh_access.plan_part"), load_blackbox("shields.network.ssh_access.organisation")
+    assert "ssh_log_unreadable" in plan_part.ssh_part(organisation.effective(now), now)["event_kinds"], "the helper sends only kinds named"
+    _report(now, events=[{"kind": "ssh_log_unreadable", "ts": int(now), "what": why}])
+    [event] = ssh_access.recent_events(10)
+    assert (event["kind"], event["severity"]) == ("ssh_log_unreadable", "medium")
+    assert why in event["text"] and "may not be reported" in event["text"]
+    [shown] = events.shield_events()
+    assert (shown.identifier, shown.outcome) == ("network:ssh_log_unreadable", "flagged")

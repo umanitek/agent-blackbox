@@ -16,7 +16,9 @@ connection, what it runs, who its parents are — a program does not choose. So 
    (``kernel.agent_hosts.is_agents_program``: its native install or npm package, or a system or
    Homebrew file named as its program; never another system program such as /bin/bash).
 
-Anything else is answered (the verdict stays fail-open) but not recorded as the agent's activity.
+Anything else is answered (the verdict stays fail-open) but not recorded as the agent's activity. Where only the last part
+of 4 fails (a copy Blackbox did not record: an editor extension's), the event is recorded, and refused in Block, as an
+agent's outside the sandbox, never as the proven agent's (``protect.unverified.unplaced``, BB-057).
 What this does NOT stop: a process the real agent started (a tool call's shell) can run the installed
 runner with a payload of its own, and that event is the agent's — the hook judges such a call before it
 runs, and the event can only describe that same session.
@@ -42,7 +44,7 @@ from ...kernel import constants
 from ...kernel.agent_hosts import runner_record
 from . import platform
 
-#: The installed runner every hook command names (``agent_hooks._runner`` copies it there).
+#: The installed runner every hook command names (``agent_hooks.install_runner`` copies it there).
 RUNNER = ("agent-hooks", "runner.py")
 
 

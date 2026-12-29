@@ -10,7 +10,7 @@
   ``auto_attach: true`` (the same writer as the installers' ``blackbox attach --all --auto``)
   and protects every agent found now, except any the operator switched off.
 
-:class:`AgentRescan` (``rescan.py``) is the dashboard's background sweep and manual refresh that
+``attach.AgentRescan`` is the dashboard's background sweep and manual refresh that
 keep the chosen agents hooked; it holds ``attach.ATTACH_LOCK`` like every other attach path.
 
 The POST is a state change, so the app-wide browser boundary demands the session token
@@ -23,7 +23,7 @@ import itertools
 from pathlib import Path
 from typing import Any, Callable
 
-from .rescan import AgentRescan
+from ... import attach
 
 #: The panel script, kept with the dashboard's other static files (``dashboard/static/``).
 SCRIPT = Path(__file__).resolve().parents[1] / "static" / "agent_coverage.js"
@@ -33,15 +33,12 @@ TTL_SECONDS = 5.0
 
 Cache = Callable[..., Any]
 
-__all__ = ["AgentRescan", "register"]
+__all__ = ["register"]
 
 
 def register(app: Any, swr: Cache) -> None:
     """Add the coverage script and routes to *app* (called once by the dashboard)."""
     from fastapi.responses import FileResponse, JSONResponse
-
-    from ... import attach
-    from ...kernel import settings
 
     generation = itertools.count(1)
     current = {"generation": next(generation)}
@@ -60,12 +57,9 @@ def register(app: Any, swr: Cache) -> None:
 
     @app.post("/api/agent-coverage/protect-all")
     def agent_coverage_protect_all() -> Any:
-        saved = settings.write_settings({"auto_attach": True})
-        if not saved.get("ok"):
-            return JSONResponse({"ok": False, "error": "; ".join(saved.get("errors") or ["could not save"])},
-                                status_code=400, headers=NO_CACHE)
-        report = attach.attach_all(auto_attach=True)   # automatic: an agent switched off stays off
+        done = attach.protect_all()   # the one implementation, v1's agents.protect_all too
+        if not done["saved"]:
+            return JSONResponse({"ok": False, "error": "; ".join(done["errors"])}, status_code=400, headers=NO_CACHE)
         current["generation"] = next(generation)
-        failed = [row for kind in ("hermes", "openclaw") for row in report.get(kind, []) if row.get("error")]
-        return JSONResponse({"ok": not failed, "protected": report.get("count"),
-                             "error": "; ".join(str(row["error"]) for row in failed)}, headers=NO_CACHE)
+        return JSONResponse({"ok": not done["errors"], "protected": done["protected"], "error": "; ".join(done["errors"])},
+                            headers=NO_CACHE)

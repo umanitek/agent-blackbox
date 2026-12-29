@@ -21,14 +21,16 @@ Usage::
 from __future__ import annotations
 
 import contextvars
+import functools
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Hashable, Iterable, Optional, TypeVar
 
 from ..finding import Finding
 from ...kernel import threat_ids
 
 logger = logging.getLogger(__name__)
+Answer = TypeVar("Answer")
 
 MATCHED, PARTLY = "unread-call", "partly-unread-call"
 TITLE = "Blackbox could not read this action in full, so it was not checked"
@@ -57,6 +59,32 @@ def kept() -> dict[Any, Any]:
     judgement an empty one each time."""
     noted = _NOTED.get()
     return {} if noted is None else noted.kept
+
+
+def once_a_judgement(also: Callable[[], Hashable] = lambda: None) -> Callable[[Callable[..., Answer]], Callable[..., Answer]]:
+    """A decorator: the function is worked out once per set of arguments in one judgement (:func:`kept`); outside a
+    judgement, every time. *also*: what its answer depends on beside its arguments (the place set being judged). For a
+    function that otherwise reads only what one judgement holds still. An error is not kept: the next check meets it too.
+
+    WHY: every check reads the command and each script it runs again, once per place set. A script that starts a few
+    others asked the same questions tens of thousands of times, and was refused as not checked in time (BB-259).
+
+    Usage::
+
+        @once_a_judgement(guard_places.scope)
+        def line_changes_a_place(line: str, folder: str) -> tuple[bool, str]: ...
+    """
+    def decorated(reader: Callable[..., Answer]) -> Callable[..., Answer]:
+        @functools.wraps(reader)
+        def once(*asked: Hashable) -> Answer:
+            answers, question = kept().setdefault(reader, {}), (also(), asked)
+            if question not in answers:
+                answers[question] = reader(*asked)
+            return answers[question]
+
+        return once
+
+    return decorated
 
 
 def note(label: str, exc: BaseException, plain: Callable[[], Any], *, every_mode: bool) -> None:
@@ -120,5 +148,5 @@ def refusing_unread(tool_name: str, judge: Callable[[], list[Finding]],
     return [*findings, unread_finding(tool_name, noted.unread, every_mode=any(noted.unread.values()))] if noted.unread else findings
 
 
-__all__ = ["ADVICE", "MATCHED", "PARTLY", "PLAIN_COMMAND", "PLAIN_LOOKUP", "TITLE", "cut_short", "kept", "note", "refusing_unread", "run_call_check",
-           "unread_finding"]
+__all__ = ["ADVICE", "MATCHED", "PARTLY", "PLAIN_COMMAND", "PLAIN_LOOKUP", "TITLE", "cut_short", "kept", "note", "once_a_judgement", "refusing_unread",
+           "run_call_check", "unread_finding"]

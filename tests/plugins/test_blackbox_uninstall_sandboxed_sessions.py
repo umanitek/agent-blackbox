@@ -1,6 +1,6 @@
 """Uninstall names the agent sessions still running in Blackbox's sandbox (FIX-0602, BB-006).
 
-Amos's Mac, 2026-11-27: after an uninstall the hooks and files were gone, but Claude Code sessions
+A person's Mac, 2026-11-27: after an uninstall the hooks and files were gone, but Claude Code sessions
 started through the sandbox launcher stayed under the sandbox for the rest of their life (no OS
 takes a running process out of one) and uninstall said nothing about them. It now names each one
 still running and says to restart it. These tests start real processes carrying the launcher's

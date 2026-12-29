@@ -28,6 +28,7 @@ from .journal import JOURNAL_SECONDS, MAX_JOURNAL_MARKS, MAX_JOURNAL_PAGES, jour
 # The hook sender's connection, found by the kernel (BB-058): its own module, re-exported here.
 from .connections import (INET_DIAG_NOCOOKIE, NETLINK_SOCK_DIAG, NLM_F_REQUEST, NLMSG_ERROR, SOCK_DIAG_BY_FAMILY,
                           connection_owner, holds_connection, sock_diag_inode, sock_diag_request)
+from .snap_preload import package_preload   # a snap browser's own LD_PRELOAD (BB-LINUX-131)
 
 PROC_ROOT = "/proc"
 #: ``environ`` and ``cmdline`` can be large; more than this is never needed.
@@ -117,7 +118,8 @@ def _command(proc_root: str, pid: int, name: str) -> str:
 
 def process_table(proc_root: str = PROC_ROOT) -> str:
     """Every process as ``pid ppid <lstart: 5 words> command…``, one per line ("" when ``/proc``
-    cannot be read)."""
+    cannot be read). Of a command (or name) with line breaks only the first line: the rest would read
+    as rows of other processes. :func:`process_argv` has every word."""
     boot, ticks = _boot_time(proc_root), _ticks_per_second()
     lines = []
     for pid in _pids(proc_root):
@@ -127,7 +129,8 @@ def process_table(proc_root: str = PROC_ROOT) -> str:
         name, fields = found
         started = _started(fields, boot, ticks)
         lstart = time.strftime(LSTART_FORMAT, time.localtime(started)) if started else "Thu Jan 01 00:00:00 1970"
-        lines.append(f"{pid} {_ppid(fields)} {lstart} {_command(proc_root, pid, name)}")
+        command = _command(proc_root, pid, name).splitlines()[0]   # cut as the reader cuts, so at every kind of line break
+        lines.append(f"{pid} {_ppid(fields)} {lstart} {command}")
     return "\n".join(lines) + ("\n" if lines else "")
 
 
@@ -174,6 +177,17 @@ def process_argv(pid: int, proc_root: str = PROC_ROOT) -> list[str]:
     """*pid*'s arguments, each word WHOLE ([] when unreadable). Like macOS's procargs2, a program
     may rewrite its own ``cmdline``, so this is what it says it runs, not proof."""
     return _words(_read(f"{proc_root}/{int(pid)}/cmdline", MAX_READ_BYTES))
+
+
+def process_started(pid: int, proc_root: str = PROC_ROOT) -> int | None:
+    """When *pid* started: ``/proc/<pid>/stat`` field 22 (clock ticks since boot), the value the hook runner compares
+    (``protect.identity``) and the dashboard records; None when it can not be read."""
+    stat = f"{proc_root}/{int(pid)}/stat"
+    try:
+        with open(stat, "rb") as handle:
+            return int(handle.read(4096).rsplit(b")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def process_ancestry(pid: int, limit: int, proc_root: str = PROC_ROOT) -> list[tuple[int, int, float, str]] | None:

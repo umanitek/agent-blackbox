@@ -41,13 +41,16 @@ def names(glob: str, name: str) -> bool:
 _ANY_DEPTH_WORD, _ANY_DEPTH_PLACE = "**", "*"
 
 
-def overlaps(word: str, place: str) -> bool:
+def overlaps(word: str, place: str, above: bool = True) -> bool:
     """True when the absolute glob *word* can name *place*, a folder above it or a path inside it,
     matched part by part so a ``*`` never crosses a ``/`` (as the shell expands it). WHY against the
     PATTERNS, not only existing files (LOOP-002/26): ``rm ~/.herme?/blackbo?/config.yaml`` names a file
     no list of existing files held. The one matcher of every place set (``guard_places.judging``). The parts of
-    *place* each word part can stand at are kept as a set, so every pair of parts is looked at once."""
-    words, parts = word.strip(os.sep).split(os.sep), place.strip(os.sep).split(os.sep)
+    *place* each word part can stand at are kept as a set, so every pair of parts is looked at once. *above* False: a *word* that
+    ends in a bare ``*`` and can only name a folder above *place* does not count (``git add *`` beside ``.git/hooks``, BB-198)."""
+    words, parts = _parts(word), _parts(place)
+    if parts[0] != _ANY_DEPTH_PLACE and words[0] != _ANY_DEPTH_WORD and not _same_part(words[0], parts[0]):
+        return False   # another folder of the root: most places, for most words (BB-259)
     reached = {0}
     for index, each in enumerate(words):
         following: set[int] = set()
@@ -59,11 +62,17 @@ def overlaps(word: str, place: str) -> bool:
             if parts[at] == _ANY_DEPTH_PLACE:   # it never takes the word's last part: the rest must still match
                 reached.add(at + 1)
                 following |= {at} if index + 1 < len(words) else set()
-            elif _same_part(each.lower(), parts[at].lower()):   # in any letter case (a Mac disk's)
+            elif _same_part(each, parts[at]):
                 following.add(at + 1)
         if not (reached := following):
             return False
-    return True   # the word is a folder above the place
+    return above or words[-1] != "*" or len(parts) in reached   # else the word is a folder above the place
+
+
+@functools.lru_cache(maxsize=4096)
+def _parts(path: str) -> tuple[str, ...]:
+    """The parts of a path, in lower case: a Mac disk answers to any letter case."""
+    return tuple(path.strip(os.sep).lower().split(os.sep))
 
 
 @functools.lru_cache(maxsize=4096)

@@ -13,8 +13,8 @@ from types import SimpleNamespace
 import pytest
 
 from plugins.blackbox import ruleset
-from plugins.blackbox.dashboard import sync_meter
-from plugins.blackbox.dashboard.sync_meter.download_counts import DownloadCountReader
+from plugins.blackbox.sync import meter as the_meter
+from plugins.blackbox.sync.meter.download_counts import DownloadCountReader
 from plugins.blackbox.kernel import store
 from plugins.blackbox.ruleset.live import first_load
 
@@ -34,16 +34,16 @@ def test_one_low_count_read_once_but_polled_twice_keeps_loaded(home, monkeypatch
     node = store.node_identity(home)
     first_load.note(GRAPH, pending=0, held=2815, node=node, now=1_000.0)
     monkeypatch.setattr(ruleset, "verified_progress", lambda cg: None)
-    monkeypatch.setattr(sync_meter, "read_recovery_backlog", lambda dkg_home, cg: None)
+    monkeypatch.setattr(the_meter, "read_recovery_backlog", lambda dkg_home, cg: None)
     monkeypatch.setattr(ruleset, "peek", lambda cfg=None: SimpleNamespace(
         verified_scope=SimpleNamespace(ready=True, fallback="off")))
     clock = [5_000.0]
     counts = DownloadCountReader(clock=lambda: clock[0], start=lambda work: work(),
                                  read=lambda cfg: ruleset.DownloadTotals(assets=0, triples=0))  # the store reopening
     cfg = SimpleNamespace(context_graph_id=GRAPH, dkg_url="http://127.0.0.1:9320", dkg_home=str(home))
-    sync_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=5000, counts=counts)  # the one low read
-    clock[0] += sync_meter.CACHE_SECONDS                                                       # next poll, same count
-    sync_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=5000, counts=counts)
+    the_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=5000, counts=counts)  # the one low read
+    clock[0] += the_meter.CACHE_SECONDS                                                       # next poll, same count
+    the_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=5000, counts=counts)
     assert not first_load.still_loading(GRAPH), "ONE node reading was counted twice and demoted 'loaded'"
 
 

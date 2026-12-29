@@ -13,7 +13,7 @@ the guard reads a command's text, whatever system it will run on.
 * :data:`NFT_TABLES` — Linux: the nftables tables (``linux/enforce/nft.rs``, ``freeze.rs``,
   ``agent_guard.rs`` TABLE).
 * :data:`DNS_DROP_INS` — Linux: DNS Shield's drop-in files (``linux/enforce/dns.rs``
-  RESOLVED_DROP_IN, NM_DROP_IN); removed or rewritten, the machine's DNS leaves the shield.
+  RESOLVED_DROP_IN, RESOLVED_LAST, NM_DROP_IN); removed or rewritten, the machine's DNS leaves the shield.
 
 Usage::
 
@@ -29,6 +29,7 @@ PF_MAIN_RULESET = "/etc/pf.conf"
 NFT_TABLES: tuple[str, ...] = ("inet blackbox_netd", "inet blackbox_freeze", "inet blackbox_agents")
 DNS_DROP_INS: tuple[str, ...] = (
     "/etc/systemd/resolved.conf.d/90-blackbox-dns-shield.conf",
+    "/etc/systemd/resolved.conf.d/zz-blackbox-dns-shield.conf",
     "/etc/NetworkManager/conf.d/90-blackbox-dns-shield.conf",
 )
 

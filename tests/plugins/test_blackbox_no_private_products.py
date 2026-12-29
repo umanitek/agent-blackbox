@@ -1,17 +1,23 @@
 """The public core names no private product (LES-121, the project's Safety rule, 2026-11-22).
 
 Blackbox's own tracked files — the plugin, its tests, the Blackbox installers, the OpenClaw
-bridge, Blackbox's README and docs — speak only of generic "add-ons" (registered beside the
+bridge, Blackbox's README and docs, its own CI workflow — speak only of generic "add-ons" (registered beside the
 plugin through the extension point) and "companion apps". They never name a private product,
 its package or link scheme, its download page, its private documents or how it works inside.
+Nor do they name the project's founder: not the first name, the surname or the GitHub handle, in
+code, comments, tests, docs or generated files (a person's name is personal data; a decision is
+cited as a "product decision" with its date, a sample user is "alex"). Files kept exactly as a
+third party publishes them (:data:`THIRD_PARTY`) are read for product names only.
 Hermes-owned paths (the Hermes host this repository forks, ``apps/desktop`` among them) are not
 Blackbox's and are not read.
 
-WHY the patterns are built from pieces: the repository is public, so this file must not carry
-the very words it keeps out. Each forbidden form is assembled at import time.
+The forms themselves, Blackbox's paths and the third-party files are defined ONCE, in
+``plugins/blackbox/devtools/private_names.py``; the pre-push guard reads the same definition for
+each push's messages and added lines.
 
 Contracts:
-- no forbidden form appears in any of Blackbox's own tracked files;
+- no forbidden form appears in any of Blackbox's own tracked files, and no form of the founder's
+  name either, outside :data:`THIRD_PARTY`;
 - each forbidden form is caught (a sample of each, assembled the same way, matches);
 - the forms that are fine — the public Hermes Desktop app, Docker Desktop, Remote Desktop, a
   wallet's "Desktop app" label, the ``~/Desktop`` folder, a "desktop session" — do not match.
@@ -19,60 +25,36 @@ Contracts:
 
 from __future__ import annotations
 
+import importlib.util
 import os
-import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-#: Blackbox's own files (git pathspecs). Everything else in the repository is the Hermes host.
-OWN_PATHS = (
-    "plugins/blackbox",
-    "tests/plugins/test_blackbox_*",
-    "tests/plugins/fixtures/shields_api_payload.json",
-    "tests/plugins/architecture_baseline.json",
-    "tests/test_blackbox_*",
-    "tests/scripts/test_blackbox_*",
-    "tests/scripts/install/test_blackbox_*",
-    "tests/integration/test_blackbox_*",
-    "scripts/blackbox-install.sh",
-    "scripts/blackbox-install.ps1",
-    "scripts/blackbox-readme-inventory.py",
-    "integrations/openclaw",
-    "README.md",
-    "docs",
-)
+
+def _load_private_names():
+    """The private-name rule, loaded by path: ``devtools`` is a folder of scripts, not a package."""
+    spec = importlib.util.spec_from_file_location(
+        "bb_private_names", ROOT / "plugins" / "blackbox" / "devtools" / "private_names.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+private_names = _load_private_names()
+OWN_PATHS, THIRD_PARTY = private_names.OWN_PATHS, private_names.THIRD_PARTY
+# The pieces the samples below are assembled from, so this file carries none of the words either.
+_BRAND, _PRODUCTS, _APP = private_names._BRAND, private_names._PRODUCTS, private_names._APP
+_FIRST, _SURNAME, _ZONE, _HANDLE = (private_names._FIRST, private_names._SURNAME, private_names._ZONE,
+                                    private_names._HANDLE)
+
 #: Folders never read when the tree is walked without git (build output, caches).
 SKIPPED_FOLDERS = frozenset({"__pycache__", "node_modules", "target", ".venv", ".pytest_cache"})
-
-# The pieces. Joined, they spell what the public files must not.
-_BRAND = "black" + "box"
-_PRODUCTS = ("desk" + "top", "enter" + "prise", "fle" + "et")
-_APP = "Desk" + "top"
-
-#: (name, pattern) — each one form that names a private product or describes its insides.
-FORBIDDEN: tuple[tuple[str, re.Pattern[str]], ...] = (
-    # the product names, their package names and their link scheme (brand + separator + product)
-    ("product name", re.compile(_BRAND + r"[ _-]?(?:" + "|".join(_PRODUCTS) + ")", re.IGNORECASE)),
-    # the private servers' names
-    ("private server", re.compile(r"\b(?:" + _PRODUCTS[1] + "|" + _PRODUCTS[2] + r")[ _-]core\b", re.IGNORECASE)),
-    # the app's add-on, named by the app
-    ("named add-on", re.compile(_PRODUCTS[0] + r"[ -]add-?on", re.IGNORECASE)),
-    # the app's download page
-    ("download page", re.compile(r"command\.com/" + _PRODUCTS[0], re.IGNORECASE)),
-    # a private document's path
-    ("private document", re.compile(r"docs/security/" + "appro" + r"vals\.md", re.IGNORECASE)),
-    # how the app's collector works inside
-    ("collector internals", re.compile(r"250\s?ms[^\n]{0,40}collector|collector[^\n]{0,40}250\s?ms", re.IGNORECASE)),
-    # the app by its short name: a capitalised word that is not one of the public apps of that
-    # name, not a wallet's "<word> app" label (a quoted or "·"-joined label), not a folder path and
-    # not the freedesktop.org desktop-file group ``<word> Entry]`` (the XDG standard's own name)
-    ("short name", re.compile(r"(?<![\w~/.])(?<!Hermes )(?<!Docker )(?<!Remote )(?<!Jump )(?<!Windows )"
-                              r"(?<!\")(?<!· )" + _APP + r"\b(?!/)(?! Entry\])")),
-)
 
 
 def _own_files() -> list[Path]:
@@ -94,9 +76,8 @@ def _own_files() -> list[Path]:
         return found
 
 
-def _mentions(text: str) -> list[tuple[int, str]]:
-    return [(number, name) for number, line in enumerate(text.splitlines(), 1)
-            for name, pattern in FORBIDDEN if pattern.search(line)]
+def _mentions(text: str, *, founder: bool = True) -> list[tuple[int, str]]:
+    return private_names.mentions(text, founder=founder)
 
 
 def test_blackboxs_own_files_name_no_private_product():
@@ -108,8 +89,10 @@ def test_blackboxs_own_files_name_no_private_product():
             text = path.read_bytes().decode("utf-8", errors="ignore")
         except OSError:
             continue
-        offending += [f"{path.relative_to(ROOT)}:{number}: {name}" for number, name in _mentions(text)]
-    assert not offending, "the public core must name no private product:\n" + "\n".join(offending[:50])
+        relative = path.relative_to(ROOT).as_posix()
+        offending += [f"{relative}:{number}: {name}" for number, name in
+                      _mentions(text, founder=relative not in THIRD_PARTY)]
+    assert not offending, "the public core must name no private product and not the founder:\n" + "\n".join(offending[:50])
 
 
 def test_every_blackbox_test_file_is_read():
@@ -146,6 +129,11 @@ def test_every_blackbox_test_file_is_read():
     "without " + _APP + " installed",
     _APP + "'s engine",
     "the " + _APP + " app's key",
+    "(" + _FIRST.capitalize() + ", 2026-10-17)",
+    _FIRST + "@example.com",
+    "/home/" + _FIRST + "/project",
+    _FIRST.capitalize() + " " + _SURNAME.capitalize(),
+    "github.com/" + _HANDLE.capitalize() + "-Chill" + _ZONE.capitalize() + "/agent-blackbox",
 ])
 def test_each_forbidden_form_is_caught(sample):
     assert _mentions(sample), sample
@@ -163,6 +151,9 @@ def test_each_forbidden_form_is_caught(sample):
     "the person's desktop session",
     "an add-on registered beside the plugin, or a companion app",
     'group == "[' + _APP + ' Entry]"',   # the freedesktop.org desktop-file group (XDG's own name)
+    "Ra" + _FIRST + " and K" + _FIRST,           # a word that only holds the name is not the name
+    "(product decision, 2026-10-17)",
+    "/home/alex/project",
 ])
 def test_the_public_forms_are_left_alone(sample):
     assert not _mentions(sample), sample

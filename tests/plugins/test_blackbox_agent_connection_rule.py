@@ -78,31 +78,93 @@ def test_every_go_between_endpoint_is_reachable_without_the_token():
 # -- the OpenClaw plugin's client ----------------------------------------------------------------------------------
 #: The repository's own tsx (a worktree links the main checkout's node_modules, LES-289), else one on the PATH.
 TSX = str(REPO / "node_modules/.bin/tsx") if (REPO / "node_modules/.bin/tsx").exists() else shutil.which("tsx")
+SDK_DIST = (REPO / "plugins/blackbox/sdk/typescript/dist/index.js").as_uri()
 HARNESS = """
-import { VerdictClient } from "%s";
-const calls = [];
-const verdict = { findings: [], blocked: [], decision: "allow", message: "" };
-const fake = async (url, init) => {
-  calls.push({ url, headers: (init && init.headers) || {} });
-  if (url.endsWith("/api/session")) return new Response(JSON.stringify({ token: "", pair: "needed" }), { status: 200 });
-  return new Response(JSON.stringify(verdict), { status: 200, headers: { "content-type": "application/json" } });
+import { VerdictClient, LATE, UNREAD } from "%s";
+import { BlackboxError, EngineNotRunning, EngineTimeout, EngineTooOld, NotFound } from "%s";
+const ok = (body) => ({ status: 200, body });
+const allow = { decision: "allow", checked: true, findings: [], message: "" };
+const blocked = { decision: "block", checked: true, message: "stopped", findings: [
+  { id: "f-1", category: "dependency", severity: "high", title: "bad", tier: "verified", matched: "left-pad", evidence: "e",
+    tool: "exec", confirmed: true, kind: "malware", fields: { pattern: "p" }, blocking: true },
+  { id: "f-2", category: "dependency", severity: "low", title: "meh", tier: "community", blocking: false }] };
+// Each scenario: what the engine answers the call, then the plain call (the probe), as the SDK link gives them.
+const scenarios = {
+  allowed: [ok(allow)], blocked: [ok(blocked)],
+  not_running: [new EngineNotRunning("down")], late: [new EngineTimeout("late")],
+  too_large: [new BlackboxError("big", { status: 413, code: "too_large" })],
+  this_call_broke: [new BlackboxError("x", { status: 500 }), ok(allow)],
+  broken_for_every_call: [new BlackboxError("x", { status: 500 }), new BlackboxError("x", { status: 500 })],
+  not_a_verdict: [ok({ nope: true }), ok(allow)],
+  older_engine: [new NotFound("no v1", { status: 404, code: "not_found" })],
+  too_old_engine: [new EngineTooOld("needs 1.10.0", { code: "engine_too_old" })],
+  // BB-118: a released 1.9 engine (no engine.json; its gate's bare 403 on /api/v1) is asked on its old route; nothing
+  // listening at all stays the plugin's own checks; a current engine's deliberate refusal is never sent there.
+  nothing_listening: [new EngineNotRunning("down")],
+  old_gate_403: [new BlackboxError("the engine answered 403", { status: 403, code: "scope_refused", enveloped: false })],
+  refused_403: [new BlackboxError("not trusted", { status: 403, code: "agent_not_trusted", enveloped: true }),
+                new BlackboxError("not trusted", { status: 403, code: "agent_not_trusted", enveloped: true })],
 };
-const client = new VerdictClient("http://127.0.0.1:9700", fake, 2000);
-const got = await client.ask("exec", { command: "ls" });
-process.stdout.write(JSON.stringify({ got, calls }));
+/** The scenarios where nothing listens on the old route either (its fetch is refused). */
+const UNREACHABLE = new Set(["nothing_listening"]);
+const out = {};
+for (const [name, answers] of Object.entries(scenarios)) {
+  const calls = [];
+  const link = { request: async (method, path, options) => {
+    calls.push({ method, path, body: options && options.body });
+    const next = answers.shift();
+    if (next instanceof Error) throw next;
+    return next;
+  } };
+  const fetched = [];
+  const fetchImpl = async (url) => { fetched.push(url);
+    if (UNREACHABLE.has(name)) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+    return new Response(JSON.stringify({ findings: [], blocked: [], decision: "", message: "" }), { status: 200 }); };
+  // The listener's proof is test_blackbox_sdk_listener's subject; here it is fixed, so the policy reads the same on
+  // Linux (where the real proof would read this machine's /proc) and elsewhere (LES-295).
+  const prove = () => "unchecked";
+  const got = await new VerdictClient("http://127.0.0.1:9700", { link, fetchImpl, prove }, 2000).ask("exec", { command: "npm i x" });
+  out[name] = { got: got === LATE ? "LATE" : got === UNREAD ? "UNREAD" : got, calls, fetched };
+}
+process.stdout.write(JSON.stringify(out));
 """
 
 
 @pytest.mark.skipif(TSX is None, reason="tsx runs the plugin's TypeScript (npm install in the main checkout)")
-def test_openclaw_asks_for_its_verdict_without_reading_the_session_or_sending_a_token(tmp_path):
+def test_openclaw_asks_v1_through_the_sdk_and_keeps_its_failure_policy(tmp_path):
+    """OpenClaw's verdict client on the engine SDK (DEC-283), its policy unchanged (DEC-297): late, too large or this
+    call's own failure → refused; broken for EVERY call → its own checks; an engine older than v1, or older than this
+    SDK needs, or a released 1.9 (no engine.json, its gate's bare 403; BB-118) → asked on its old route; nothing
+    listening at all → its own checks (null); a current engine's deliberate refusal (enveloped) → never the old route. It asks /api/v1/check, never /api/session, with no token (the
+    SDK's agent connection reads no key)."""
     script = tmp_path / "harness.mts"
-    script.write_text(HARNESS % (REPO / "integrations/openclaw/src/verdictClient.ts").as_uri(), encoding="utf-8")
+    script.write_text(HARNESS % ((REPO / "integrations/openclaw/src/verdictClient.ts").as_uri(), SDK_DIST), encoding="utf-8")
     done = subprocess.run([TSX, str(script)], capture_output=True, text=True, timeout=120, check=False)
     assert done.returncode == 0, done.stderr[-2000:]
-    result = json.loads(done.stdout)
-    assert result["got"] and result["got"]["decision"] == "allow", result
-    assert [call["url"] for call in result["calls"]] == ["http://127.0.0.1:9700/api/guard/verdict"]
-    assert not any(key.lower() == "x-blackbox-token" for call in result["calls"] for key in call["headers"])
+    out = json.loads(done.stdout)
+    assert out["allowed"]["got"] == {"findings": [], "blocked": [], "decision": "", "message": ""}
+    verdict = out["blocked"]["got"]
+    assert (verdict["decision"], verdict["blocked"], verdict["message"]) == ("block", ["f-1"], "stopped")
+    assert verdict["findings"][0] == {"identifier": "f-1", "category": "dependency", "severity": "high", "title": "bad",
+                                      "tool_name": "exec", "matched": "left-pad", "evidence": "e", "confirmed": True,
+                                      "source": "public", "kind": "malware", "fields": {"pattern": "p"}}
+    assert verdict["findings"][1]["source"] == "community"
+    assert {name: out[name]["got"] for name in ("nothing_listening", "late", "too_large", "this_call_broke",
+                                                "broken_for_every_call", "not_a_verdict", "refused_403")} == {
+        "nothing_listening": None, "late": "LATE", "too_large": "UNREAD", "this_call_broke": "UNREAD",
+        "broken_for_every_call": None, "not_a_verdict": "UNREAD", "refused_403": None}
+    old_route = ["http://127.0.0.1:9700/api/guard/verdict"]
+    for name in ("not_running", "old_gate_403"):   # BB-118: the installed 1.9 engine still judges the call
+        assert (out[name]["fetched"], out[name]["got"]) == (old_route, out["allowed"]["got"]), name
+    assert out["nothing_listening"]["fetched"] == old_route   # asked, nothing there: its own checks
+    assert out["refused_403"]["fetched"] == []                # a deliberate refusal is never sent to the old route
+    assert out["older_engine"]["fetched"] == ["http://127.0.0.1:9700/api/guard/verdict"]
+    # The Linux live proof (HIGH): an engine older than this SDK needs is asked on its old route, never refused outright
+    assert out["too_old_engine"]["fetched"] == ["http://127.0.0.1:9700/api/guard/verdict"]
+    assert out["too_old_engine"]["got"] == {"findings": [], "blocked": [], "decision": "", "message": ""}
+    paths = {call["path"] for result in out.values() for call in result["calls"]}
+    assert paths == {"/api/v1/check"} and all("session" not in url for result in out.values() for url in result["fetched"])
+    assert out["this_call_broke"]["calls"][1]["body"] == {"tool": "exec", "args": {"command": "ls"}}   # the probe
 
 
 def test_the_sandboxs_go_between_client_never_reads_the_session(monkeypatch):

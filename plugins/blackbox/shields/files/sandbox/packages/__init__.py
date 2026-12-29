@@ -56,7 +56,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..... import audit
-from .....kernel import agent_hosts, constants, engine_link, persistence_places, settings as kernel_settings
+from .....kernel import agent_hosts, constants, engine_link, persistence_places, settings as kernel_settings, threat_ids
 from .....kernel.bounded_files import atomic_write, read_small_text
 from .....kernel.config import load_blackbox_config, shield_entry
 from ....shield_api import ShieldApiError, ShieldContext
@@ -173,7 +173,8 @@ def _refusals(context: ShieldContext, request: jobs.Request, agent: str = "") ->
         except Exception:   # health: allow BLE001 -- the verdict could not be asked: fail closed
             listed.append(name)
             continue
-        rules = [found for found in verdict.get("findings") or [] if found.get("source") not in (HEURISTIC, constants.UNCHECKED_PACKAGE)
+        rules = [found for found in verdict.get("findings") or [] if found.get("source") not in
+                 (HEURISTIC, constants.UNCHECKED_PACKAGE, threat_ids.package_rules.VERSION_UNKNOWN)   # no version named: it only flags (BB-315)
                  and found.get("category") != WATCH_CATEGORY and found.get("kind") != FLAG_ONLY]
         blocked, blocking = verdict.get("decision") == "block", set(verdict.get("blocked") or [])
         only_unchecked = blocked and {str(found.get("matched") or "") for found in verdict.get("findings") or []

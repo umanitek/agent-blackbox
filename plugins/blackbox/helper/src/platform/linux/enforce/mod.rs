@@ -9,6 +9,7 @@ pub mod dns;
 pub mod environment_d;
 pub mod freeze;
 pub mod nft;
+pub mod resolved_settings;
 pub mod set_lookup;
 pub mod ssh;
 pub mod user_environment;

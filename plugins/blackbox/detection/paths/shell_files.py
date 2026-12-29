@@ -58,11 +58,12 @@ import itertools
 import re
 from dataclasses import replace
 
+from ...kernel import action_context
 # The words of a command (shell_words) and the paths in script code (shell_scripts) live in their own files.
 from ..command_line import git_reads, heredocs, tar_words
 from .shell_scripts import _INTERPRETERS, _paths_in_code, _script_args
 from .shell_words import (ShellFileArg, _SEPARATORS, _home_as_tilde, _is_anchored, _looks_like_path,
-                          _segment_end, _split, _with_variables, _words)
+                          _plain_names, _segment_end, _split, _with_variables, _words)
 
 __all__ = ["_INTERPRETERS", "_SEPARATORS", "ShellFileArg", "_split", "_words", "cd_target", "code_file_args", "inline_runs", "shell_file_args",
            "with_base64_decoded"]
@@ -106,15 +107,16 @@ def shell_file_args(command: str) -> list[ShellFileArg]:
 
     Flags (``-r``, ``-czf``) are skipped; an argument after a separator
     (``;``, ``&&``, ``|``, a redirect) belongs to the next command. Duplicates
-    are removed, first occurrence kept. Where a copy or archive writes is marked
+    (one path used one way) are removed, first occurrence kept. Where a copy or archive writes is marked
     ``destination`` (:func:`_destinations`). Several checks ask about the same command of one
-    call, so the last few answers are remembered (the arguments are frozen values).
+    call, so the last few answers are remembered (the arguments are frozen values). A plain name (``cat notes``)
+    is a file where the call's folder is known (``action_context``), as after a ``cd``.
     """
-    return list(_file_args(command)) if command else []
+    return list(_file_args(command, bool(action_context.working_folder()))) if command else []
 
 
 @functools.lru_cache(maxsize=4)
-def _file_args(command: str) -> tuple[ShellFileArg, ...]:
+def _file_args(command: str, folder_known: bool) -> tuple[ShellFileArg, ...]:
     words = _with_variables(_words(command))
     out: list[ShellFileArg] = []
     seen: set = set()
@@ -125,8 +127,9 @@ def _file_args(command: str) -> tuple[ShellFileArg, ...]:
     def keep(found: list[ShellFileArg]) -> None:
         for arg in found:
             arg = _from_folder(arg, folder)
-            if arg.path not in seen:
-                seen.add(arg.path)
+            use = (arg.path, arg.recursive, arg.destination)
+            if use not in seen:
+                seen.add(use)
                 out.append(arg)
 
     index = 0
@@ -134,6 +137,7 @@ def _file_args(command: str) -> tuple[ShellFileArg, ...]:
         name = words[index].rsplit("/", 1)[-1].lower()
         if name in ("cd", "pushd"):
             folder, index = cd_target(words, index, folder)
+            folder_known = bool(folder)
             continue
         if name == "find":
             found, index = _find_args(words, index)
@@ -147,7 +151,7 @@ def _file_args(command: str) -> tuple[ShellFileArg, ...]:
         elif name == "xargs":
             found, index = _xargs_args(words, index, named)
         else:
-            found, index = _command_args(name, words, index, in_known_folder=bool(folder))
+            found, index = _command_args(name, words, index, in_known_folder=bool(folder), in_call_folder=folder_known)
         keep(found)
     for fed in heredocs.interpreted(command):
         keep(_paths_in_code(fed.program, fed.body))
@@ -187,11 +191,12 @@ def _upload_args(name: str, arguments: list[str]) -> list[ShellFileArg]:
     return [ShellFileArg(path=path, command=name, recursive=False) for path in paths if path]
 
 
-def _command_args(name: str, words: list[str], index: int, *, in_known_folder: bool = False) -> tuple[list[ShellFileArg], int]:
+def _command_args(name: str, words: list[str], index: int, *, in_known_folder: bool = False,
+                  in_call_folder: bool = False) -> tuple[list[ShellFileArg], int]:
     """The path arguments of one read, copy or archive command at *index*, and where
     the next command starts. A word that is not such a command yields nothing.
     *in_known_folder*: an earlier ``cd`` named the folder, so a read command's bare operand
-    (``cd ~/.ssh; cat id_rsa``) is a file there."""
+    (``cd ~/.ssh; cat id_rsa``) is a file there. *in_call_folder*: the call itself named it (``_plain_names``)."""
     name = "tar" if name in tar_words.TAR_NAMES else name   # gtar, bsdtar: read as tar
     if name in _UPLOAD_COMMANDS:
         end = _segment_end(words, index + 1)
@@ -215,9 +220,10 @@ def _command_args(name: str, words: list[str], index: int, *, in_known_folder: b
     # (``cd ~/.config && tar czf x.tgz Exodus``); a read command's need to look like one.
     old_style_tar_flags = name == "tar" and bool(arguments) and arguments[0].isalpha()   # ``tar czf …``
     patterns = _name_patterns(name, arguments)
+    plain = _plain_names(name, arguments) if in_call_folder else ()
     paths = [word for position, word in enumerate(arguments) if not word.startswith("-")
              and not (old_style_tar_flags and position == 0) and position not in patterns
-             and (_looks_like_path(word) or ((name in _RECURSIVE_COMMANDS or in_known_folder) and word != "{}"))]
+             and (_looks_like_path(word) or ((name in _RECURSIVE_COMMANDS or in_known_folder or position in plain) and word != "{}"))]
     written = _destinations(name, arguments, paths)
     if name == "tar":
         paths = _tar_operands(arguments, paths + [word for word in written if word not in paths], written)   # --file=X, -fX

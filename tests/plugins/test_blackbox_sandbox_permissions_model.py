@@ -91,7 +91,8 @@ def test_a_valid_section_is_kept_as_given(home):
 
 
 @pytest.mark.parametrize("row, words", [
-    ({"permission": "applescript", "mode": "allow"}, "can be set to block, ask"),
+    # AppleScript is macOS's (BB-160): elsewhere it is refused as such, whatever the mode
+    ({"permission": "applescript", "mode": "allow"}, "can be set to block, ask" if catalogue.MACOS else "is macOS only"),
     ({"permission": "docker", "mode": "allow", "ports": [22]}, "only local-ports takes ports"),
     ({"permission": "local-ports", "mode": "block", "ports": [70000]}, "ports are at most"),
     ({"permission": "local-ports", "mode": "block", "ports": list(range(1, 40))}, "ports are at most"),

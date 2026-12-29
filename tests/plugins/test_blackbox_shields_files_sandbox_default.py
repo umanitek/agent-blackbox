@@ -8,22 +8,28 @@ Contracts:
 * taking an agent out is remembered by every settings write (and still asks first — the approval
   test lives in test_blackbox_shields_files_sandbox.py);
 * the dashboard's line says what the sandbox does; a folder sweep's refusal says what to do (KI-592);
-* ``blackbox attach`` (the installer runs it on install and upgrade) applies the default.
+* ``blackbox attach`` (the installer runs it on install and upgrade) applies the default;
+* a File Shield section that is there but can not be read is left for the person to repair: the default never
+  writes over it (the review's Low on the unreadable-settings fix).
 """
 
 from __future__ import annotations
 
 import argparse
 
+from pathlib import Path
+
 import pytest
 
 from plugins.blackbox import cli, shields
+from plugins.blackbox.dashboard import docs_routes
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.shields.files import mode as files_mode, protect
 from plugins.blackbox.shields.files.sandbox import defaults
+from plugins.blackbox.shields.files.sandbox.permissions import catalogue
 
-LINE = ("Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings or your shell "
-        "startup files, or reach protected items. Turn off per agent if a tool you need doesn't work.")
+LINE = ("Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings, or reach "
+        "protected items. Turn off per agent if a tool you need doesn't work.")
 
 
 @pytest.fixture
@@ -55,6 +61,17 @@ def test_the_sandbox_is_on_by_default(entry):
     assert state["shields"]["file-shield"]["sandboxed"] == ["claude-code", "gemini-cli", "hermes"]
 
 
+def test_no_text_calls_the_shell_startup_files_closed_while_they_are_open_by_default():
+    """BB-182: DEC-261 opened them (installers write them); the help line, the never-list and the Docs page still said closed."""
+    assert catalogue.BY_ID["shell-startup"].default is catalogue.Mode.ALLOW
+    page = (Path(docs_routes.__file__).parent / "docs.html").read_text(encoding="utf-8")
+    said = [files_mode.SANDBOX_HELP, *(f"{each.name} {each.why}" for each in catalogue.NEVER),
+            *(line for line in page.splitlines() if "shell startup files" in line)]
+    claims = [text for text in said if "shell startup files" in text and "ask or block" not in text]
+    assert not claims, claims
+    assert "shell startup files" in page   # the page still tells the person about them
+
+
 def test_off_the_default_changes_nothing(entry):
     state, written = entry
     assert defaults.apply("off") == [] and written == [] and "shields" not in state
@@ -84,6 +101,16 @@ def test_a_file_shield_the_person_turned_off_stays_off(entry):
     state, written = entry
     state["shields"] = {"file-shield": {"enabled": False, "protected": [], "sandboxed": []}}
     assert defaults.apply("on") == [] and written == []
+
+
+def test_a_section_that_can_not_be_read_is_never_written_over(entry, monkeypatch):
+    from plugins.blackbox.shields import modes
+    monkeypatch.setattr(modes, "_LAST_GOOD", {}, raising=False)
+    monkeypatch.setattr(modes, "_FAILING", set(), raising=False)
+    state, written = entry
+    state["shields"] = {"file-shield": "not a mapping"}
+    assert defaults.apply("on") == [] and written == []
+    assert state["shields"]["file-shield"] == "not a mapping"
 
 
 def test_the_dashboard_says_what_the_sandbox_does():

@@ -72,12 +72,10 @@ def test_an_unreadable_listing_is_unknown_for_both_never_not_approved():
 
 @pytest.fixture(autouse=True)
 def _fresh_membership_reading():
-    """The dashboard caches the node's answer for 30 s; every test starts without it."""
-    from plugins.blackbox.dashboard import community_routes
-
-    community_routes.MEMBERSHIP_STATUS.clear()
+    """``community`` keeps the node's answer for 30 s; every test starts without it."""
+    community.MEMBERSHIP_STATUS.clear()
     yield
-    community_routes.MEMBERSHIP_STATUS.clear()
+    community.MEMBERSHIP_STATUS.clear()
 
 
 def test_the_community_card_carries_both_marks(monkeypatch):
@@ -131,23 +129,21 @@ def test_no_banner_unless_the_node_says_waiting(admission):
 
 
 def test_the_health_check_reads_admission_from_the_node(monkeypatch):
-    from plugins.blackbox.dashboard import community_routes
+    from plugins.blackbox.dashboard import operator_health
 
     monkeypatch.setattr(community, "read_membership_status",
                         lambda client, graph: join_status.MembershipStatus(JoinState.JOINED, Admission.WAITING))
     cfg = type("Cfg", (), {"context_graph_id": GRAPH, "dkg_url": "http://127.0.0.1:1", "dkg_home": ""})()
-    assert community_routes._admission_value(cfg) == "waiting"
+    assert operator_health.admission_value(cfg) == "waiting"
 
 
 def test_the_membership_reading_is_shared_for_its_ttl(monkeypatch):
-    from plugins.blackbox.dashboard import community_routes
-
     calls = []
     monkeypatch.setattr(community, "read_membership_status",
                         lambda client, graph: calls.append(graph) or join_status.MembershipStatus(
                             JoinState.JOINED, Admission.APPROVED))
     now = [100.0]
-    cache = community_routes.MembershipStatusCache(clock=lambda: now[0])
+    cache = community.MembershipStatusCache(clock=lambda: now[0])
     cfg = type("Cfg", (), {"context_graph_id": GRAPH, "dkg_url": "http://127.0.0.1:1", "dkg_home": ""})()
     cache.read(cfg)
     cache.read(cfg)

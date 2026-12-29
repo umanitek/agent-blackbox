@@ -41,7 +41,9 @@ _FROM = {
     "PLAIN_CALL": "hooks", "check_broken": "hooks", "refused_unjudged": "hooks", "ToolCallVerdict": "hooks", "after_tool_call_verdict": "hooks", "blackbox_block_message": "hooks",
     "on_post_tool_call": "hooks", "on_pre_api_request": "hooks", "on_pre_tool_call": "hooks",
     "on_session_end": "hooks", "on_session_start": "hooks", "tool_call_verdict": "hooks",
-    "text_verdict": "text_verdict", "collecting_shares": "reporting",
+    "text_verdict": "text_verdict", "collecting_shares": "reporting", "JUDGED_WITHOUT_GRAPH": "graph_rules",
+    # A call asked by a caller that is not the agent's hook (the routes, v1's check): judge only, in its own folder.
+    "caller_verdict": "judgement.for_caller", "MAX_TOOL_NAME_CHARS": "judgement.for_caller", "MAX_CWD_CHARS": "judgement.for_caller",
     # A repository's run-later git settings (DEC-218): the snapshot, and the judge of a change outside any call.
     "git_config_before": "effects", "git_config_outside_change": "effects",
 }
@@ -72,14 +74,19 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "JUDGED_WITHOUT_GRAPH",
+    "MAX_CWD_CHARS",
+    "MAX_TOOL_NAME_CHARS",
     "PLAIN_CALL",
     "ToolCallVerdict",
     "after_tool_call_verdict",
     "blackbox_block_message",
+    "caller_verdict",
     "check_broken",
     "collecting_shares",
     "git_config_before",
     "git_config_outside_change",
+    "host_process",
     "on_post_tool_call",
     "on_pre_api_request",
     "on_pre_tool_call",

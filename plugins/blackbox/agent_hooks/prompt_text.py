@@ -14,7 +14,9 @@ see, in an instance's timeline, what each agent was asked. Then — and only the
 Turning it ON is a privacy choice and waits for the person's confirmation
 (``approvals.weakening``); turning it OFF applies at once and stops recording — what was stored
 stays until :func:`delete_stored` or its retention, and is no longer served. Every change of the
-switch is noted in a small consent record (:func:`status` shows the latest).
+switch is noted in a small consent record (:func:`status` shows the latest), and every delete writes ONE
+audit row (:data:`DELETED_EVENT`: what happened, how many entries, by whom, when — never any text), here, so the
+dashboard's route and v1's ``settings.delete_prompt_text`` each record it once.
 
 Usage::
 
@@ -22,7 +24,7 @@ Usage::
     prompt_text.recording()            # the switch, read from config.yaml
     prompt_text.keep(text)             # what to store for a prompt now: redacted + bounded, or ""
     prompt_text.status()               # Status(recording, days, stored, since, statement)
-    prompt_text.delete_stored()        # how many entries lost their text
+    prompt_text.delete_stored(by=prompt_text.BY_DASHBOARD)   # how many entries lost their text
 """
 
 from __future__ import annotations
@@ -37,13 +39,18 @@ from ..kernel.config import agent_activity
 from ..kernel.redaction import redact_secret_values
 from .instances import store
 
-__all__ = ["MAX_CHARS", "Status", "clean", "delete_stored", "expire", "keep", "recording", "status"]
+__all__ = ["BY_DASHBOARD", "BY_OWNER_PROGRAM", "DELETED_EVENT", "MAX_CHARS", "Status", "clean", "delete_stored", "expire",
+           "keep", "recording", "status"]
 
 #: The most of one prompt that is kept.
 MAX_CHARS = 4000
 #: How often stored text is checked against its retention.
 EXPIRE_EVERY_SECONDS = 3600.0
 MAX_CONSENT_ROWS = 50
+#: The audit row every delete writes, and the caller classes it names (the conversation read's own words for an owner).
+DELETED_EVENT = "prompt_text_deleted"
+DELETED_WHAT = "the kept prompt text was deleted"
+BY_DASHBOARD, BY_OWNER_PROGRAM = "dashboard", "owner-program"
 _lock = threading.Lock()
 _last_expiry = 0.0
 
@@ -114,9 +121,17 @@ def status() -> Status:
     return Status(on, days, stored, since, statement)
 
 
-def delete_stored() -> int:
-    """Remove every stored prompt text now; returns how many entries held one."""
-    return store.strip_text()
+def delete_stored(*, by: str) -> int:
+    """Remove every stored prompt text now; returns how many entries held one. *by* is the caller class
+    (:data:`BY_DASHBOARD` or :data:`BY_OWNER_PROGRAM`), named in the one audit row the delete writes. WHY a row with
+    0 too: it records the person's action, as every owner action is recorded, whatever it found. WHY ``record``, which
+    never raises: the person's right to erase their own text never waits on the log."""
+    if by not in (BY_DASHBOARD, BY_OWNER_PROGRAM):
+        raise ValueError(f"not a caller class: {by!r}")
+    deleted = store.strip_text()
+    from .. import audit   # late, as tracking's own audit use: only a delete asks
+    audit.record(event=DELETED_EVENT, detail={"what": DELETED_WHAT, "entries": deleted, "by": by})
+    return deleted
 
 
 def expire(now: float | None = None) -> int:
@@ -128,4 +143,12 @@ def expire(now: float | None = None) -> int:
         if now - _last_expiry < EXPIRE_EVERY_SECONDS or not consent_path().exists():
             return 0
         _last_expiry = now
-    return store.strip_text(older_than=now - agent_activity().history_days * 86400)
+    return store.strip_text(older_than=retention_cutoff(now))
+
+
+def retention_cutoff(now: float | None = None) -> float:
+    """The time before which kept text is past the history's retention (``agent_activity.history_days``). ONE
+    definition: :func:`expire` strips by it, and a read serves nothing older (it runs at most hourly, so a read can
+    not wait for it — the engine owner's review of the kept-prompt read)."""
+    now = time.time() if now is None else now
+    return now - agent_activity().history_days * 86400

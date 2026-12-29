@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(parse_secure_boot(None), "unknown");
         assert!(parse_auto_upgrades("APT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n"));
         assert!(!parse_auto_upgrades("APT::Periodic::Unattended-Upgrade \"0\";\n// APT::Periodic::Unattended-Upgrade \"1\";\n"));
-        assert_eq!(parse_gdm_autologin("[daemon]\nAutomaticLoginEnable = true\nAutomaticLogin = amos\n"), "on");
+        assert_eq!(parse_gdm_autologin("[daemon]\nAutomaticLoginEnable = true\nAutomaticLogin = alex\n"), "on");
         assert_eq!(parse_gdm_autologin("[daemon]\n# AutomaticLoginEnable=true\n"), "off");
         assert_eq!(parse_sshd_password("port 22\npasswordauthentication yes\npubkeyauthentication yes\n"), "yes");
         assert_eq!(parse_sshd_password(""), "unknown");

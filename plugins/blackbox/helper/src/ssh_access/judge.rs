@@ -46,6 +46,13 @@ pub struct SessionSeen {
     pub ca_fingerprint: String,
 }
 
+impl SessionSeen {
+    /// Its fields in an event (`daemon::access::event`).
+    pub fn fields(&self) -> [(&str, &str); 4] {
+        [("user", &self.user), ("remote_ip", &self.remote_ip), ("method", &self.method), ("fingerprint", &self.fingerprint)]
+    }
+}
+
 /// The SSH sessions of a remote-watch snapshot (`{"sessions": [...]}`).
 pub fn sessions_of(snapshot: &Value) -> Vec<SessionSeen> {
     let text = |item: &Value, key: &str| item[key].as_str().unwrap_or("").to_string();

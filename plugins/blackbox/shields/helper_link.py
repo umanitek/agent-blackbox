@@ -14,7 +14,12 @@ companion app both drive the same helper). This module reads it and:
   within :data:`REPORT_FRESH_SECONDS` of now and ``nonce`` (``X-Blackbox-Helper-Nonce``, 32
   lower-case hex) not seen before in that window — so a report a squatter caught can not be
   replayed later (independent review 2026-11-26, finding 7; the helper's ``link.rs`` signs the
-  same bytes, one test vector on both sides). Refused with 401 when wrong, stale, replayed or missing.
+  same bytes, one test vector on both sides). Refused with 401 when wrong, stale, replayed or missing;
+* checks each v1 plan read (:func:`require_signed_plan_request`, engine SDK design §14.2.5): the same three headers,
+  the signature ``hex(HMAC-SHA256(key, "blackbox-helper-plan-request-v1\n" + method + "\n" + path + "\n" + ts +
+  "\n" + nonce))`` over the request's method and path (no query), ``ts`` within :data:`REPORT_FRESH_SECONDS`, and
+  ``nonce`` equal to the plan's own ``nonce`` parameter and single-use in the SAME seen-nonce store as reports — so an
+  agent can not read the firewall plan. The old plan routes stay unsigned for released helpers until M7.
 
 A MISSING key file is "not paired" and a key file that is there but wrong (a link, the wrong size)
 is BROKEN: either way every report is refused and plans go out unsigned (the helper refuses them);
@@ -31,6 +36,7 @@ Usage::
     from .helper_link import signed, require_signed_report
     return signed(plan_dict, params)           # in a plan read
     require_signed_report(context)             # first thing in a report write
+    require_signed_plan_request(headers, "GET", "/api/v1/helper/plans/network", params)   # before a v1 plan read
 """
 
 from __future__ import annotations
@@ -48,6 +54,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from ..kernel import constants, system_helper
 from ..kernel.bounded_files import atomic_write, read_small_text
+from ..kernel.secret_compare import same_secret
 from .shield_api import RawAnswer, ShieldApiError, ShieldContext
 
 #: The plan's signature header (answers) and the helper's (reports).
@@ -58,6 +65,8 @@ HELPER_TIMESTAMP_HEADER = "X-Blackbox-Helper-Timestamp"
 HELPER_NONCE_HEADER = "X-Blackbox-Helper-Nonce"
 #: The first line of a report's signed material (a plan signature can never pass for a report's).
 REPORT_SIGNING_CONTEXT = b"blackbox-helper-report-v2\n"
+#: The first line of a v1 plan request's signed material (neither a report's nor a plan answer's can pass for it).
+PLAN_REQUEST_SIGNING_CONTEXT = b"blackbox-helper-plan-request-v1\n"
 #: How far a report's time may be from now, either way (the helper's VERIFIED_FOR is 120 s too).
 REPORT_FRESH_SECONDS = 120
 REPORT_NONCE = re.compile(r"[0-9a-f]{32}")
@@ -144,6 +153,13 @@ def sign_report(key: bytes, stamp: int, nonce: str, body: bytes) -> str:
     return hmac.new(key, material, hashlib.sha256).hexdigest()
 
 
+def sign_plan_request(key: bytes, method: str, path: str, stamp: int, nonce: str) -> str:
+    """hex(HMAC-SHA256(key, "blackbox-helper-plan-request-v1\n" + method + "\n" + path + "\n" + stamp + "\n" +
+    nonce)) — what the helper puts on a v1 plan read (*path* without the query, *stamp* in decimal ASCII)."""
+    material = b"\n".join((method.encode("ascii"), path.encode("ascii"), str(stamp).encode("ascii"), nonce.encode("ascii")))
+    return hmac.new(key, PLAN_REQUEST_SIGNING_CONTEXT + material, hashlib.sha256).hexdigest()
+
+
 def sign_legacy_report(key: bytes, body: bytes) -> str:
     """hex(HMAC-SHA256(key, body)) — a helper from before 1.6.3 (DEPRECATED, see the module doc)."""
     return hmac.new(key, body, hashlib.sha256).hexdigest()
@@ -210,8 +226,18 @@ def _v2_seen() -> bool:
     return _v2_mark().is_file()
 
 
-def _refuse(why: str) -> None:
-    raise ShieldApiError(401, f"this report is not signed by this Mac's system protection helper ({why})")
+def _refuse(why: str, what: str = "report") -> None:
+    raise ShieldApiError(401, f"this {what} is not signed by this Mac's system protection helper ({why})")
+
+
+def _key_or_refuse(what: str) -> bytes:
+    """The usable key, or a 401 that says why there is none (not paired, or a broken key file)."""
+    key = read_key()
+    if key is None:
+        if pairing() == NOT_PAIRED:
+            _refuse("this Mac has no helper key; reinstall the system protection helper to pair it", what)
+        _refuse("the helper key on this Mac is broken; reinstall the system protection helper", what)
+    return key
 
 
 def _remember(nonce: str, stamp: int, now: int) -> bool:
@@ -235,7 +261,7 @@ def _check_v2(key: bytes, headers: Mapping[str, str], body: bytes, now: int) -> 
     if not REPORT_TIME.fullmatch(stamp_text) or not REPORT_NONCE.fullmatch(nonce):
         _refuse("a malformed time or nonce")
     stamp = int(stamp_text)
-    if not given or not hmac.compare_digest(given, sign_report(key, stamp, nonce, body)):
+    if not given or not same_secret(given, sign_report(key, stamp, nonce, body)):
         _refuse("a wrong signature")
     if abs(now - stamp) > REPORT_FRESH_SECONDS:
         _refuse("an old report")
@@ -249,15 +275,38 @@ def _check_v2(key: bytes, headers: Mapping[str, str], body: bytes, now: int) -> 
 def require_signed_report(context: ShieldContext, clock: Callable[[], float] = time.time) -> None:
     """Refuses (401) a report that is not signed with the key, fresh and new (see the module doc),
     and every report while this Mac has no usable key."""
-    key = read_key()
-    if key is None:
-        if pairing() == NOT_PAIRED:
-            _refuse("this Mac has no helper key; reinstall the system protection helper to pair it")
-        _refuse("the helper key on this Mac is broken; reinstall the system protection helper")
+    key = _key_or_refuse("report")
     headers = {str(name).lower(): str(value) for name, value in (context.request_headers or {}).items()}
     if HELPER_TIMESTAMP_HEADER.lower() in headers or HELPER_NONCE_HEADER.lower() in headers or _v2_seen():
         _check_v2(key, headers, context.request_body, int(clock()))
         return
     given = headers.get(HELPER_SIGNATURE_HEADER.lower(), "").strip()   # DEPRECATED body-only form
-    if not given or not hmac.compare_digest(given, sign_legacy_report(key, context.request_body)):
+    if not given or not same_secret(given, sign_legacy_report(key, context.request_body)):
         _refuse("a wrong or missing signature")
+
+
+def require_signed_plan_request(headers: Mapping[str, str], method: str, path: str, params: Mapping[str, str],
+                                clock: Callable[[], float] = time.time) -> None:
+    """Refuses (401) a v1 plan read that is not the helper's own signed request (see the module doc): *headers* the
+    request's, *method* and *path* the route's canonical ones (no query), *params* its query (``nonce``). Every request
+    is refused while this Mac has no usable key. Call it before the plan is built; the answer is signed as before
+    (:func:`signed`), for the same nonce."""
+    what = "plan request"
+    key = _key_or_refuse(what)
+    lowered = {str(name).lower(): str(value) for name, value in headers.items()}
+    given = lowered.get(HELPER_SIGNATURE_HEADER.lower(), "").strip()
+    stamp_text = lowered.get(HELPER_TIMESTAMP_HEADER.lower(), "").strip()
+    nonce = lowered.get(HELPER_NONCE_HEADER.lower(), "").strip()
+    if not REPORT_TIME.fullmatch(stamp_text) or not REPORT_NONCE.fullmatch(nonce):
+        _refuse("a malformed time or nonce", what)
+    # WHY equal: the answer is signed for the query's nonce; a request proving one nonce must not fetch a plan
+    # signed for another (a caught signature would then sign any plan read).
+    if not same_secret(nonce, str(params.get("nonce") or "")):
+        _refuse("a nonce that is not the plan's", what)
+    stamp, now = int(stamp_text), int(clock())
+    if not given or not same_secret(given, sign_plan_request(key, method, path, stamp, nonce)):
+        _refuse("a wrong signature", what)
+    if abs(now - stamp) > REPORT_FRESH_SECONDS:
+        _refuse("an old request", what)
+    if not _remember(nonce, stamp, now):
+        _refuse("a request already received", what)

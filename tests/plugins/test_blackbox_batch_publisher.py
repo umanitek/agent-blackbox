@@ -957,7 +957,7 @@ def _published_envelope(node):
 
 @pytest.mark.parametrize("second", ["b", "glass"])
 def test_a_correction_is_published_at_once_and_followed_by_its_advisory_twin(monkeypatch, tmp_path, capsys, curators, second):
-    """Amos's code on A; B's or the break-glass key's signature second (a reduction, K2)."""
+    """The first curator's code on A; B's or the break-glass key's signature second (a reduction, K2)."""
     node = FakeNode()
     proposal, _ = _propose_correction(monkeypatch, tmp_path, capsys, curators, node)
     _published, outcome = _approve_on(monkeypatch, tmp_path, second, getattr(curators, second), node, curators.manifest, proposal)

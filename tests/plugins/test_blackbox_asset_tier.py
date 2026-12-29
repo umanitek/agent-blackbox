@@ -8,6 +8,8 @@ FLAG-tier asset's rules are capped at flag on the hot path (one dict lookup).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import json
 import re
 import time
@@ -229,27 +231,45 @@ def test_a_flag_tier_assets_rules_are_capped_at_flag_and_the_others_unchanged():
     assert _rule_source(by_package["flagged-pkg"]) != "public"               # a finding from it is never confirmed
 
 
-def test_the_tier_read_adds_no_measurable_hot_path_cost(monkeypatch):
-    """The tier read is one dict lookup: p95 of _rules_from with tiers vs with the cap
-    switched off (the pre-R1 path) stays within noise."""
-    graphs = {f"{VM}{index}": AssetTier.BLOCK for index in range(600)}
-    scope = _scope(graphs)
-    rows = [row for index, graph in enumerate(graphs) if index % 30 == 0
-            for row in _rows(graph, _dep(f"urn:s:{index}", f"pkg-{index}"))]
-    verified = lookup.VerifiedLookup(scope, StoreClient("http://127.0.0.1:7878/query"))
+class _Watched(Mapping):
+    """An asset-facts map that counts what reads it: each lookup of one asset (``get`` / ``[]``) and each walk over
+    every asset (``__iter__``, which ``dict(...)``, ``items()`` and a scan all go through)."""
 
-    def p95() -> float:
-        samples = []
-        for _ in range(200):
-            start = time.perf_counter()
-            verified._rules_from(rows, "dependency")
-            samples.append(time.perf_counter() - start)
-        return sorted(samples)[int(len(samples) * 0.95)]
+    def __init__(self, facts):
+        self._facts, self.lookups, self.walks = dict(facts), 0, 0
 
-    with_tiers = p95()
-    monkeypatch.setattr(scope_mod.VerifiedScope, "as_tier_allows", lambda self, graph, category, key, rule: rule)
-    without = p95()
-    assert with_tiers <= without * 1.5 + 0.0005, (with_tiers, without)
+    def __getitem__(self, graph):
+        self.lookups += 1
+        return self._facts[graph]
+
+    def get(self, graph, default=None):
+        self.lookups += 1
+        return self._facts.get(graph, default)
+
+    def __iter__(self):
+        self.walks += 1
+        return iter(self._facts)
+
+    def __len__(self):
+        return len(self._facts)
+
+
+def test_the_tier_read_looks_up_one_asset_per_row_however_many_have_a_tier():
+    """The tier read is at most one dict lookup per rule it builds: reading rows never walks the assets' facts, so it costs the same
+    whether 600 or 600,000 assets have a tier.
+
+    WHY a count, not a clock (review 2026-12-23): the p95 of the tier path against the pre-R1 path was a wall-time
+    ratio that failed on a loaded machine and passed on a retry, and a timed growth check still let a read that copied
+    every asset's facts through within its bounds once in two. Counting the map's reads is deterministic."""
+    tiers = {f"{VM}{index}": AssetTier.BLOCK for index in range(600 * 16)}
+    watched = _Watched({graph: AssetFacts(tier=tier) for graph, tier in tiers.items()})
+    scope = scope_mod.VerifiedScope(store_url="http://127.0.0.1:7878/query", assertion_graphs=frozenset(tiers),
+                                    asset_facts=watched)
+    rows = [row for index, graph in enumerate(list(tiers)[:600]) for row in _rows(graph, _dep(f"urn:s:{index}", f"pkg-{index}"))]
+    rules = lookup.VerifiedLookup(scope, StoreClient("http://127.0.0.1:7878/query"))._rules_from(rows, "dependency")
+    assert rules, "the rows built no rules"
+    assert watched.walks == 0, f"reading {len(rows)} rows walked every asset's facts {watched.walks} time(s)"
+    assert watched.lookups <= len(rules), f"{watched.lookups} asset lookups for {len(rules)} rules ({len(rows)} rows)"
 
 
 # ------------------------------------------------------------------ review additions (verify R1)

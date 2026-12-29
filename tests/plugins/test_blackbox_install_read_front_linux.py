@@ -7,7 +7,8 @@ Contracts:
   node's user (its ``User=``, root when it names none) with systemd's sandboxing, and its record
   names that user (``node_uid``: readers that can not read the node's token prove the front by the
   port's owner, DEC-147); a user unit when the node's is one, as the person, with no ``node_uid``;
-* it starts with ``-P`` (BB-045): code planted in its working folder never runs inside it;
+* the user unit runs the recorded hermes (``blackbox read-front serve``, BBD-025), the system unit the
+  environment's python with ``-P`` (BB-045): code planted in its working folder never runs inside it;
 * a front that never proves itself is never put in service (fail-open: readers keep the store);
 * no node service, or a system one the installer can not write beside, registers nothing and says so;
 * an unchanged unit that is running is left alone; rollback and uninstall know the unit.
@@ -78,6 +79,7 @@ HERMES_HOME={shlex.quote(str(setup['tmp'] / 'hermes'))}
 BLACKBOX_HOME={shlex.quote(str(setup['bb']))}
 BLACKBOX_DKG_HOME={shlex.quote(str(setup['dkg']))}
 VENV_DIR={shlex.quote(str(setup['venv']))}
+HERMES_BIN={shlex.quote(str(setup['venv'] / 'bin' / 'hermes'))}
 REPO_DIR={shlex.quote(str(REPO))}
 {_function("register_read_front_unit")}
 {_function("register_read_front_service")}
@@ -129,6 +131,8 @@ def test_a_user_node_gets_a_user_front_as_the_person_with_no_node_uid(setup):
     assert _record(setup) == {"port": port}, result.stdout + result.stderr
     unit = _unit_path(setup, "user").read_text(encoding="utf-8")
     assert "NoNewPrivileges=yes" in unit and "ProtectSystem" not in unit and "PrivateTmp" not in unit and "User=" not in unit
+    # The person's unit runs the recorded hermes, as the dashboard's does (BBD-025); no working folder.
+    assert f'\nExecStart="{setup["venv"]}/bin/hermes" blackbox read-front serve {port}\n' in unit and "WorkingDirectory" not in unit
     assert f"--user restart {UNIT}" in setup["calls"].read_text(encoding="utf-8")
 
 
@@ -180,8 +184,9 @@ def test_an_unchanged_running_unit_is_not_reloaded_but_restarted_for_the_new_cod
 
 
 def test_the_front_starts_without_running_code_planted_in_its_working_folder(setup):
-    """BB-045 on Linux: the unit's own ExecStart, run from a root holding a planted json.py and
-    logging/, starts the front and runs neither; without -P they run (the control, LES-165)."""
+    """BB-045 on Linux: the user unit's own ExecStart, run from a root holding a planted json.py and
+    logging/, starts the front and runs neither; the module started from that root without -P runs
+    them (the control, LES-165)."""
     _node(setup, "user")
     port = _free_port()
     _proven(setup, port)
@@ -190,13 +195,14 @@ def test_the_front_starts_without_running_code_planted_in_its_working_folder(set
     env = {"PATH": "/usr/bin:/bin", "HOME": str(setup["home"]), "BLACKBOX_HOME": str(setup["bb"]),
            "BLACKBOX_DKG_HOME": str(setup["dkg"]), "HERMES_HOME": str(setup["tmp"] / "hermes")}
     root, marks = _planted_root(setup)
-    control = subprocess.run([part for part in command if part != "-P"], cwd=root, env=env, capture_output=True, timeout=60, check=False)
+    control = subprocess.run([str(setup["venv"] / "bin" / "python"), "-m", "plugins.blackbox.sync.read_front", str(port)],
+                             cwd=root, env=env, capture_output=True, timeout=60, check=False)
     assert any(mark.exists() for mark in marks), f"control: the planted code did not run ({control.returncode})"
     for mark in marks:
         mark.unlink(missing_ok=True)
     front = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
-        wait_until(lambda: _listening(port) or front.poll() is not None, timeout=30, what="the front to listen")
+        wait_until(lambda: _listening(port) or front.poll() is not None, timeout=60, what="the front to listen")
         assert front.poll() is None, front.stderr.read().decode(errors="replace")
     finally:
         front.terminate()

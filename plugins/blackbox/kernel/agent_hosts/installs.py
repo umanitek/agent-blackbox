@@ -74,6 +74,13 @@ SYSTEM_PROGRAM_ROOTS = ("/usr", "/bin", "/sbin", "/opt/homebrew", "/home/linuxbr
                         "/Applications")
 
 
+def version_file_agent(real: str) -> str:
+    """The agent whose native install keeps the file *real* as one of its versions (``…/.local/share/claude/versions/2.1.358``),
+    "" for any other path. WHY (BB-368): such a file is named by its number, so its name says nothing."""
+    folder = os.path.dirname(real)
+    return next((agent for agent, places in NATIVE_INSTALLS.items() if any(folder.endswith(f"/{place}/versions") for place in places)), "")
+
+
 def is_agents_program(path: str, home: Path, agent: str, programs: tuple[str, ...], packages: tuple[str, ...]) -> bool:
     """True when the real file *path* is *agent*'s OWN installed program: inside its native install
     (:data:`NATIVE_INSTALLS`) or its npm package under a per-user prefix, or — in

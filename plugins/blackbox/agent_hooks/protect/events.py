@@ -30,18 +30,21 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
-from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 from ... import audit, guard
 from ...kernel import action_context, constants
-from ...kernel.config import one_entry_read
+from ...kernel.persistence_places import one_snapshot
+from ...kernel.config import load_blackbox_config, one_entry_read
 from ...kernel.bounded_files import read_json_object, write_json_object
-from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE
-from ..observe import Sender, acting_event, why_not_sent_by_runner
+from ...kernel.agent_hosts import BY_ID, DECISION_TOO_LATE, NOT_VERIFIED, NOT_VERIFIED_SAID, RECORDED_LATE, session_key   # session_key: moved to the kernel, still named here
+from ..observe import Sender, acting_event, origin_of
 from ..observe import session_start
-from . import recorder, sandbox_errors, unverified
+from . import late_calls, recorder, sandbox_errors, unverified
+from .answers import NOTE_KEY, REPLACES_OUTPUT
+from .late_calls.answered import MAX_ANSWERED_PER_SESSION, MAX_ANSWERED_SESSIONS, _answered, answered_before, call_of, note_answer   # the first two and the store: moved, still named here
+from .unverified import unplaced
 from .event_fields import validate
 from .tool_shapes import patch_sections
 
@@ -70,36 +73,6 @@ AUDIT_EVENT = {"session_start": "session_start", "prompt": "user_prompt", "pre_t
 
 _lock = threading.Lock()
 
-#: How many sessions' answered calls are remembered (the least recently active go first), and
-#: how many calls per session.
-MAX_ANSWERED_SESSIONS = 256
-MAX_ANSWERED_PER_SESSION = 256
-#: ``session`` → ``(the agent's tool-call id, event)`` → the answer. WHY: an agent can report ONE
-#: call through two hook forms (Cline's hook script and its SDK plugin; OpenCode's two plugin
-#: files) or send the same event twice; the repeat gets the first answer and is not recorded or
-#: counted again (KI-551). Keyed per session on the agent's OWN call id, with no time limit — the
-#: same id is the same call however late it comes — and bounded per session and in sessions, so
-#: a busy session cannot push another session's calls out.
-_answered: OrderedDict[str, OrderedDict[tuple[str, str], dict[str, Any]]] = OrderedDict()
-
-
-def _answered_before(session: str, call: tuple[str, str]) -> dict[str, Any] | None:
-    with _lock:
-        calls = _answered.get(session)
-        return dict(calls[call]) if calls is not None and call in calls else None
-
-
-def _note_answer(session: str, call: tuple[str, str], answer: Mapping[str, Any]) -> None:
-    with _lock:
-        calls = _answered.setdefault(session, OrderedDict())
-        _answered.move_to_end(session)
-        calls[call] = dict(answer)
-        while len(calls) > MAX_ANSWERED_PER_SESSION:
-            calls.popitem(last=False)
-        while len(_answered) > MAX_ANSWERED_SESSIONS:
-            _answered.popitem(last=False)
-
-
 def state_path():
     return constants.blackbox_home() / "agent-hooks" / "state.json"
 
@@ -111,12 +84,6 @@ def read_state() -> dict[str, Any]:
 
 def write_state(state: Mapping[str, Any]) -> None:
     write_json_object(state_path(), state, what="the agent hooks state")
-
-
-def session_key(agent: str, raw: str, cwd: str) -> str:
-    """``<agent>:<16 hex>`` for the agent's session id (or, when it sends none, its folder + day): never stored as given."""
-    seed = raw or f"{cwd}|{time.strftime('%Y-%m-%d')}"
-    return f"{agent}:{hashlib.sha256(f'{agent}|{seed}'.encode('utf-8', 'surrogatepass')).hexdigest()[:16]}"
 
 
 def _merge(verdicts: list[Mapping[str, Any]]) -> dict[str, Any]:
@@ -148,11 +115,12 @@ def _tool_verdicts(tool_name: str, args: Any, cwd: str = "", agent: str = "") ->
 def _verdict(event: Mapping[str, Any]) -> dict[str, Any]:
     kind, text = event["event"], event["text"]
     if kind == "pre_tool" and (event["tool_name"] or event["args"]):   # a call whose tool is not named is judged too
-        with action_context.sandboxed_in(event["sandbox_profile"] if event["sandboxed"] is True else ""), one_entry_read():   # FIX-0626; the settings once for every file
+        with action_context.sandboxed_in(event["sandbox_profile"] if event["sandboxed"] is True else ""), one_entry_read(), \
+                one_snapshot():   # FIX-0626: the settings once for every file; BB-151: the places' stamps once too
             verdicts = _tool_verdicts(event["tool_name"], event["args"], event["cwd"], event["agent"])
         if text:   # a file a pre-read hook is about to let the agent read
             verdicts.append(guard.text_verdict([("in-tool-output", text)], before_tool=event["tool_name"] or "read_file"))
-        if (outside := session_start.refusal(event["agent"], event["session"])):
+        if (outside := session_start.refusal(event["agent"], event["session"], event.get(unplaced.FIELD))):
             # A session the OS did not show inside the sandbox, in Block mode (DEC-265's session-start check)
             verdicts.append({"findings": [outside], "blocked": [outside["identifier"]], "decision": "block",
                              "message": str(outside.get("advice") or "")})
@@ -161,7 +129,8 @@ def _verdict(event: Mapping[str, Any]) -> dict[str, Any]:
         return _merge([guard.text_verdict([("in-user-prompt", text)])])
     if kind == "post_tool" and text:
         fetched = event["tool_name"].lower().startswith(_FETCH_TOOLS)
-        return _merge([guard.text_verdict([("in-fetched-page" if fetched else "in-tool-output", text)])])
+        return _merge([guard.text_verdict([("in-fetched-page" if fetched else "in-tool-output", text)],
+                                          held_back=event["agent"] in REPLACES_OUTPUT)])
     return dict(_EMPTY)
 
 
@@ -178,8 +147,11 @@ def _remember(event: Mapping[str, Any], session: str, decision: str) -> None:
     with _lock:
         state = read_state()
         agent = state["agents"].setdefault(event["agent"], {})
-        agent["last_event"] = now
-        agent["events"] = int(agent.get("events", 0)) + 1
+        if unplaced.FIELD in event:
+            unplaced.remember(agent, now)
+        else:
+            agent["last_event"] = now
+            agent["events"] = int(agent.get("events", 0)) + 1
         sessions = agent.setdefault("sessions", {})
         row = sessions.setdefault(session, {"first": now, "events": 0, "tools": 0, "blocked": 0, "too_late": 0, "folder": ""})
         row["last"] = now
@@ -222,6 +194,14 @@ class Judged:
     notes: tuple[str, ...] = ()               # what could not be checked ("dependencies not checked: …")
 
 
+def judge_here(body: Any) -> tuple[dict[str, Any], Optional[Judged]]:
+    """:func:`judge` made in the agent's hook runner itself (``judge_here``: the engine's verdict could not be had),
+    where no question reaches the person (``kernel.action_context.judging_here``); the answer names the ``mode`` it was judged in."""
+    with action_context.judging_here(), one_entry_read():   # one read: the mode named is the mode judged in
+        answer, judged = judge(body)
+        return {**answer, "mode": load_blackbox_config().mode}, judged
+
+
 def judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], Optional[Judged]]:
     """:func:`_judge`'s answer — and, when it did not finish on a tool call while a plain call of the same agent is
     judged, a refusal: that call was not checked (``guard.refused_unjudged``). Raises when Blackbox itself is broken."""
@@ -238,6 +218,24 @@ def judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], O
         return {**unverified.told(refused), "recorded": False}, None
 
 
+def _from_sender(event: dict[str, Any], sender: Optional[Sender]) -> tuple[dict[str, Any], str]:
+    """*event* as its *sender* lets it count, and why it was not sent by that agent's runner ("": it may be recorded). One from
+    a copy of the agent Blackbox can not place is recorded in a session of its own, never dropped (BB-057, :mod:`.unverified.unplaced`)."""
+    if sender is None:
+        return event, ""
+    origin = origin_of(sender, event["runner_pid"], event["pid"], event["agent"])
+    return (unplaced.apart(event, origin.unplaced_copy), "") if origin.unplaced_copy else (event, origin.why_not)
+
+
+def _recorded_decision(event: dict[str, Any], verdict: dict[str, Any], blocked: bool) -> str:
+    """What is recorded for *event* (``Judged.decision``): the verdict's decision, or what became of a stop that stopped nothing."""
+    if blocked and event["event"] == "post_tool" and event["agent"] not in REPLACES_OUTPUT:
+        return "flag"   # the agent was shown the output, with the warning beside it (BB-184)
+    if blocked and event["answer_by"] and time.time() > event["answer_by"] - LATE_MARGIN_SECONDS:
+        return DECISION_TOO_LATE   # the hook had stopped waiting: the action ran
+    return str(verdict.get("decision") or "")
+
+
 def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], Optional[Judged]]:
     """The answer to one hook event — and what is left to record (None: nothing); a ValueError for a
     malformed one. Only what the answer needs runs here: the checks, the verdict, the hook's ancestry
@@ -247,17 +245,20 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
     state = read_state()["agents"].get(event["agent"], {})
     if state.get("disabled"):
         return {"decision": "allow", "message": "", "recorded": False}, None   # a stale hook after "Stop protecting"
-    if sender is not None and (unproven := why_not_sent_by_runner(sender, event["runner_pid"], event["pid"], event["agent"])):
+    event, unproven = _from_sender(event, sender)
+    if unproven:
         return unverified.answer(event["agent"], _verdict(event), unproven), None
     if event["broken"]:   # the agent's own hook let a call pass: Blackbox's check crashes there (judge_apart.again)
         guard.check_broken("the agent's hook", event["broken"])
         return {"decision": "allow", "message": "", "recorded": True}, None
     if reported:   # judged here as well, recorded once: by the agent's own hook
         return {**unverified.told(_verdict(event)), "recorded": False}, None
+    if sender is not None:   # its hook's connection: a note about this call must be signed with this key from now on
+        late_calls.asked(event, body.get(NOTE_KEY))
     session = session_key(event["agent"], event["session"], event["cwd"])
-    call_key = (event["tool_call_id"], event["event"])
-    if event["tool_call_id"] and event["event"] in ("pre_tool", "post_tool"):
-        again = _answered_before(session, call_key)
+    call = call_of(event)
+    if call:
+        again = answered_before(session, call)
         if again is not None:
             return {**again, "recorded": False}, None   # the same call, reported through a second hook form
     verdict = _verdict(event)
@@ -276,13 +277,11 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
         if event["refused"]:
             verdict = {**verdict, "decision": "block", "message": sandbox_errors.reason(refused, event["agent"], event["cwd"])}
         recorder.submit(lambda: sandbox_errors.emit(refused, event["agent"], session, event["cwd"], event["pid"]))
-    if event["tool_call_id"] and event["event"] in ("pre_tool", "post_tool"):
-        _note_answer(session, call_key, answer)
+    if call:
+        note_answer(session, call, answer)
     from .. import tracking   # late: tracking imports this package's editors
     process = tracking.capture(event, session)
-    decision = str(verdict.get("decision") or "")
-    if blocked and event["answer_by"] and time.time() > event["answer_by"] - LATE_MARGIN_SECONDS:
-        decision = DECISION_TOO_LATE   # the hook had stopped waiting: the action ran
+    decision = _recorded_decision(event, verdict, blocked)
     notes = tuple(dict.fromkeys([*(verdict.get("notes") or []), *(landed.get("notes") or [])]))
     landed_findings = tuple({**finding, "tool_name": event["tool_name"]} for finding in landed.get("findings") or [])
     return answer, Judged(event, session, verdict, findings, blocked, process, decision, landed_findings, notes)
@@ -291,7 +290,7 @@ def _judge(body: Any, sender: Optional[Sender] = None) -> tuple[dict[str, Any], 
 def bookkeep(judged: Judged) -> None:
     """Record a judged event: the agent's audit log, its per-agent state and its instance."""
     event, session, verdict, decision = judged.event, judged.session, judged.verdict, judged.decision
-    detail: dict[str, Any] = {"session_id": session}
+    detail: dict[str, Any] = {"session_id": session, **{mark: True for mark in (unplaced.FIELD, NOT_VERIFIED, RECORDED_LATE) if mark in event}}
     if event["event"] in ("pre_tool", "post_tool"):
         detail.update(tool_name=event["tool_name"], tool_call_id=event["tool_call_id"] or f"{session}:{time.time()}")
     if event["event"] == "pre_tool":
@@ -312,8 +311,9 @@ def bookkeep(judged: Judged) -> None:
     _record_dependency_results(judged)
     _remember(event, session, decision)
     from .. import tracking   # late: tracking imports this package's editors
+    reason = reason_of(verdict, judged.findings)
     tracking.track(event, session, decision=decision, findings=len(judged.findings) + len(judged.landed),
-                   reason=reason_of(verdict, judged.findings),
+                   reason=f"{NOT_VERIFIED_SAID} {reason}" if NOT_VERIFIED in event else reason,
                    text=event["text"] if event["event"] == "prompt" else "",   # kept only if the person turned that on
                    process=judged.process)
     if event["event"] == "post_tool" and event["sandboxed"]:   # a refusal the kernel made during that call (KI-568)
@@ -367,7 +367,8 @@ def answer_event(body: Any, sender: Optional[Sender] = None) -> dict[str, Any]:
     A session start then runs every :func:`on_session_start` listener there too."""
     answer, judged = judge(body, sender)
     if judged is not None:
-        recorder.submit(lambda: bookkeep(judged))
+        if not late_calls.hold(judged):   # held: too late to say what became of the call
+            recorder.submit(lambda: bookkeep(judged))
         if judged.event["event"] == "session_start":
             session_start.started(judged.event["agent"], judged.event["session"], sender)
     return answer

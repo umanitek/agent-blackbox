@@ -14,7 +14,8 @@ from plugins.blackbox import approvals, shields
 from plugins.blackbox.approvals import approve_command, system_prompt
 from plugins.blackbox.dashboard import server
 from plugins.blackbox.dashboard.approval_routes import HELD_STATUS
-from plugins.blackbox.kernel import session_token, settings
+from plugins.blackbox.kernel import settings
+from _fake_approvals import FakeApprovals
 
 SIX = ("injection", "escalation", "dependency", "fileaccess", "skill", "secret")
 EVERYTHING = {"categories": {name: {"enabled": False} for name in SIX}, "mode": "audit", "shields": {"file-shield": {"enabled": False}}}
@@ -71,10 +72,8 @@ def test_approve_shows_a_long_reason_whole_and_never_a_part(monkeypatch):
         def readline(self, *_args) -> str:
             return "n\n"
     whole, too_long = "y" * 900, "x" * (system_prompt.MAX_REASONS_CHARS + 1)
-    monkeypatch.setattr(session_token, "read", lambda: "token")
-    monkeypatch.setattr(approve_command, "_call", lambda *_a, **_k: {"waiting": [
-        {"id": "a" * 24, "reasons": [too_long]}, {"id": "b" * 24, "reasons": [whole]}]})
     tty = Tty()
-    assert approve_command.approve("http://127.0.0.1:9", tty, run=lambda *_a: 1) == 1
+    engine = FakeApprovals([("a" * 24, [too_long]), ("b" * 24, [whole])])
+    assert approve_command.approve(engine, tty, run=lambda *_a: 1) == 1
     shown = tty.getvalue()
     assert whole in shown and "xxx" not in shown and shown.count("Approve this change?") == 1

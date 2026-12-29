@@ -25,6 +25,8 @@ Usage, inside an add-on::
         registrar.extend(ShieldExtension(shield_id="network-shield", provider="Example add-on",
                                          unlocks=frozenset({"dns", "firewall"}), api=MY_API))
         registrar.add_routes(lambda app: ...)
+        registrar.add_v1(V1Addition(shield_id="file-shield", name="downloads", method="GET", record=Downloads,
+                                    handler=downloads))   # served on the engine's v1 API (:mod:`.v1_additions`)
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from ..detection import Finding
 from ..kernel import addons
 from .contract import Capability, FindingKind, Shield, ShieldEvent, ShieldMode, ShieldStatus
 from .shield_api import ShieldApi
+from .v1_additions import V1Addition, checked, clash, judges
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +93,7 @@ class Registrar:
     shields: list[Shield] = field(default_factory=list)
     extensions: list[ShieldExtension] = field(default_factory=list)
     routes: list[Callable[[Any], None]] = field(default_factory=list)
+    additions: list[V1Addition] = field(default_factory=list)
 
     def register_shield(self, shield: Shield) -> None:
         """A whole shield of the add-on's own (registered after the plugin's)."""
@@ -104,6 +108,21 @@ class Registrar:
     def add_routes(self, register_routes: Callable[[Any], None]) -> None:
         """A function the dashboard calls with its FastAPI app to add the add-on's routes."""
         self.routes.append(register_routes)
+
+    def add_v1(self, addition: V1Addition) -> None:
+        """An endpoint served on the engine's v1 API (:mod:`.v1_additions`): refused here (ValueError / TypeError, so
+        the add-on contributes nothing) when it is wrong on its own, repeats one, or clashes with a write this add-on
+        already extends the shield with; a clash with another's write, or the same addition from another add-on,
+        keeps it off v1 (:func:`additions_of`)."""
+        checked(addition)
+        if any((had.shield_id, had.method, had.name) == (addition.shield_id, addition.method, addition.name)
+               for had in self.additions):
+            raise ValueError(f"v1 addition {addition.shield_id}/{addition.name} is registered twice")
+        for extension in self.extensions:
+            reason = clash(addition, extension.api) if extension.shield_id == addition.shield_id else ""
+            if reason:
+                raise ValueError(reason)
+        self.additions.append(addition)
 
     def protect_places(self, places: Iterable[str], editable_configs: Iterable[str] = ()) -> None:
         """Places of the add-on's own that agents may not change (its data, a helper's folder, the
@@ -195,18 +214,64 @@ def route_registrars() -> list[Callable[[Any], None]]:
     return [routes for registrar in _state["registrars"] for routes in registrar.routes]
 
 
-def _merged_api(base: Optional[ShieldApi], extensions: list[ShieldExtension]) -> Optional[ShieldApi]:
+def _keep_problem(reason: str) -> None:
+    if reason not in _state["problems"]:
+        logger.warning("blackbox: %s", reason)
+        _state["problems"].append(reason)
+
+
+def _registered(shield_id: str) -> list[tuple[str, V1Addition]]:
+    """(the add-on package, the addition) for each v1 addition of *shield_id* that ONE add-on registers. WHY a write
+    or read two add-ons register is served by neither (fail closed, BE1): the engine would run one add-on's handler
+    under the other's judge (or under none), and which one owns it can not be decided fairly; its reason is kept."""
+    found = [(registrar.provider_package, addition) for registrar in _state["registrars"]
+             for addition in registrar.additions if addition.shield_id == shield_id]
+    owners: dict[tuple[str, str], list[str]] = {}
+    for package, addition in found:
+        owners.setdefault((addition.method, addition.name), []).append(package)
+    for (method, name), packages in owners.items():
+        if len(packages) > 1:
+            _keep_problem(f"v1 addition {shield_id}/{name} ({method}) is registered by more than one add-on "
+                          f"({', '.join(packages)}): none of them is served")
+    return [(package, addition) for package, addition in found if len(owners[(addition.method, addition.name)]) == 1]
+
+
+def additions_of(shield: Shield) -> list[tuple[str, V1Addition]]:
+    """(the add-on package, the addition) for each v1 addition of the assembled *shield* that may be served; one that
+    two add-ons register (:func:`_registered`) or that clashes with the shield's writes (another's, or the core's) is
+    left out and its reason kept (:func:`problems`)."""
+    served = []
+    for package, addition in _registered(shield.id):
+        reason = clash(addition, shield.api)
+        if reason:
+            _keep_problem(reason)
+        else:
+            served.append((package, addition))
+    return served
+
+
+def _merged_api(base: Optional[ShieldApi], extensions: list[ShieldExtension],
+                additions: tuple[V1Addition, ...] = ()) -> Optional[ShieldApi]:
     apis = [api for api in [base, *(ext.api for ext in extensions)] if api is not None]
-    if not apis:
+    if not apis and not additions:
         return None
     reads: dict[str, Any] = {}
     writes: dict[str, Any] = {}
     weakening: dict[str, Any] = {}
+    unbound: dict[str, frozenset[str]] = {}
     for api in apis:
         reads.update(api.reads)
         writes.update(api.writes)
         weakening.update(api.weakening)
-    return ShieldApi(reads=reads, writes=writes, weakening=weakening)
+        # WHY merged, never rebuilt empty: the fields a held approval never binds (a release code, LES-330) belong
+        # to the write; an add-on that extends the shield must not bring them back into the approval.
+        for name, fields in api.unbound.items():
+            unbound[name] = unbound.get(name, frozenset()) | frozenset(fields)
+    # A v1-only write's judge joins the shield's judges, so the approvals gate reads ONE place for it (BE1).
+    own_judges, own_unbound = judges(additions, writes)
+    weakening.update(own_judges)
+    unbound.update(own_unbound)
+    return ShieldApi(reads=reads, writes=writes, weakening=weakening, unbound=unbound)
 
 
 def _safe(call: Callable[..., Any], fallback: Any, what: str) -> Callable[..., Any]:
@@ -221,8 +286,8 @@ def _safe(call: Callable[..., Any], fallback: Any, what: str) -> Callable[..., A
 
 def apply(shield: Shield) -> Shield:
     """*shield* with every add-on extension of it applied (the shield itself when none)."""
-    extensions = extensions_of(shield.id)
-    if not extensions:
+    extensions, additions = extensions_of(shield.id), tuple(addition for _package, addition in _registered(shield.id))
+    if not extensions and not additions:
         return shield
     detectors = [shield.detect, *(_safe(ext.detect, [], f"{ext.provider} detect") for ext in extensions if ext.detect)]
     patterns = tuple(pattern for ext in extensions for pattern in ext.claims)
@@ -248,7 +313,7 @@ def apply(shield: Shield) -> Shield:
         return sorted(merged, key=lambda event: -event.ts)
 
     changes: dict[str, Any] = dict(
-        detect=detect, claims=claims, status=status, events=events, api=_merged_api(shield.api, extensions),
+        detect=detect, claims=claims, status=status, events=events, api=_merged_api(shield.api, extensions, additions),
         finding_kinds=shield.finding_kinds + tuple(kind for ext in extensions for kind in ext.finding_kinds),
         capabilities=shield.capabilities + tuple(item for ext in extensions for item in ext.capabilities),
     )
@@ -272,4 +337,4 @@ def assemble(base: Iterable[Shield]) -> tuple[Shield, ...]:
     return tuple(shields)
 
 
-__all__ = ["Registrar", "ShieldExtension"]
+__all__ = ["Registrar", "ShieldExtension", "V1Addition"]

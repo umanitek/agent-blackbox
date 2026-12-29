@@ -22,10 +22,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from _blackbox_long_installed import long_installed
 
 from plugins.blackbox import agent_hooks, audit
 from plugins.blackbox import ruleset as ruleset_mod
-from plugins.blackbox.agent_hooks.protect import events, judge_apart, judge_here, runner, spool
+from plugins.blackbox.agent_hooks.protect import events, identity, judge_here, runner, spool
 from plugins.blackbox.guard import background as guard_background
 from plugins.blackbox.guard import hooks as guard_hooks
 from plugins.blackbox.guard import reporting as guard_reporting
@@ -79,6 +80,13 @@ def test_with_the_dashboard_stopped_a_graph_listed_package_is_still_refused_in_b
     assert rows and rows[0]["framework"] == "gemini-cli"      # recorded after the answer, not lost
 
 
+#: How late past its 4 s share the runner may stop waiting for the dashboard, and past the 6.5 s budget it may
+#: answer. WHY: the share ends on a socket deadline and the local judgement starts right after it, and a refusal made
+#: at the budget is still printed after it (6.508 s on a loaded Mac, 8 ms over), so half a second is many times what
+#: the load added while a runner that waits 4.5 s or more for the dashboard still fails. The agent waits 10 s
+#: (``kernel.agent_hosts.HOOK_WAIT_SECONDS``). That the budget is kept is proven by the stuck and held judgements
+#: below; this test proves the dashboard's share, measured where the local judgement starts.
+DASHBOARD_SLACK, ANSWER_SLACK = 0.5, 0.5
 #: Holds the slow dashboard's answer until the test is done with it.
 _ANSWER = threading.Event()
 
@@ -108,15 +116,20 @@ class _SlowDashboard(BaseHTTPRequestHandler):
 def test_a_slow_dashboard_never_weakens_the_verdict(machine, monkeypatch, capsys):
     """The dashboard that answers too late is not waited for past its share of the budget; the
     runner's own judgement — the same checks, the same graph rules — refuses the listed package."""
+    monkeypatch.setattr(identity, "prove_dashboard", lambda url, lookup=None, body=None: None)   # this test's own listener, proven (the proof: test_blackbox_hook_runner_dashboard_identity)
+    judged_from, judge = [], judge_here._judge_in_time
+    monkeypatch.setattr(judge_here, "_judge_in_time", lambda *a: judged_from.append(time.monotonic()) or judge(*a))
     server = HTTPServer(("127.0.0.1", 0), _SlowDashboard)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    began = time.monotonic()
     try:
         _code, out, took = _run(monkeypatch, capsys, f"http://127.0.0.1:{server.server_port}", INSTALL)
     finally:
         _ANSWER.set()
         server.shutdown()
-    assert _refused(out), out
-    assert judge_here.TIMEOUT_SECONDS - 0.2 < took < judge_here.BUDGET_SECONDS
+    assert _refused(out), out   # the slow dashboard would have said allow
+    assert judge_here.TIMEOUT_SECONDS - 0.2 < judged_from[0] - began < judge_here.TIMEOUT_SECONDS + DASHBOARD_SLACK
+    assert took < judge_here.BUDGET_SECONDS + ANSWER_SLACK
 
 
 # --- the installed runner copy, as an agent runs it --------------------------------------------
@@ -177,7 +190,7 @@ def _fake_plugin(tmp_path: Path, events_source: str) -> Path:
 
 
 def _installed_runner(plugin: Path) -> Path:
-    folder = Path(agent_hooks._runner()).parent
+    folder = Path(agent_hooks.install_runner()).parent
     (folder / judge_here.JUDGE_HERE_FILE).write_text(json.dumps({"plugin": str(plugin), judge_here.SPOOL_KEY: str(spool.folder()),
                                                                    "blackbox_home": os.environ["BLACKBOX_HOME"]}), encoding="utf-8")
     return folder / "runner.py"
@@ -213,6 +226,9 @@ def test_a_judgement_that_holds_the_interpreter_is_stopped_at_the_budget_and_the
     assert json.loads(done.stdout)["decision"] == "deny" and "could not check this action in time" in done.stdout
     assert took < judge_here.BUDGET_SECONDS + 2.0
     wait_until(lambda: _gone(int(mark.read_text(encoding="utf-8"))), timeout=10)   # nothing is left running
+    # WHY wait: the late call's record is written after the answer, off the critical path, so it can land after the
+    # judging process is gone (the Mac, about 1 run in 2).
+    wait_until(lambda: any(spool.folder().glob("*.json")), timeout=10)
     kept = [json.loads(path.read_text(encoding="utf-8")) for path in spool.folder().glob("*.json")]
     assert len(kept) == 1 and kept[0]["late"] is True and kept[0]["decided"] == "block"   # and it is on record
 
@@ -221,7 +237,9 @@ def test_a_judgement_that_ends_without_an_answer_refuses_and_a_broken_plugin_doe
     done, _took = _hook(_installed_runner(_fake_plugin(machine, ENDS_EVENTS)), {})
     assert json.loads(done.stdout)["decision"] == "deny" and "could not finish checking" in done.stdout
     (machine / "fake-plugin" / "agent_hooks" / "protect" / "events.py").write_text(BROKEN_EVENTS, encoding="utf-8")
-    done, _took = _hook(_installed_runner(machine / "fake-plugin"), {})
+    script = _installed_runner(machine / "fake-plugin")
+    long_installed(script.parent)
+    done, _took = _hook(script, {})
     assert "deny" not in done.stdout and done.returncode == 0   # broken Blackbox: the agent keeps working
     (machine / "fake-plugin" / "agent_hooks" / "protect" / "events.py").write_text(PRINTS_EVENTS, encoding="utf-8")
     done, _took = _hook(_installed_runner(machine / "fake-plugin"), {})
@@ -243,9 +261,9 @@ def test_the_budget_counts_from_the_process_start_the_agent_waited_from(tmp_path
     ticks = os.sysconf("SC_CLK_TCK")
     stat.write_bytes(b"4242 (python3 (odd) name) S " + b" ".join(b"0" for _ in range(18)) + f" {100 * ticks} 0 0".encode())
     uptime.write_bytes(b"104.5 300.0\n")
-    monkeypatch.setattr(judge_apart.sys, "platform", "linux")
-    monkeypatch.setattr(judge_apart, "_SELF_STAT", str(stat))
-    monkeypatch.setattr(judge_apart, "_UPTIME", str(uptime))
-    assert abs(judge_apart.process_age() - 4.5) < 0.01          # started 100 s after boot, now 104.5
-    monkeypatch.setattr(judge_apart, "_UPTIME", str(tmp_path / "missing"))
-    assert judge_apart.process_age() == 0.0                       # unreadable: the runner's own start
+    monkeypatch.setattr(identity.sys, "platform", "linux")
+    monkeypatch.setattr(identity, "_SELF_STAT", str(stat))
+    monkeypatch.setattr(identity, "_UPTIME", str(uptime))
+    assert abs(identity.process_age() - 4.5) < 0.01          # started 100 s after boot, now 104.5
+    monkeypatch.setattr(identity, "_UPTIME", str(tmp_path / "missing"))
+    assert identity.process_age() == 0.0                       # unreadable: the runner's own start

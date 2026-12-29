@@ -117,7 +117,7 @@
     <article class="protect" data-tier="flag">
       <svg class="protect-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
       <h3>Vulnerable packages</h3>
-      <p>A package version with a published vulnerability is looked up on OSV.dev (name and version only) when the agent installs it, so you hear about it before it lands.</p>
+      <p>A package version with a published vulnerability is flagged when the threat graph lists it, for every agent. For Hermes and OpenClaw, Blackbox also looks the package up on OSV.dev (name and version only) in the background.</p>
       <span class="tier">Flags by default; block them per agent on the Security page</span>
     </article>
     <article class="protect" data-tier="flag">
@@ -173,7 +173,7 @@
   <h2>Block, flag or allow</h2>
   <p>What Blackbox does with a finding depends on two settings and one rule.</p>
   <div class="cards three">
-    <article class="card"><h3>Mode</h3><p><b>Audit</b> records and shows every finding and lets threats run — good for getting to know what your agent does. A few rules still refuse in Audit mode (switching Blackbox off, your protected files, startup places and shell startup files); they are listed under <a href="#security">Your security settings</a>. <b>Block</b> also stops serious findings before they run. You switch on the <a href="/security">Security page</a>; switching to Audit waits for your approval.</p></article>
+    <article class="card"><h3>Mode</h3><p><b>Audit</b> records and shows every finding and lets threats run — good for getting to know what your agent does. A few rules still refuse in Audit mode (switching Blackbox off, your protected files, startup places, and your shell startup files once you set them to ask or block); they are listed under <a href="#security">Your security settings</a>. <b>Block</b> also stops serious findings before they run. You switch on the <a href="/security">Security page</a>; switching to Audit waits for your approval.</p></article>
     <article class="card"><h3>Severity</h3><p>Each finding is info, low, medium, high or critical. In block mode, findings at or above your block level are stopped; the rest are flagged.</p></article>
     <article class="card"><h3>Trust</h3><p>Only <b>verified</b> threats (from Umanitek's curated graph) and protections you switch on yourself, like Trader Shield, can block. Community reports and guesses only ever flag, so nobody else can stop your agent.</p></article>
   </div>
@@ -214,7 +214,7 @@
 
 <section id="agent-sandbox" class="doc" data-keywords="sandbox agent sudo setuid top crontab ps homebrew brew open osascript limits default">
   <h2>The agent sandbox and its limits</h2>
-  <p>Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings or your shell startup files, or reach protected items. Turn off per agent if a tool you need doesn't work (File Shield's settings; turning one off asks you first). The sandbox is meant to be on by default for every agent Blackbox finds, keeping any agent you took out; that default is switched on only after a full system-level test passes.</p>
+  <p>Agents run inside Blackbox's sandbox: they can't use sudo, change their own hook settings, or reach protected items. Your shell startup files (<code>~/.zshrc</code> and the like) are open to them by default, because installers write them; set them to ask or block on the <a href="/security">Security page</a>. Turn off per agent if a tool you need doesn't work (File Shield's settings; turning one off asks you first). The sandbox is on by default for every agent Blackbox finds; an agent you took out stays out.</p>
   <ul>
     <li><b>sudo and setuid tools</b> (<code>sudo</code>, <code>su</code>, <code>top</code>, <code>crontab -l</code>): macOS doesn't allow setuid programs inside the agent sandbox; run them in your own terminal. <code>ps</code> works from the sandbox's own copy.</li>
     <li><b>Homebrew installs</b>: Homebrew sandboxes its own installs, and two sandboxes can't nest, so Blackbox installs for the agent: official packages by name only, checked against the threat rules, run as you and reported to you (the sandbox permission <i>Homebrew installs</i>: allow, ask each time, or block). Homebrew's own install scripts then run outside the sandbox, as when you run <code>brew</code> yourself.</li>
@@ -269,7 +269,7 @@
     <tr><th scope="row"><code>status</code></th><td>Settings, whether the DKG node answers, the rules loaded and how many findings were logged.</td></tr>
     <tr><th scope="row"><code>sync</code></th><td>Refresh the threat rules from your DKG node now. <code>--wait</code> waits for the first full download.</td></tr>
     <tr><th scope="row"><code>dashboard</code></th><td>Start this dashboard at http://127.0.0.1:9700.</td></tr>
-    <tr><th scope="row"><code>attach</code> / <code>detach</code></th><td>Protect the Hermes homes or OpenClaw workspaces you name (<code>blackbox attach ~/.hermes/profiles/work</code>), or every one found with <code>--all</code>; <code>detach</code> switches Blackbox off, and it stays off.</td></tr>
+    <tr><th scope="row"><code>attach</code> / <code>detach</code></th><td>Protect the Hermes homes or OpenClaw workspaces you name (<code>blackbox attach ~/.hermes/profiles/work</code>), or every one found with <code>--all</code>; <code>detach</code> asks first, then switches Blackbox off in all of them, and it stays off until you attach again; coding agents keep their hooks.</td></tr>
     <tr><th scope="row"><code>report</code></th><td>Share a threat with the community graph, see what you shared, or turn sharing on or off.</td></tr>
     <tr><th scope="row"><code>rules</code></th><td>Local overrides: let one verified rule only flag on this machine, undo that, or list your overrides.</td></tr>
     <tr><th scope="row"><code>setup</code></th><td>Finish an install that came from the Hermes plugin catalog: DKG node, threat graphs, agents, dashboard.</td></tr>

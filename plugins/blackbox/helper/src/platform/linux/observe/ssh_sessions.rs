@@ -32,6 +32,8 @@ const LINKS_PER_PROCESS: usize = 64;
 pub const JOURNALCTL: &str = "journalctl";
 pub const AUTH_LOGS: &[&str] = &["/var/log/auth.log", "/var/log/secure"];
 const AUTH_TAIL: u64 = 1 << 20;
+/// sshd cuts its log lines at 1,024 bytes: one near it may lack its end.
+const CUT_LINE: usize = 1000;
 const PROGRAMS: &[&str] = &["sshd", "sshd-session"];
 
 /// How one session logged in, from its "Accepted" line.
@@ -51,16 +53,20 @@ pub fn parse_accepted(line: &str) -> Option<Accepted> {
     let words: Vec<&str> = rest.split_whitespace().collect();
     let method = words.first()?.split('/').next()?.to_string();
     (words.get(1) == Some(&"for")).then_some(())?;
-    // The LAST "from … port": the user name before it is the client's to choose (review).
-    let from = (2..words.len()).rev().find(|&at| words[at] == "from" && words.get(at + 2) == Some(&"port")
+    // The FIRST "from … port": sshd accepted the login, so the name before it is a real account's, while a
+    // certificate's ID after it is its holder's to choose and can hold a whole "from <ip> port <n> ssh2".
+    let from = (2..words.len()).find(|&at| words[at] == "from" && words.get(at + 2) == Some(&"port")
         && words.get(at + 4).is_some_and(|word| word.starts_with("ssh2")))?;
     let user = words[2..from].join(" ");
     let remote_ip = words.get(from + 1)?.to_string();
     let remote_port = words.get(from + 3)?.parse().ok()?;
     let fingerprints: Vec<&str> = words.iter().copied().filter(|word| word.starts_with("SHA256:")).collect();
-    let is_cert = words.iter().any(|word| word.ends_with("-CERT"));
+    // The authority is the LAST fingerprint, and only of a whole line: the ID before it can name another one, and
+    // sshd cuts a long line, so a long ID could leave its own there. A certificate with no authority read is judged
+    // by its own key.
+    let is_cert = words.iter().any(|word| word.ends_with("-CERT")) && line.len() < CUT_LINE;
     let (fingerprint, ca_fingerprint) = match (is_cert, fingerprints.as_slice()) {
-        (true, [key, ca, ..]) => (key.to_string(), ca.to_string()),
+        (true, [key, .., ca]) => (key.to_string(), ca.to_string()),
         (_, [key, ..]) => (key.to_string(), String::new()),
         _ => (String::new(), String::new()),
     };
@@ -245,6 +251,12 @@ mod tests {
         assert_eq!((key.fingerprint.as_str(), key.ca_fingerprint.as_str()), ("SHA256:K+saOvCuCHNdu2ozdsc/Uf3iorV0y8+y5TXImCSp4YQ", ""));
         let cert = parse_accepted("Accepted publickey for ops from 10.0.0.2 port 5 ssh2: ED25519-CERT SHA256:aaa ID ops@laptop (serial 7) CA ED25519 SHA256:bbb").unwrap();
         assert_eq!((cert.fingerprint.as_str(), cert.ca_fingerprint.as_str()), ("SHA256:aaa", "SHA256:bbb"));
+        let forged = "ID x from 203.0.113.9 port 1 ssh2: SHA256:approved (serial 7) CA ED25519 SHA256:approved";
+        let line = format!("Accepted publickey for ops from 10.0.0.2 port 5 ssh2: ED25519-CERT SHA256:aaa {forged} (serial 7) CA ED25519 SHA256:bbb");
+        let named = parse_accepted(&line).unwrap();
+        assert_eq!((named.user.as_str(), named.remote_ip.as_str(), named.ca_fingerprint.as_str()), ("ops", "10.0.0.2", "SHA256:bbb"), "never what its ID says");
+        let cut = parse_accepted(&format!("Accepted publickey for ops from 10.0.0.2 port 5 ssh2: ED25519-CERT SHA256:aaa ID {} {forged}", "x".repeat(900))).unwrap();
+        assert_eq!((cut.fingerprint.as_str(), cut.ca_fingerprint.as_str()), ("SHA256:aaa", ""), "a cut line names no authority");
         let password = parse_accepted("Accepted password for root from 192.0.2.9 port 4022 ssh2").unwrap();
         assert_eq!((password.method.as_str(), password.fingerprint.as_str()), ("password", ""));
         assert_eq!(parse_accepted("Accepted keyboard-interactive/pam for ops from ::1 port 1 ssh2").unwrap().method, "keyboard-interactive");

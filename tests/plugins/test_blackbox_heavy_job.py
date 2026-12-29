@@ -64,8 +64,10 @@ def _app_with_a_synchronous_cache(monkeypatch, reads: list):
     """The real app, its node-read cache run inline (the producer at once) and its node answering, listing the
     graph subscribed and settled (BB-124's readiness: a test may change the listing after)."""
     from plugins.blackbox import community
-    from plugins.blackbox.dashboard import node_probe, server
-    from plugins.blackbox.kernel import dkg_client
+    from plugins.blackbox.community import page as community_page
+    from plugins.blackbox.dashboard import server
+    from plugins.blackbox.engine import wiring as engine_wiring
+    from plugins.blackbox.kernel import dkg_client, node_probe
 
     asked: dict[str, float] = {}
 
@@ -91,8 +93,10 @@ def _app_with_a_synchronous_cache(monkeypatch, reads: list):
         def check_now(self, cfg):
             return True
 
+    # The community read's cache is the community package's reader's own, and the node probe the engine wiring's.
     monkeypatch.setattr(server, "NodeReadCache", Inline)
-    monkeypatch.setattr(server, "NodeLiveness", Answering)
+    monkeypatch.setattr(community_page, "NodeReadCache", Inline)
+    monkeypatch.setattr(engine_wiring, "NodeLiveness", Answering)
     monkeypatch.setattr(dkg_client.DkgClient, "context_graphs",
                         lambda self: [{"id": "did:dkg:context-graph:x", "subscribed": True}])
     monkeypatch.setattr(node_probe, "GRAPH_SETTLE_SECONDS", 0.0)

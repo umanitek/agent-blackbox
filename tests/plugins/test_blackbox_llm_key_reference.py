@@ -65,7 +65,8 @@ def test_saving_a_typed_key_removes_the_variable_name():
 
     settings.write_settings({"llm": {"api_key": FAKE_KEY}})
 
-    assert _stored_llm().get("api_key") == FAKE_KEY and "api_key_env" not in _stored_llm()
+    assert not {"api_key", "api_key_env"} & set(_stored_llm())   # it has a file of its own (host_secrets.reviewer_key)
+    assert config_mod.load_blackbox_config().llm_api_key == FAKE_KEY
 
 
 @pytest.mark.parametrize("name", ["OPENAI API KEY", "1ABC", "$(id)", "ÖPENAI"])
@@ -134,4 +135,4 @@ def test_the_installer_never_puts_the_key_on_a_command_line():
     text = INSTALL_SH.read_text(encoding="utf-8")
 
     assert "--api-key" not in text
-    assert 'BLACKBOX_LLM_API_KEY="$BLACKBOX_LLM_API_KEY" "$HERMES_BIN" blackbox setup-llm' in text
+    assert 'BLACKBOX_LLM_API_KEY="$BLACKBOX_LLM_API_KEY" own_settings_write "$HERMES_BIN" blackbox setup-llm' in text

@@ -66,6 +66,11 @@ impl Helper {
         body["ssh_access"] = ssh_access.clone();
         // Only to a server that proved it is Blackbox's plugin; signed ([`link`]).
         if self.link.lock().unwrap().post(REPORT_PATH, &body, REPORT_TIMEOUT) {
+            if let (Ok(mut access), Ok(mut state)) = (self.access.lock(), self.state.lock()) {
+                if access.delivered(&mut state) {
+                    state.save();
+                }
+            }
             return;
         }
         // Not delivered (the plugin away, or not proven): keep the events for the next report.

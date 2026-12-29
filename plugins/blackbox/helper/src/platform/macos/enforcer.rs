@@ -21,6 +21,10 @@ impl Enforcer for MacEnforcer {
         system::restore_dns(saved)
     }
 
+    fn forget_dns_answers(&self) -> Result<(), String> {
+        system::flush_dns_caches()
+    }
+
     fn current_upstreams(&self) -> Vec<SocketAddr> {
         system::current_upstreams()
     }

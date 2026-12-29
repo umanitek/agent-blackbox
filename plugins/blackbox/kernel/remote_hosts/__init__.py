@@ -35,6 +35,7 @@ import time
 from typing import Optional
 
 from ..bounded_files import read_small_text
+from ..persistence_places.ssh_files import include_patterns
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ def _hosts_file_local(name: str) -> bool:
     return False
 
 
-def _config_lines(path: str, depth: int = 0) -> Optional[list[list[str]]]:
+def _config_lines(path: str, home: str, depth: int = 0) -> Optional[list[list[str]]]:
     """The person's ssh config as ``[keyword, value…]`` lines, ``Include`` files put in one level
     deep; None when a file that exists can not be read (uncertain)."""
     if not os.path.exists(path):
@@ -108,10 +109,9 @@ def _config_lines(path: str, depth: int = 0) -> Optional[list[list[str]]]:
         if words[0].lower() == "include":
             if depth:
                 return None   # deeper includes: not read, so uncertain
-            for pattern in words[1:]:
-                expanded = os.path.expanduser(pattern if os.path.isabs(os.path.expanduser(pattern)) else os.path.join("~/.ssh", pattern))
-                for included in sorted(glob.glob(expanded))[:MAX_INCLUDES]:
-                    more = _config_lines(included, depth + 1)
+            for pattern in include_patterns(raw, home):
+                for included in sorted(glob.glob(pattern))[:MAX_INCLUDES]:
+                    more = _config_lines(included, home, depth + 1)
                     if more is None:
                         return None
                     lines += more
@@ -123,7 +123,7 @@ def _config_lines(path: str, depth: int = 0) -> Optional[list[list[str]]]:
 def _config_says_local(host: str, home: str) -> bool:
     """True when a ``Host`` block of the person's ssh config matching *host* points at this machine,
     runs a local command, or the config can not be read."""
-    lines = _config_lines(os.path.join(home, ".ssh", "config"))
+    lines = _config_lines(os.path.join(home, ".ssh", "config"), home)
     if lines is None:
         return True
     matching = True   # lines before the first Host block apply to every host

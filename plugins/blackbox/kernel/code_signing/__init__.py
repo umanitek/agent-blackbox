@@ -39,7 +39,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from . import platform
+from . import pinned, platform
 
 MAX_CACHED = 4000
 
@@ -110,8 +110,9 @@ def parse_display(text: str) -> Claim:
     return Claim(kind="unknown", signer=first, team=team)
 
 
-def _run(command: list[str]) -> Optional[tuple[int, str]]:
-    """The system's own way to run a signing tool (``platform``: None where there is none)."""
+def run_tool(command: list[str]) -> Optional[tuple[int, str]]:
+    """The system's own way to run a signing tool (``platform``: None where there is none): every check's default
+    :data:`Runner`, which a caller passes on when it takes a *run* of its own."""
     return platform.run(command)
 
 
@@ -120,7 +121,7 @@ def bundle_of(path: str) -> str:
     return path.split("/Contents/MacOS/", 1)[0] if ".app/Contents/MacOS/" in path else path
 
 
-def assess(path: str, claimed: str, run: Runner = _run) -> Verification:
+def assess(path: str, claimed: str, run: Runner = run_tool) -> Verification:
     """Verifies *path* against the signer it *claims* (a key of :data:`REQUIREMENTS`) — no cache."""
     requirement = REQUIREMENTS.get(claimed)
     if requirement is None:
@@ -146,7 +147,7 @@ _lock = threading.Lock()
 _cache: dict[tuple[str, float, int, str], Verification] = {}
 
 
-def verify(path: str, claimed: str, run: Runner = _run) -> Verification:
+def verify(path: str, claimed: str, run: Runner = run_tool) -> Verification:
     """:func:`assess`, cached per program version (path + modification time + size + claim)."""
     try:
         status = os.stat(path)
@@ -209,7 +210,7 @@ _checking: dict[str, tuple[threading.Thread, list[Signer]]] = {}
 SOON_SECONDS = 0.5
 
 
-def describe_soon(path: str, run: Runner = _run, wait: float = SOON_SECONDS) -> Optional[Signer]:
+def describe_soon(path: str, run: Runner = run_tool, wait: float = SOON_SECONDS) -> Optional[Signer]:
     """The answer for *path* when it is kept or comes within *wait* seconds; else None, with
     :func:`describe` left running in a background thread (one per path at a time; its answer is
     kept by :func:`describe`) — for a page that must not wait for Gatekeeper (KI-584: an agent's
@@ -225,19 +226,21 @@ def describe_soon(path: str, run: Runner = _run, wait: float = SOON_SECONDS) -> 
 
             def check() -> None:
                 try:
-                    answer.append(describe(real) if run is _run else describe(real, run))
+                    answer.append(describe(real) if run is run_tool else describe(real, run))
                 finally:
                     with _lock:
                         _checking.pop(real, None)
 
-            running = _checking[real] = (threading.Thread(target=check, name="blackbox-code-signing", daemon=True), answer)
+            # WHY no copy of the caller's scope: the signature of a resolved file is the same for every caller, and one
+            # check per path serves them all.
+            running = _checking[real] = (threading.Thread(target=check, name="blackbox-code-signing", daemon=True), answer)   # health: allow HX012 -- a file's signature, shared
             running[0].start()
     worker, answer = running
     worker.join(max(0.0, wait))
     return answer[0] if answer else described(path)
 
 
-def entitlements(path: str, run: Runner = _run) -> Optional[str]:
+def entitlements(path: str, run: Runner = run_tool) -> Optional[str]:
     """The entitlements *path* is signed with, as plist XML ("" when it has none); None when
     ``codesign`` cannot say (unsigned, gone, timed out)."""
     shown = run(platform.entitlements_command(path))
@@ -250,7 +253,7 @@ def _xml_part(text: str) -> str:
     return text[start:] if start >= 0 else ""
 
 
-def describe(path: str, run: Runner = _run) -> Signer:
+def describe(path: str, run: Runner = run_tool) -> Signer:
     """The signer of the program at *path* (links followed), verified — for showing a person
     what a program is. A file that starts with ``#!`` is a script. Kept per program version (path
     + modification time + size); an answer that could not be checked is asked again after

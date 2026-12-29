@@ -224,14 +224,14 @@ mod tests {
         let root = fake_root();
         fs::write(root.join("stat"), "btime 1700000000\n").unwrap();
         fs::write(root.join("700/stat"), "700 (sshd) S 1 700 700 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 1 1").unwrap();
-        fs::write(root.join("700/cmdline"), b"sshd: amos [priv]\0").unwrap();
+        fs::write(root.join("700/cmdline"), b"sshd: alex [priv]\0").unwrap();
         std::os::unix::fs::symlink("/usr/sbin/sshd (deleted)", root.join("700/exe")).unwrap();
         std::os::unix::fs::symlink("socket:[123456]", root.join("700/fd/3")).unwrap();
         std::os::unix::fs::symlink("/dev/null", root.join("700/fd/0")).unwrap();
         assert_eq!(pids(&root), vec![700]);
         assert_eq!(boot_time(&root), 1_700_000_000);
         assert_eq!(stat(&root, 700).unwrap().start_ticks, 99);
-        assert_eq!(cmdline(&root, 700), vec!["sshd: amos [priv]"]);
+        assert_eq!(cmdline(&root, 700), vec!["sshd: alex [priv]"]);
         assert_eq!(exe(&root, 700), "/usr/sbin/sshd");
         let mut budget = 10;
         assert_eq!(socket_inodes(&root, 700, &mut budget), (vec![123456], true));

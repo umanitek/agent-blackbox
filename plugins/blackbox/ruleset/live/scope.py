@@ -29,7 +29,7 @@ from ...kernel import signing, threat_ids
 from ...kernel.config import BlackboxConfig
 from ...kernel.dkg_client import DkgClient, DkgError
 from ...kernel.signing import GraphMigration
-from ...kernel.store import StoreClient, reader_endpoint
+from ...kernel.store import StoreClient, current_store_url, reader_endpoint
 from . import asset_integrity, asset_listing, health
 from .asset_facts import AssetFacts, AssetTier, read_new_asset_facts, tier_assets, totals
 from .envelope_tier import decide_by_envelope, rule_disagrees
@@ -359,7 +359,7 @@ def _store_url(client: DkgClient, previous: VerifiedScope) -> str:
         endpoint = reader_endpoint(client.status(timeout=5.0))
     except DkgError as exc:
         logger.debug("blackbox: node status unavailable for the store endpoint: %s", exc)
-        return previous.store_url
+        return current_store_url(previous.store_url)   # an older version's rules name a port the store has left (BB-485)
     if endpoint.problem:
         health.HEALTH.record(False, endpoint.problem)
         return ""

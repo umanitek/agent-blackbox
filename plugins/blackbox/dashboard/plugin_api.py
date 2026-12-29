@@ -83,7 +83,7 @@ async def _refuse_agent_callers(request: Request) -> None:
     session token in its page at ``/``, which any local program can fetch — yet these routes read Blackbox's data
     with Blackbox's token and switch its mode. The person's Hermes Desktop app is none of those, so it passes."""
     asker = await run_in_threadpool(_asker_of, request)
-    if not asker.pid or not asker.read or asker.agent or asker.scope:
+    if not asker.placed or asker.acting_agent:   # the one rule (agent_hooks.Asker): parents, responsible process, scope
         raise HTTPException(status_code=403, detail="Blackbox answers these routes only for a program no AI agent started")
 
 

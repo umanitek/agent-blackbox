@@ -1,6 +1,6 @@
 """Trader Shield's setting: an opt-in mode, the wallets the operator chose, their own addresses.
 
-Founder direction (Amos, 2026-10-12): wallet protection is a mode the operator turns
+Product decision (2026-10-12): wallet protection is a mode the operator turns
 on in Settings, choosing which wallets to guard. Off (the default), the wallet rules —
 key-store access, seed phrases, labelled private keys — neither flag nor block, and
 the dashboard hides the wallet panel. Redaction is NOT part of the mode: seed phrases
@@ -45,7 +45,7 @@ from dataclasses import replace
 from typing import Any, Iterable, Mapping, Optional
 
 from ..contract import Pack, ShieldMode
-from ..setting_lists import EVERY_CHOICE, ListRule, StoredLists, full, kept, removals, saved_lists
+from ..setting_lists import EVERY_CHOICE, ListRule, StoredLists, full, kept, removals, saved_lists, saved_section
 
 #: How a key-store finding's identifier ends (it names its pack in ``fields["pack"]``).
 WALLET_FILE_SUFFIX = ":crypto-wallet"
@@ -162,8 +162,10 @@ def from_entry(entry: Mapping[str, Any]) -> ShieldMode:
 
     ``shields.trader`` when present; otherwise the three legacy keys, so an install that
     never saved since shields arrived stays engaged. A saved list guards the wallets ticked
-    in it PLUS every supported wallet it was never offered (:func:`added_since_saved`)."""
-    section = _saved_section(entry)
+    in it PLUS every supported wallet it was never offered (:func:`added_since_saved`). A ``shields.trader`` there
+    but unreadable raises (never read as "off", nor as the legacy keys)."""
+    saved = saved_section(entry, "trader")
+    section = saved if saved is not None else _saved_section(entry)
     chosen = None
     if WALLETS in section:
         chosen = _wallet_list(section[WALLETS]) + added_since_saved(section)
@@ -190,7 +192,7 @@ def stored_lists() -> StoredLists:
 def added_since_saved(section: Mapping[str, Any]) -> tuple[str, ...]:
     """Supported wallet ids a saved ``shields.trader`` *section* was never offered — wallets a
     later version added, which the operator has never been asked about. They are guarded like
-    the ticked ones (Amos, 2026-11-19: "always protected moving forward"; this settles KI-411 —
+    the ticked ones (product decision, 2026-11-19: "always protected moving forward"; this settles KI-411 —
     before, a saved list left every wallet added later unprotected until the next save, LES-053).
     A wallet the operator left unticked WAS offered, so it is never named here and stays off.
     Empty when no list was saved: every supported wallet is then chosen already."""
@@ -206,8 +208,8 @@ def added_since_saved(section: Mapping[str, Any]) -> tuple[str, ...]:
 def current() -> ShieldMode:
     """The mode in force now, read from the Hermes config like every other setting."""
     from ...kernel.config import shield_entry   # plugins.entries.blackbox, once per shields snapshot
-
-    return from_entry(shield_entry())
+    from ..modes import guarded   # a corrupt section keeps the last good mode (or the protective default), never "off"
+    return guarded("trader", lambda: from_entry(shield_entry()))
 
 
 def validate(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any], list[str], tuple[str, ...]]:

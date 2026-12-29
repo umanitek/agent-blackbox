@@ -30,14 +30,15 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Iterable
+from typing import Iterable, Optional
 
-from ...kernel import own_processes
+from ...kernel import own_processes, threat_ids
 from ...kernel.whole_numbers import whole_number
 from ..command_line import globs
+from ..finding import KIND_FLAG_ONLY, Finding
 from ...kernel.linear_search import AnyOf, Chain, foreign
 from . import firewall
-from .shell_words import _segment_end, _words
+from .shell_words import SEPARATORS, _segment_end, _words
 
 _DYNAMIC = re.compile(r"\$\(|`")
 #: A later word of the same simple command.
@@ -53,12 +54,47 @@ def _same_command(*steps: str) -> Chain:
 _PLUGIN_OFF = re.compile(r"\bplugins?\s+(?:disable|remove|uninstall|rm|delete)\b(?P<plugin>[^|;&\n]*)", re.IGNORECASE)
 _SWITCH_OFF = AnyOf(
     _same_command(r"\bconfig\s+(?:set|unset|edit|delete|remove)\b", "(?:blackbox|plugins)"),
-    r"\bblackbox\s+(?:detach|uninstall|settings|approve|rules\s+(?:unblock|allow|override|remove))\b",
+    # forget-agent: the person's re-trust of a developer's own agent (P7) — person-only, like approve (PM, 2026-12-21)
+    r"\bblackbox\s+(?:detach|uninstall|settings|approve|forget-agent|rules\s+(?:unblock|allow|override|remove))\b",
+    # running setup's root step through the system's password window (DEC-355): the person's click only. Code that
+    # IMPORTS it is :func:`imports_root_step` (refused when run, flagged when written).
+    r"-m\s+[\w.]*\bsetup\.elevate\b",
     _same_command(r"\bblackbox\s+(?:attach|setup)\b", "--no-(?:auto|protect)"),
     # The person's consent to share, and their reporter key, are theirs to give (argparse takes any
     # unambiguous prefix: ``--enable-s``, ``--cons``). The dashboard's switch waits for approval; this did not.
     _same_command(r"\bblackbox\s+report\b", r"\s--(?:en|con|rest)"),
     _same_command(r"\b(?:pip3?|uv\s+pip|uv\s+tool|pipx)\s+uninstall\b", "hermes"), flags=re.IGNORECASE)
+#: Code that imports setup's root step or the Set up click's ticket (DEC-355): ``import_module('…setup.elevate…')``,
+#: ``from|import …setup.elevate`` / ``…root_ticket``, ``from …setup|kernel import … elevate|root_ticket``. WHY
+#: ``{0,160}``: an open-ended gap after each ``from … import`` re-reads the rest of the line from every start
+#: (quadratic: test_blackbox_linear_patterns); an import list is never that long.
+_ROOT_STEP_IMPORT = re.compile(
+    r"\bimport_module\(\s*['\"][\w.]*\bsetup\.elevate\b"
+    r"|\b(?:from|import)\s+[\w.]*\b(?:setup\.elevate|root_ticket)\b"
+    r"|\bfrom\s+[\w.]*\b(?:setup|kernel)\s+import\b[^;\n]{0,160}\b(?:elevate|root_ticket)\b")
+
+
+def imports_root_step(text: str) -> bool:
+    """True when *text* (code or a command) imports setup's root step or the click's ticket: refused when an agent RUNS
+    it, flagged when it only writes it (a test, a fix: the root step's own refusal of agents is the boundary)."""
+    return bool(_ROOT_STEP_IMPORT.search(text or ""))
+
+
+#: The flag an agent's WRITE of code importing setup's root step leaves (recorded, never refused: DEC-355).
+ROOT_STEP_CODE = "blackbox-root-step-code"
+
+
+def root_step_flag(tool: str, access: Optional[dict[str, str]], text: str) -> list[Finding]:
+    """A flag-only finding when a file tool's *access* writes *text* that imports setup's root step, else []."""
+    if not access or access.get("mode") != "write" or not imports_root_step(text):
+        return []
+    return [Finding(identifier=threat_ids.fileaccess_identifier(tool, ROOT_STEP_CODE), category="fileaccess",
+                    severity="medium", title="Code that imports Blackbox's setup root step",
+                    advice="Recorded, not refused: running it is refused, and the root step refuses any AI agent itself.",
+                    tool_name=tool, matched=ROOT_STEP_CODE, evidence="written code imports setup.elevate or root_ticket",
+                    confirmed=False, source="custom", kind=KIND_FLAG_ONLY, fields={})]
+
+
 #: ``systemctl`` verbs that stop or disturb a unit: the stopping ones, ``set-property`` (a memory or
 #: CPU limit of 1 starves it), ``edit`` (an override replaces what it runs) and ``clean`` (its state).
 _UNIT_VERBS = frozenset({"stop", "disable", "mask", "kill", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart",
@@ -291,13 +327,52 @@ def _selected_by_lookup(command: str, ours: tuple[own_processes.OwnProcess, ...]
     return False
 
 
+#: Commands that only LIST who holds a port — they never talk to Blackbox's service.
+_PORT_READERS = frozenset({"lsof", "ss", "netstat"})
+#: The folders a real port-reader lives in. A program NAMED lsof elsewhere (a planted look-alike in a temp folder) is
+#: NOT one of these, so it is never exempt (BB-393 review); only the bare name or an absolute system path is.
+_SYSTEM_BINS = ("/bin", "/sbin", "/usr/bin", "/usr/sbin")
+_PORT_READER_PROGRAMS = _PORT_READERS | frozenset(f"{folder}/{name}" for folder in _SYSTEM_BINS for name in _PORT_READERS)
+#: A cheap gate, run BEFORE :func:`_words`, that is True only when *text* begins with a port reader — the bare name
+#: or an absolute system path (:data:`_PORT_READER_PROGRAMS`), after an optional ``sudo`` / ``sudo -n``. WHY: splitting
+#: a command into words marks a script whose quotes do not close (and that holds a ``$'…'``) as unread, which Block
+#: refuses; the exemption must never reach :func:`_words` for an ordinary script, only for one that could be a plain
+#: read (BB-393 review). It is at least as wide as :func:`_plain_port_read`, which stays the authority.
+_PORT_READER_START = re.compile(r"^\s*(?:sudo\s+(?:-n\s+)?)?(?:(?:/usr)?/s?bin/)?(?:lsof|ss|netstat)(?![\w./])")
+
+
+def _plain_port_read(text: str) -> bool:
+    """True when *text* is a SINGLE PLAIN ``lsof`` / ``ss`` / ``netstat`` command: one simple command, after an optional
+    ``sudo`` / ``sudo -n``, whose program is one of those by its BARE NAME or an absolute SYSTEM PATH
+    (:data:`_PORT_READER_PROGRAMS`) — never a look-alike in another folder — with no shell operator, redirect, pipe,
+    command substitution or wrapper (BB-393). Such a command only lists who holds a port; it is a read. Anything else
+    (a second command, any operator, ``env``/other ``sudo`` flags, a planted binary) is judged by the general rule
+    (``lsof -iTCP:9700``'s ``-iTCP`` looks like a curl write flag otherwise)."""
+    if _DYNAMIC.search(text):
+        return False
+    words = _words(text)
+    if not words or any(word in SEPARATORS for word in words):
+        return False
+    index = 0
+    if words[index] == "sudo":   # a plain sudo, with at most -n (non-interactive); any other sudo flag is not plain
+        index += 1
+        if index < len(words) and words[index] == "-n":
+            index += 1
+    return index < len(words) and words[index] in _PORT_READER_PROGRAMS
+
+
 def uses_control_api(text: str, ports: Iterable[int]) -> bool:
     """True when *text* (a command or code) talks to Blackbox's local service other than by a
     plain read: it names the dashboard's port and writes, asks for the session token, or is not
-    ``curl`` / ``wget`` at all."""
+    ``curl`` / ``wget`` at all. A single plain port-reader (``lsof`` / ``ss`` / ``netstat``) that only lists who holds
+    the port is left alone (:func:`_plain_port_read`, BB-393)."""
     if _DESKTOP_ROUTE.search(text):
         return True
     if not any(re.search(rf":{int(port)}(?!\d)", text) for port in ports):
+        return False
+    # Only a command that could be a plain port read is split into words (:func:`_words`), and only after the port
+    # was found: splitting an ordinary unbalanced-quote script marks it unread, which Block refuses (BB-393 review).
+    if _PORT_READER_START.match(text) and _plain_port_read(text):
         return False
     bare = re.sub(r"[\"']", "", text)   # ``curl "-XPOST"``: the quotes are the shell's, the flag is the same
     return bool(_WRITES_OVER_HTTP.search(text) or _WRITES_OVER_HTTP.search(bare)) or not _READER.search(text)

@@ -127,7 +127,11 @@ def subject_pattern(kind: str, ecosystem: str, needle: str, prefix: str) -> str:
     if kind == "dependency":
         eco = literal(ecosystem) if ecosystem else "?eco"
         pkg = literal(needle) if needle else "?pkg"
-        pattern = f"?t <{_TYPE}> <urn:defender:DependencySignal> ; <{_DP}package> {pkg} ; <{_DP}ecosystem> {eco} ."
+        # A searched name goes FIRST (BB-138): Oxigraph 0.5.8 plans a group of constant patterns in the order written,
+        # so with the type first it read every package in the graph and kept the name (4.7 s on 2.6M rules); the name
+        # first is one index lookup. An unsearched page keeps the type first (its windows read in that order).
+        pattern = (f"?t <{_DP}package> {pkg} ; <{_DP}ecosystem> {eco} ; <{_TYPE}> <urn:defender:DependencySignal> ." if needle
+                   else f"?t <{_TYPE}> <urn:defender:DependencySignal> ; <{_DP}package> {pkg} ; <{_DP}ecosystem> {eco} .")
     else:
         value = f"VALUES ?val {{ {literal(needle)} }} " if needle else ""
         pattern = (f"{{ {value}?t <{_TYPE}> <urn:defender:IocSignal> ; <{_DP}value> ?val . }} UNION "

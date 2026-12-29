@@ -4,6 +4,7 @@ import threading
 
 from .. import audit, detection, semantic, shields
 from ..kernel import constants, threat_ids
+from ..kernel.context_thread import spawn_context_thread
 from . import reporting
 
 _lock = threading.Lock()
@@ -25,7 +26,6 @@ def schedule(cfg, sources, detail):
             return
         _active.add(key)
     try:
-        from agent.memory_provider import spawn_context_thread
         spawn_context_thread(_run, name="blackbox-semantic", args=(key, cfg, list(sources), dict(detail))).start()
     except Exception:
         logging.getLogger(__name__).exception("blackbox: semantic operation unavailable")

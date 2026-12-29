@@ -32,6 +32,7 @@ pub struct SystemEnforcer;
 impl Enforcer for SystemEnforcer {
     fn point_dns_at_shield(&self, _already: &SavedDns) -> Pointed { Pointed { saved: SavedDns::new(), error: Some(NOT_SUPPORTED.into()) } }
     fn restore_dns(&self, _saved: &SavedDns) -> Vec<String> { vec![] }
+    fn forget_dns_answers(&self) -> Result<(), String> { Err(NOT_SUPPORTED.into()) }
     fn current_upstreams(&self) -> Vec<SocketAddr> { vec![] }
     fn dhcp_upstreams(&self) -> Vec<SocketAddr> { vec![] }
     fn upstreams_from_saved(&self, _saved: &SavedDns) -> Vec<SocketAddr> { vec![] }

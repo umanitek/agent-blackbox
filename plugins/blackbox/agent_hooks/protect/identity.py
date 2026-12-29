@@ -5,7 +5,8 @@ library only; copied beside ``runner.py`` into Blackbox's data folder).
 whose event it is when another agent runs this hook file is decided from the process that ran it
 (``observe.hook_program``), never here from a variable;
 ``prove_dashboard`` tells the runner whether what answers on the dashboard's port is Blackbox's own
-dashboard (DEC-176), before it takes a verdict from it.
+dashboard (DEC-176), before it takes a verdict from it;
+``process_age`` is how long the agent has waited for this process already.
 """
 
 from __future__ import annotations
@@ -15,7 +16,11 @@ import json
 import os
 import re
 import stat
+import struct
+import sys
+import time
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 #: The environment variable that moves each agent's config home — its PROFILE (the catalogue's
@@ -187,8 +192,12 @@ def inside_sandbox(canary: Path) -> bool:
 #: here because the runner imports nothing of the plugin), beside the runner.
 DASHBOARD_RECORD = "dashboard.json"
 #: This OS's lookup of who listens on a port, copied beside the runner where the OS has one
-#: (``agent_hooks.RUNNER_LOOKUPS``; its ``listening_owner(port)`` answers a pid or None).
+#: (its ``listening_owner(port)`` answers a pid or None).
 LOOKUP_FILE = "dashboard_lookup.py"
+#: Every OS that HAS a lookup (by ``sys.platform``) and its source in this folder, copied as :data:`LOOKUP_FILE` — the
+#: ONE definition: the installer copies by it (``agent_hooks.RUNNER_LOOKUPS`` is this dict) and :func:`prove_dashboard`
+#: holds a missing lookup against it. Defined here because the copied runner imports nothing of the plugin.
+LOOKUP_SOURCES = {"linux": "platform/linux.py", "darwin": "platform/macos.py"}
 #: Why a listener was not taken as the dashboard: another of this user's processes holds the port,
 #: or the lookup could not tell (another user's listener, two holders, no record of the dashboard).
 NOT_OURS, COULD_NOT_TELL = "not-ours", "could-not-tell"
@@ -201,35 +210,104 @@ class UnprovenDashboard(Exception):
     is :data:`NOT_OURS` or :data:`COULD_NOT_TELL`. The runner then judges the call itself."""
 
 
+_LOADED: dict = {}
+
+
+def _this_os() -> str:
+    """This OS as ``sys.platform`` names it, the key of :data:`LOOKUP_SOURCES` (the one seam a test fakes the OS by)."""
+    return sys.platform
+
+
+def _lookup_module():
+    """This OS's lookup, loaded once from :data:`LOOKUP_FILE` beside this file; None where there is none or it can not be
+    loaded (a lookup OS then can not tell: :func:`prove_dashboard`)."""
+    if "module" not in _LOADED:
+        path, module = Path(__file__).with_name(LOOKUP_FILE), None
+        if path.is_file():
+            import importlib.util
+            try:
+                spec = importlib.util.spec_from_file_location("blackbox_dashboard_lookup", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+            except Exception:   # health: allow BLE001 -- a broken lookup proves nothing: could-not-tell, never a crash
+                module = None
+        _LOADED["module"] = module
+    return _LOADED["module"]
+
+
 def _lookup():
-    """This OS's ``listening_owner``, loaded from :data:`LOOKUP_FILE` beside this file; None where
-    there is none (macOS until its lookup lands, Windows): the dashboard is then not checked, as
-    the status page says ("dashboard identity not checked on this system")."""
-    path = Path(__file__).with_name(LOOKUP_FILE)
-    if not path.is_file():
-        return None
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("blackbox_dashboard_lookup", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return getattr(module, "listening_owner", None)
+    """This OS's ``listening_owner``; None where it is not installed or can not be loaded. Only an OS not in
+    :data:`LOOKUP_SOURCES` (Windows) leaves the dashboard unchecked, as the status page says ("dashboard identity not
+    checked on this system")."""
+    return getattr(_lookup_module(), "listening_owner", None)
+
+
+class Where(NamedTuple):
+    """Where the dashboard's recorded sockets listen: their bound addresses, and whether any lets another socket
+    listen on the same address and port (SO_REUSEPORT)."""
+
+    addresses: frozenset
+    reuse_port: bool
 
 
 def _recorded(port: int) -> tuple | None:
-    """``(pid, start)`` the dashboard recorded for *port* (start None where the OS keeps none); None:
-    no record, unreadable, or another port."""
+    """``(pid, start, listeners, where)`` the dashboard recorded for *port* (start None where the OS keeps none;
+    listeners the ``{(inode, cookie)}`` of its listening sockets where the OS marks them, else None; where their
+    :class:`Where`, None in a record from before f57164); None: no record, unreadable, or another port."""
     try:
         with open(Path(__file__).with_name(DASHBOARD_RECORD), encoding="utf-8-sig") as handle:
             record = json.loads(handle.read(4096))
-        start = record.get("start")
-        return (int(record["pid"]), None if start is None else int(start)) if int(record["port"]) == port else None
+        start, marks = record.get("start"), record.get("listeners")
+        listeners = frozenset((int(mark["inode"]), int(mark["cookie"])) for mark in marks) if marks else None
+        where = (Where(frozenset(str(mark["address"]) for mark in marks), any(bool(mark["reuse_port"]) for mark in marks))
+                 if marks and all("address" in mark and "reuse_port" in mark for mark in marks) else None)
+        return (int(record["pid"]), None if start is None else int(start), listeners, where) if int(record["port"]) == port else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
+#: The addresses a hook may reach a listener bound to every address through (the runner's URL is loopback).
+_ANY = {"0.0.0.0": "127.0.0.1", "::": "::1"}
+
+
+def _reaches_recorded(host: str, where: Where) -> bool:
+    """Whether a connection to *host* lands on one of the recorded sockets: *host* is one of their addresses (or the
+    loopback of a recorded every-address socket), never a name to look up (``localhost`` may resolve to ``::1`` first)."""
+    return host in where.addresses or any(_ANY.get(address) == host for address in where.addresses)
+
+
+def _by_marks(port: int, listeners: frozenset, marks, where: Where | None = None, host: str = "") -> str | None:
+    """Why the listener on *port* is not the dashboard that recorded *listeners* (``(inode, cookie)`` of its own
+    listening sockets), or None when it is, from the kernel's socket table (*marks*: the lookup's
+    ``listening_marks``). WHY (BB-LINUX-PENDING-027e91): the dashboard makes itself undumpable, so no reader of
+    descriptors can tie its port to its pid on Linux. A socket's cookie is the kernel's, unique for the whole boot,
+    and its uid is who made it: every listener on the port being exactly the recorded sockets, made by this user,
+    proves the dashboard holds it. A squatter's socket has another cookie, and a second listener beside the
+    dashboard's (``::1`` beside ``127.0.0.1``) makes the sets differ: not ours.
+
+    With *where* (a record from f57164 on) and the URL's *host*: every recorded socket must be there, with its cookie
+    and this user's uid, and the hook must connect to a recorded address; another listener elsewhere (a stranger's
+    ``::1`` beside the dashboard's ``127.0.0.1``) no longer unproves the dashboard (it only pushed every hook to judge
+    here), since the hook never talks to it: without SO_REUSEPORT on the recorded socket the kernel refuses any second
+    listener on its address and port. A recorded socket that allows SO_REUSEPORT keeps the exact-set rule."""
+    seen = marks(port)
+    if not seen:
+        return COULD_NOT_TELL
+    uid = os.getuid()  # windows-footgun: ok (Linux only)
+    if where is not None and not where.reuse_port:
+        mine = {(inode, cookie) for inode, cookie, owner in seen if owner == uid}
+        return None if listeners <= mine and _reaches_recorded(host, where) else NOT_OURS
+    ours = {(inode, cookie) for inode, cookie, _uid in seen} == listeners and all(owner == uid for *_, owner in seen)
+    return None if ours else NOT_OURS
+
+
 def _started(pid: int) -> int | None:
-    """When *pid* started (``/proc/<pid>/stat`` field 22), as the dashboard recorded its own
-    (``dashboard.command.started_ticks``); None where it can not be read."""
+    """When *pid* started, as the dashboard recorded its own: the lookup's own ``started`` where it has one (macOS:
+    seconds since the epoch), else ``/proc/<pid>/stat`` field 22 (``dashboard.command.started_ticks``); None where it
+    can not be read."""
+    own = getattr(_lookup_module(), "started", None)
+    if own is not None:
+        return own(pid)
     try:
         with open(f"/proc/{pid}/stat", "rb") as handle:
             return int(handle.read(4096).rsplit(b")", 1)[1].split()[19])
@@ -237,22 +315,32 @@ def _started(pid: int) -> int | None:
         return None
 
 
-def prove_dashboard(url: str, lookup=None, body: dict | None = None) -> None:
+def prove_dashboard(url: str, lookup=None, body: dict | None = None, marks=None) -> None:
     """Return when the ONE process listening on *url*'s port is the one the dashboard recorded, or when
-    this OS has no lookup (today's behaviour); raise :class:`UnprovenDashboard` otherwise.
+    this OS has no lookup at all (not in :data:`LOOKUP_SOURCES`); raise :class:`UnprovenDashboard` otherwise.
 
     WHY (LOOP-004 N1, CWE-940): any local program that binds the dashboard's port first — before
     the dashboard starts or after it stopped — answered ``allow`` to every agent's every call. A
     lookup that can not tell is unproven too (DEC-176): judging here is the safe side, and it is
-    said as could-not-tell, never as a finding. *body* (the event) is marked with why
-    (:data:`UNPROVEN_KEY`), so the plugin that records it counts it (``protect.unverified``)."""
+    said as could-not-tell, never as a finding. So is a lookup OS whose lookup is missing or will not
+    load (engine SDK U4): a removed or broken file must not turn the proof off. *body* (the event) is
+    marked with why (:data:`UNPROVEN_KEY`), so the plugin that records it counts it (``protect.unverified``).
+    Where the dashboard recorded its listening sockets' marks and this OS's lookup reads them (Linux), those prove
+    it (:func:`_by_marks`; *marks* stands in for the lookup's ``listening_marks`` in a test)."""
     lookup = lookup or _lookup()
-    if lookup is None:
+    if lookup is None and _this_os() not in LOOKUP_SOURCES:
         return
     port = urlsplit(url).port
     if port is None:
         port = -1   # no port: the lookup can not tell
-    owner, recorded = lookup(port), _recorded(port)
+    recorded, marks = _recorded(port), marks or getattr(_lookup_module(), "listening_marks", None)
+    if recorded is not None and recorded[2] and marks is not None:
+        if (reason := _by_marks(port, recorded[2], marks, recorded[3], urlsplit(url).hostname or "")) is None:
+            return
+        if body is not None:
+            body[UNPROVEN_KEY] = reason
+        raise UnprovenDashboard(reason)
+    owner = None if lookup is None else lookup(port)
     if owner is None or recorded is None:
         reason = COULD_NOT_TELL
     elif owner != recorded[0] or (recorded[1] is not None and _started(owner) != recorded[1]):   # or the pid reused
@@ -262,3 +350,39 @@ def prove_dashboard(url: str, lookup=None, body: dict | None = None) -> None:
     if body is not None:
         body[UNPROVEN_KEY] = reason
     raise UnprovenDashboard(reason)
+
+
+#: The kernel's record of this process (its start time, field 22) and the time since boot, where the
+#: system keeps them as files (Linux); elsewhere the budget counts from the runner's own start.
+_SELF_STAT, _UPTIME = "/proc/self/stat", "/proc/uptime"
+
+
+def process_age() -> float:
+    """Seconds since this process started (0.0 where that can not be read). WHY (bb-l7-u24, load
+    10): the interpreter's own start took up to 5 s there, and the agent's 10 s wait began before
+    it — a budget counted from ``main()`` answered at 11.8 s, after the agent had stopped waiting."""
+    if sys.platform == "darwin":
+        return _age_on_a_mac()
+    try:
+        with open(_SELF_STAT, "rb") as handle:
+            fields = handle.read(4096).rsplit(b")", 1)[1].split()
+        with open(_UPTIME, "rb") as handle:
+            up = float(handle.read(256).split()[0])
+        return max(0.0, up - int(fields[19]) / os.sysconf("SC_CLK_TCK"))
+    except (OSError, ValueError, IndexError):
+        return 0.0
+
+
+def _age_on_a_mac() -> float:
+    """Seconds since this process started, from the kernel's record of it (``sysctl kern.proc.pid``)."""
+    try:
+        import ctypes
+        record, size = ctypes.create_string_buffer(1024), ctypes.c_size_t(1024)
+        asked = (ctypes.c_int * 4)(1, 14, 1, os.getpid())   # CTL_KERN, KERN_PROC, KERN_PROC_PID
+        if ctypes.CDLL(None).sysctl(asked, 4, record, ctypes.byref(size), None, 0) != 0:
+            return 0.0
+        seconds, micros = struct.unpack_from("@qi", record.raw)   # the record opens with the start time
+        age = time.time() - seconds - micros / 1e6
+        return age if 0.0 <= age < 86400 else 0.0
+    except (OSError, ValueError, ImportError, AttributeError, struct.error):
+        return 0.0

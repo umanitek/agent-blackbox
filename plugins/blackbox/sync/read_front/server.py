@@ -359,7 +359,9 @@ class ReadFront:
         return self._server.active if self._server is not None else 0
 
     def serving(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        """Whether the listener is up. WHY both (BB-139): ``stop()`` closes the listener before its thread has
+        ended, and a live thread alone would say yes with nothing listening, skipping ``run()``'s restart beat."""
+        return self._server is not None and self._thread is not None and self._thread.is_alive()
 
     def stop(self) -> None:
         server, self._server = self._server, None

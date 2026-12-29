@@ -1,4 +1,4 @@
-"""Structure guard for the per-OS layout (Amos 2026-11-21): every program Network Shield runs, and
+"""Structure guard for the per-OS layout (product decision, 2026-11-21): every program Network Shield runs, and
 every system tool its root helper calls, lives in a ``platform/`` folder — one module or folder
 per operating system — so a port adds its own and nothing else changes.
 

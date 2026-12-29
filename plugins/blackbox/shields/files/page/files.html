@@ -78,6 +78,7 @@
     <form id="add-form"><input id="add-path" autocomplete="off" placeholder="~/Documents/Taxes or /Volumes/Vault/keys.txt" aria-label="File or folder to protect" />
       <button class="primary" type="submit">Protect</button></form>
     <p class="muted note" id="add-note" aria-live="polite"></p>
+    <p class="muted">A protected single file can be read for a moment while a program saves it by replacing it: on a Mac under the save's temporary name, on Linux under either name. This includes the single files Blackbox protects by default. Where you can, protect the folder instead: that closes the gap for programs that keep the temporary file in the same folder, as most do.</p>
   </section>
   <section class="card">
     <h2>Agents inside the sandbox</h2>
@@ -117,38 +118,55 @@
     <div id="tested" class="muted">Reading the attack table…</div>
   </section>
 </main>
+<script src="/v1-loader.js"></script>
 <script src="/approvals.js"></script>
 <script src="/permission-card.js"></script>
 <script>
   // Every value is put on the page as text, never as markup.
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function getJSON(name) { return fetch(name, { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
-  var API = "../../api/shields/file-shield/api/";
-  function when(ts) { try { return new Date(Number(ts) * 1000).toLocaleString(); } catch (_) { return ""; } }
-  function post(name, body) {
-    return fetch("../../api/session", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (session) {
-      return fetch(API + name, { method: "POST", headers: { "Content-Type": "application/json", "X-Blackbox-Token": (session && session.token) || "" },
-                                 body: JSON.stringify(body) });
-    });
-  }
+  // Every live read and change goes through the engine's v1 API (engine SDK: the File Shield page's move), through the
+  // dashboard's v1 client, loaded on first use and kept; a failed load is asked again next time.
+  function shields() { return window.blackboxV1().then(function (engine) { return engine.shields; }); }   // /v1-loader.js
+  function files() { return shields().then(function (all) { return all.files; }); }
+  var SHIELD = "file-shield";
+  // The engine's own words for a refused change (a v1 error carries its code); anything else (no answer) gets *fallback*.
+  function refusal(error, fallback) { return error && typeof error.code === "string" && error.message ? String(error.message) : fallback; }
+  function when(at) { try { return new Date(Number(at) * 1000).toLocaleString(); } catch (_) { return ""; } }
   function say(text) { document.getElementById("add-note").textContent = text; }
+  // Whether File Shield is in force, from the last list read. The person's own items are protected only while it is on
+  // (BB-410); the add message and each own row's words follow it.
+  var shieldOn = true;
   function readItems() {
-    getJSON(API + "protected").then(function (view) {
+    shields().then(function (all) { return Promise.all([all.files.list(), all.get(SHIELD)]); }).then(function (read) {
+      var rows = read[0].items || [], enabled = !!(read[1] && read[1].enabled);
+      shieldOn = enabled;
       var host = document.getElementById("items"); host.textContent = ""; host.className = "";
-      var rows = view.items || [], own = rows.filter(function (row) { return !row.built_in; });
-      if (!rows.length) { host.className = "muted"; host.textContent = view.enabled ? "Nothing protected yet." : "File Shield is off."; return; }
-      if (!own.length) host.appendChild(el("div", "muted", view.enabled ? "Nothing added yet. Protected by default:" : "File Shield is off. Still protected by default:"));
+      var own = rows.filter(function (row) { return !row.built_in; });
+      if (!rows.length) { host.className = "muted"; host.textContent = enabled ? "Nothing protected yet." : "File Shield is off."; return; }
+      // Say the shield is off whenever it is off, not only when the list is empty (BB-410).
+      if (!enabled) host.appendChild(el("div", "muted", own.length ? "File Shield is off. Your protected items are not protected while it is off."
+        : "File Shield is off. Still protected by default:"));
+      else if (!own.length) host.appendChild(el("div", "muted", "Nothing added yet. Protected by default:"));
       rows.forEach(function (row) {
         var line = el("div", "row"), left = el("div");
         left.appendChild(el("div", "item", String(row.item)));
-        if (row.built_in) { left.appendChild(el("div", "muted", "Protected by default · " + String(row.enforced || ""))); line.appendChild(left); host.appendChild(line); return; }
-        left.appendChild(el("div", "muted", (row.kind === "folder" ? "Folder" : "File") + (row.exists ? "" : " · not there yet") +
-          " · " + (row.hits ? row.hits + " refused" : "no agent has tried")));
+        if (row.built_in) {
+          left.appendChild(el("div", "muted", "Protected by default" + (row.enforcement ? " · " + row.enforcement : "")));
+          line.appendChild(left); host.appendChild(line); return;
+        }
+        // While the shield is off an own item is not protected: show its words (row.enforcement), not the file/hits line (BB-410).
+        left.appendChild(el("div", "muted", enabled
+          ? (row.kind === "folder" ? "Folder" : "File") + (row.exists ? "" : " · not there yet") + " · " + (row.hits ? row.hits + " refused" : "no agent has tried")
+          : (row.enforcement || "Not protected while File Shield is off")));
         var remove = el("button", null, "Stop protecting");
         remove.addEventListener("click", function () {
           say("Asking you first — stopping protection turns it down…");
-          post("unprotect", { path: row.item }).then(function (r) { say(r.ok ? "No longer protected: " + row.item : "Still protected."); readItems(); })
-            .catch(function () { say("Still protected."); });
+          // Held for the person (428): approvals.js shows the dialog and sends it again once confirmed; kept on, the
+          // client answers a change that was not applied.
+          files().then(function (shield) { return shield.remove(row.item); })
+            .then(function (change) { say(change.applied ? "No longer protected: " + row.item : "Still protected."); readItems(); })
+            .catch(function () { say("Still protected."); readItems(); });
         });
         line.appendChild(left); line.appendChild(remove); host.appendChild(line);
       });
@@ -158,28 +176,33 @@
     event.preventDefault();
     var input = document.getElementById("add-path"), path = input.value.trim();
     if (!path) return;
-    post("protect", { path: path }).then(function (r) {
-      return r.json().then(function (answer) {
-        if (r.ok) { input.value = ""; say("Protected. No AI agent may touch it now."); readItems(); }
-        else { say(String((answer && (answer.error || answer.detail)) || "That could not be protected.")); }
-      });
-    }).catch(function () { say("That could not be protected."); });
+    files().then(function (shield) { return shield.add(path); }).then(function (change) {
+      // Added while the shield is off: it is on the list but nothing refuses it yet (BB-410).
+      if (change.applied) { input.value = ""; say(shieldOn ? "Protected. No AI agent may touch it now." : "Added. It isn't protected while File Shield is off."); readItems(); }
+      else { say("That could not be protected."); }
+    }).catch(function (error) { say(refusal(error, "That could not be protected.")); });
   });
+  // The page's words (content.json), loaded once: its prose, and Blackbox's word for an agent it could not name.
+  // UNKNOWN_AGENT is the fallback when content.json can not be read (never a blank name); both are held equal to
+  // the kernel's agent_hosts.UNKNOWN_AGENT by a test.
+  var UNKNOWN_AGENT = "An AI agent";
+  var content = getJSON("content.json").catch(function () { return {}; });
   function readHits() {
-    getJSON(API + "hits?limit=50").then(function (view) {
+    Promise.all([files().then(function (shield) { return shield.refusals({ limit: 50 }); }), content]).then(function (both) {
+      var page = both[0], unknown = String(both[1].unknown_agent || UNKNOWN_AGENT);
       var host = document.getElementById("hits");
-      if (!view.hits || !view.hits.length) return;
+      if (!page.items || !page.items.length) return;
       host.textContent = ""; host.className = "";
-      view.hits.forEach(function (hit) {
+      page.items.forEach(function (hit) {
         var line = el("div", "row");
-        line.appendChild(el("span", null, (hit.agent || "An AI agent") + " · " + (hit.kind === "protected-mention" ? "a prompt named " : (hit.route || "use") + " ") + hit.item));
-        line.appendChild(el("span", "tag " + (hit.decision === "block" ? "blocked" : ""), when(hit.ts)));
+        line.appendChild(el("span", null, (hit.agent || unknown) + " · " + (hit.kind === "protected-mention" ? "a prompt named " : (hit.route || "use") + " ") + hit.item));
+        line.appendChild(el("span", "tag " + (hit.decision === "block" ? "blocked" : ""), when(hit.at)));
         host.appendChild(line);
       });
     }).catch(function () {});
   }
   function readSandbox() {
-    getJSON(API + "sandbox").then(function (view) {
+    files().then(function (shield) { return shield.sandbox.get(); }).then(function (view) {
       var host = document.getElementById("sandbox"); host.textContent = ""; host.className = "";
       if (view.unavailable) { host.className = "muted"; host.textContent = view.unavailable; return; }
       (view.agents || []).forEach(function (agent) {
@@ -187,7 +210,7 @@
         line.appendChild(el("span", null, agent.name + " (" + agent.commands.join(", ") + ")"));
         var ready = agent.sandboxed && agent.launcher && (view.on_path || agent.id === "hermes");
         line.appendChild(el("span", "tag " + (ready ? "blocked" : ""),
-          agent.sandboxed && !ready ? "setting up…" : String(agent.protection || "hooks only")));
+          agent.sandboxed && !ready ? "setting up…" : String(agent.protection_label || agent.protection || "hooks only")));
         if (agent.protection_note) line.appendChild(el("span", "muted", agent.protection_note));
         host.appendChild(line);
       });
@@ -202,35 +225,42 @@
       (view.apps || []).filter(function (app) { return app.installed; }).forEach(function (app) {
         var button = el("button", null, "Open " + app.name + " protected");
         button.addEventListener("click", function () {
-          post("open-protected", { app: app.id }).then(function (r) { return r.json(); }).then(function (answer) {
-            document.getElementById("sandbox-note").textContent = String(answer.message || answer.error || answer.detail || "");
-          }).catch(function () {});
+          var note = document.getElementById("sandbox-note");
+          files().then(function (shield) { return shield.sandbox.open(app.id); }).then(function (change) {
+            note.textContent = String((change.value && change.value.message) || "");
+          }).catch(function (error) { note.textContent = refusal(error, ""); });
         });
         apps.appendChild(button);
       });
     }).catch(function () {});
   }
   // The permission list, its exceptions and the never-list: the dashboard's one permission card.
-  var permissionCard = BlackboxPermissionCard.mount({
-    api: API, getJSON: getJSON, post: post,
-    hosts: { list: "permissions", restart: "permission-restart", rules: "permission-rules", never: "permission-never", note: "permissions-note" },
-  });
-  function readPermissions() { permissionCard.read(); }
-  var since = 0;
+  // The permissions card reads and changes through the engine's v1 API (DEC-302), on this page and the Security page.
+  function readPermissions() {
+    import("/permission-card-v1.js").then(function (loaded) {
+      BlackboxPermissionCard.mount({
+        api: "", getJSON: loaded.source.getJSON, post: loaded.source.post,
+        hosts: { list: "permissions", restart: "permission-restart", rules: "permission-rules", never: "permission-never", note: "permissions-note" },
+      }).read();
+    }).catch(function () { document.getElementById("permissions-note").textContent = "The permissions could not be read."; });
+  }
+  // The real-time changes, read on from the last cursor; the newest 40 are shown, redrawn only when one arrived.
+  var cursor, recent = [];
   function readChanges() {
-    getJSON(API + "changes?since=0").then(function (view) {
-      if (!view.changes || !view.changes.length || view.seq === since) return;
-      since = view.seq;
+    files().then(function (shield) { return shield.changes(cursor); }).then(function (page) {
+      if (page.nextCursor !== null && page.nextCursor !== undefined) cursor = page.nextCursor;
+      if (!page.items || !page.items.length) return;
+      recent = recent.concat(page.items).slice(-40);
       var host = document.getElementById("changes"); host.textContent = ""; host.className = "";
-      view.changes.slice(-40).reverse().forEach(function (change) {
+      recent.slice().reverse().forEach(function (change) {
         var line = el("div", "row");
         line.appendChild(el("span", "item", change.kind + " " + change.path));
-        line.appendChild(el("span", "tag " + (change.scope === "protected" ? "blocked" : ""), when(change.ts)));
+        line.appendChild(el("span", "tag " + (change.scope === "protected" ? "blocked" : ""), when(change.at)));
         host.appendChild(line);
       });
     }).catch(function () {});
   }
-  getJSON("content.json").then(function (content) {
+  content.then(function (content) {
     document.getElementById("version").textContent = String(content.version || "File Shield");
     ["can", "cannot"].forEach(function (key) {
       var list = document.getElementById(key);

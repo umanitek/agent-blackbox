@@ -24,6 +24,7 @@ import os
 import re
 
 from . import guard_landing, guard_places, shell_files, shell_words
+from .. import ssh_words
 from ...kernel import action_context, agent_hosts, path_spelling, remote_hosts
 
 START_FOLDER = "~"   #: where a command is taken to start when its caller did not say
@@ -74,8 +75,7 @@ _CAN_NAME_A_PLACE = re.compile(
 
 
 def start_folder() -> str:
-    """The folder a command is read from (the first *folder*): where the call runs, else :data:`START_FOLDER`.
-    WHY (KI-706): read from home, a project's own ``.claude/settings.json`` was taken for Blackbox's."""
+    """Where the call runs, else :data:`START_FOLDER`. WHY: from home, a project's own ``.claude`` read as Blackbox's (KI-706)."""
     return action_context.working_folder() or START_FOLDER
 
 
@@ -84,6 +84,7 @@ def _at_start(folder: str) -> bool:
     return folder == start_folder()
 
 
+@guard_places.once_a_judgement
 def worth_reading(line: str, folder: str) -> bool:
     """True when *line* could name a guarded place: a path-like sign; once the folder is known, a path that climbs
     out of it (``../.claude``); after a ``cd``, a folder in or above one; from the start, a folder inside one, or an
@@ -187,6 +188,7 @@ def _named_places(words: list[str], folder: str) -> int:
 _MAY_SPELL_A_HOME_PLACE = re.compile(r"^(?:\.|[^/]+/)")
 
 
+@guard_places.once_a_judgement
 def _reached(word: str, folder: str) -> str:
     """The guarded path *word*, run in *folder*, reaches (as written, or where a link really leads),
     or "". WHY a link is followed only for a relative name that spells a guarded place from home: a
@@ -209,8 +211,7 @@ def _judged_path(word: str, folder: str) -> str:
     return _reached(word, folder) or _place(word, folder)
 
 
-def _reaches(word: str, folder: str) -> bool:
-    return bool(_reached(word, folder))
+def _reaches(word: str, folder: str) -> bool: return bool(_reached(word, folder))
 
 
 def _git_rewrites_a_checkout(rest: list[str], folder: str) -> bool:
@@ -297,6 +298,7 @@ def _only_reads(name: str, rest: list[str]) -> bool:
     return name in READ_ONLY
 
 
+@guard_places.once_a_judgement
 def line_changes_a_place(line: str, folder: str) -> tuple[bool, str]:
     """``(changes, folder)``: whether *line*, run in *folder*, does more to a guarded place than read it; and the next line's folder."""
     words = shell_words.with_variables(shell_words.words(line))
@@ -355,11 +357,8 @@ def _awk_writes_a_place(rest: list[str], folder: str) -> bool:
 
 
 def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], folder: str, line: str) -> bool:
-    """True when one simple command (*name* with words *rest*) changes a guarded place.
-
-    Judging a persistence place (``guard_places.STARTS`` / ``PROGRAMS``) the program run is not
-    one of the places it names (``/opt/homebrew/bin/git status``), and a folder that only HOLDS
-    one is not reached (deleting ``~/.ssh`` leaves nothing that starts by itself)."""
+    """True when one simple command (*name* with words *rest*) changes a guarded place. Judging a persistence place (``STARTS`` / ``PROGRAMS``)
+    the program run is none it names (``/opt/homebrew/bin/git status``), and a folder that only HOLDS one is not reached (``rm -r ~/.ssh``)."""
     if name == "git" and _git_rewrites_a_checkout(rest, folder):
         return True
     if name in AWKS and _awk_writes_a_place(rest, folder):
@@ -372,6 +371,7 @@ def _segment_changes_a_place(name: str, rest: list[str], segment: list[str], fol
         destination, remote_at = shell_words.ssh_destination(rest)
         if remote_at > 0 and remote_hosts.is_remote(destination):   # its redirections still act here
             rest = rest[:remote_at] + shell_words.local_redirections(rest[remote_at:])
+    rest = ssh_words.without_read(name, rest) if guard_places.scope() == guard_places.STARTS else rest
     segment = segment[:_program_at(segment) + 1] + rest
     named = _named_places(_without_a_run_folder(segment, folder) if own else rest, folder)
     if guard_places.inside(folder) and rest:

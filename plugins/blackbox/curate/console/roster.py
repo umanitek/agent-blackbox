@@ -12,7 +12,7 @@ the threshold table, a bad operator or a duplicate key can never be signed.
   unproven). Only a passing self-test may be approved.
 * :func:`with_curator` / :func:`without_curator` / :func:`renewed` build the
   next unsigned list from the effective one; :func:`diff` is what the console
-  shows before Amos signs. A removal is a NARROWING list (K2 ``narrows``: one
+  shows before the curator signs. A removal is a NARROWING list (K2 ``narrows``: one
   key per list) and keeps the effective list's ``issued_day`` — readers act on
   a narrowing list at once, so a fresh day would extend its validity without
   the waiting period.
@@ -113,7 +113,7 @@ class JoinState(Enum):
 class JoinRequest:
     """One curator asking to join: ``curator_key`` (Ed25519 public hex, the id),
     ``operator`` (the organisation running it), its ``self_test``, when it was
-    received, and Amos's decision."""
+    received, and the curator's decision."""
 
     curator_key: str
     operator: str

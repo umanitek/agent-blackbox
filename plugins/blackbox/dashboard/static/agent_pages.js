@@ -2,12 +2,26 @@
  * The agent pages: one instance, the history, and (agent_profiles.js) the profiles — drawn in a
  * full-screen window over the dashboard, the same window style the shields' events use.
  *
- * Each page is an address, so it can be linked, reloaded and gone back to:
+ * Each page is an address, so it can be linked, reloaded and gone back to. The pages read the engine's v1 API
+ * through the page's v1 client (`/v1-client.js`, imported on first use by agent_instances.js's
+ * BlackboxAgentViews.agents(), so this stays a classic script):
  *
- *   #agents/instance?key=<instance key>      GET /api/agent-instances/detail?key=&offset=&limit=
+ *   #agents/instance?key=<instance id>
+ *       engine().agents.sessions.get(id)                 GET /api/v1/agents/instances/{id}
+ *           the instance (AgentInstance: its folder is `project`, its sub-agents and parent are ids), then
+ *           each sub-agent the same way, all read before the page is drawn
+ *       engine().agents.sessions.actions(id, {limit, cursor}) GET /api/v1/agents/instances/{id}/actions
+ *           its timeline, oldest first (AgentAction: `at` is its time), paged by the page's next cursor
  *   #agents/history?agent=&project=&kind=&from=YYYY-MM-DD&to=YYYY-MM-DD&outcome=
- *                                            GET /api/agent-instances/history (filters + paging)
+ *       engine().agents.sessions.list({state: "ended", agent, project, kind, outcome, since, until, limit, cursor})
+ *                                                    GET /api/v1/agents/instances?state=ended
+ *           the ended instances, newest first, paged by the page's next cursor
+ *       engine().agents.sessions.facets({kind})        GET /api/v1/agents/history/facets
+ *           the agents and project folders the filters offer (read with the first page)
  *   #agents/profiles, #agents/profile?agent=&home=&project=   (agent_profiles.js)
+ *
+ * A sub-agent's id holds a `/`: the client's calls encode it, no URL is built here. An error the v1 client
+ * throws is shown as a failed read (failed()), as a failed fetch was.
  *
  * Pattern: a small Router (hash → page function). A page is registered as
  * ``BlackboxAgentViews.pages[name] = function (params, body, setTitle) {…}`` and draws into
@@ -46,41 +60,70 @@
     var verdict = str(action.verdict), late = verdict === "too-late";
     var row = el("tr", late ? "ai-late" : "");
     // KI-584: the short columns keep their words whole; only What and Reason wrap.
-    [[when(action.ts), "ai-nowrap"], [str(action.kind), "ai-nowrap"], [str(action.tool), "ai-nowrap"], [str(action.what), "ai-wrap"]]
+    [[when(action.at), "ai-nowrap"], [str(action.kind), "ai-nowrap"], [str(action.tool), "ai-nowrap"], [str(action.what), "ai-wrap"]]
       .forEach(function (cell) { add(row, el("td", cell[1], cell[0])); });
     add(row, el("td", "ai-nowrap" + (late ? " ai-late-mark" : ""), (V.VERDICT_WORDS[verdict] || verdict) + (action.late ? " (arrived after the end)" : "")));
     add(row, el("td", "ai-wrap ai-reason", str(action.reason)));
     return row;
   }
-  function timeline(key, target) {
+  function timeline(id, target) {
     var parts = table(["Time", "Kind", "Tool", "What", "Verdict", "Reason"]), more = el("button", "ai-more", "Show more");
     more.type = "button";
-    var offset = 0;
+    var shown = 0, cursor = null;
     function load() {
       more.disabled = true;
-      V.getJSON("/api/agent-instances/detail?key=" + encodeURIComponent(key) + "&offset=" + offset + "&limit=" + TIMELINE_PAGE).then(function (page) {
-        var actions = list(obj(page).actions);
+      V.agents().then(function (api) { return api.sessions.actions(id, { limit: TIMELINE_PAGE, cursor: cursor }); }).then(function (page) {
+        var actions = list(obj(page).items);
         actions.forEach(function (action) { add(parts[1], actionRow(action)); });
-        offset += actions.length;
-        more.hidden = actions.length < TIMELINE_PAGE;
+        shown += actions.length;
+        cursor = obj(page).nextCursor || null;
+        more.hidden = !cursor;   // v1 says when there is no older page left
         more.disabled = false;
-        if (!offset) parts[0].replaceWith(el("div", "ai-empty", "Nothing recorded for this instance yet."));
+        if (!shown) parts[0].replaceWith(el("div", "ai-empty", "Nothing recorded for this instance yet."));
       }).catch(function (error) { failed(target, error); });
     }
     more.addEventListener("click", load);
     add(target, add(el("div", "table-scroll"), parts[0]), more);
     load();
   }
+  /** How many sub-agents are read at once for one instance page. */
+  var SUB_AGENT_READS = 4;
+  /* Each of *ids* read with *read*, at most SUB_AGENT_READS at once, in order; one that fails is null. WHY: a session
+   * can start many sub-agents, and one read that failed used to fail its whole page. */
+  function readEach(ids, read) {
+    var results = new Array(ids.length), next = 0;
+    function worker() {
+      if (next >= ids.length) return Promise.resolve();
+      var index = next++;
+      return read(ids[index]).then(function (found) { results[index] = found; }, function () { results[index] = null; }).then(worker);
+    }
+    var workers = [];
+    for (var i = 0; i < Math.min(SUB_AGENT_READS, ids.length); i++) workers.push(worker());
+    return Promise.all(workers).then(function () { return results; });
+  }
+  /* The instance with *id* and each of its sub-agents (v1 carries their ids), as instanceRow's rows:
+   * [row, subRows, how many sub-agents could not be read]. */
+  function instanceWithSubAgents(id) {
+    return V.agents().then(function (api) {
+      return api.sessions.get(id).then(function (instance) {
+        instance = obj(instance);
+        return readEach(list(instance.sub_agents).map(str), function (sub) { return api.sessions.get(sub); }).then(function (subs) {
+          var found = subs.filter(Boolean);
+          return [V.asRow(instance), found.map(function (sub) { return V.asRow(obj(sub)); }), subs.length - found.length];
+        });
+      });
+    });
+  }
   pages.instance = function (params, target, setTitle) {
-    V.getJSON("/api/agent-instances/detail?key=" + encodeURIComponent(str(params.get("key"))) + "&limit=1").then(function (found) {
-      var row = obj(obj(found).instance), grid = el("div", "wev-facts");
+    instanceWithSubAgents(str(params.get("key"))).then(function (found) {
+      var row = found[0], subs = found[1], unread = found[2], grid = el("div", "wev-facts");
       target.replaceChildren();   // the loading note goes
       setTitle(row.kind === "sub-agent" ? "Sub-agent" : "Session", str(row.agent));
       fact(grid, "Status", [str(row.status), row.waiting_for ? "waiting for " + row.waiting_for : "", row.end_reason ? "ended: " + row.end_reason : ""].filter(Boolean).join(" · "));
       fact(grid, "Protection", str(row.protection_label));
       fact(grid, "Counts", [["checked", "checked"], ["refused", "refused"], ["flagged", "flagged"], ["too_late", "too late"], ["prompts", "prompts"]]
         .map(function (pair) { return (Number(row[pair[0]]) || 0) + " " + pair[1]; }).join(" · "));
-      fact(grid, "Project", [str(row.folder), str(row.cwd)].filter(Boolean).join(" — "), true);
+      fact(grid, "Project", [str(row.project), str(row.cwd)].filter(Boolean).join(" — "), true);
       fact(grid, "Model", str(row.model));
       fact(grid, "Launched", str(row.launch));
       fact(grid, "Type", [str(row.type), str(row.task)].filter(Boolean).join(" — "));
@@ -90,20 +133,20 @@
       fact(grid, "Root", str(row.root_note));
       add(target, add(section("This instance"), grid));
       if (row.parent) add(target, add(section("Started by"), link(V.href("instance", { key: row.parent }), "Its session")));
-      var subs = list(row.sub_agents);
-      if (subs.length) {
-        var holder = section("Sub-agents (" + subs.length + ")");
+      if (subs.length || unread) {
+        var holder = section("Sub-agents (" + (subs.length + unread) + ")");
         subs.forEach(function (sub) { add(holder, V.instanceRow(sub, 0)); });
+        if (unread) add(holder, el("div", "ai-head-note", unread + (unread === 1 ? " sub-agent" : " sub-agents") + " could not be read."));
         add(target, holder);
       }
       var steps = section("Timeline — oldest first");
       add(steps, el("div", "ai-head-note", "A too-late row is an action Blackbox decided to stop whose answer came after the agent's time limit: it ran."));
       add(target, steps);
-      timeline(str(row.key), steps);
+      timeline(str(row.id), steps);
     }).catch(function (error) { failed(target, error); });
   };
 
-  // ---------- the history: filters on the server, paged with next_before ----------
+  // ---------- the history: filters on the server, paged with v1's next cursor ----------
   function day(text, end) {
     var parsed = text ? new Date(text + "T00:00:00") : null;
     return parsed && !isNaN(parsed) ? Math.floor(parsed.getTime() / 1000) + (end ? DAY_SECONDS - 1 : 0) : 0;
@@ -141,25 +184,30 @@
   }
   pages.history = function (params, target, setTitle) {
     setTitle("History", "Agents");
-    var query = new URLSearchParams();
-    ["agent", "project", "kind", "outcome"].forEach(function (name) { if (params.get(name)) query.set(name, params.get(name)); });
-    if (day(params.get("from"), false)) query.set("since", String(day(params.get("from"), false)));
-    if (day(params.get("to"), true)) query.set("until", String(day(params.get("to"), true)));
-    query.set("limit", String(HISTORY_PAGE));
+    // Absent filters stay undefined: the client leaves them out, and the engine's defaults (kind "session") apply.
+    var filters = { state: "ended", limit: HISTORY_PAGE };
+    ["agent", "project", "kind", "outcome"].forEach(function (name) { if (params.get(name)) filters[name] = params.get(name); });
+    if (day(params.get("from"), false)) filters.since = day(params.get("from"), false);
+    if (day(params.get("to"), true)) filters.until = day(params.get("to"), true);
     var rows = el("div", "ai-body"), more = el("button", "ai-more", "Show older");
     more.type = "button"; more.hidden = true;
-    var before = "", drawn = false;
+    var cursor = null, drawn = false;
     function load() {
       more.disabled = true;
-      V.getJSON("/api/agent-instances/history?" + query.toString() + (before ? "&before=" + encodeURIComponent(before) : "")).then(function (page) {
-        page = obj(page);
-        if (!drawn) { drawn = true; target.replaceChildren(historyForm(params, obj(page.facets)), rows, more); }
-        list(page.instances).forEach(function (row) {
-          add(rows, add(V.instanceRow(row, 0), el("div", "ai-last", "Ended " + when(obj(row).ended) + (obj(row).folder ? " · " + obj(row).folder : ""))));
+      V.agents().then(function (api) {
+        var page = api.sessions.list(Object.assign({}, filters, { cursor: cursor }));
+        // The filters' choices come with the first page, as they did (one kind's agents and projects).
+        return Promise.all([page, drawn ? null : api.sessions.facets({ kind: filters.kind || "session" })]);
+      }).then(function (answers) {
+        var page = obj(answers[0]);
+        if (!drawn) { drawn = true; target.replaceChildren(historyForm(params, obj(answers[1])), rows, more); }
+        list(page.items).forEach(function (raw) {
+          var row = V.asRow(obj(raw));
+          add(rows, add(V.instanceRow(row, 0), el("div", "ai-last", "Ended " + when(row.ended) + (row.project ? " · " + row.project : ""))));
         });
         if (!rows.childNodes.length) add(rows, el("div", "ai-empty", "No ended instance matches these filters."));
-        before = page.more ? str(page.next_before) : "";
-        more.hidden = !page.more;
+        cursor = page.nextCursor || null;
+        more.hidden = !cursor;
         more.disabled = false;
       }).catch(function (error) { failed(target, error); });
     }

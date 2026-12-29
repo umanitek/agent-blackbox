@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.plugins._blackbox_installer_shell import functions_with_callees
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INSTALL_SH = REPO_ROOT / "scripts" / "blackbox-install.sh"
 
@@ -93,9 +95,8 @@ def test_the_rollback_puts_the_saved_copy_back_whole_while_the_new_one_is_in_use
     home, dest, _busy = stuck
     saved = tmp_path / "saved"
     _plugin(saved, "before")
-    function = re.search(r"^rollback_put_back\(\) \{.*?^\}", INSTALL_SH.read_text(encoding="utf-8"), re.DOTALL | re.MULTILINE)
-    assert function, "the rollback's put-back"
-    script = f"warn() {{ printf '%s\\n' \"$*\" >&2; }}\n{function.group(0)}\nrollback_put_back \"$1\" \"$2\"\n"
+    functions = functions_with_callees(INSTALL_SH.read_text(encoding="utf-8"), ["rollback_put_back"], provided=["warn"])
+    script = f"warn() {{ printf '%s\\n' \"$*\" >&2; }}\n{functions}\nrollback_put_back \"$1\" \"$2\"\n"
     done = subprocess.run(["/bin/bash", "-c", script, "bash", str(dest), str(saved / "plugins" / "blackbox")],
                           capture_output=True, text=True, timeout=60, check=False)
     assert done.returncode == 0, done.stderr

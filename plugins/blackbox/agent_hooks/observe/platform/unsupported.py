@@ -29,6 +29,11 @@ def process_ancestry(pid: int, limit: int) -> list[tuple[int, int, float, str]] 
     return None   # cannot be asked this way: callers read the whole process list
 
 
+def process_started(_pid: int) -> int | None:
+    """Not answered on this system: None (a record without a start: the hook runner then checks only the pid)."""
+    return None
+
+
 def process_cwd(pid: int) -> str:
     return ""
 
@@ -73,3 +78,8 @@ def responsible_pid(pid: int) -> int:
 def agent_scope(pid: int) -> str:
     """Not supported here (LES-160)."""
     return f"not-supported: no agent sandbox scope on {sys.platform}"
+
+
+def package_preload(_pid: int, _name: str, _value: str) -> bool:
+    """Not answered on this system: False, so the preload still refuses pairing (LES-160)."""
+    return False

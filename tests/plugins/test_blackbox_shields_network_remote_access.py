@@ -19,10 +19,12 @@ import time
 
 import pytest
 
+from plugins.blackbox.kernel import system_helper
 from plugins.blackbox.shields.network import mode as network_mode
 from plugins.blackbox.shields.shield_api import ShieldApiError
-from plugins.blackbox.shields.network import api
+from plugins.blackbox.shields.network import api, notices as network_notices
 from plugins.blackbox.shields.network.monitor import remote_access
+from plugins.blackbox.shields.network.monitor.platform import linux, macos, unsupported
 from plugins.blackbox.shields.network.monitor.remote_access import catalog, names, records
 from plugins.blackbox.shields.network.protect import enforcement, enforcer_status, remote_lock
 from plugins.blackbox.shields.network.respond import sessions
@@ -131,6 +133,26 @@ def test_an_unblocked_address_is_blocked_again_only_for_new_failures():
     assert [b["ip"] for b in remote_lock.settings(later)["blocked"]] == ["203.0.113.9"], "five new failures block it again"
 
 
+def test_a_block_that_ended_comes_back_only_for_new_failures():
+    """BB-232: a block shorter than the counting window ended while the failures behind it were still inside the window,
+    so the next check blocked the address again with no new failed login."""
+    remote_lock.update({"brute_force": {"enabled": True, "failures": 5, "window_minutes": 10, "block_minutes": 5}})
+    enforcement.record_report(_report(_remote(events=[_failed("203.0.113.9", NOW - i) for i in range(5)])), now=NOW)
+    assert [b["ip"] for b in remote_lock.settings(NOW)["blocked"]] == ["203.0.113.9"]
+    ended = NOW + 5 * 60 + 1
+    assert remote_lock.check_failures(ended) == [] and remote_lock.settings(ended)["blocked"] == [], "it ended"
+    enforcement.record_report(_report(_remote(events=[_failed("203.0.113.9", ended + i) for i in range(4)])), now=ended + 4)
+    assert remote_lock.settings(ended + 4)["blocked"] == [], "four new ones are not five"
+    enforcement.record_report(_report(_remote(events=[_failed("203.0.113.9", ended + 5)])), now=ended + 5)
+    assert [b["ip"] for b in remote_lock.settings(ended + 5)["blocked"]] == ["203.0.113.9"], "the fifth new one blocks it again"
+
+
+def test_a_flood_of_addresses_can_not_grow_the_stored_state_without_end():
+    many = {f"2001:db8::{i:x}": NOW - i for i in range(1, remote_lock.MAX_BLOCKED + 50)}
+    kept = remote_lock._prune({"blocked": [], "end": [], "forgiven": many}, NOW)["forgiven"]
+    assert len(kept) == remote_lock.MAX_BLOCKED and "2001:db8::1" in kept, "the newest are kept"
+
+
 def test_the_gateway_is_never_auto_blocked_and_the_person_is_told(monkeypatch):
     """E2E S4 (bb-e2e-1121): behind NAT every failed login comes from the router's address;
     auto-blocking it would cut off every remote connection. It is reported, never blocked."""
@@ -180,6 +202,22 @@ def test_blocks_validate_expire_and_unblock():
     assert remote_lock.plan_part(True, NOW)["block"] == []
 
 
+
+def test_blocking_an_address_again_never_shortens_its_block():
+    """Review (1.10 whole-branch, security 7): a 5-minute block by hand replaced a 7-day automatic block of the same
+    address, a weakening with no hold. A re-block keeps the later expiry, and the reason that goes with it; only
+    unblock (the person's own control) ends a block early."""
+    week = 7 * 24 * 60
+    remote_lock.block("203.0.113.9", week, "5 failed logins", now=NOW)
+    shown = remote_lock.block("203.0.113.9", 5, now=NOW + 60)
+    assert remote_lock.plan_part(True, NOW + 3600)["block"] == ["203.0.113.9"], "still blocked after the 5 minutes"
+    [entry] = shown["blocked"]
+    assert (entry["until"], entry["reason"]) == (NOW + week * 60, "5 failed logins")
+    # A longer re-block lengthens it.
+    remote_lock.block("203.0.113.9", week, now=NOW + 3600)
+    [entry] = remote_lock.settings(NOW + 3600)["blocked"]
+    assert entry["until"] == NOW + 3600 + week * 60
+
 # ------------------------------------------------------------------ the plan: lock and undo
 
 
@@ -202,7 +240,34 @@ def test_the_remote_part_is_all_off_while_the_shield_is_off_and_the_lock_undoes(
 # ------------------------------------------------------------------ ending a session
 
 
-def test_only_a_live_session_with_its_own_process_can_be_ended_once():
+@pytest.fixture
+def ends_sessions(monkeypatch):
+    """A system whose helper ends sessions (macOS), whichever one runs the test."""
+    monkeypatch.setattr(remote_lock, "ENDABLE", macos.ENDABLE_SESSIONS)
+
+
+def test_where_the_helper_ends_no_session_the_request_is_refused_not_answered_as_done(monkeypatch):
+    """BB-237: on Linux the request was queued and answered as applied while the session went on."""
+    monkeypatch.setattr(remote_lock, "ENDABLE", linux.ENDABLE_SESSIONS)
+    with pytest.raises(ShieldApiError) as refused:
+        remote_lock.request_end(SESSION, now=NOW)
+    assert refused.value.status == 409 and "block its address" in str(refused.value).lower()
+    assert remote_lock.plan_part(True, NOW)["end"] == []
+
+
+def test_the_remote_read_says_which_sessions_this_system_lists_and_ends(monkeypatch):
+    monkeypatch.setattr(remote_lock, "ENDABLE", linux.ENDABLE_SESSIONS)
+    monkeypatch.setattr(remote_access, "LISTED", linux.LISTED_SESSIONS)
+    view = api.remote(None, {})
+    assert (view["listed_kinds"], view["endable_kinds"]) == (["ssh"], [])
+
+
+def test_every_kind_a_system_names_is_one_the_report_knows():
+    for system in (macos, linux, unsupported):
+        assert set(system.ENDABLE_SESSIONS) <= set(system.LISTED_SESSIONS) <= set(records.HOWS)
+
+
+def test_only_a_live_session_with_its_own_process_can_be_ended_once(ends_sessions):
     with pytest.raises(ShieldApiError) as gone:
         sessions.end_session({"session_id": SESSION["id"]})
     assert gone.value.status == 404
@@ -217,7 +282,7 @@ def test_only_a_live_session_with_its_own_process_can_be_ended_once():
     assert remote_lock.plan_part(True, NOW + remote_lock.END_EXPIRES_SECONDS + 1)["end"] == [], "a request expires"
 
 
-def test_a_session_named_after_launchd_is_refused_before_it_is_queued():
+def test_a_session_named_after_launchd_is_refused_before_it_is_queued(ends_sessions):
     """E2E B5 (bb-e2e-1121): an SSH session attributed to launchd (pid 1) answered "requested", and
     the helper — which never ends pid 1 — silently refused. It is refused in the window now."""
     for pid in (0, 1):
@@ -246,9 +311,9 @@ def test_remote_control_apps_and_tunnels_are_recognised_by_the_program():
 
 
 def test_tailscale_status_names_each_machine():
-    names_by_ip = names.parse_tailscale('{"Self": {"HostName": "Amos Mac 64", "TailscaleIPs": ["100.64.0.9"]},'
+    names_by_ip = names.parse_tailscale('{"Self": {"HostName": "Alex Mac 64", "TailscaleIPs": ["100.64.0.9"]},'
                                         ' "Peer": {"k": {"HostName": "Main Mac", "TailscaleIPs": ["100.101.102.103", "fd7a::1"]}}}')
-    assert names_by_ip == {"100.64.0.9": "Amos Mac 64", "100.101.102.103": "Main Mac", "fd7a::1": "Main Mac"}
+    assert names_by_ip == {"100.64.0.9": "Alex Mac 64", "100.101.102.103": "Main Mac", "fd7a::1": "Main Mac"}
     assert names.parse_tailscale("not json") == {}
 
 
@@ -312,6 +377,38 @@ def test_the_status_says_remote_access_is_locked_only_while_the_helper_reports_i
     assert enforcer_status.summary(now=stale)["remote_lock_active"] is False, "a helper that stopped reporting is not a lock"
 
 
+def _lock_read(monkeypatch, *, reported_ago=0.0, installed=True, active=False, error=None):
+    """The remote read with the lock saved, after a helper report made *reported_ago* seconds ago (None: never)."""
+    monkeypatch.setattr(system_helper, "installed", lambda: installed)
+    remote_lock.update({"lock": True})
+    if reported_ago is not None:
+        part = {**_remote(sessions=()), "lock_active": active}
+        results = {"remote_lock": {"applied": active, "error": error}}
+        enforcement.record_report(_report(part, protections=results), now=time.time() - reported_ago)
+    view = api.remote(None, {})
+    return view["lock"], view["lock_active"], view["lock_error"]
+
+
+def test_the_remote_read_says_the_lock_is_in_force_only_from_a_fresh_report(monkeypatch):
+    """BB-375 (LES-166): saved is not in force; a helper that went quiet leaves its last answer behind, never "locked"."""
+    assert _lock_read(monkeypatch, active=True) == (True, True, "")
+    saved, active, why = _lock_read(monkeypatch, active=True, reported_ago=records.STALE_AFTER_SECONDS + 5)
+    assert (saved, active) == (True, False) and "not reporting" in why
+
+
+def test_the_remote_read_says_why_a_saved_lock_is_not_in_force(monkeypatch):
+    assert _lock_read(monkeypatch) == (True, False, ""), "the helper has not taken it yet: no failure to name"
+    assert _lock_read(monkeypatch, error="nft is missing") == (True, False, "nft is missing")
+    assert "not installed" in _lock_read(monkeypatch, installed=False)[2]
+    remote_lock.update({"lock": False})
+    assert api.remote(None, {})["lock_error"] == "", "no lock is wanted: nothing failed"
+
+
+def test_a_helper_that_never_reported_has_not_locked_anything(monkeypatch):
+    saved, active, why = _lock_read(monkeypatch, reported_ago=None)
+    assert (saved, active) == (True, False) and "not reporting" in why
+
+
 def test_a_macos_system_program_is_never_taken_for_a_remote_control_app():
     """E2E 2026-11-21: Apple's Spotlight helper .../CoreParsec.framework/parsecd showed as "Parsec"."""
     found = catalog.detect([
@@ -339,3 +436,107 @@ def test_the_page_reads_auto_block_as_in_force_exactly_while_failures_are_blocke
     assert shown["in_force"] is blocked, f"switch {switch}, SSH access {level}"
     assert shown["because"] == ("switch" if switch else "ssh-access" if blocked else "")
     assert api.remote(None, {})["brute_force"]["enabled"] is switch, "the switch itself still reads as set"
+
+
+def test_the_owner_can_not_block_the_organisations_server_a_freeze_keeps_reachable(monkeypatch):
+    """LES-212, decided for the manual block too: an owner's block of an address inside the organisation's server (what
+    a freeze keeps reachable, and what can release it) is refused with nothing stored, as the automatic block never
+    blocks it; any other address is blocked as before."""
+    from plugins.blackbox.shields.network import ssh_access
+    monkeypatch.setattr(ssh_access, "organisation_reachable", lambda now=None: ["198.51.100.0/24"])
+    with pytest.raises(ShieldApiError) as refused:
+        sessions.block_address({"ip": "198.51.100.7"})
+    assert "organisation" in str(refused.value) and remote_lock.settings()["blocked"] == []
+    assert [row["ip"] for row in sessions.block_address({"ip": "203.0.113.9"})["blocked"]] == ["203.0.113.9"]
+
+
+#: The spellings of an organisation address an IPv6 network carries (the review of the manual block): IPv4-mapped in
+#: three forms, the old IPv4-compatible form, and NAT64's well-known prefix (on a NAT64 network the organisation's
+#: traffic really comes from 64:ff9b::<its address>).
+CARRIED = ("::ffff:198.51.100.7", "::FFFF:C633:6407", "0:0:0:0:0:ffff:c633:6407", "::198.51.100.7", "64:ff9b::198.51.100.7")
+
+
+@pytest.mark.parametrize("spelling", CARRIED)
+def test_no_ipv6_spelling_of_the_organisations_server_can_be_blocked_by_hand(monkeypatch, spelling):
+    from plugins.blackbox.shields.network import ssh_access
+    monkeypatch.setattr(ssh_access, "organisation_reachable", lambda now=None: ["198.51.100.0/24"])
+    with pytest.raises(ShieldApiError):
+        sessions.block_address({"ip": spelling})
+    assert remote_lock.settings()["blocked"] == []
+
+
+@pytest.mark.parametrize("spelling", CARRIED)
+def test_failed_logins_from_an_ipv6_spelling_of_the_organisations_server_are_never_auto_blocked(monkeypatch, spelling):
+    from plugins.blackbox.shields.network import ssh_access
+    monkeypatch.setattr(ssh_access, "organisation_reachable", lambda now=None: ["198.51.100.0/24"])
+    enforcement.record_report(_report(_remote(events=[_failed(spelling, NOW - i) for i in range(6)])), now=NOW)
+    remote_lock.update({"brute_force": {"enabled": True, "failures": 3}})
+    assert remote_lock.check_failures(now=NOW) == [] and remote_lock.settings(NOW)["blocked"] == []
+
+
+# ------------------------------------------------------------------ a connection is not a login (BB-428)
+
+SSHD = [{"pid": 814, "name": "sshd-session", "path": "/usr/libexec/sshd-session"}, {"pid": 815, "name": "sshd-auth", "path": "/usr/libexec/sshd-auth"}]
+WAITING = {**SESSION, "user": "", "method": "", "fingerprint": "", "processes": SSHD}
+
+
+def _news(kind="remote-session-new", session=WAITING, ts=NOW):
+    return {"kind": kind, "ts": int(ts), "session_id": session["id"], "reason": "closed" if kind.endswith("ended") else "",
+            **{key: session[key] for key in ("how", "method", "user", "remote_ip", "remote_port")}}
+
+
+def _told():
+    return [(alert["kind"], alert["severity"], alert["text"]) for alert in remote_access.alerts()]
+
+
+LOGIN = ("remote-session-new", "high", "Someone logged in over SSH as admin from 192.168.64.1 with a key.")
+CONNECTED = ("remote-connection-new", "info", "Something connected to SSH from 192.168.64.1 and has not signed in.")
+
+
+@pytest.fixture
+def on_a_mac(monkeypatch):
+    monkeypatch.setattr(remote_access.platform, "NEWS_BEFORE_SIGN_IN", macos.NEWS_BEFORE_SIGN_IN)
+
+
+def test_a_connection_nobody_signs_in_on_is_not_a_login(on_a_mac):
+    """Live on a Mac: a bare connection to port 22, held open for 5 seconds, raised a HIGH "Someone logged in over SSH"."""
+    enforcement.record_report(_report(_remote(sessions=[WAITING], events=[_news()])), now=NOW)
+    assert _told() == [CONNECTED]
+    enforcement.record_report(_report(_remote(sessions=[], events=[_news("remote-session-ended", ts=NOW + 9)])), now=NOW + 9)
+    assert _told() == [("remote-connection-ended", "info", "The SSH connection from 192.168.64.1 closed; nobody signed in."), CONNECTED]
+    notices = {alert.kind: alert.category for alert in network_notices.shield_alerts()}
+    assert notices == {"remote-connection-new": "lifecycle", "remote-connection-ended": "lifecycle"}, "no notice unless asked for"
+
+
+def test_a_slow_sign_in_is_reported_once_as_the_login_it_is(on_a_mac):
+    """A person who types a password takes longer than the helper waits, and the helper announces a connection only once."""
+    enforcement.record_report(_report(_remote(sessions=[WAITING], events=[_news()])), now=NOW)
+    for later in (20, 50):
+        enforcement.record_report(_report(_remote(sessions=[SESSION])), now=NOW + later)
+    assert _told() == [LOGIN, CONNECTED]
+    enforcement.record_report(_report(_remote(sessions=[], events=[_news("remote-session-ended", SESSION, NOW + 60)])), now=NOW + 60)
+    assert _told() == [("remote-session-ended", "info", "The SSH session from 192.168.64.1 ended."), LOGIN, CONNECTED]
+
+
+def test_a_slow_sign_in_that_ended_before_the_next_report_is_still_reported(on_a_mac):
+    enforcement.record_report(_report(_remote(sessions=[WAITING], events=[_news()])), now=NOW)
+    enforcement.record_report(_report(_remote(sessions=[], events=[_news("remote-session-ended", SESSION, NOW + 9)])), now=NOW + 9)
+    assert [told[0] for told in _told()] == ["remote-session-ended", "remote-session-new", "remote-connection-new"]
+    assert LOGIN in _told()
+
+
+@pytest.mark.parametrize("session, sentence", [
+    (SESSION, LOGIN[2]),   # signed in between the announcement and the report
+    ({**WAITING, "processes": [*SSHD, {"pid": 816, "name": "sh", "path": "/bin/sh"}]}, "Someone logged in over SSH from 192.168.64.1."),
+    ({**WAITING, "id": "screen-sharing-812-192.168.64.1-52344", "how": "screen-sharing"}, "Someone logged in over Screen Sharing from 192.168.64.1."),
+])
+def test_a_login_the_helper_could_not_name_is_never_called_a_bare_connection(on_a_mac, session, sentence):
+    """A program running under sshd proves a sign-in when the login line was not read (root's has no name either)."""
+    enforcement.record_report(_report(_remote(sessions=[session], events=[_news(session={**session, "user": "", "method": ""})])), now=NOW)
+    assert _told() == [("remote-session-new", "high", sentence)]
+
+
+def test_where_the_helper_reads_logins_every_new_session_stays_one(monkeypatch):
+    monkeypatch.setattr(remote_access.platform, "NEWS_BEFORE_SIGN_IN", linux.NEWS_BEFORE_SIGN_IN)
+    enforcement.record_report(_report(_remote(sessions=[WAITING], events=[_news()])), now=NOW)
+    assert _told() == [("remote-session-new", "high", "Someone logged in over SSH from 192.168.64.1.")]

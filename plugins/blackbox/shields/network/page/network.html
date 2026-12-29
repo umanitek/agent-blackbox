@@ -64,8 +64,8 @@
 <body>
 <main>
   <div><div class="mono muted" id="version">Network Shield</div><h1>Network Shield</h1>
-    <p class="muted">See what every app and AI agent talks to, stop the malicious ones, and keep AI agents to
-      the hosts you allow.</p></div>
+    <p class="muted">See what every app and AI agent talks to, stop the malicious ones, and refuse an
+      agent's tool call that names a host you haven't allowed.</p></div>
   <section class="card">
     <h2>System status</h2>
     <div id="system" class="muted">Switch Network Shield on to see this machine's system status.</div>
@@ -78,6 +78,7 @@
     <div id="ssh-freeze" class="note"></div>
     <div id="ssh-level" class="buttons"></div>
     <div id="ssh-status" class="muted note">Reading SSH access…</div>
+    <div id="ssh-note" class="alert"></div>
     <h2>Keys that can log in</h2>
     <div id="ssh-keys" class="muted"></div>
     <div id="ssh-unread"></div>
@@ -88,12 +89,18 @@
   </section>
   <section class="card" id="public-lists">
     <h2>Public lists</h2>
+    <div id="lists-note" class="alert"></div>
     <div id="lists" class="muted">Reading the lists…</div>
   </section>
   <section class="card" id="remote">
     <h2>Remote access</h2>
     <div id="remote-status" class="muted note">Reading remote access…</div>
+    <div id="remote-note" class="alert"></div>
     <div id="remote-controls" class="buttons"></div>
+    <h2>Open sessions into this machine</h2>
+    <p class="muted">Tailscale's own SSH server is not covered: its sessions may not be listed, and neither the lock nor a blocked
+      address may stop them. Turn it off in Tailscale.</p>
+    <div id="remote-sessions" class="muted"></div>
     <h2>Blocked addresses</h2>
     <div id="remote-blocked" class="muted"></div>
     <h2>Failed logins</h2>
@@ -107,8 +114,10 @@
   <section class="card">
     <h2>Works here, with Blackbox alone</h2>
     <ul>
-      <li><b>Agent network lockdown</b> — an AI agent's tool call that would reach a host you have not allowed is refused.</li>
-      <li><b>Your block list</b> — names and addresses you never want an agent to reach.</li>
+      <li><b>Agent network lockdown</b> — in Block mode, an AI agent's tool call that names a host you haven't allowed is refused.
+        It does not stop a script or program that builds the address itself, or reads the site's name from somewhere else, such as a file.</li>
+      <li><b>Your block list</b> — in Block mode, a tool call that names a host on it is refused, with the same limit. DNS Shield, while on, also
+        refuses its names for every app that uses this machine's DNS settings; the Threat Firewall, while on, its addresses.</li>
     </ul>
   </section>
   <section class="card">
@@ -123,6 +132,7 @@
     <div id="tested" class="muted">Reading the attack table…</div>
   </section>
 </main>
+<script src="/v1-loader.js"></script>
 <script src="/approvals.js"></script>
 <script>
   // Every value from a file is put on the page as text, never as markup.
@@ -147,8 +157,12 @@
       host.appendChild(line);
     });
   }
-  // Live reads: the shield's own endpoints (409 while it is off: the note stays).
-  var API = "../../api/shields/network-shield/api/";   // relative: the page never assumes where it is mounted
+  // Live reads and every change: the engine's v1 API (`/v1-client.js`, the Network Shield page's own routes), the
+  // records the SDK serves. Each change is judged by Network Shield's own rule of what turns protection down: a
+  // weakening one answers 428 and approvals.js asks the person, then sends the same request again. Freezing tightens,
+  // so it applies at once, always at the trusted level (the person can lift it).
+  // Through the page's one loader (/v1-loader.js): loaded on first use and kept, loaded again after a failed load.
+  function v1(call) { return window.blackboxV1().then(call); }
   function size(n) { n = Number(n) || 0; var u = ["B", "KB", "MB", "GB", "TB"], i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; }
   function gauge(label, value, percent) {
     var g = el("div", "gauge"); g.appendChild(el("span", "mono muted", label)); g.appendChild(el("b", null, value));
@@ -156,24 +170,23 @@
     return g;
   }
   function readSystem() {
-    getJSON(API + "system").then(function (s) {
+    v1(function (bb) { return bb.shields.network.system(); }).then(function (s) {
       var host = document.getElementById("system"); host.textContent = ""; host.className = "gauges";
-      var cpu = s.cpu || {}, mem = s.memory || {};
-      host.appendChild(gauge("CPU", Math.round(cpu.percent || 0) + "%", cpu.percent));
-      host.appendChild(gauge("Memory", Math.round(mem.percent || 0) + "%", mem.percent));
+      host.appendChild(gauge("CPU", Math.round(s.cpu_percent || 0) + "%", s.cpu_percent));
+      host.appendChild(gauge("Memory", Math.round(s.memory_percent || 0) + "%", s.memory_percent));
       (s.disks || []).slice(0, 2).forEach(function (d) { host.appendChild(gauge("Disk " + String(d.mount || ""), Math.round(d.percent || 0) + "%", d.percent)); });
       host.appendChild(gauge("Uptime", Math.round((s.uptime_seconds || 0) / 3600) + " h", null));
     }).catch(function () {});
   }
   function readConnections() {
-    getJSON(API + "connections").then(function (r) {
+    v1(function (bb) { return bb.shields.network.traffic(); }).then(function (r) {
       document.getElementById("rates").textContent = "Download " + size(r.rate_in) + "/s · Upload " + size(r.rate_out) + "/s · This machine only " +
-        size((r.local_rate_in || 0) + (r.local_rate_out || 0)) + "/s · " + (r.processes || []).length + " apps online";
+        size((r.local_rate_in || 0) + (r.local_rate_out || 0)) + "/s · " + (r.apps || []).length + " apps online";
       var host = document.getElementById("connections"); host.textContent = ""; host.className = "";
       var table = el("table"), head = el("tr");
       ["App", "Address", "Direction", ""].forEach(function (h) { head.appendChild(el("th", "mono muted", h)); });
       table.appendChild(head);
-      (r.processes || []).forEach(function (p) {
+      (r.apps || []).forEach(function (p) {
         (p.connections || []).filter(function (c) { return !c.local; }).slice(0, 4).forEach(function (c) {
           var row = el("tr");
           row.appendChild(el("td", null, String(p.agent ? p.name + " · " + p.agent : p.name)));
@@ -186,38 +199,33 @@
       host.appendChild(table);
     }).catch(function () {});
   }
-  // SSH access: read always (it is not switched off with the shield); every change through the
-  // shield's writes, which hold a weakening change for the person (approvals.js answers the 428).
-  function post(name, body, statusId) {
-    return fetch("../../api/session", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (session) {
-      return fetch(API + name, { method: "POST", headers: { "Content-Type": "application/json", "X-Blackbox-Token": (session && session.token) || "" },
-                                 body: JSON.stringify(body) });
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (answer) {
-        if (!r.ok) document.getElementById(statusId || "ssh-status").textContent = String(answer.detail || answer.error || ("Refused (" + r.status + ")"));
-        readSsh(); readRemote();
-      });
-    });
+  // One change: its v1 call, then the views read again. *noteId* says how it went: the engine's own words for a refusal,
+  // else *done*. WHY a line of its own: the reads that follow redraw the status lines, and a refusal there was never seen.
+  function change(call, noteId, done) {
+    var note = document.getElementById(noteId || "ssh-note");
+    return v1(call).then(function () { note.textContent = done || ""; }, function (error) {
+      note.textContent = String((error && error.message) || "Not changed.");
+    }).then(function () { readSsh(); readRemote(); });
   }
   function button(text, action, on) { var b = el("button", on ? "on" : null, text); b.addEventListener("click", action); return b; }
   function when(ts) { return ts ? new Date(Number(ts) * 1000).toLocaleString() : ""; }
   function renderFreeze(f) {
     var host = document.getElementById("ssh-freeze"); host.textContent = "";
-    if (!f || !f.frozen) { host.appendChild(button("Freeze this machine", function () { post("freeze", { level: "trusted" }); })); return; }
+    if (!f || !f.frozen) { host.appendChild(button("Freeze this machine", function () { change(function (bb) { return bb.shields.network.freeze.start(); }); })); return; }
     host.appendChild(el("div", "alert", "Frozen since " + when(f.since) + " — " + String(f.reason || "") + (f.organisation ? " · by " + String(f.organisation) : "")));
-    if (!f.in_effect) host.appendChild(el("div", "alert", "The freeze is not confirmed in effect on this machine."));
-    if (f.level === "trusted") { host.appendChild(button("Unfreeze", function () { post("unfreeze", { by: "local" }); })); return; }
+    if (!f.in_effect) host.appendChild(el("div", "alert", String(f.detail || "The freeze is not confirmed in effect on this machine.")));
+    if (f.level === "trusted") { host.appendChild(button("Unfreeze", function () { change(function (bb) { return bb.shields.network.freeze.lift(); }); })); return; }
     host.appendChild(el("div", "muted", "Only your organisation can lift this freeze, or its release code:"));
     var code = el("input"); code.placeholder = "Release code";
     var row = el("div", "buttons"); row.appendChild(code);
-    row.appendChild(button("Unfreeze with code", function () { post("unfreeze", { by: "code", release_code: code.value }); }));
+    row.appendChild(button("Unfreeze with code", function () { change(function (bb) { return bb.shields.network.freeze.lift({ releaseCode: code.value }); }); }));
     host.appendChild(row);
   }
   function renderKeys(view) {
     var host = document.getElementById("ssh-keys"); host.textContent = "";
-    var keys = (view.inventory || {}).keys || [], local = {};
-    (view.local || []).forEach(function (e) { local[e.fingerprint] = true; });
-    if (!(view.inventory || {}).complete) host.appendChild(el("div", "alert", "Not every key could be read: " + String((view.inventory || {}).reason || "")));
+    var keys = view.keys || [], own = {};
+    (view.own_approvals || []).forEach(function (fingerprint) { own[fingerprint] = true; });
+    if (!view.keys_complete) host.appendChild(el("div", "alert", "Not every key could be read: " + String(view.keys_reason || "")));
     if (!keys.length) { host.appendChild(el("div", "muted", "No key in any account's authorized-keys file.")); }
     keys.forEach(function (k) {
       var line = el("div", "row"), left = el("div");
@@ -226,9 +234,9 @@
       line.appendChild(left);
       var right = el("div", "buttons");
       right.appendChild(el("span", "tag " + (k.approved ? "" : "blocked"), k.approved ? "approved" : "not approved"));
-      if (!k.approved && !k.cert_authority) right.appendChild(button("Approve", function () { post("ssh-key-approve", { fingerprint: k.fingerprint, users: [k.user] }); }));
-      if (local[k.fingerprint]) right.appendChild(button("Unapprove", function () { post("ssh-key-unapprove", { fingerprint: k.fingerprint }); }));
-      right.appendChild(button("Remove from " + String(k.user), function () { post("ssh-key-remove", { user: k.user, fingerprint: k.fingerprint }); }));
+      if (!k.approved && !k.cert_authority) right.appendChild(button("Approve", function () { change(function (bb) { return bb.shields.network.ssh.approve(k.fingerprint, { users: [k.user] }); }); }));
+      if (own[k.fingerprint]) right.appendChild(button("Unapprove", function () { change(function (bb) { return bb.shields.network.ssh.unapprove(k.fingerprint); }); }));
+      right.appendChild(button("Remove from " + String(k.user), function () { change(function (bb) { return bb.shields.network.ssh.remove(k.user, k.fingerprint); }); }));
       line.appendChild(right); host.appendChild(line);
     });
   }
@@ -239,21 +247,21 @@
     (view.unreadable || []).forEach(function (row) {
       var line = el("div", "row");
       line.appendChild(el("span", null, "Not in force · " + String(row.shown) + " · " + String(row.why)));
-      line.appendChild(button("Remove", function () { post("ssh-settings", { remove_unreadable: [String(row.text)] }); }));
+      line.appendChild(button("Remove", function () { change(function (bb) { return bb.shields.network.ssh.set({ removeUnreadable: [String(row.text)] }); }); }));
       host.appendChild(line);
     });
   }
   // Each public list: its names, or why it has none; a refused download beside a good copy can be accepted
   // (a list that really shrank) — that waits for the person (approvals.js), as fewer names is less protection.
   function readLists() {
-    getJSON(API + "lists").then(function (lists) {
+    v1(function (bb) { return bb.shields.network.lists(); }).then(function (page) {
       var host = document.getElementById("lists"); host.textContent = "";
-      (lists || []).forEach(function (l) {
+      (page.items || []).forEach(function (l) {
         var line = el("div", "row");
         line.appendChild(el("span", l.names && !l.refused ? null : "alert", !l.names ? String(l.name) + " — " + String(l.problem) + ": it blocks nothing"
           : l.refused ? String(l.name) + " — using the copy from " + String(l.copy_date) + " (" + l.names + " names); the newest was not taken: " + String(l.refused)
           : String(l.name) + " — " + l.names + " names"));
-        if (l.names && l.refused) line.appendChild(button("Accept the new size", function () { post("list-accept-size", { list: l.id }, "lists").then(readLists); }));
+        if (l.names && l.refused) line.appendChild(button("Accept the new size", function () { change(function (bb) { return bb.shields.network.acceptListSize(l.id); }, "lists-note").then(readLists); }));
         host.appendChild(line);
       });
       if (!host.children.length) host.textContent = "No public list is available.";
@@ -261,7 +269,7 @@
   }
   function renderSessions(view) {
     var host = document.getElementById("ssh-sessions"); host.textContent = "";
-    var list = view.sessions || [];
+    var list = view.logins || [];
     if (!list.length) { host.textContent = "No SSH session now."; return; }
     list.forEach(function (s) {
       var line = el("div", "row");
@@ -271,11 +279,11 @@
     });
   }
   function readSsh() {
-    getJSON(API + "ssh-access").then(function (view) {
+    v1(function (bb) { return bb.shields.network.ssh.get(); }).then(function (view) {
       renderFreeze(view.freeze);
       var levels = document.getElementById("ssh-level"); levels.textContent = "";
       (view.levels || []).forEach(function (level) {
-        levels.appendChild(button(level.charAt(0).toUpperCase() + level.slice(1), function () { post("ssh-settings", { level: level }); }, level === view.level));
+        levels.appendChild(button(level.charAt(0).toUpperCase() + level.slice(1), function () { change(function (bb) { return bb.shields.network.ssh.set({ level: level }); }); }, level === view.level));
       });
       var c = view.control || {}, status = [];
       if (view.organisation) status.push("Your organisation (" + String(view.organisation.name) + ") sets at least " + String(view.organisation.level || "flag") + ".");
@@ -286,30 +294,61 @@
       document.getElementById("ssh-status").textContent = status.join(" ");
       renderKeys(view); renderSessions(view); renderUnread(view);
       var events = document.getElementById("ssh-events"); events.textContent = "";
-      (view.events || []).slice(0, 8).forEach(function (e) { events.appendChild(el("div", "row", when(e.ts) + " · " + String(e.text || e.kind))); });
+      (view.recent || []).slice(0, 8).forEach(function (e) { events.appendChild(el("div", "row", when(e.at) + " · " + String(e.text || e.kind))); });
     }).catch(function () { document.getElementById("ssh-status").textContent = "SSH access could not be read."; });
   }
   // Remote access: open exactly while its protections are in force (Network Shield on, or SSH access
   // strict/maximum — remote_lock.in_force); "Auto-block" shows what is in force, not only its switch
   // (BB-026). Unblocking and switching off wait for the person (approvals.js answers the 428).
-  function remotePost(name, body) { return post(name, body, "remote-status"); }
+  function remoteChange(call, done) { return change(call, "remote-note", done); }
+  // The engine says which kinds of session the helper lists and can end on this system (listed_kinds, endable_kinds; it
+  // ends none on Linux). Any other is stopped by blocking its address, which silences what is already open but does not
+  // close it: the words after a block never say that it did.
+  var BLOCK_MINUTES = 24 * 60;
+  var BLOCKED = "Blocked for 24 hours: nothing more from this address gets in, its open sessions included. Such a session may stay listed until it times out.";
+  function renderRemoteSessions(r) {
+    var host = document.getElementById("remote-sessions"); host.textContent = "";
+    if (!r.watching) { host.textContent = "The open sessions could not be read: the helper is not reporting."; return; }
+    var all = r.listed_kinds.indexOf("screen-sharing") >= 0;
+    if (!(r.sessions || []).length) host.appendChild(el("div", null, all ? "No remote session is open." : "No SSH session is open."));
+    if (!all) host.appendChild(el("div", null, "Only SSH sessions are listed here. An open screen-sharing session (VNC, RDP and the like) stays open and is not shown: end it in its own program."));
+    r.sessions.forEach(function (s) {
+      var line = el("div", "row"), who = s.who || {}, name = who.tailscale_name || who.host;
+      line.appendChild(el("span", null, [s.how_label || s.how, "from " + s.remote_ip + (name ? " (" + name + ")" : ""), s.user, "since " + when(s.started)].filter(Boolean).join(" · ")));
+      line.appendChild(r.endable_kinds.indexOf(s.how) >= 0
+        ? button("End session", function () { remoteChange(function (bb) { return bb.shields.network.remote.endSession(s.id); }, "Asked the helper to end the session: it closes within seconds."); })
+        : button("Block this address for 24 hours", function () { remoteChange(function (bb) { return bb.shields.network.remote.block(s.remote_ip, { minutes: BLOCK_MINUTES }); }, BLOCKED); }));
+      host.appendChild(line);
+    });
+  }
+  // "Locked" only while the lock is saved AND the helper reports its rules in force (LES-166, BB-375): the saved switch
+  // alone said so while another machine could still connect.
+  function lockWords(r) {
+    if (r.lock && r.lock_active) return "Remote access is locked: new connections from other machines are refused, except SSH from the addresses you allow in SSH lockdown. Sessions already open stay open: stop them below.";
+    if (r.lock && r.lock_error) return "Could not lock remote access: " + String(r.lock_error) + ". Other machines may still be able to connect.";
+    if (r.lock) return "Locking remote access… It is not in force yet: other machines can still connect.";
+    if (r.lock_active) return "Unlocking remote access… New connections are still refused.";
+    return "Remote access is not locked.";
+  }
   function renderRemote(r) {
     var bf = r.brute_force || {}, auto = r.auto_block || {}, status = [];
-    status.push(r.lock ? "Remote access is locked: only this machine can reach its remote-access ports." : "Remote access is not locked.");
+    status.push(lockWords(r));
     status.push(auto.in_force
       ? "Auto-block is ON" + (auto.because === "ssh-access" ? " (SSH access is strict or maximum)" : "") + ": " + bf.failures + " failed logins within " + bf.window_minutes + " min block the address for " + bf.block_minutes + " min."
       : "Auto-block is off: failed logins are only recorded.");
     if (!r.watching) status.push("The helper is not reporting: logins are not being watched now.");
-    document.getElementById("remote-status").textContent = status.join(" ");
+    var line = document.getElementById("remote-status");
+    line.textContent = status.join(" "); line.className = r.lock && !r.lock_active ? "alert note" : "muted note";
+    renderRemoteSessions(r);
     var controls = document.getElementById("remote-controls"); controls.textContent = "";
-    controls.appendChild(button(r.lock ? "Unlock remote access" : "Lock remote access", function () { remotePost("remote-settings", { lock: !r.lock }); }, r.lock));
-    if (auto.because !== "ssh-access") controls.appendChild(button(bf.enabled ? "Switch auto-block off" : "Switch auto-block on", function () { remotePost("remote-settings", { brute_force: { enabled: !bf.enabled } }); }, bf.enabled));
+    controls.appendChild(button(r.lock ? "Unlock remote access" : "Lock remote access", function () { remoteChange(function (bb) { return bb.shields.network.remote.set({ lock: !r.lock }); }); }, r.lock && r.lock_active));
+    if (auto.because !== "ssh-access") controls.appendChild(button(bf.enabled ? "Switch auto-block off" : "Switch auto-block on", function () { remoteChange(function (bb) { return bb.shields.network.remote.set({ autoBlock: !bf.enabled }); }); }, bf.enabled));
     var blocked = document.getElementById("remote-blocked"); blocked.textContent = "";
     if (!(r.blocked || []).length) blocked.textContent = "No address is blocked.";
     (r.blocked || []).forEach(function (b) {
       var line = el("div", "row");
       line.appendChild(el("span", null, String(b.ip) + " · " + String(b.reason || "") + " · until " + when(b.until)));
-      line.appendChild(button("Unblock", function () { remotePost("unblock-address", { ip: b.ip }); }));
+      line.appendChild(button("Unblock", function () { remoteChange(function (bb) { return bb.shields.network.remote.unblock(b.ip); }); }));
       blocked.appendChild(line);
     });
     var failed = document.getElementById("remote-failed"); failed.textContent = "";
@@ -319,19 +358,15 @@
     });
   }
   function readRemote() {
-    fetch(API + "remote-access", { cache: "no-store" }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (answer) {
-        if (r.ok) return renderRemote(answer);
-        ["remote-controls", "remote-blocked", "remote-failed"].forEach(function (id) { document.getElementById(id).textContent = ""; });
-        document.getElementById("remote-status").textContent = String(answer.detail || answer.error || "Remote access could not be read.");
-      });
-    }).catch(function () { document.getElementById("remote-status").textContent = "Remote access could not be read."; });
+    v1(function (bb) { return bb.shields.network.remote.get(); }).then(renderRemote).catch(function (error) {
+      ["remote-controls", "remote-sessions", "remote-blocked", "remote-failed"].forEach(function (id) { document.getElementById(id).textContent = ""; });
+      document.getElementById("remote-status").textContent = String((error && error.message) || "Remote access could not be read.");
+    });
   }
-  // The data routes answer 409 while the shield is off: ask them only once it is on (each 409 was a console error).
+  // The live reads answer an error while the shield is off: ask them only once it is on (each was a console error).
   function whenOn(start) {
-    fetch("../../api/shields", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (cards) {
-      var me = (cards || []).filter(function (card) { return card.shield_id === "network-shield"; })[0];
-      if (me && me.mode && me.mode.enabled === false) {
+    v1(function (bb) { return bb.shields.get("network-shield"); }).then(function (me) {
+      if (me && me.enabled === false) {
         document.getElementById("system").textContent = "Switch Network Shield on to see this machine's network.";
         return setTimeout(function () { whenOn(start); }, 10000);
       }

@@ -45,7 +45,7 @@ for (const vp of viewports) {
   }, label);
   const sectionText = async (id) => page.evaluate((id) => {
     const el = document.getElementById(id);
-    return el ? (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 400) : null;
+    return el ? (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 4000) : null;
   }, id);
   const cellSqueeze = async () => page.evaluate(() => {
     // In the phone card mode (rows laid out as a grid) a track collapsing under an

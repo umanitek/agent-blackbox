@@ -14,7 +14,7 @@ Usage::
 
     should_pause(free, total)      # True below the floor
     may_resume(free, total)        # True at the floor + the margin
-    write(free, total); reason(); clear()
+    write(free, total); reason(); since(); clear()
 """
 
 from __future__ import annotations
@@ -84,6 +84,21 @@ def reason(home: Optional[Path] = None) -> str:
         return "the disk holding its store was nearly full"
 
 
+def since(home: Optional[Path] = None) -> float:
+    """When the node was paused (0.0: it is not). A mark that can not be read is a pause all the same, as in
+    :func:`reason`: then when the mark was written."""
+    if not reason(home):
+        return 0.0
+    path = mark_path(home)
+    try:
+        return float(json.loads(read_small_text(str(path), 4096, nofollow=True) or "{}")["since"])
+    except (ValueError, TypeError, KeyError):
+        try:
+            return os.lstat(path).st_mtime
+        except OSError:   # cleared since
+            return 0.0
+
+
 def alarms(why: str) -> list[tuple[str, str, str]]:
     """Health's ``(class, message, what to do)`` while paused (*why*: :func:`reason`)."""
     return [("action", f"the threat-graph node is paused to protect the disk ({why}): checks against the graph are off",
@@ -91,4 +106,4 @@ def alarms(why: str) -> list[tuple[str, str, str]]:
 
 
 __all__ = ["FLOOR_MIN_BYTES", "FLOOR_SHARE", "HINT", "MARK_NAME", "RESUME_MARGIN_BYTES", "alarms", "clear", "floor_bytes",
-           "mark_path", "may_resume", "reason", "should_pause", "write"]
+           "mark_path", "may_resume", "reason", "should_pause", "since", "write"]

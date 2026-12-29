@@ -133,6 +133,18 @@ class FreezeState:
     in_effect: bool
 
 
+@dataclass(frozen=True)
+class FreezeParts:
+    """What a freeze does now, part by part (LES-166): a freeze that pauses the agents while the network stays open
+    must never read as one yes. *network*: ``in_effect`` (measured), ``not_supported`` (this system can not close its
+    network), ``waiting`` (the helper has not taken it yet), ``unconfirmed`` (no helper reports), ``failed`` (the
+    helper tried), "" when not frozen. *detail*: the same in plain words, for the person."""
+
+    agents_paused: bool
+    network: Literal["", "in_effect", "not_supported", "waiting", "unconfirmed", "failed"]
+    detail: str
+
+
 NOT_FROZEN = FreezeState(frozen=False, freeze_id="", level="trusted", by="local", reason="", trigger="", since=0.0,
                          auto_release_at=0.0, organisation="", in_effect=False)
 

@@ -28,7 +28,8 @@ from plugins.blackbox import audit
 from plugins.blackbox import ruleset as ruleset_mod
 from plugins.blackbox.agent_hooks import tracking
 from plugins.blackbox.agent_hooks.observe import platform as observe_platform
-from plugins.blackbox.agent_hooks.protect import events, judge_here, runner, spool
+from plugins.blackbox.agent_hooks.protect import events, judge_here, late_calls, runner, spool
+from plugins.blackbox.agent_hooks.protect.spool import waiting
 from plugins.blackbox.guard import background as guard_background
 from plugins.blackbox.guard import hooks as guard_hooks
 from plugins.blackbox.guard import reporting as guard_reporting
@@ -58,6 +59,9 @@ def machine(tmp_path, monkeypatch):
     monkeypatch.setattr(guard_reporting, "_report_and_audit", lambda *a, **k: None)
     monkeypatch.setattr(judge_here, "JOURNAL_SOCKET", str(tmp_path / "no-journal"))
     events._answered.clear()
+    late_calls.reset()
+    waiting.reset()
+    monkeypatch.setattr(waiting, "WAIT_SECONDS", 0.0)   # no question comes later: that wait is test_blackbox_refusal_recorded_once's
     return tmp_path
 
 
@@ -201,7 +205,7 @@ def test_a_call_refused_because_it_could_not_be_checked_in_time_is_spooled_and_r
     for package in (plugin / "agent_hooks", plugin / "agent_hooks" / "protect"):
         (package / "__init__.py").write_text("", encoding="utf-8")
     (plugin / "agent_hooks" / "protect" / "events.py").write_text(STUCK_EVENTS, encoding="utf-8")
-    script = Path(agent_hooks._runner())
+    script = Path(agent_hooks.install_runner())
     (script.parent / judge_here.JUDGE_HERE_FILE).write_text(json.dumps(
         {"plugin": str(plugin), "blackbox_home": str(machine / "bb"), judge_here.SPOOL_KEY: str(spool.folder())}), encoding="utf-8")
     done = subprocess.run([sys.executable, str(script), "claude-code", "pre_tool", DOWN], input=json.dumps(INSTALL),

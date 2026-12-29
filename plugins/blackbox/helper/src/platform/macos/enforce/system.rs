@@ -40,7 +40,7 @@ pub fn parse_dns_servers(text: &str) -> Vec<String> {
 /// Points every enabled service at the Shield and returns what each had before ([`point_with`]).
 pub fn point_dns_at_shield(already: &SavedDns) -> Pointed {
     let pointed = point_with(already, |args| run(NETWORKSETUP, args));
-    flush_dns_caches();
+    let _ = flush_dns_caches();   // a failure: old answers expire on their own
     pointed
 }
 
@@ -83,11 +83,10 @@ pub fn point_with(already: &SavedDns, mut networksetup: impl FnMut(&[&str]) -> R
 /// (KI-649): the directory-service cache, and mDNSResponder (which re-reads its servers on HUP).
 pub const FLUSH_COMMANDS: [(&str, &[&str]); 2] = [("/usr/bin/dscacheutil", &["-flushcache"]), ("/usr/bin/killall", &["-HUP", "mDNSResponder"])];
 
-/// Runs [`FLUSH_COMMANDS`]; a failure only means old answers expire on their own.
-fn flush_dns_caches() {
-    for (program, args) in FLUSH_COMMANDS {
-        let _ = run(program, args);
-    }
+/// Runs every one of [`FLUSH_COMMANDS`] and answers what failed: old answers then expire on their own.
+pub fn flush_dns_caches() -> Result<(), String> {
+    let errors: Vec<String> = FLUSH_COMMANDS.iter().filter_map(|(program, args)| run(program, args).err()).collect();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
 /// Puts back what [`point_dns_at_shield`] saved. Errors are collected, never stop the rest.
@@ -104,7 +103,7 @@ pub fn restore_dns(saved: &BTreeMap<String, Vec<String>>) -> Vec<String> {
             errors.push(error);
         }
     }
-    flush_dns_caches();
+    let _ = flush_dns_caches();   // a failure: old answers expire on their own
     errors
 }
 

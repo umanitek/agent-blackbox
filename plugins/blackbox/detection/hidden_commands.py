@@ -42,12 +42,13 @@ Pure and deterministic; reads no files.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from itertools import islice
 
 from .paths.shell_scripts import MAX_DECODED_CHARS, _INTERPRETERS, _decode_bytes, _resolved, _unescape
 from .command_line import quoted, valued_commands
 from .command_line.lexer import unresolved
-from .paths.shell_words import _SEPARATORS, _words
+from .paths.shell_words import _SEPARATORS, _words, outside_single_quotes
 from ..kernel.linear_search import AnyOf, Chain
 
 #: The most ``$(`` that nothing closes (each is read to the end of the command): past it the command, which no shell
@@ -92,16 +93,17 @@ def _quoted(text: str) -> str:
     lands inside double quotes, ``cat "$(…)"``), else single-quoted."""
     if re.fullmatch(r"[\w@%+=:,./~-]+", text):
         return text
-    return "'" + text.replace("'", "'\\''") + "'"
+    return quoted.one_line_word(text)   # never a raw newline: every check reads line by line (BB-168)
 
 
 def _substitutions(command: str) -> list[tuple[int, int, str]]:
     """``(start, end, inner)`` for each ``$(…)`` (parentheses balanced, quotes respected) and each
-    backtick pair in *command*, outermost first. Raises ValueError past :data:`MAX_UNCLOSED`."""
+    backtick pair in *command*, outermost first, never in single quotes (:func:`.paths.shell_words.outside_single_quotes`:
+    the shell runs neither there; BB-168). Raises ValueError past :data:`MAX_UNCLOSED`."""
     found: list[tuple[int, int, str]] = []
-    index, length, unclosed = 0, len(command), 0
+    index, length, unclosed, code = 0, len(command), 0, outside_single_quotes(command)
     while index < length and len(found) < MAX_HIDDEN:
-        if command.startswith("$(", index) and not command.startswith("$((", index):
+        if code.startswith("$(", index) and not code.startswith("$((", index):
             depth, position, quote = 1, index + 2, ""
             while position < length and depth:
                 char = command[position]
@@ -121,8 +123,8 @@ def _substitutions(command: str) -> list[tuple[int, int, str]]:
                 found.append((index, position, command[index + 2:position - 1]))
                 index = position
                 continue
-        elif command[index] == "`":
-            close = command.find("`", index + 1)
+        elif code[index] == "`":
+            close = code.find("`", index + 1)
             if close > index:
                 found.append((index, close + 1, command[index + 1:close]))
                 index = close + 1
@@ -195,8 +197,31 @@ def _shell_decodes(command: str) -> list[str]:
 
 #: A program started from an argv list in code: Python's ``subprocess.run([…])`` / ``Popen([…])`` /
 #: ``os.execv(p, […])``, and node's ``spawn('x', […])`` / ``execFile`` (the program first, then its list).
-_ARGV_LIST = re.compile(r"""\b(?:run|call|check_call|check_output|Popen|getoutput|exec[lv]p?e?|spawn[lv]p?e?)\s*\(\s*\[(?P<items>[^\]]{1,2000})\]""")
-_NODE_SPAWN = re.compile(r"""\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?P<first>(['"`])(?:\\.|(?!\2)[^\\]){1,256}\2)\s*,\s*\[(?P<items>[^\]]{0,2000})\]""")
+#: Each is a call's head up to its list's ``[``; :func:`_argv_lists` finds where the list ends.
+_ARGV_LIST = re.compile(r"""\b(?:run|call|check_call|check_output|Popen|getoutput|exec[lv]p?e?|spawn[lv]p?e?)\s*\(\s*\[""")
+_NODE_SPAWN = re.compile(r"""\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*(?P<first>(['"`])(?:\\.|(?!\2)[^\\]){1,256}\2)\s*,\s*\[""")
+_LONGEST_LIST = 2000
+_HEADS = ((_ARGV_LIST, 1), (_NODE_SPAWN, 0))   # (head, fewest characters in its list)
+
+
+def _argv_lists(code: str) -> list[tuple[re.Match[str], str]]:
+    """(the head, its list's text) for every argv list in *code*: what ``head[^\\]]{fewest,2000}\\]`` finds.
+
+    WHY the end is looked up: as one expression the list was read again from every head, so ``spawn('x',[``
+    repeated with no ``]`` cost the square of the text; each ``]`` is found once, and taken by bisection."""
+    closes = [at for at, char in enumerate(code) if char == "]"]
+    found = []
+    for head, fewest in _HEADS:
+        match = head.search(code)
+        while match:
+            after = bisect_left(closes, match.end())
+            close = closes[after] if after < len(closes) else -1
+            if fewest <= close - match.end() <= _LONGEST_LIST:
+                found.append((match, code[match.end():close]))
+                match = head.search(code, close + 1)
+            else:
+                match = head.search(code, match.start() + 1)
+    return found
 
 
 def _argv_commands(code: str) -> list[str]:
@@ -204,8 +229,8 @@ def _argv_commands(code: str) -> list[str]:
     'tab', 'c.txt'])`` wrote a cron job; *code* is read after :func:`_resolved` joined its literals):
     each literal item a word, any other item a ``_`` placeholder."""
     out = []
-    for match in list(_ARGV_LIST.finditer(code)) + list(_NODE_SPAWN.finditer(code)):
-        items = ([match.group("first")] if "first" in match.re.groupindex else []) + match.group("items").split(",")
+    for match, listed in _argv_lists(code):
+        items = ([match.group("first")] if "first" in match.re.groupindex else []) + listed.split(",")
         words = []
         for item in items:
             literal = _ONE_LITERAL.fullmatch(item.strip())
@@ -229,9 +254,9 @@ def code_commands(code: str, interpreter: str = "", argv: tuple[str, ...] = ()) 
             out.append(value)
     resolved = _resolved(interpreter, code, argv)
     for text in (code, resolved) if resolved != code else (code,):
-        for literal in islice(quoted.literals(text, MAX_LITERAL_CHARS), MAX_LITERALS):
+        for literal in islice(quoted.code_literals(text, MAX_LITERAL_CHARS, interpreter), MAX_LITERALS):
             if literal.strip():
-                out.append(_unescape(literal) or literal)
+                out.append(quoted.as_command(_unescape(literal) or literal, text, interpreter))
     return out + _argv_commands(resolved)
 
 

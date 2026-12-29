@@ -254,14 +254,14 @@ def wait_for_runtime(
 def machine_sizing(args: list[str]) -> str | None:
     """The answer to a sizing command for this machine, or None for another command: ``heap
     [<default-mb>]`` (the V8 heap), ``sync-slots`` ("<inflight> <queue>"), ``memory-cap``
-    ("<high-mb> <max-mb>", or "" when the node runs uncapped)."""
+    ("<max-mb>", or "" when the node runs uncapped)."""
     if len(args) in (1, 2) and args[0] == "heap":
         return str(resolve_dkg_heap_mb(int(args[1]) if len(args) == 2 else 8192))
     if args == ["sync-slots"]:
         return " ".join(map(str, sync_slots()))
     if args == ["memory-cap"]:
         cap = memory_cap()
-        return f"{cap.high_mb} {cap.max_mb}" if cap else ""
+        return str(cap) if cap else ""
     return None
 
 

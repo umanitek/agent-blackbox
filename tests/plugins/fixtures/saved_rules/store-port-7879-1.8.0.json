@@ -1,0 +1,68 @@
+{
+ "synced_at": 1798521474.604995,
+ "refresh_due_at": 0.0,
+ "context_graph_id": "0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm",
+ "injection": [],
+ "escalation": [],
+ "dependency": {},
+ "fileaccess": [],
+ "skill": [],
+ "ioc": {},
+ "graph_threats": [],
+ "community": {},
+ "community_paused": false,
+ "community_fingerprint": "",
+ "community_empty_since": 0.0,
+ "kill_list": {},
+ "kill_list_refused": "",
+ "curator_manifest_state": "",
+ "curator_legacy_assets_hash": null,
+ "curator_read_unavailable": false,
+ "community_read_unavailable": false,
+ "verified_scope": {
+  "context_graph_id": "0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm",
+  "store_url": "http://127.0.0.1:7879/query",
+  "assertion_graphs": [
+   "did:dkg:context-graph:0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm/_verifiable_memory/0x37b1fdfd134e2b17583bcbdd3034f91504cd9c70/17",
+   "did:dkg:context-graph:0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm/_verifiable_memory/0x37b1fdfd134e2b17583bcbdd3034f91504cd9c70/212"
+  ],
+  "suppressed_subjects": [],
+  "revoked_identifiers": [],
+  "package_aliases": {
+   "npm:avnjs": [
+    "AVNjs"
+   ]
+  },
+  "verified_counts": {
+   "dependency": 4,
+   "ioc": 2,
+   "dependency:npm": 4
+  },
+  "fallback": "off",
+  "asset_facts": {
+   "did:dkg:context-graph:0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm/_verifiable_memory/0x37b1fdfd134e2b17583bcbdd3034f91504cd9c70/17": {
+    "counts": {
+     "dependency": 2,
+     "ioc": 1,
+     "dependency:npm": 2
+    },
+    "aliases": {}
+   },
+   "did:dkg:context-graph:0x37b1Fdfd134e2b17583bCBdD3034F91504cD9C70/agent-blackbox-vm/_verifiable_memory/0x37b1fdfd134e2b17583bcbdd3034f91504cd9c70/212": {
+    "counts": {
+     "dependency": 2,
+     "ioc": 1,
+     "dependency:npm": 2
+    },
+    "aliases": {
+     "npm:avnjs": [
+      "AVNjs"
+     ]
+    }
+   }
+  },
+  "legacy_refused": "",
+  "built_at": 1798521474.604983
+ },
+ "curator_revoked": []
+}

@@ -1,6 +1,6 @@
 """The operating-system seam of ``blackbox uninstall``: what only the system's own tools can remove
 — a Keychain item, a preferences domain (macOS), systemd lingering the installer turned on (Linux),
-the folder the installer put on the user PATH (Windows) — one module per OS (per-OS structure, Amos
+the folder the installer put on the user PATH (Windows) — one module per OS (per-OS structure, product decision
 2026-11-21): ``macos.py``, ``linux.py``, ``windows.py``, ``unsupported.py`` elsewhere; each module
 answers the whole contract, False for what its system does not have. Only this machine's module is
 imported or copied (``kernel.os_layout``).

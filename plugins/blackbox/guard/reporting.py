@@ -199,14 +199,15 @@ def _why_blocked(findings: list[detection.Finding]) -> str:
     return " and ".join(parts) if parts else "it matched a Blackbox rule"
 
 
-def blackbox_block_message(findings: list[detection.Finding], what: str = "tool") -> str:
+def blackbox_block_message(findings: list[detection.Finding], what: str = "tool", held_back: bool = True) -> str:
     """Human-readable block message summarizing the blocking findings. *what*: what was refused
-    (:data:`BLOCKED_WHAT` key — a tool call by default, or the kind of text checked).
+    (:data:`BLOCKED_WHAT` key — a tool call by default, or the kind of text checked). *held_back* False:
+    the agent sees the text all the same, so the message warns and never says blocked (BB-184).
 
     WHY the last line names the PERSON (E2E 2026-11-21): it used to say "switch Blackbox to audit
     mode", and the agent reads this text too — it invited the agent to ask for protection to be
     turned down. A false positive is for the person to review in Blackbox."""
-    lines = [f"Blackbox blocked {BLOCKED_WHAT.get(what, BLOCKED_WHAT['tool'])} — {_why_blocked(findings)}:", ""]
+    lines = [f"Blackbox {'blocked' if held_back else 'warns about'} {BLOCKED_WHAT.get(what, BLOCKED_WHAT['tool'])} — {_why_blocked(findings)}:", ""]
     for f in findings:
         lines.append(f"- [{f.severity.upper()}] {f.category}: {f.title} ({f.identifier})")
         if f.advice:

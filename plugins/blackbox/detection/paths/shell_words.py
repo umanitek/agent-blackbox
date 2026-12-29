@@ -21,12 +21,13 @@ Pure and deterministic; reads no files.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 from dataclasses import dataclass
 
 from ..command_line import heredocs, parameters
-from ..command_line.lexer import split_words
+from ..command_line.lexer import _Lexer, _Unbalanced, split_words
 
 #: The words that end one simple command: the list operators, pipes, redirects and a subshell's brackets.
 SEPARATORS = _SEPARATORS = frozenset({";", "&&", "||", "|", "&", ">", ">>", "<", "|&", "(", ")"})
@@ -77,6 +78,30 @@ def home_as_tilde(path: str) -> str:
 _home_as_tilde = home_as_tilde
 
 
+def outside_single_quotes(command: str) -> str:
+    """*command* with each stretch the ONE lexer reads as ``'…'`` or ``$'…'`` (quotes included) blanked to spaces, the
+    same length: where a ``$(…)`` or backtick there can not run. WHY the lexer's (security review of eeb9d8c12a): a second
+    quote reader hid commands bash runs (an escaped quote in double quotes, an apostrophe in a comment). Where it can not
+    tell — a quote nothing closes, or a heredoc, whose unquoted body runs ``$(…)`` whatever its quotes — *command* comes
+    back as is, and every ``$(`` counts (LES-238)."""
+    return _blanked(command)
+
+
+@functools.lru_cache(maxsize=8)
+def _blanked(command: str) -> str:
+    lexer = _Lexer(command)
+    try:
+        words = lexer.run()
+    except _Unbalanced:
+        return command
+    if "<<" in words:
+        return command
+    out = list(command)
+    for start, end in lexer.literal_spans:
+        out[start:end] = " " * (end - start)
+    return "".join(out)
+
+
 def words(command: str) -> list[str]:
     """The shell words of *command* (a fresh list; see :mod:`..command_line.lexer`). Several checks split
     the same command of one call, so the last few splits are remembered."""
@@ -89,6 +114,29 @@ _split = split_words
 
 def _looks_like_path(word: str) -> bool:
     return "/" in word or "\\" in word or word.startswith(("~", ".", "$HOME", "%")) or "." in word
+
+
+#: Commands whose first operand is a pattern, a program or a command's name, never a file ...
+_PATTERN_FIRST = frozenset({"grep", "egrep", "fgrep", "ugrep", "sed", "awk", "gawk", "jq", "type"})
+#: ... unless an option already gave it (``grep -e PATTERN FILE``, ``sed -ne p FILE``, ``awk -f PROGRAM FILE``).
+_PATTERN_GIVEN = re.compile(r"-[A-Za-z]*[ef]|--(regexp|expression|file(?!s)|from-file)")
+_PROGRAM_GIVEN = re.compile(r"-[A-Za-z]*f|--from-file")   # jq's own: its ``-e`` is the exit status
+#: An option whose value is the next word (``grep -A 3``, ``awk -F :``); not one that already holds ``-e`` or ``-f``.
+_VALUE_NEXT = {name: re.compile(r"-(?:(?![efABCm])[A-Za-z])*[ABCm]") for name in ("grep", "egrep", "fgrep", "ugrep")} | {
+    name: re.compile(r"-[Fv]") for name in ("awk", "gawk")}
+
+
+def _plain_names(name: str, arguments: list[str]) -> set[int]:
+    """The positions in *arguments* of command *name* whose plain word (``notes``) can name a file in the folder the
+    call runs in. A word that starts with a wildcard is left out: the shell's ``*`` never names a project's ``.env``,
+    so ``wc -l *`` there is ordinary work."""
+    ends = arguments.index("--") if "--" in arguments else len(arguments)   # after it no word is an option
+    takes_next, given = _VALUE_NEXT.get(name), _PROGRAM_GIVEN if name == "jq" else _PATTERN_GIVEN
+    operands = [at for at, word in enumerate(arguments) if at > ends or not (word.startswith("-") or (
+        takes_next and at and takes_next.fullmatch(arguments[at - 1])))]
+    if name in _PATTERN_FIRST and not any(given.match(word) for word in arguments[:ends]):
+        operands = operands[1:]
+    return {at for at in operands if arguments[at] and not arguments[at].startswith(("*", "?"))}
 
 
 def _segment_end(words: list[str], start: int) -> int:

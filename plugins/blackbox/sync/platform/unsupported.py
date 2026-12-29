@@ -7,10 +7,16 @@ from pathlib import Path
 from typing import Optional
 
 from ...kernel.config import BlackboxConfig
-from .model import NodeService
+from .model import NodeDefinition, NodeService
 
 
 def registered(_cfg: BlackboxConfig, _home: Path) -> Optional[NodeService]:
+    return None
+
+
+def definitions(_home: Path) -> Optional[tuple[NodeDefinition, ...]]:
+    """Not supported here: no service definition this module can read, so the answer is None ("can not tell"),
+    never () ("there is none")."""
     return None
 
 
@@ -29,4 +35,4 @@ def cgroup_kills(_folder: str) -> Optional[int]:
     return None
 
 
-__all__ = ["cgroup_kills", "memory_kills", "registered", "service_for_unit"]
+__all__ = ["cgroup_kills", "definitions", "memory_kills", "registered", "service_for_unit"]

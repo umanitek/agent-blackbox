@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Callable, Generic, Hashable, Iterator, TypeVar
 
 from ...kernel import action_context, addons as guarded_extra, agent_hosts, config, constants, path_spelling, persistence_places, protected_defaults, shell_path, system_helper
-from ..command_line.globs import overlaps
+from ..command_line import globs, unread
 from .shell_words import _home_as_tilde
 
 #: The plugin folder this code runs from: an installed copy, or a source checkout.
@@ -52,7 +52,7 @@ _IN_PIECES = re.compile(
     r"|\.openclaw[\w-]*\b[^\n]{0,40}?openclaw\.json|ai\.umanitek\.blackbox|integrations\W{1,6}openclaw", re.IGNORECASE)
 #: Text that spells a place something starts from, in pieces (``Path.home() / '.ssh' / 'authorized_keys'``).
 _STARTS_IN_PIECES = re.compile(
-    r"\.ssh\b[^\n]{0,60}?(?:authorized_keys|\benvironment\b|['\"/]rc\b)|Launch(?:Agents|Daemons)\b|com\.apple\.loginitems"
+    r"\.ssh\b[^\n]{0,60}?(?:authorized_keys|\benvironment\b|['\"/](?:rc|config(?:\.d)?)\b|\.pub\b)|Launch(?:Agents|Daemons)\b|com\.apple\.loginitems"
     r"|backgroundtaskmanagement", re.IGNORECASE)
 #: Text that spells an agent's hooks-off switch file in pieces (``Path(".claude") / "settings.json"``).
 _HOOKS_IN_PIECES = re.compile("|".join(
@@ -75,7 +75,8 @@ def judging(scope: str) -> Iterator[None]:
     *scope* (:data:`OWN`, :data:`STARTS`, :data:`SHELL`, :data:`PROGRAMS`, :data:`ROOT`, :data:`HOOKS`, :data:`FLAGGED` or :data:`CREDENTIALS`)."""
     token = _SCOPE.set(scope)
     try:
-        yield
+        with persistence_places.one_snapshot():   # one judgement, one reading of the disk (BB-147)
+            yield
     finally:
         _SCOPE.reset(token)
 
@@ -85,6 +86,8 @@ def scope() -> str:
     return _SCOPE.get()
 
 
+#: Decorates a reader of the places: worked out once per place set and arguments in one judgement (BB-259).
+once_a_judgement = unread.once_a_judgement(scope)
 Value = TypeVar("Value")
 #: How long a reading of the machine (the places, the real files, the ports) is kept.
 _KEEP_SECONDS = 5.0
@@ -93,7 +96,8 @@ _KEEP_SECONDS = 5.0
 class Kept(Generic[Value]):
     """A value worked out from the machine, kept for a few seconds per key (one lock): reading folders and
     the config for each word of a call cost milliseconds. ``Kept(read).get(key)`` calls ``read()`` at most
-    once per :data:`_KEEP_SECONDS` while *key* stays the same."""
+    once per :data:`_KEEP_SECONDS` while *key* stays the same. For OWN and the config readings; the place sets built from
+    the persistence places use :class:`Stamped`, which has no time window."""
 
     def __init__(self, read: Callable[[], Value]) -> None:
         self._read = read
@@ -114,6 +118,20 @@ class Kept(Generic[Value]):
         own config) saves the read :meth:`get` would make."""
         with self._lock:
             self._value, self._key, self._until = value, key, time.monotonic() + _KEEP_SECONDS
+
+
+class Stamped(Generic[Value]):
+    """A place reading kept with no time window (BB-147): with the record of what it read from the disk
+    (``kernel.persistence_places.Consulted`` — the hooks' places' own record, every folder a wildcard place
+    was expanded in), worked out again the moment one changed, checked once per judgement
+    (``persistence_places.one_snapshot``). ``Stamped(read).get(key)``; *read* takes the record to fill."""
+
+    def __init__(self, read: Callable[[persistence_places.Consulted], Value]) -> None:
+        self._read = read
+        self._kept: persistence_places.KeptReading[Value] = persistence_places.KeptReading()
+
+    def get(self, key: Hashable) -> Value:
+        return self._kept.get(key, self._read)
 
 
 #: What of an install root (the checkout an install loads or copies from) is Blackbox's own: its
@@ -160,17 +178,17 @@ def _current() -> tuple[tuple[str, ...], tuple[str, ...], re.Pattern[str]]:
     return _PLACES[_SCOPE.get()].get(_machine())
 
 
-def _starts_places() -> tuple[str, ...]:
-    places = persistence_places.hook_places(os.path.expanduser("~"))
+def _starts_places(seen: persistence_places.Consulted) -> tuple[str, ...]:
+    places = persistence_places.hook_places(os.path.expanduser("~"), seen=seen)
     return tuple(place for place in places.starts if place not in places.shell)
 
 
-def _shell_places() -> tuple[str, ...]:
-    return persistence_places.hook_places(os.path.expanduser("~")).shell
+def _shell_places(seen: persistence_places.Consulted) -> tuple[str, ...]:
+    return persistence_places.hook_places(os.path.expanduser("~"), seen=seen).shell
 
 
-def _program_places() -> tuple[str, ...]:
-    return persistence_places.hook_places(os.path.expanduser("~"), persistence_places.HOMEBREW_PREFIXES).programs
+def _program_places(seen: persistence_places.Consulted) -> tuple[str, ...]:
+    return persistence_places.hook_places(os.path.expanduser("~"), persistence_places.HOMEBREW_PREFIXES, seen).programs
 
 
 def _hook_switch_places() -> tuple[str, ...]:
@@ -178,12 +196,12 @@ def _hook_switch_places() -> tuple[str, ...]:
     return tuple(dict.fromkeys([*switches.user_paths(os.path.expanduser("~")), *switches.project_patterns()]))
 
 
-def _read_places(places: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], re.Pattern[str]]:
+def _read_places(places: tuple[str, ...], seen: persistence_places.Consulted | None = None) -> tuple[tuple[str, ...], tuple[str, ...], re.Pattern[str]]:
     """The guarded patterns, the real files they stand for on this machine, and ONE expression
-    that matches a path which is a guarded place or lies inside one."""
+    that matches a path which is a guarded place or lies inside one; *seen* records the folders a wildcard was expanded in."""
     within = "|".join(fnmatch.translate(pattern) for place in places for pattern in (place, place.rstrip(os.sep) + os.sep + "*"))
     # An empty set matches nothing ("" would match every path). Any case: a Mac disk's ~/.Hermes IS ~/.hermes (CWE-178).
-    return places, tuple(dict.fromkeys(real for place in places for real in _real(place))), re.compile(within or "(?!)", re.IGNORECASE)
+    return places, tuple(dict.fromkeys(real for place in places for real in _real(place, seen))), re.compile(within or "(?!)", re.IGNORECASE)
 
 
 def _all_places() -> tuple[str, ...]:
@@ -243,10 +261,12 @@ def _expanded(word: str) -> str:
     return path_spelling.absolute(_home_as_tilde(str(word or "").strip()))
 
 
-def _real(place: str) -> list[str]:
+def _real(place: str, seen: persistence_places.Consulted | None = None) -> list[str]:
     """The files a guarded pattern stands for on this machine (the pattern itself when it has no wildcard)."""
     if not any(char in place for char in _GLOB_CHARS):
         return [place]
+    if seen is not None and place.startswith(os.sep):
+        return seen.glob(place, _MAX_EXPANDED)
     try:
         return [match for _, match in zip(range(_MAX_EXPANDED), glob.iglob(place, include_hidden=True))]
     except (OSError, ValueError):
@@ -262,17 +282,20 @@ def reaches(word: str) -> bool:
     places, real_files, within = _current()
     if within.match(path):
         return True
-    parent, wildcard = path.rstrip(os.sep) + os.sep, any(char in path for char in _GLOB_CHARS)
-    if wildcard:
-        return any(overlaps(path, place) for place in (*places, *real_files))
-    return any(real.lower().startswith(parent.lower()) for real in real_files)   # a parent folder of one, in any case
+    if any(char in path for char in _GLOB_CHARS):   # above it: Blackbox's own only, as ``holds``
+        return any(globs.overlaps(path, place, scope() == OWN) for place in dict.fromkeys((*places, *real_files)))
+    return (path.rstrip(os.sep).lower() or os.sep) in _names_by_folder(real_files)   # a parent folder of one, in any case
 
 
-_PLACES = {OWN: Kept(lambda: _read_places(_all_places())), STARTS: Kept(lambda: _read_places(_starts_places())),
-           SHELL: Kept(lambda: _read_places(_shell_places())),
-           PROGRAMS: Kept(lambda: _read_places(_program_places())),
-           ROOT: Kept(lambda: _read_places(persistence_places.ROOT_PLACES)), HOOKS: Kept(lambda: _read_places(_hook_switch_places())),
-           FLAGGED: Kept(lambda: _read_places(persistence_places.flagged_places(os.path.expanduser("~")))), CREDENTIALS: Kept(lambda: _read_places((os.path.expanduser(protected_defaults.KEYCHAIN_SETTINGS_FILE),))), KEYCHAINS: Kept(lambda: _read_places((os.path.expanduser(protected_defaults.KEYCHAINS_FOLDER),)))}
+# Every place set but OWN is kept with its record, no time window (BB-147). OWN, the places Blackbox guards itself,
+# also reads Blackbox's config and the add-ons' manifests (_all_places), and keeps its 5 s keep.
+_PLACES = {OWN: Kept(lambda: _read_places(_all_places())), STARTS: Stamped(lambda seen: _read_places(_starts_places(seen), seen)),
+           SHELL: Stamped(lambda seen: _read_places(_shell_places(seen), seen)),
+           PROGRAMS: Stamped(lambda seen: _read_places(_program_places(seen), seen)),
+           ROOT: Stamped(lambda seen: _read_places(persistence_places.ROOT_PLACES, seen)), HOOKS: Stamped(lambda seen: _read_places(_hook_switch_places(), seen)),
+           FLAGGED: Stamped(lambda seen: _read_places(persistence_places.flagged_places(os.path.expanduser("~")), seen)),
+           CREDENTIALS: Stamped(lambda seen: _read_places((os.path.expanduser(protected_defaults.KEYCHAIN_SETTINGS_FILE),), seen)),
+           KEYCHAINS: Stamped(lambda seen: _read_places((os.path.expanduser(protected_defaults.KEYCHAINS_FOLDER),), seen))}
 
 
 def holds(word: str) -> bool:
@@ -286,6 +309,7 @@ def holds(word: str) -> bool:
     return reaches(word) and not _current()[2].match(path)
 
 
+@once_a_judgement
 def inside(folder: str) -> bool:
     """True when *folder* is a guarded place or lies inside one (never for a mere parent of one:
     the home folder holds Blackbox, and working there is ordinary)."""
@@ -305,7 +329,7 @@ def names_an_entry_of(line: str, folder: str) -> bool:
     return bool(names) and any(not names.isdisjoint(_FIRST_PART.findall(text)) for text in {line, re.sub(r"['\"\\]", "", line)})
 
 
-@functools.lru_cache(maxsize=8)
+@functools.lru_cache(maxsize=16)
 def _names_by_folder(real_files: tuple[str, ...]) -> dict[str, frozenset[str]]:
     """Each folder on the way to one of *real_files* with its entries that lead there, in lower case: built once per reading."""
     by_folder: dict[str, set[str]] = {}

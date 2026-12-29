@@ -70,6 +70,12 @@ def _live_ids(port: int) -> list[int] | None:
     return None if text is None else [int(word) for word in text.split() if word.isdigit()]
 
 
+def live() -> dict[str, list[int] | None]:
+    """The process ids the launcher recorded for each agent with a port (some may have ended); None for an agent whose
+    record can not be read."""
+    return {agent: _live_ids(port) for agent, port in assigned().items()}
+
+
 def in_range(port: object) -> bool:
     """True when *port* is one of the range's ports (an int, not a bool)."""
     return isinstance(port, int) and not isinstance(port, bool) and FIRST_PORT <= port < FIRST_PORT + PORT_COUNT
@@ -160,4 +166,4 @@ def port_for(agent: str) -> int:
         return free
 
 
-__all__ = ["FIRST_PORT", "LIVE_FOLDER", "LOCK_SECONDS", "MAX_LIVE_BYTES", "PORT_COUNT", "assigned", "in_range", "live_dir", "port_for", "ports", "release", "running"]
+__all__ = ["FIRST_PORT", "LIVE_FOLDER", "LOCK_SECONDS", "MAX_LIVE_BYTES", "PORT_COUNT", "assigned", "in_range", "live", "live_dir", "port_for", "ports", "release", "running"]

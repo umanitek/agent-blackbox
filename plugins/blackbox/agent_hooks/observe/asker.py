@@ -59,6 +59,32 @@ class Asker:
     automated: str = ""   # the automation flag or injection variable its process tree runs with ("" = none)
     scope: str = ""       # the AI agent's sandbox scope it runs in (Linux), "" when none
     cwd: str = ""         # the asking process's own working folder ("" when not known): what it may name files under
+    started: Optional[float] = None   # when that process started, read in the same lookup that found it (None: unread)
+    #: The agent among the parents of the process the OS holds responsible for this one (macOS: the app that
+    #: launched it, ``platform.responsible_pid``), "" when none or when that process is this one.
+    responsible_agent: str = ""
+
+    @property
+    def placed(self) -> bool:
+        """Whether this process was found and every signal about it could be read (its parents, its responsible
+        process's parents, its sandbox scope): only a placed process may be told apart from an agent's."""
+        return bool(self.pid) and self.read
+
+    @property
+    def acting_agent(self) -> str:
+        """The AI agent this process acts for, by ANY signal that ties it to one ("" when none, or not placed).
+
+        WHY three signals, each surviving what the one before does not (the security review's HIGH on S1):
+        the agent among the parents (``agent``) is lost when the child detaches — a double fork, nohup, setsid,
+        ``launchctl submit``, ``open``/``osascript`` through Terminal, ``systemd-run``; the agent among the
+        responsible process's parents (``responsible_agent``, macOS) survives a fork chain an agent's APP launched,
+        since macOS keeps the app responsible; the sandbox scope (``scope``, Linux's cgroup) survives every fork,
+        setsid and nohup and can not be left from inside the sandbox (LES-154). The scope names no catalogue
+        agent, so the scope itself names it. What none survives (stated): an UNSANDBOXED agent on Linux that
+        detached, and on macOS a child launchd or Terminal runs for an agent started from a terminal."""
+        if not self.placed:
+            return ""
+        return self.agent or self.responsible_agent or self.scope
 
     @property
     def browser(self) -> bool:
@@ -66,7 +92,8 @@ class Asker:
 
     @property
     def may_pair(self) -> bool:
-        return bool(self.pid) and self.browser and not self.agent and self.read and not self.automated and not self.scope
+        """A real browser no agent is tied to, by the one rule (:attr:`acting_agent`), run for no program to drive."""
+        return self.placed and self.browser and not self.acting_agent and not self.automated
 
     @property
     def label(self) -> str:
@@ -81,6 +108,8 @@ class Asker:
             return "Blackbox could not tell which program asked"
         if self.agent:
             return f"{self.label} was started by an AI agent ({self.agent})"
+        if self.responsible_agent:
+            return f"{self.label} was launched for an AI agent ({self.responsible_agent})"
         if self.scope:
             return f"{self.label} runs inside an AI agent's sandbox ({self.scope})"
         if not self.read:
@@ -115,10 +144,15 @@ AUTOMATION_FLAGS = frozenset({"--remote-debugging-port", "--remote-debugging-pip
 #: folders and lists are refused to agents' writes (``protected_defaults.BROWSER_PROFILE_PLACES``), so nothing an
 #: agent made passes.
 PROFILE_FLAGS = frozenset({"--user-data-dir", "-profile", "--profile", "-P"})
-#: The variables that load code into a browser: allowed only as the person's login session set them.
-INJECTION_VARIABLES = frozenset({"LD_PRELOAD", "LD_AUDIT", "DYLD_INSERT_LIBRARIES"})
+#: The variables that load code into a program (a browser, the companion app): allowed only as the person's login
+#: session set them. WHY the library paths (DYLD_LIBRARY_PATH, DYLD_FRAMEWORK_PATH, Linux's LD_LIBRARY_PATH): a
+#: library found first in a folder the caller names is loaded as surely as one a preload names (the 1.10 security
+#: sweep, finding 4; LD_LIBRARY_PATH from the Linux desktop round). A snap browser's own launcher sets LD_PRELOAD
+#: and LD_LIBRARY_PATH on every start: ``platform.package_preload`` tells those values apart.
+INJECTION_VARIABLES = frozenset({"LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
+                                 "DYLD_FRAMEWORK_PATH"})
 AUTOMATION_VARIABLES = ("MOZ_MARIONETTE", "MOZ_AUTOMATION", "MOZ_REMOTE_SETTINGS_DEVTOOLS", "LD_PRELOAD", "LD_AUDIT",
-                        "DYLD_INSERT_LIBRARIES")
+                        "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH")
 
 
 def _real(path: str) -> str:
@@ -184,8 +218,9 @@ def _set_by_login_session(pid: int, name: str, value: str) -> bool:
 
 def automation_of(pids: list[int], commands: list[str]) -> str:
     """The automation flag, the extension flag or the outside profile in any of *commands* (the asker's
-    process tree), or the automation variable — or an injection variable the login session did not set —
-    in any of *pids*; "" when none is."""
+    process tree), or the automation variable — or an injection variable neither the login session nor the
+    program's own package set (``platform.package_preload``: a snap's own read-only library) — in any of
+    *pids*; "" when none is."""
     for command in commands:
         words = command.split()
         flag = next((word.split("=", 1)[0] for word in words if word.split("=", 1)[0] in AUTOMATION_FLAGS), "")
@@ -194,7 +229,8 @@ def automation_of(pids: list[int], commands: list[str]) -> str:
     for pid in dict.fromkeys(pids):
         for name in AUTOMATION_VARIABLES:
             value = platform.process_variable(pid, name)
-            if value and not (name in INJECTION_VARIABLES and _set_by_login_session(pid, name, value)):
+            if value and not (name in INJECTION_VARIABLES and (_set_by_login_session(pid, name, value)
+                                                               or platform.package_preload(pid, name, value))):
                 return name
     return ""
 
@@ -202,16 +238,35 @@ def automation_of(pids: list[int], commands: list[str]) -> str:
 def who_asks(client_port: int, server_port: int) -> Asker:
     """The process holding the client end of the connection from *client_port* to *server_port*."""
     pid = platform.connection_owner(int(client_port), int(server_port)) if client_port and server_port else None
+    return process_asker(int(pid or 0))
+
+
+def process_asker(pid: int) -> Asker:
+    """*pid* judged as :func:`who_asks` judges a connection's owner: its program, signer, the agent among its parents,
+    whether they could be read, its automation and its agent sandbox scope (``Asker(0, …)`` for no process)."""
     if not pid:
         return Asker(0, "", "", "")
+    # WHY at once: a check that pins this process by its start time (the companion app's, AO3) must hold the start
+    # time of the process the connection named, not of whatever holds the pid a moment later.
+    started = _create_time(pid)
     chain = observe.ancestry(pid)
-    agent = next((host.id for proc in (chain or {}).values() if (host := observe.classify(proc.command)) is not None), "")
+    agent = _agent_among(chain)
     responsible = platform.responsible_pid(pid)
+    theirs = observe.ancestry(responsible) if responsible != pid else chain
     commands = [proc.command for proc in (chain or {}).values()] + [" ".join(platform.process_argv(responsible))]
     automated = automation_of([pid, responsible, *(chain or {})], commands)
     scope, scope_read = agent_scope_of([pid, responsible])
-    return Asker(pid, platform.process_path(pid), signer_of(pid), agent, read=chain is not None and scope_read,
-                 automated=automated, scope=scope, cwd=platform.process_cwd(pid))
+    # WHY the top: {} is a process gone before its parents were read, None a system that can not answer, and a walk
+    # that stopped at its limit has not read the parents above it — none of them places the process.
+    read = observe.reached_the_top(chain) and observe.reached_the_top(theirs) and scope_read
+    return Asker(pid, platform.process_path(pid), signer_of(pid), agent, read=read, automated=automated, scope=scope,
+                 cwd=platform.process_cwd(pid), started=started,
+                 responsible_agent=_agent_among(theirs) if responsible != pid else "")
+
+
+def _agent_among(chain: Optional[dict[int, observe.Proc]]) -> str:
+    """The catalogue id of the first agent among *chain*'s processes ("" when none, or nothing was read)."""
+    return next((host.id for proc in (chain or {}).values() if (host := observe.classify(proc.command)) is not None), "")
 
 
 def session_process(sender: Any, agent: str) -> tuple[int, Optional[float]]:
@@ -244,6 +299,12 @@ def _create_time(pid: int) -> Optional[float]:
         return None
 
 
+def process_started(pid: int) -> Optional[float]:
+    """When process *pid* started, or None when it is gone or unreadable: :func:`_create_time`, the one definition, for
+    a caller that pins a pid across a check (the approvals routes: the companion app's running code, AO1)."""
+    return _create_time(pid)
+
+
 def launch_folder(pid: int, agent: str) -> str:
     """The working folder of the *agent* process that *pid* belongs to (``observe.agent_of``: the nearest ancestor that is
     that agent): where the agent was started, "" when no such process is found. A broker judges a request there, never
@@ -267,4 +328,4 @@ def agent_scope_of(pids: list[int]) -> tuple[str, bool]:
     return "", True
 
 
-__all__ = ["AUTOMATION_FLAGS", "AUTOMATION_VARIABLES", "INJECTION_VARIABLES", "PROFILE_FLAGS", "Asker", "agent_scope_of", "automation_of", "launch_folder", "session_process", "signer_of", "who_asks"]
+__all__ = ["AUTOMATION_FLAGS", "AUTOMATION_VARIABLES", "INJECTION_VARIABLES", "PROFILE_FLAGS", "Asker", "agent_scope_of", "automation_of", "launch_folder", "process_started", "session_process", "signer_of", "who_asks"]

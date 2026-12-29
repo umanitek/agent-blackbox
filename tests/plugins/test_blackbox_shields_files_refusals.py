@@ -36,19 +36,19 @@ def home(tmp_path, monkeypatch):
 @pytest.fixture
 def recorded(monkeypatch):
     seen: list[tuple] = []
-    monkeypatch.setattr(audit, "record_for", lambda recorder, event, findings, detail: seen.append((recorder, event, findings, detail)))
+    monkeypatch.setattr(audit, "record_for", lambda recorder, event, findings, detail, at=None: seen.append((recorder, event, findings, detail)))
     return seen
 
 
 def _refusal(**fields):
-    return {"kind": "sandbox_refusal", "ts": 50, "program": "curl", "pid": 4242, "refused": "internet", **fields}
+    return {"kind": "sandbox_refusal", "ts": 100, "program": "curl", "pid": 4242, "refused": "internet", **fields}
 
 
 def test_the_watch_plan_announces_the_refusal_kind(monkeypatch):
     monkeypatch.setattr(api, "_sync_sandbox", lambda: None)
     monkeypatch.setattr(helper_link, "signed", lambda plan, params: plan)
     plan = api.watch_plan(None, {})
-    assert plan["event_kinds"] == ["sandbox_refusal", "sandbox_refusal_held"]
+    assert plan["event_kinds"] == ["sandbox_refusal", "sandbox_refusal_held", "sandbox_refusals_dropped", "sandbox_refusals_gap"]
 
 
 def test_a_refusal_outside_protected_items_is_recorded_on_the_agent_its_pid_belongs_to(home, recorded):
@@ -92,9 +92,10 @@ def test_the_same_refusal_again_within_a_minute_is_a_repeat_not_a_new_record(hom
     """Cycle 39 review (Medium): every refusal became an audit and protection-log entry."""
     mode = files_mode.build(True)
     for n in range(5):
-        changes.record([_refusal(host="93.184.216.34:443")], mode, now=100 + n)
-    changes.record([_refusal(host="93.184.216.34:443", pid=99)], mode, now=105)
-    changes.record([_refusal(host="93.184.216.34:443")], mode, now=100 + refusals.REPEAT_SECONDS + 1)
+        changes.record([_refusal(host="93.184.216.34:443", ts=100 + n)], mode, now=100 + n)
+    changes.record([_refusal(host="93.184.216.34:443", pid=99, ts=105)], mode, now=105)
+    later = 100 + refusals.REPEAT_SECONDS + 1
+    changes.record([_refusal(host="93.184.216.34:443", ts=later)], mode, now=later)
     assert len(recorded) == 3, "the first, another process's, and the same one a minute later"
 
 

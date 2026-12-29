@@ -105,3 +105,17 @@ def test_the_broker_asks_with_the_short_wait(monkeypatch, tmp_path):
     assert permissions.broker_decision("open-apps", "claude-code", "claude-code:s1", str(tmp_path), "open -a X f") == permissions.WAITING
     [request] = requests.pending()
     assert request.expires - request.created == requests.WAITING_ANSWER_SECONDS
+
+
+def test_an_agents_own_asks_share_one_limit_across_its_sessions():
+    """Review (1.10 whole-branch, security 9): an ask the AGENT writes (the v1 ask, its words a claim) was limited per
+    instance, so nested sessions multiplied it. Its limits are the agent's, across all its sessions; what Blackbox
+    saw itself (no claim) is still limited per instance."""
+    opened = [requests.raise_request("docker", "codex", f"codex:s{n}", "/Users/me/shop", "", now=T0 + n,
+                                     claim="build the image") for n in range(4)]
+    assert sum(each is not None for each in opened) == requests.MAX_NEW_PER_MINUTE
+    later = [requests.raise_request("docker", "codex", f"codex:s{n}", "/Users/me/shop", "", now=T0 + 61 + n,
+                                    claim="build the image") for n in range(4)]
+    assert sum(each is not None for each in opened + later) == requests.MAX_OPEN_PER_ASKER
+    seen = [requests.raise_request("docker", "claude-code", f"claude-code:s{n}", "", "", now=T0 + n) for n in range(4)]
+    assert all(each is not None for each in seen), "Blackbox's own sightings stay per instance"

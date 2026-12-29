@@ -10,6 +10,8 @@ from typing import Optional
 CODESIGN = "/usr/bin/codesign"
 SPCTL = "/usr/sbin/spctl"
 TIMEOUT_SECONDS = 5.0
+#: Whether codesign reads a signature's certificates, so an app can be held to its own (``pinned``).
+PINS_CERTIFICATES = True
 
 
 def intact_command(path: str) -> list[str]:
@@ -32,6 +34,11 @@ def entitlements_command(path: str) -> list[str]:
     return [CODESIGN, "-d", "--entitlements", "-", "--xml", path]
 
 
+def extract_command(path: str, prefix: str) -> list[str]:
+    """Write *path*'s signing certificates as DER files ``<prefix>0`` (the leaf), ``<prefix>1`` …"""
+    return [CODESIGN, "-d", f"--extract-certificates={prefix}", path]
+
+
 def display_command(path: str) -> list[str]:
     """What *path* claims about its signer (``codesign -dv`` only displays it)."""
     return [CODESIGN, "-dv", "--verbose=2", path]
@@ -47,5 +54,5 @@ def run(command: list[str]) -> Optional[tuple[int, str]]:
     return done.returncode, (done.stdout or "") + (done.stderr or "")
 
 
-__all__ = ["CODESIGN", "SPCTL", "TIMEOUT_SECONDS", "display_command", "entitlements_command", "intact_command",
+__all__ = ["CODESIGN", "PINS_CERTIFICATES", "SPCTL", "TIMEOUT_SECONDS", "display_command", "entitlements_command", "extract_command", "intact_command",
            "notarisation_command", "requirement_command", "run"]

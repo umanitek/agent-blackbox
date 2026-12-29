@@ -171,40 +171,32 @@ def sync_slots(memory_mb: Optional[int] = None) -> tuple[int, int]:
     return SYNC_SLOTS_CAPPED if limit < CAPPED_BELOW_MB else SYNC_SLOTS_SMALL
 
 
-#: The node's memory cap (Linux: the systemd unit's ``MemoryHigh=`` / ``MemoryMax=``; the node's
-#: Oxigraph store runs as its child, in the same cgroup) on machines below CAPPED_BELOW_MB — the
-#: installer's "needs about 8 GB" line (7 GiB reported). Live round 6 (BB-PENDING-980c58, 4 GB):
-#: the first sync took the store to 2,371 MB RSS (2,492 MB anonymous) beside a 959 MB node, the
-#: machine's available memory fell to 40 MB and the kernel killed the store at +437 s. The 4 GB
-#: floor alone does not protect the person's own programs; a cap keeps the pressure, and any
-#: kill, inside Blackbox's cgroup. MemoryHigh makes the kernel reclaim from it first, MemoryMax
-#: is the hard line. The cap is the BACKSTOP; the node and store are made smaller first (a third
-#: of the memory for the heap, SYNC_SLOTS_CAPPED, and the installer's glibc arena limit for the
-#: store). Values (DEC-124, superseding DEC-123): 55% / 65% — 2,142 / 2,532 MB on the 3,896 MB bench
-#: machine, so even at the hard line the person keeps the 800 MB round 7 asks for beside the
-#: dashboard. MemoryHigh stays near the line: without swap, anonymous memory over it can only be
-#: throttled, and a low one would stall the sync instead of protecting anything.
+#: The node's memory cap (Linux: the systemd unit's ``MemoryMax=``; the node's Oxigraph store runs as its
+#: child, in the same cgroup) on machines below CAPPED_BELOW_MB — the installer's "needs about 8 GB" line
+#: (7 GiB reported). Live round 6 (BB-028, 4 GB): the first sync took the store to 2,371 MB RSS beside a
+#: 959 MB node, the machine's available memory fell to 40 MB and the kernel killed the store at +437 s. The
+#: cap keeps any kill inside Blackbox's cgroup, away from the person's own programs. It is the BACKSTOP; the
+#: node and store are made smaller first (a third of the memory for the heap, SYNC_SLOTS_CAPPED, and the
+#: installer's glibc arena limit for the store). 65% (DEC-124) is 2,532 MB on the 3,896 MB bench machine: at
+#: the cap the person keeps the 800 MB round 7 asks for beside the dashboard.
+#: WHY no ``MemoryHigh`` (BB-LINUX-158): over it the kernel does not kill, it stalls every process in the
+#: cgroup, node and store alike. The store's memory is anonymous, so without swap (or once swap is full)
+#: nothing can be reclaimed: at 55% the first sync froze with 870 MB still free on the machine, store writes
+#: ran out of time and the node's supervisor killed the node, with ``oom_kill`` 0 so no alarm. At
+#: ``MemoryMax`` the kernel reclaims, to swap too, and then kills one process: the unit goes on
+#: (``OOMPolicy=continue``) and the kill is counted (``kernel/memory_kills``).
 CAPPED_BELOW_MB = 7 * 1024
 CAPPED_HEAP_DIVISOR = 3
-MEMORY_HIGH_PERCENT = 55
 MEMORY_MAX_PERCENT = 65
 
 
-@dataclass(frozen=True)
-class MemoryCap:
-    """The node's cgroup memory cap in MB: ``high_mb`` (reclaim from here) <= ``max_mb`` (hard)."""
-
-    high_mb: int
-    max_mb: int
-
-
-def memory_cap(memory_mb: Optional[int] = None) -> Optional[MemoryCap]:
-    """The cap for a machine with *memory_mb* (default: this machine's effective memory), or None:
-    a machine of CAPPED_BELOW_MB or more, or one whose memory could not be read, runs uncapped."""
+def memory_cap(memory_mb: Optional[int] = None) -> Optional[int]:
+    """The node's hard memory cap in MB for a machine with *memory_mb* (default: this machine's effective
+    memory), or None: a machine of CAPPED_BELOW_MB or more, or one whose memory could not be read, runs uncapped."""
     limit = effective_memory_mb() if memory_mb is None else memory_mb
     if limit is None or limit <= 0 or limit >= CAPPED_BELOW_MB:
         return None
-    return MemoryCap(limit * MEMORY_HIGH_PERCENT // 100, limit * MEMORY_MAX_PERCENT // 100)
+    return limit * MEMORY_MAX_PERCENT // 100
 
 
 def merge_node_options(node_options: str, heap_mb: int) -> str:

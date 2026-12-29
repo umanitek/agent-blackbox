@@ -4,7 +4,9 @@
 hardest: long runs of everything it repeats, behind the words that lead there, each ended by a
 character that keeps it from matching. :func:`steepest` runs the pattern on them at growing sizes
 and returns the worst growth. A pattern whose cost follows the length of the text takes about four
-times as long on four times the text; one that starts over for every character takes sixteen.
+times as long on four times the text; one that starts over for every character takes sixteen. The two
+sizes are read in turn, three times, and the median of those ratios counts, so a busy stretch on a loaded
+machine reads as neither (BB-141).
 
 Usage (in a child process: a bad pattern can not be interrupted from inside)::
 
@@ -15,7 +17,9 @@ Usage (in a child process: a bad pattern can not be interrupted from inside)::
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
+import statistics
 import time
 from re import _constants as c  # type: ignore[attr-defined]
 from re import _parser  # type: ignore[attr-defined]
@@ -29,6 +33,15 @@ SIZE = 4096
 QUIET = 0.002
 #: A growth this steep needs no second look.
 CLEARLY_STEEP = 12.0
+#: How many times the small and the large text are read in turn; the median of the pairs' ratios counts (BB-141).
+#: WHY pairs, not the best of each: a busy stretch on a loaded bench raised the large text's readings and not the
+#: small one's (a linear pattern read 9 to 12 times for 4 times the text); a pair is read under the same load, and the
+#: median of three shrugs off a pair the stretch cut through, in either direction.
+PAIRS = 3
+#: Each reading repeats its text until it lasts at least this long (CPU seconds): a timer tick is noise, not cost.
+SAMPLE_SECONDS = 0.005
+#: A first reading this much steeper than following the text is a square at least, under any load: counted as is.
+UNMISTAKABLE = 2 * CLEARLY_STEEP
 _ENDS = ("\x01", "", "\n!", "!\n!")
 _CHARS_PER_CLASS = 9
 #: Marks of a pattern's own text, tried two by two with the first of its units (``\\/`` again and again).
@@ -160,15 +173,42 @@ def _cost(pattern: Any, apply: str, text: str) -> float:
     best = float("inf")
     for _ in range(2):
         started = time.process_time()
-        if apply == "finditer":
-            for _match in pattern.finditer(text):
-                pass
-        else:
-            getattr(pattern, apply)(text)
+        _apply(pattern, apply, text)
         best = min(best, time.process_time() - started)
         if best < QUIET or best > 0.5:
             break
     return best
+
+
+def _reading(pattern: Any, apply: str, text: str, runs: int) -> float:
+    """CPU seconds of one application of *pattern* to *text*, averaged over *runs* applications."""
+    started = time.process_time()
+    for _ in range(runs):
+        _apply(pattern, apply, text)
+    return (time.process_time() - started) / runs
+
+
+def _apply(pattern: Any, apply: str, text: str) -> None:
+    if apply == "finditer":
+        for _match in pattern.finditer(text):
+            pass
+    else:
+        getattr(pattern, apply)(text)
+
+
+def _paired(pattern: Any, apply: str, small_text: str, small: float, large_text: str) -> tuple[float, float]:
+    """``(growth, CPU seconds at the large text)``: the median of :data:`PAIRS` ratios of the large text's reading over
+    the small text's, read in turn; a first reading :data:`UNMISTAKABLE` is counted as it is."""
+    large = _reading(pattern, apply, large_text, 1)
+    if large / max(small, 1e-9) > UNMISTAKABLE:
+        return large / max(small, 1e-9), large
+    runs_small, runs_large = (max(1, math.ceil(SAMPLE_SECONDS / max(once, 1e-9))) for once in (small, large))
+    ratios, larges = [], []
+    for _ in range(PAIRS):
+        small_now = _reading(pattern, apply, small_text, runs_small)
+        larges.append(_reading(pattern, apply, large_text, runs_large))
+        ratios.append(larges[-1] / max(small_now, 1e-9))
+    return statistics.median(ratios), min(larges)
 
 
 def measured(pattern: Any, apply: str, texts: dict[str, Callable[[int], str]]) -> Iterator[Growth]:
@@ -182,8 +222,8 @@ def measured(pattern: Any, apply: str, texts: dict[str, Callable[[int], str]]) -
                 break
         else:
             if small >= QUIET:
-                large = _cost(pattern, apply, text(SIZE * 4))
-                yield Growth(large / small, large, recipe)
+                factor, large = _paired(pattern, apply, text(SIZE), small, text(SIZE * 4))
+                yield Growth(factor, large, recipe)
 
 
 def worst(found: Iterator[Growth]) -> Growth:

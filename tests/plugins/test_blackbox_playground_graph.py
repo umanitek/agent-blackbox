@@ -99,8 +99,8 @@ def test_the_routes_serve_the_sandbox_lane_in_sandbox_mode(monkeypatch):
 
 
 # --- This node's tests beside the real findings (2026-10-21) -----------------
-# In sandbox mode the findings table and the Local tab also list the node's own
-# Playground tests, tagged SANDBOX. /api/playground/local serves them from the
+# In sandbox mode the Local tab and Agent activity also list the node's own
+# Playground tests, tagged SANDBOX (the findings table shows real findings only, DEC-325). /api/playground/local serves them from the
 # sandbox folder only: the real logs, counts and alerts never see a test.
 
 def _record_one_real_and_one_test(monkeypatch, tmp_path):

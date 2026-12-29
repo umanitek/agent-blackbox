@@ -5,7 +5,7 @@ from a file — see :mod:`.discovery`) and asks before using it; keys are masked
 
 KI-371: a key that lives in an environment variable Hermes loads (``~/.hermes/.env``)
 is saved as that variable's NAME (``llm.api_key_env``), never copied into config.yaml;
-only a key typed or pasted here is stored as itself. Nothing is switched on without
+only a key typed or pasted here is stored, in Blackbox's own closed key file. Nothing is switched on without
 the operator's yes: an unattended run (no terminal) only says how to turn it on.
 """
 
@@ -15,9 +15,9 @@ import argparse
 from typing import Any, Optional
 
 from ...kernel import settings
-from ...kernel.host_secrets import read_host_secret
+from ...kernel.host_secrets import read_host_secret, reviewer_key
 from .. import reviewer as llm
-from ...kernel.config import load_blackbox_config
+from ...kernel.config import BlackboxConfig, load_blackbox_config
 from .discovery import (_LLM_KEY_ENV_VARS, _env_key, _hermes_llm_candidate, copied_key_env, reachable_key_env,
                         stored_llm_entry)
 
@@ -105,16 +105,36 @@ def _operator_agrees(candidate: dict[str, str]) -> bool:
 
 
 def _replace_copied_key(candidate: dict[str, str]) -> None:
-    """KI-371 clean-up: a key an earlier setup copied into config.yaml becomes its variable's name."""
-    if read_host_secret("BLACKBOX_LLM_API_KEY") or not stored_llm_entry().get("api_key"):
+    """KI-371 clean-up: a key an earlier setup copied becomes its variable's name."""
+    if read_host_secret("BLACKBOX_LLM_API_KEY") or not (stored_llm_entry().get("api_key") or reviewer_key.read()):
         return
     name = copied_key_env(candidate["provider"], candidate["api_key"])
     if name and settings.write_settings({"llm": {"api_key_env": name}}).get("ok"):
-        print(f"The reviewer's key is now read from {name}; the copy in config.yaml was removed.")
+        print(f"The reviewer's key is now read from {name}; Blackbox's own copy was removed.")
 
 
-def _reuse_found_config() -> Optional[int]:
-    """Use a reviewer config found elsewhere (Blackbox's own, or Hermes's).
+def _warn_when_unreadable(provider: str, model: str, api_key: str) -> None:
+    """Ask the reviewer one built-in question and say so when its answer can not be read: "enabled" alone would leave a
+    reviewer that never flags unnoticed (BB-304). It stays on: a provider that is away for now looks the same."""
+    why = llm.unreadable(BlackboxConfig(llm_enabled=True, llm_provider=provider, llm_model=model, llm_api_key=api_key))
+    if why:
+        default = llm.default_model(provider)
+        print(f"WARNING: a test question to {model} got no usable answer: {why}. Until it does, the reviewer flags nothing.")
+        if model != default:
+            print(f"A model Blackbox can read:  blackbox setup-llm --provider {provider} --model {default}")
+
+
+def _say_enabled(provider: str, model: str, api_key: str) -> None:
+    """What the person is told once the reviewer they set up is saved, with the warning when it can not be read."""
+    print(f"\nLLM reviewer enabled: provider={provider}  model={model}  key={_mask_key(api_key)}\n"
+          "It gives a second opinion on prompt injection over the observer path (never blocks).\n"
+          "Disable anytime with:  hermes blackbox setup-llm --disable")
+    _warn_when_unreadable(provider, model, api_key)
+
+
+def _reuse_found_config(ask_it: bool = True) -> Optional[int]:
+    """Use a reviewer config found elsewhere (Blackbox's own, or Hermes's). *ask_it* False: one already in use is not
+    asked a test question (an installer's run).
 
     Returns the command's exit code when one was found, or None when there is none.
     """
@@ -127,6 +147,8 @@ def _reuse_found_config() -> Optional[int]:
             f"LLM reviewer already configured: "
             f"provider={candidate['provider']}  model={candidate['model']}"
         )
+        if ask_it:
+            _warn_when_unreadable(candidate["provider"], candidate["model"], candidate["api_key"])
         return 0
     if not _operator_agrees(candidate):
         return 2
@@ -139,6 +161,7 @@ def _reuse_found_config() -> Optional[int]:
         f"LLM reviewer enabled from {source}: "
         f"provider={candidate['provider']}  model={candidate['model']}"
     )
+    _warn_when_unreadable(candidate["provider"], candidate["model"], candidate["api_key"])
     return 0
 
 
@@ -158,7 +181,7 @@ def cmd_setup_llm(args: argparse.Namespace) -> int:
         for name in ("provider", "model", "key_source", "api_key")
     )
     if not explicit and not getattr(args, "configure", False):
-        reused = _reuse_found_config()
+        reused = _reuse_found_config(ask_it=not args.auto)
         if reused is not None:
             return reused
         if args.auto:
@@ -206,11 +229,7 @@ def cmd_setup_llm(args: argparse.Namespace) -> int:
         if not result.get("ok"):
             print(f"error: could not save settings: {result.get('errors')}")
             return 1
-        print(
-            f"\nLLM reviewer enabled: provider={provider}  model={model}  key={_mask_key(api_key)}\n"
-            "It gives a second opinion on prompt injection over the observer path (never blocks).\n"
-            "Disable anytime with:  hermes blackbox setup-llm --disable"
-        )
+        _say_enabled(provider, model, api_key)
         return 0
     finally:
         if tty is not None:

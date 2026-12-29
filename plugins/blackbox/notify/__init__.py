@@ -30,14 +30,15 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..kernel import settings
-from . import deliver, feed, platform, policy
-from .deliver import Pump, claim, holder
+from . import feed, platform, policy
+from .deliver import Deliverer, Pump, allow_deliverer, claim, deliverer_allowed, holder
 from .model import CATEGORIES, Delivery, Notice, NotifierStatus
 from .policy import Policy
 
-__all__ = ["CATEGORIES", "PUMP", "Delivery", "Notice", "NotifierStatus", "Policy", "Pump", "claim", "delivered", "history", "holder",
-           "install_notifier", "mark_delivered", "notifier_status", "open_notification_settings", "policy_weakening", "read_policy",
-           "remove_notifier", "request_permission", "rows", "send_test", "top", "wait"]
+__all__ = ["CATEGORIES", "PUMP", "Deliverer", "Delivery", "Notice", "NotifierStatus", "Policy", "Pump", "allow_deliverer", "claim",
+           "delivered", "deliverer_allowed", "history", "holder",
+           "install_notifier", "mark_delivered", "notifier_status", "open_notification_settings", "policy_problems", "policy_weakening", "read_policy",
+           "remove_notifier", "request_permission", "rows", "send_test", "top", "unshown", "wait"]
 
 #: The saved ``notifications`` section is validated by this package (the settings writer asks it).
 settings.SECTION_VALIDATORS[policy.SECTION] = policy.validate
@@ -56,6 +57,13 @@ def policy_weakening(proposed: Any) -> list[str]:
     return policy.weakening(proposed, policy.read())
 
 
+def policy_problems(proposed: Any) -> list[str]:
+    """What is wrong with *proposed* (a ``notifications`` section), in the settings writer's words (empty: it is valid)."""
+    errors: list[str] = []
+    policy.validate(proposed, errors)
+    return errors
+
+
 def rows(since: int = 0, limit: int = 100) -> list[dict[str, Any]]:
     """The feed after *since*, oldest first."""
     return [asdict(notice) for notice in feed.since(since, limit)]
@@ -72,6 +80,11 @@ def top() -> int:
 
 def delivered() -> int:
     return feed.delivered()
+
+
+def unshown(seq: int) -> bool:
+    """True when a notice meant for the screen, up to *seq*, has not been shown by anybody yet."""
+    return any(notice.deliver and notice.seq <= seq for notice in feed.since(feed.delivered(), feed.MAX_KEPT))
 
 
 def mark_delivered(seq: int) -> int:

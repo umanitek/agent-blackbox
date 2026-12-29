@@ -12,11 +12,15 @@ Usage::
 
 from __future__ import annotations
 
+from .. import yaml_files
+
 
 def alarms(problem: str) -> list[tuple[str, str, str]]:
     """``(class, message, what to do)`` for a config read error *problem*; [] when there is none."""
     if not problem:
         return []
+    if problem == yaml_files.NO_LIBRARY:
+        return [("action", f"{problem}: Blackbox keeps the last good settings", yaml_files.NO_LIBRARY_ADVICE)]
     return [("action", f"config.yaml could not be read ({problem}): Blackbox keeps the last good settings",
              "fix the file where the error points — your last change is not applied until it reads; "
              "or set the setting again in the dashboard")]

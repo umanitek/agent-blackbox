@@ -27,7 +27,6 @@ judged, and the asker refuses it. A broken Blackbox answers 503 and the asker fa
 import json
 import logging
 
-from ...kernel import path_spelling
 from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
@@ -35,17 +34,9 @@ logger = logging.getLogger(__name__)
 NO_CACHE = {"Cache-Control": "no-store"}
 #: The largest request read: a tool call's arguments (a long command, a file being written).
 MAX_BODY_BYTES = 16 * 1024 * 1024
-#: The longest tool name kept; of a longer one its two ends (an MCP server chooses its tools' names).
-MAX_TOOL_NAME_CHARS = 120
-#: The longest working folder accepted (where a relative script or lockfile is looked for).
-MAX_CWD_CHARS = 500
 
 Cache = Callable[..., Any]
 
-
-#: The folder a token-free caller's call is judged in (security review V2): its process's own working folder, narrowed
-#: to the body's only inside it; "" when not known (the one rule, kernel.path_spelling).
-folder_of = path_spelling.narrowed_folder
 
 
 def register(app: Any, swr: Cache) -> None:
@@ -57,10 +48,11 @@ def register(app: Any, swr: Cache) -> None:
 
     from ... import guard
     from .. import session_gate
+    from ..request_body import read_bounded
 
-    async def answer(request: Request, judge: Callable[..., Any], what: str) -> Any:
-        raw = await request.body()
-        if len(raw) > MAX_BODY_BYTES:
+    async def answer(request: Request, after: bool, what: str) -> Any:
+        raw, more = await read_bounded(request.receive, MAX_BODY_BYTES)   # never held whole (DASH3)
+        if more:
             return JSONResponse({"error": "request too large"}, status_code=413, headers=NO_CACHE)
         try:
             body = json.loads(raw.decode("utf-8-sig") or "{}")
@@ -69,17 +61,14 @@ def register(app: Any, swr: Cache) -> None:
         tool_name = body.get("tool_name") if isinstance(body, dict) else None
         if not isinstance(tool_name, str) or not tool_name.strip():
             return JSONResponse({"error": "tool_name must be a string"}, status_code=400, headers=NO_CACHE)
-        if len(tool_name) > MAX_TOOL_NAME_CHARS:
-            half = MAX_TOOL_NAME_CHARS // 2
-            tool_name = tool_name[:half - 1] + "…" + tool_name[-half:]
         asked = body.get("cwd") if isinstance(body.get("cwd"), str) else ""
         # Who asks, from the connection (security review V3); the body's agent or pid are never believed.
         asker = await run_in_threadpool(session_gate.asker_of, request)
         try:
-            # Off the event loop: one call that takes long to judge must not keep every other answer waiting.
-            # act=False: a caller with no token only learns a verdict; no snapshot is taken or taken back (V1, V2).
-            verdict = await run_in_threadpool(judge, tool_name=tool_name, args=body.get("args"), agent=asker.agent,
-                                              cwd=folder_of(asker.cwd, asked[:MAX_CWD_CHARS]), act=False)
+            # Off the event loop: one call that takes long to judge must not keep every other answer waiting. The one
+            # rule for a caller that is not the agent's hook (guard.caller_verdict): judge only, in its own folder.
+            verdict = await run_in_threadpool(guard.caller_verdict, tool_name, body.get("args"), asked_cwd=asked,
+                                              own_cwd=asker.cwd, agent=asker.agent, after=after)
         except Exception:   # health: allow BLE001 -- any failure is "could not tell": 503, the asker uses its own checks
             logger.warning("blackbox dashboard: could not judge a %s call %s for another runtime", tool_name[:40], what,
                            exc_info=True)
@@ -88,8 +77,8 @@ def register(app: Any, swr: Cache) -> None:
 
     @app.post("/api/guard/verdict")
     async def guard_verdict(request: Request) -> Any:
-        return await answer(request, guard.tool_call_verdict, "before it runs")
+        return await answer(request, False, "before it runs")
 
     @app.post("/api/guard/after")
     async def guard_after(request: Request) -> Any:
-        return await answer(request, guard.after_tool_call_verdict, "after it ran")
+        return await answer(request, True, "after it ran")

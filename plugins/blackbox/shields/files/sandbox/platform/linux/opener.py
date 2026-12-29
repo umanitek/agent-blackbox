@@ -5,7 +5,7 @@ what reaches the person's desktop session. Inside the sandbox the session bus is
 the broker's checked requests reach the desktop.
 
 Apps are desktop entries (``<data dir>/applications/<id>.desktop``, the XDG data folders). Never
-opened: an entry root does not hold (``platform.root_owned``: the entry and every folder above it
+opened: an entry root does not hold (``kernel.root_owned``: the entry and every folder above it
 — the person's own ``~/.local/share/applications`` is the agent's to write, and an entry's ``Exec``
 runs outside the sandbox); an entry that runs commands or drives other apps — a terminal (``Terminal=true``, the
 ``TerminalEmulator`` category, or a known terminal's name: :data:`APP_DRIVER_APPS`).
@@ -34,7 +34,7 @@ import shutil
 import subprocess
 from typing import Sequence
 
-from ..root_owned import held_by, held_by_root, person_or_root
+from ......kernel.root_owned import held_by, held_by_root, person_or_root
 
 TIMEOUT_SECONDS = 10
 MAX_ENTRY_BYTES = 64 * 1024

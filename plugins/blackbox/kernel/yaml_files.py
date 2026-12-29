@@ -4,13 +4,16 @@
 Code that changes a file and writes it back reads it with :func:`load_for_edit`,
 which raises :class:`UnreadableYaml` when the file is there but cannot be read —
 writing ``{}`` plus one key over a config with a typo in it destroyed the user's
-file (KI-493). :func:`dump_yaml` writes through :func:`atomic_write` (temp file +
-rename) so a concurrent reader never sees a torn file. ``yaml`` is None only if
+file (KI-493), and so did writing it over a file another program had just emptied to
+write it anew: a file that is there and holds no settings is unreadable too.
+:func:`dump_yaml` puts the result back only while the file still holds what was read
+(``bounded_files.person_files``: ``ChangedMeanwhile``, nothing written, otherwise), by one
+rename, so a concurrent reader never sees a torn file. ``yaml`` is None only if
 PyYAML is somehow absent.
 
 Usage::
 
-    data = yaml_files.load_for_edit(path)      # {} for a missing or empty file
+    data = yaml_files.load_for_edit(path)      # {} for a missing file
     data.setdefault("plugins", {})["enabled"] = ["blackbox"]
     yaml_files.dump_yaml(path, data)
 
@@ -38,8 +41,8 @@ import io
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Callable, TypeVar
-from .bounded_files import atomic_write   # the kernel's one torn-free write (re-exported for yaml callers)
+from typing import Any, Callable, Optional, TypeVar
+from .bounded_files import atomic_write, check_as_read, read_bytes, replace_as_read   # atomic_write: re-exported for yaml callers
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +51,9 @@ logger = logging.getLogger(__name__)
 # read would come back empty and Blackbox would silently run on defaults — so say so loudly.
 #: The YAML modules config is read with, in the order the imports below try them.
 YAML_MODULES = ("hermes_yaml", "yaml")
+#: Why config.yaml can not be read then: nothing is wrong with the file. And what the person does about it.
+NO_LIBRARY = "the Python that Blackbox runs with has no YAML library, so config.yaml can not be read"
+NO_LIBRARY_ADVICE = "This is not a mistake in config.yaml. Run `blackbox setup` to repair the installation."
 try:
     import hermes_yaml as yaml  # type: ignore[import-not-found]
 except ImportError:
@@ -55,8 +61,8 @@ except ImportError:
         import yaml  # type: ignore[no-redef]
     except ImportError:  # pragma: no cover - no YAML library at all
         yaml = None  # type: ignore[assignment]
-        logger.warning("blackbox: no YAML library (hermes_yaml or PyYAML) — config.yaml cannot be read; "
-                       "Blackbox is running on its defaults")
+        logger.warning("blackbox: %s (hermes_yaml or PyYAML). Blackbox keeps to the settings it read last; with none kept, "
+                       "it refuses every action. %s", NO_LIBRARY, NO_LIBRARY_ADVICE)
 
 
 # ---------------------------------------------------------------------------
@@ -92,32 +98,53 @@ def edits_config(function: _Edit) -> _Edit:
     return locked   # type: ignore[return-value]
 
 
+class _Settings(dict):   # type: ignore[type-arg]
+    """A mapping read by PyYAML's plain reader that can carry :data:`_READ` (ruamel's own mapping can already)."""
+
+
+#: On what :func:`load_for_edit` answers: the bytes it read (None: no file), which the file must still hold when it is written.
+_READ = "_blackbox_read"
+
+
+def _as_read(data: dict[str, Any], seen: Optional[bytes]) -> dict[str, Any]:
+    data = data if hasattr(data, "__dict__") else _Settings(data)
+    setattr(data, _READ, seen)
+    return data
+
+
 class UnreadableYaml(ValueError):
     """A YAML file that exists but cannot be read as a mapping; it must not be written over."""
+
+
+class NoYamlLibrary(UnreadableYaml):
+    """No file can be read here: this Python has no YAML library (:data:`NO_LIBRARY`)."""
 
 
 def load_for_edit(path: Path) -> dict[str, Any]:
     """*path*'s mapping, for code that will change it and write it back.
 
-    ``{}`` for a missing or empty file (there is nothing to lose). Raises
-    :class:`UnreadableYaml` when the file exists and cannot be read, cannot be parsed,
-    or holds something other than a mapping — the caller leaves the file alone.
+    ``{}`` for a missing file (there is nothing to lose). Raises :class:`UnreadableYaml` when
+    the file exists and cannot be read, cannot be parsed, holds nothing yet (empty, comments
+    only: another program may be writing it) or something other than a mapping — the caller
+    leaves the file alone.
     """
     if not path.exists():
-        return {}
+        return _as_read({}, None)
     if yaml is None:
-        raise UnreadableYaml(f"{path} cannot be read: no YAML library")
+        raise NoYamlLibrary(NO_LIBRARY)
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        seen = path.read_bytes()
+        text = io.StringIO(seen.decode("utf-8-sig"), newline=None).read()   # line ends as text mode reads them
         editor = _roundtrip_editor()
         data = editor.load(text) if editor is not None else yaml.safe_load(text)
     except Exception as exc:
         raise UnreadableYaml(f"{path} could not be read ({type(exc).__name__}); it was not changed") from exc
     if data is None:
-        return {}
+        raise UnreadableYaml(f"{path} holds no settings (another program may be writing it); it was not changed. "
+                             "If it stays empty, delete it and try again")
     if not isinstance(data, dict):
         raise UnreadableYaml(f"{path} is not a settings mapping; it was not changed")
-    return data
+    return _as_read(data, seen)
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
@@ -152,11 +179,23 @@ def blackbox_entry(config: Any) -> dict[str, Any]:
     return node if isinstance(node, dict) else {}
 
 
+def check_unchanged(path: Path, data: dict[str, Any]) -> None:
+    """Raise ``ChangedMeanwhile`` unless *path* still holds what *data* (:func:`load_for_edit`'s answer) was read from.
+    For a write another program's own writer makes; :func:`dump_yaml` checks by itself."""
+    check_as_read(path, getattr(data, _READ))
+
+
 def dump_yaml(path: Path, data: dict[str, Any]) -> None:
+    """*data* into *path*, the person's file: only while it holds what :func:`load_for_edit` read (``ChangedMeanwhile``
+    otherwise). A mapping that was not read from it replaces what is there now."""
+    seen = getattr(data, _READ) if hasattr(data, _READ) else read_bytes(path)
     editor = _roundtrip_editor() if _keeps_comments(data) else None
     if editor is not None:
         buffer = io.StringIO()
         editor.dump(data, buffer)
-        atomic_write(path, buffer.getvalue())
-        return
-    atomic_write(path, yaml.safe_dump(data, default_flow_style=False, sort_keys=False))
+        text = buffer.getvalue()
+    else:
+        text = yaml.safe_dump(dict(data), default_flow_style=False, sort_keys=False)
+    replace_as_read(path, text, seen)
+    if hasattr(data, "__dict__"):
+        setattr(data, _READ, text.encode("utf-8"))   # written again: this is what it must hold then

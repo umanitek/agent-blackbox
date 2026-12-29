@@ -11,7 +11,7 @@ from plugins.blackbox.detection import Finding
 from plugins.blackbox.guard import reporting
 
 LOCKDOWN = Finding(identifier="network:agent-lockdown", category="network", severity="critical",
-                   title="Network Shield: example.com is not on the hosts AI agents may reach (agent network lockdown)",
+                   title="Network Shield: example.com is not on the hosts you allow (agent network lockdown)",
                    tool_name="terminal", matched="example.com", evidence="example.com", source="custom")
 
 

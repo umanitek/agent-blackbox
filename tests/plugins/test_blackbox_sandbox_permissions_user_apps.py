@@ -1,5 +1,5 @@
 """Sandbox permissions — ``user-apps``: opening an app the person installed themselves
-(plugins/blackbox/shields/files/sandbox/brokered/open_apps.py, platform/root_owned.py,
+(plugins/blackbox/shields/files/sandbox/brokered/open_apps.py, kernel/root_owned.py,
 platform/macos/opener.py, platform/linux/opener.py, permissions.refused; engine build 2026-11-27).
 
 Before, the broker opened only apps root holds (independent review 2026-11-26, finding 1), and an
@@ -26,7 +26,7 @@ import pytest
 from plugins.blackbox.kernel import config as config_mod
 from plugins.blackbox.shields.files.sandbox import brokered, permissions, platform as sandbox_platform
 from plugins.blackbox.shields.files.sandbox.permissions import requests
-from plugins.blackbox.shields.files.sandbox.platform import root_owned
+from plugins.blackbox.kernel import root_owned
 from plugins.blackbox.shields.files.sandbox.platform.linux import opener as linux_opener
 from plugins.blackbox.shields.files.sandbox.platform.macos import opener
 from plugins.blackbox.shields.shield_api import ShieldApiError, ShieldContext

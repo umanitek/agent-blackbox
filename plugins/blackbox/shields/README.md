@@ -2,8 +2,8 @@
 
 A **shield** is a named, opt-in protection pack: one kind of user (a crypto trader, say) switches
 it on and gets a set of extra rules made for them. **Trader Shield** is the first. It keeps an AI
-agent away from crypto wallets, seed phrases and keys. **Network Shield** is the second: it keeps
-AI agents to the hosts the user allows, shows what talks to the internet, and — through the system
+agent away from crypto wallets, seed phrases and keys. **Network Shield** is the second: it refuses
+an agent's tool call that names a host the user has not allowed, shows what talks to the internet, and — through the system
 protection helper (`blackbox-netd`, a small root daemon) — refuses malicious addresses for every app
 and malicious domains for every app that uses this machine's DNS settings, cuts connections, locks SSH
 and watches who is in the machine. An add-on may
@@ -210,7 +210,8 @@ agent's call is read with `kernel.bounded_files.read_small_text(..., nofollow=Tr
 | `test_blackbox_shields_gate.py` · `test_blackbox_shields_sharing.py` | the mode gate; findings stay local |
 | `test_blackbox_settings_shields.py` · `test_blackbox_shields_trader_mode.py` | settings merge per shield; the old keys |
 | `test_blackbox_shields_status.py` · `_events.py` · `_routes.py` · `_panel.py` | the card, events, routes, and the dashboard in a real browser |
-| `test_blackbox_trader_shield_attacks.py` | every attack row gives its stated outcome |
+| `test_blackbox_trader_shield_attacks.py` · `test_blackbox_shield_attack_outcomes_*.py` | the attack tables and pages; every attack row gives its stated outcome (one file per group of rows) |
+| `test_blackbox_trader_shield_browser_roots.py` · `_load_bearing.py` | one row per browser root, blocked, and every root load-bearing |
 | `test_blackbox_shields_boundaries.py` | the core never names a retired wallet identifier again |
 | `test_blackbox_package_data.py` | every pack file ships in every install form |
 | `test_blackbox_dashboard_browser.py` | every shield's page renders clean at desktop and phone widths |

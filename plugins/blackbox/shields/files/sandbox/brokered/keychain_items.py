@@ -38,6 +38,7 @@ from typing import Any, Callable, Mapping, Optional
 from ..... import audit
 from .....kernel import agent_hosts
 from .....kernel.agent_hosts import product_name
+from .....kernel.display_safety import non_ascii_beside
 from ....shield_api import ShieldApiError, ShieldContext
 from .. import permissions, platform
 from ..permissions import TARGET_ITEM, Mode, canonical_target
@@ -150,7 +151,7 @@ def keychain(context: ShieldContext, body: Mapping[str, Any]) -> dict[str, Any]:
         raise ShieldApiError(403, "The keychain is blocked for this AI agent in Blackbox's sandbox permissions.")
     if not _own(asked, item):
         # What the person reads: never a value, and whose item it is (BB-114: an agent's own looked like another tool's).
-        what = f"security {command} -s {item} (another tool's item, not {product_name(asked.agent) if asked.agent else 'the agent'}'s own)"
+        what = f"security {command} -s {non_ascii_beside(item)} (another tool's item, not {product_name(asked.agent) if asked.agent else 'the agent'}'s own)"
         decide(PERMISSION, asked, what, target=target_of(body["argv"]))
     code, out, err = runner(list(body["argv"]))
     audit.record_for(audit.SANDBOX_RECORDER, event="brokered_keychain", workspace=asked.folder,

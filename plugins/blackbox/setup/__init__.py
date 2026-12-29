@@ -25,11 +25,16 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 from ..kernel import constants, engine_link
+from . import installed_node
+from .installed_node import InstalledNode
 
 #: The DKG node release a plugin-catalog setup installs, and the npm integrity hash it must have.
 DKG_PACKAGE = "@origintrail-official/dkg@10.1.2"
@@ -39,7 +44,7 @@ HERE = Path(__file__).resolve().parent
 PLUGIN_DIR = HERE.parent
 STORES = ("auto", "blazegraph", "oxigraph")
 
-__all__ = ["DKG_INTEGRITY", "DKG_PACKAGE", "add_setup_parser", "cmd_setup", "setup_environment"]
+__all__ = ["DKG_INTEGRITY", "DKG_PACKAGE", "add_setup_parser", "cmd_setup", "inherited_fds", "setup_environment"]
 
 
 def _hermes_bin() -> str:
@@ -48,6 +53,19 @@ def _hermes_bin() -> str:
     # Through the stable link either way (FIX-0577): an engine that keeps `hermes` in its own `bin`
     # is found on PATH by the path of the copy an update replaces.
     return engine_link.stable(str(beside) if beside.is_file() else (shutil.which("hermes") or ""))
+
+
+def _environment_folder() -> str:
+    """The Python environment the installer works with: the one whose own Python reads Hermes's settings.
+
+    WHY not ``sys.prefix`` alone (BB-452): Hermes's launcher runs a Python shared by every environment and adds the
+    chosen one's library folder by hand. The shared one has no YAML library, so setup could neither read nor save the
+    settings, and the launchers it wrote could not put a lost entry back. Without a proven one: ``sys.prefix``, as before.
+    """
+    from ..agent_hooks import judge_python   # late: setup alone needs it
+    best = next(iter(judge_python.judgement_pythons()), sys.executable)
+    folder = Path(best).parent.parent
+    return str(folder) if best != sys.executable and (folder / "bin" / "python").is_file() else sys.prefix
 
 
 def _revision() -> str:
@@ -65,21 +83,23 @@ def _revision() -> str:
 PYCACHE_FOLDER = "pycache"
 
 
-def setup_environment(base: dict[str, str] | None = None, *,
-                      protect_new_agents: bool | None = None) -> dict[str, str]:
+def setup_environment(base: dict[str, str] | None = None, *, protect_new_agents: bool | None = None,
+                      node: InstalledNode | None = None) -> dict[str, str]:
     """The environment the installer runs with: setup-only mode in this Hermes, pinned DKG.
 
     *base* defaults to this process's environment; the keys set here always win.
     *protect_new_agents* (``--protect-new-agents`` / ``--no-…``, Hermes Desktop's switch) answers the
     installer's one question as ``BLACKBOX_AUTO_ATTACH`` — setup has no terminal to ask on.
+    *node* (:func:`.installed_node.find`): the node to keep, on its port unless *base* names one in
+    ``BLACKBOX_DKG_PORT``; None: the installer makes one in :func:`.installed_node.default_root`.
     """
     env = dict(os.environ if base is None else base)
     env.update({
         "BLACKBOX_SETUP_ONLY": "true",
         "HERMES_BIN": _hermes_bin(),
-        "VENV_DIR": engine_link.stable(sys.prefix),   # paths the installer writes go through the stable link
+        "VENV_DIR": engine_link.stable(_environment_folder()),   # paths the installer writes go through the stable link
         "HERMES_HOME": str(constants.hermes_home()),
-        "BLACKBOX_INSTALL_DIR": str(constants.blackbox_home() / "node"),
+        "BLACKBOX_INSTALL_DIR": str(node.root if node else installed_node.default_root()),
         "BLACKBOX_HELPER_DIR": engine_link.stable(str(HERE)),
         "BLACKBOX_PLUGIN_DIR": engine_link.stable(str(PLUGIN_DIR)),
         "BLACKBOX_REVISION": _revision(),
@@ -89,6 +109,8 @@ def setup_environment(base: dict[str, str] | None = None, *,
         # Hermes's shared ~/.cache/hermes-pycache (FIX-0592); the installer's services use the same.
         "PYTHONPYCACHEPREFIX": str(constants.blackbox_home() / PYCACHE_FOLDER),
     })
+    if node and node.port:
+        env.setdefault("BLACKBOX_DKG_PORT", str(node.port))
     if protect_new_agents is not None:
         env["BLACKBOX_AUTO_ATTACH"] = "1" if protect_new_agents else "0"
     return env
@@ -101,10 +123,45 @@ def _installer_command(store: str) -> list[str]:
     return ["bash", str(HERE / "blackbox-install.sh"), "--store", store]
 
 
+def inherited_fds(environ: dict[str, str]) -> tuple[int, ...]:
+    """The pipe the dashboard's Set up handed this run (its click's secret for the root step, ``kernel.root_ticket``),
+    to pass on to the installer and so to its root step; () when none was handed or it is not an open descriptor."""
+    from ..kernel import root_ticket
+    named = environ.get(root_ticket.SECRET_FD_VARIABLE, "")
+    if not named.isdigit():
+        return ()
+    try:
+        os.fstat(int(named))
+    except OSError:
+        return ()
+    return (int(named),)
+
+
+@contextmanager
+def _ctrl_c_is_the_installers() -> Iterator[None]:
+    """While the installer runs, Ctrl+C is its to answer: the terminal sends it to both, the installer puts the machine back and
+    ends, and setup waits for that. WHY (BB-INSTALL-012): Python kills the program it waits for 0.25 s after Ctrl+C, in the middle
+    of that rollback. A handler that does nothing, not "ignore": the installer would inherit that and never hear Ctrl+C."""
+    try:
+        before = signal.signal(signal.SIGINT, lambda _number, _frame: None)
+    except ValueError:   # not the main thread: Ctrl+C is not raised here
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     """Run the installer in setup-only mode; its exit code is this command's."""
     from .agent_home import BEFORE_ENV, agent_home, person_entries
     before = person_entries(agent_home())   # before setup writes anything there (FIX-PENDING-8460a7)
+    try:
+        node = installed_node.find()   # before any change too: a second node is never the answer to "not sure"
+    except installed_node.NodeUnclear as exc:
+        print(f"error: {exc}")
+        return 1
     engine_link.remember()   # a caller's stable engine link, for every process after this one
     if not _hermes_bin():
         print("error: cannot find the hermes command this plugin runs in.")
@@ -118,11 +175,16 @@ def cmd_setup(args: argparse.Namespace) -> int:
     store = getattr(args, "store", None) or "auto"
     print(f"Blackbox setup: the DKG node ({DKG_PACKAGE}), the verified graph and its community reports, every local agent, "
           "the dashboard. This takes a few minutes.")
+    if node:
+        print(f"Found Blackbox's DKG node at {node.home}{f' (port {node.port})' if node.port else ''}: setup keeps it.")
+    else:
+        print(f"Blackbox has no DKG node on this machine yet: setup makes one at {installed_node.default_root() / installed_node.NODE_FOLDER}.")
     # The installer asks its questions on the terminal itself (/dev/tty), never on stdin.
     protect = getattr(args, "setup_protect_new_agents", None)
-    env = {**setup_environment(protect_new_agents=protect), BEFORE_ENV: "\n".join(before)}
-    completed = subprocess.run(   # health: allow HX006 -- the installer IS the setup: it ends by itself (rollback on failure, no sync wait)
-        _installer_command(store), env=env, stdin=subprocess.DEVNULL, check=False)
+    env = {**setup_environment(protect_new_agents=protect, node=node), BEFORE_ENV: "\n".join(before)}
+    with _ctrl_c_is_the_installers():
+        completed = subprocess.run(   # health: allow HX006 -- the installer IS the setup: it ends by itself (rollback on failure, no sync wait)
+            _installer_command(store), env=env, stdin=subprocess.DEVNULL, check=False, pass_fds=inherited_fds(env))
     return completed.returncode
 
 

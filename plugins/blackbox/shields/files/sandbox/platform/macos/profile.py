@@ -13,6 +13,7 @@ import os
 from ......kernel import store
 from ...permissions import Allowances
 from ...places import Places
+from ..codex_start import own_sandbox_lines
 from .egress_profile import (EGRESS_BEGIN, EGRESS_END, EGRESS_FETCHERS, EGRESS_PORT_MARK, EGRESS_SOCKETS, egress_bind_lines, egress_lines, internet_closed_lines)
 from .credentials import KEYCHAIN_FOLDER, KEYCHAIN_SERVICES, credential_lines, keychain_lines
 from .git_hooks import git_hooks_lines
@@ -20,7 +21,7 @@ from .ipc import posix_ipc_lines
 from .devices import hid_lines, mount_lines, screen_lines
 from .on_request_agents import on_request_lines
 from .vendor_daemons import vendor_daemon_lines
-from .session_servers import session_server_lines
+from .session_servers import database_socket_lines, session_server_lines
 from .strict import strict_lines
 from .home import SHELL_STARTUP_PERMISSION, home_lines, without_shell_startup
 from .settings import settings_lines
@@ -137,7 +138,8 @@ def _local_port_lines(allowances: Allowances) -> list[str]:
 def port_lines(allowances: Allowances, store_ports: tuple[int, ...] = ()) -> list[str]:
     """The listed ports and Blackbox's dashboard port, reopened while local-ports is blocked or the
     internet limit is on — minus the never-list's ports and Docker's while Docker is refused; the
-    agent's egress proxy port last of all, fenced with the limit's other lines."""
+    agent's egress proxy port last of all, fenced with the limit's other lines. With the limit on and local services
+    allowed, the launcher is asked for the usual dev-server ports too (``launch/smart_ports.py``, never one closed here)."""
     if "local-ports" not in allowances.refused and not allowances.egress_port and not allowances.internet_closed:
         return []
     closed = set(NEVER_PORTS) | set(store_ports) | (set(DOCKER_PORTS) if "docker" in allowances.refused else set())
@@ -147,6 +149,9 @@ def port_lines(allowances: Allowances, store_ports: tuple[int, ...] = ()) -> lis
         lines.append("(allow network-outbound\n  " + "\n  ".join(f'(remote ip "localhost:{port}")' for port in ports) + ")")
     if allowances.egress_port and allowances.egress_port not in closed:
         lines += [EGRESS_BEGIN, f'(allow network-outbound (remote ip "localhost:{allowances.egress_port}"))', EGRESS_END]
+    if "local-ports" not in allowances.refused:
+        from .launch import dev_port_lines   # lazy: the launch add-ons read PORTS_MARK from here
+        lines += dev_port_lines(closed)
     return lines
 
 
@@ -196,9 +201,9 @@ def render(places: Places, digest_line: str = "", allowances: Allowances = Allow
     """The Seatbelt profile for *places* with the permissions *allowances* lets through: allow-default, or
     the strict base (:mod:`.strict`). The permission lines come first, then the never-list (:data:`NEVER_MARK`);
     only the ports local-ports keeps reachable follow it (:data:`PORTS_MARK`), never one it closes."""
-    from .launch import disclaim_lines, smart_lines   # lazy: the launch add-ons read PORTS_MARK from here
+    from .launch import disclaim_lines, server_lines, smart_lines   # lazy: the launch add-ons read PORTS_MARK from here
     lines = ["(version 1)", f"; Blackbox agent sandbox — generated, do not edit. {digest_line}".rstrip(), *strict_lines(allowances)]
-    lines += smart_lines(allowances) + disclaim_lines(allowances) + home_lines(allowances)   # launch/ reads the comments
+    lines += smart_lines(allowances) + disclaim_lines(allowances) + own_sandbox_lines(allowances, ";") + server_lines(allowances) + home_lines(allowances)   # launch/ reads the comments
     lines += permission_lines(allowances)
     lines.append(NEVER_MARK)
     ends = store.store_endpoints()
@@ -327,6 +332,7 @@ def _never(places: Places, ends: store.StoreEndpoints | None = None, allowances:
     # reads once the agent exits. Probed on macOS 27.2 (LOOP-001 cycle 7): refused with EPERM; its other controls work.
     lines.append("(deny file-ioctl (ioctl-command TIOCSTI))")
     lines += session_server_lines(os.path.realpath(os.path.expanduser("~")))   # tmux / screen / editor servers run what they are sent outside it
+    lines += database_socket_lines()   # a local database is reached by a port the person lists, not by its file
     lines.append(f"(deny network-outbound (remote ip {LOCAL_SSH[0]}))")   # ssh back into this Mac
     lines += store_lines(ends)
     # No signal to a process outside this sandbox (Blackbox's dashboard, its helper, the person's

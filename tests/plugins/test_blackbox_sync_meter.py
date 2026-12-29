@@ -20,8 +20,10 @@ import pytest
 from _dashboard_token import dashboard_client
 
 from plugins.blackbox import ruleset
-from plugins.blackbox.dashboard import server, sync_meter
-from plugins.blackbox.dashboard.sync_meter import download_counts
+from plugins.blackbox.dashboard import graph_status, server, sync_meter
+from plugins.blackbox.sync import meter as the_meter
+from plugins.blackbox.sync.meter import graph_health
+from plugins.blackbox.sync.meter import download_counts
 from plugins.blackbox.ruleset import graph_queries
 from plugins.blackbox.sync import read_recovery_backlog
 from plugins.blackbox.sync.progress import RecoveryBacklog
@@ -88,7 +90,7 @@ def test_a_restart_rechecking_a_held_graph_is_not_still_arriving(tmp_path, monke
                                          + _reconcile_line("2026-11-08 16:25:36", VM_GRAPH, 801), encoding="utf-8")
     monkeypatch.setattr(ruleset, "verified_progress", lambda graph: {"assets_compiled": 971, "assets_total": 971})
 
-    assert sync_meter.verified_graph_still_arriving(_cfg(tmp_path)) is False
+    assert the_meter.verified_graph_still_arriving(_cfg(tmp_path)) is False
 
 
 # --- downloaded totals (one aggregate _meta query) --------------------------
@@ -136,7 +138,7 @@ def test_an_unreadable_aggregate_is_unknown_not_zero(rows):
 # --- combining the readings ---------------------------------------------------
 
 def _meter(downloaded=ruleset.DownloadTotals(assets=137, triples=1_500_000), pending=427, compiled=124, rules=106_760):
-    return sync_meter.build_sync_meter(downloaded=downloaded, pending=pending, compiled_assets=compiled,
+    return the_meter.build_sync_meter(downloaded=downloaded, pending=pending, compiled_assets=compiled,
                                        verified_rules=rules, checked_at="2026-10-08 06:53:37")
 
 
@@ -183,7 +185,7 @@ def test_an_unknown_backlog_shows_counts_without_a_percentage():
 
 
 def test_a_node_that_is_not_answering_is_unavailable_not_zero_percent():
-    meter = sync_meter.build_sync_meter(downloaded=None, pending=427, compiled_assets=124, verified_rules=1,
+    meter = the_meter.build_sync_meter(downloaded=None, pending=427, compiled_assets=124, verified_rules=1,
                                         node_answering=False)
 
     assert meter.state == "unavailable"
@@ -200,7 +202,7 @@ def test_an_answering_node_without_a_count_yet_is_counting_not_offline():
 
 def test_a_stale_count_is_shown_but_never_called_synced():
     """LES-159: only a fresh count proves done; a stale one is "counting", with its numbers."""
-    meter = sync_meter.build_sync_meter(downloaded=ruleset.DownloadTotals(assets=564, triples=6_385_136), pending=0,
+    meter = the_meter.build_sync_meter(downloaded=ruleset.DownloadTotals(assets=564, triples=6_385_136), pending=0,
                                         compiled_assets=564, verified_rules=1, counts_fresh=False)
 
     assert meter.state == "counting"
@@ -214,7 +216,7 @@ def test_a_slow_count_from_a_reachable_node_reads_counting_not_offline(monkeypat
     monkeypatch.setattr(ruleset, "verified_progress", lambda graph: {"assets_compiled": 1744})
     cfg = type("Cfg", (), {"context_graph_id": VM_GRAPH, "dkg_url": "http://127.0.0.1:1", "dkg_home": str(tmp_path)})()
 
-    meter = sync_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=1_729_340)
+    meter = the_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=1_729_340)
 
     assert meter.state == "counting"
     assert meter.state != "unavailable" and meter.lookups.get("state") != "unknown"
@@ -228,16 +230,16 @@ def test_an_unreachable_node_is_never_queried(monkeypatch, tmp_path):
     monkeypatch.setattr(ruleset, "verified_download_totals", must_not_query)
     cfg = type("Cfg", (), {"context_graph_id": VM_GRAPH, "dkg_url": "http://127.0.0.1:1", "dkg_home": str(tmp_path)})()
 
-    meter = sync_meter.read_sync_meter(cfg, node_reachable=False, verified_rules=0)
+    meter = the_meter.read_sync_meter(cfg, node_reachable=False, verified_rules=0)
 
     assert meter.state == "unavailable"
 
 
 # --- the route ------------------------------------------------------------------
 
-def _inline_reader(**kwargs: Any) -> sync_meter.DownloadCountReader:
+def _inline_reader(**kwargs: Any) -> the_meter.DownloadCountReader:
     """A count reader that runs its read in the caller's thread (no background thread in a test)."""
-    return sync_meter.DownloadCountReader(start=lambda work: work(), **kwargs)
+    return the_meter.DownloadCountReader(start=lambda work: work(), **kwargs)
 
 
 def test_the_route_serves_the_meter_and_reuses_a_reading_within_the_cache_window(monkeypatch, tmp_path):
@@ -274,7 +276,7 @@ def _meter_app(monkeypatch, tmp_path, downloads: list[int]):
     *downloads* per poll, against whatever daemon.log *tmp_path* holds."""
     fastapi = pytest.importorskip("fastapi")
     counts = iter(downloads)
-    monkeypatch.setattr(sync_meter, "CACHE_SECONDS", 0.0)
+    monkeypatch.setattr(the_meter, "CACHE_SECONDS", 0.0)
     monkeypatch.setattr(download_counts, "REFRESH_SECONDS", 0.0)
     monkeypatch.setattr(ruleset, "verified_download_totals",
                         lambda client, graph, timeout=None: ruleset.DownloadTotals(assets=next(counts), triples=1))
@@ -315,14 +317,14 @@ def test_a_new_pass_re_anchors_the_graph_size(monkeypatch, tmp_path):
 
 def test_the_graph_size_never_reads_below_what_the_node_holds():
     # Assets published and fetched between two passes: the node already holds more than the pass knew of.
-    meter = sync_meter.build_sync_meter(downloaded=ruleset.DownloadTotals(assets=568, triples=1), pending=0,
+    meter = the_meter.build_sync_meter(downloaded=ruleset.DownloadTotals(assets=568, triples=1), pending=0,
                                         compiled_assets=565, verified_rules=0, downloaded_at_pass=565)
 
     assert meter.graph_assets == 568 and meter.percent_downloaded == 100.0
 
 
 def test_the_anchor_keeps_the_count_seen_when_a_pass_first_appears():
-    anchor = sync_meter.GraphSizeAnchor()
+    anchor = the_meter.GraphSizeAnchor()
 
     assert anchor.downloaded_at_pass("g@20:21", 253) == 253
     assert anchor.downloaded_at_pass("g@20:21", 261) == 253
@@ -330,7 +332,7 @@ def test_the_anchor_keeps_the_count_seen_when_a_pass_first_appears():
 
 
 def test_the_anchor_re_anchors_when_the_node_holds_fewer_assets_than_it_did():
-    anchor = sync_meter.GraphSizeAnchor()
+    anchor = the_meter.GraphSizeAnchor()
     anchor.downloaded_at_pass("g@20:21", 253)
 
     assert anchor.downloaded_at_pass("g@20:21", 240) == 240   # rolled back: the old count overstates
@@ -341,9 +343,9 @@ def test_an_unreadable_node_leaves_the_anchor_untouched(monkeypatch, tmp_path):
     monkeypatch.setattr(ruleset, "verified_download_totals", lambda client, graph, timeout=None: None)
     monkeypatch.setattr(ruleset, "verified_progress", lambda graph: {})
     cfg = type("Cfg", (), {"context_graph_id": VM_GRAPH, "dkg_url": "http://127.0.0.1:1", "dkg_home": str(tmp_path)})()
-    anchor = sync_meter.GraphSizeAnchor()
+    anchor = the_meter.GraphSizeAnchor()
 
-    meter = sync_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=0, anchor=anchor)
+    meter = the_meter.read_sync_meter(cfg, node_reachable=True, verified_rules=0, anchor=anchor)
 
     assert meter.state == "counting" and meter.graph_assets is None
     assert anchor.downloaded_at_pass("probe", 1) == 1   # nothing was anchored by the failed read
@@ -356,39 +358,39 @@ def _cfg(tmp_path):
 
 
 def test_rules_over_a_graph_still_arriving_are_syncing_not_ready():
-    assert server._graph_sync_state(490_760, True, "", still_arriving=True) == "syncing"
-    assert server._graph_sync_state(490_760, True, "") == "ready"
+    assert graph_health._graph_sync_state(490_760, True, "", still_arriving=True) == "syncing"
+    assert graph_health._graph_sync_state(490_760, True, "") == "ready"
 
 
 def test_an_unreachable_node_is_never_called_syncing_on_a_stale_backlog():
-    assert server._graph_sync_state(490_760, False, "", still_arriving=True) == "ready"
+    assert graph_health._graph_sync_state(490_760, False, "", still_arriving=True) == "ready"
 
 
 def test_a_backlog_in_the_nodes_log_means_still_arriving(tmp_path, monkeypatch):
     (tmp_path / "daemon.log").write_text(_reconcile_line("2026-10-08 10:59:34", VM_GRAPH, 55), encoding="utf-8")
     monkeypatch.setattr(ruleset, "verified_progress", lambda graph: None)
 
-    assert sync_meter.verified_graph_still_arriving(_cfg(tmp_path)) is True
+    assert the_meter.verified_graph_still_arriving(_cfg(tmp_path)) is True
 
 
 def test_rules_behind_what_the_node_holds_mean_still_arriving(tmp_path, monkeypatch):
     (tmp_path / "daemon.log").write_text(_reconcile_line("2026-10-08 11:40:00", VM_GRAPH, 0), encoding="utf-8")
     monkeypatch.setattr(ruleset, "verified_progress", lambda graph: {"assets_compiled": 560, "assets_total": 564})
 
-    assert sync_meter.verified_graph_still_arriving(_cfg(tmp_path)) is True
+    assert the_meter.verified_graph_still_arriving(_cfg(tmp_path)) is True
 
 
 def test_a_caught_up_graph_is_not_still_arriving(tmp_path, monkeypatch):
     (tmp_path / "daemon.log").write_text(_reconcile_line("2026-10-08 11:40:00", VM_GRAPH, 0), encoding="utf-8")
     monkeypatch.setattr(ruleset, "verified_progress", lambda graph: {"assets_compiled": 564, "assets_total": 564})
 
-    assert sync_meter.verified_graph_still_arriving(_cfg(tmp_path)) is False
+    assert the_meter.verified_graph_still_arriving(_cfg(tmp_path)) is False
 
 
 def test_no_evidence_is_not_still_arriving(tmp_path, monkeypatch):
     monkeypatch.setattr(ruleset, "verified_progress", lambda graph: None)
 
-    assert sync_meter.verified_graph_still_arriving(_cfg(tmp_path)) is False
+    assert the_meter.verified_graph_still_arriving(_cfg(tmp_path)) is False
 
 
 @pytest.mark.parametrize("arriving, label", [(True, "Downloading"), (False, "Up to date")])   # FIX-0590: plain words, not "VM syncing"
@@ -416,11 +418,11 @@ def test_the_dashboard_status_says_syncing_until_the_graph_has_arrived(monkeypat
 
     monkeypatch.setattr(config, "load_blackbox_config", lambda: cfg)
     monkeypatch.setattr(ruleset, "peek", lambda _cfg=None: Rules())
-    monkeypatch.setattr(audit, "count_findings", lambda: 0)
+    monkeypatch.setattr(audit, "count_findings", lambda severity="": 0)
     monkeypatch.setattr(dkg_client.DkgClient, "reachable", lambda self, timeout=None: True)
-    monkeypatch.setattr(server, "node_sync_probe",
+    monkeypatch.setattr(graph_status, "node_sync_probe",
                         lambda _cfg, reachable: {"node_reachable": True, "catchup": {}, "subscribed": True})
-    monkeypatch.setattr(sync_meter, "verified_graph_still_arriving", lambda _cfg: arriving)
+    monkeypatch.setattr(the_meter, "verified_graph_still_arriving", lambda _cfg: arriving)
 
     client = dashboard_client(server.create_app(), base_url="http://127.0.0.1")
     deadline = time.time() + 5

@@ -24,22 +24,18 @@ import shlex
 from dataclasses import dataclass
 from typing import Iterator, Optional
 
-from ...kernel import path_spelling
+from ...kernel import path_spelling, threat_ids
 
 #: The cheap gate: no manager word, no parse.
-_MANAGERS = re.compile(r"\b(?:npm|pnpm|yarn|bun|pip3?|uv|poetry|pipenv|cargo|bundle)\b")
+_MANAGERS = re.compile(r"\b(?:npm|pnpm|yarn|bun|pip[\d.]*|uv|poetry|pipenv|cargo|bundle)\b")
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "(", ")"})
 _PREFIX_WORDS = frozenset({"sudo", "env", "time", "nohup", "exec", "command", "builtin"})
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-#: Options whose next word is their value, not a package (per manager family).
-_VALUE_OPTIONS = frozenset({"--prefix", "-C", "--dir", "--cwd", "--registry", "--tag", "--project", "--directory",
-                            "--manifest-path", "--gemfile", "--index-url", "-i", "--extra-index-url", "-f",
-                            "--find-links", "--python", "-p", "--target", "-t", "--root", "--path", "--with",
-                            "--without", "--only", "-E", "--extras", "--group", "-G", "--workspace", "-w",
-                            "--filter", "-F", "--features", "--package"})
-_FOLDER_OPTIONS = {"--prefix": "npm", "-C": "pnpm|poetry", "--dir": "pnpm", "--cwd": "yarn|bun",
+_FOLDER_OPTIONS = {"--prefix": "npm", "-C": "npm|pnpm|poetry", "--dir": "pnpm", "--cwd": "yarn|bun",
                    "--project": "uv", "--directory": "uv|poetry"}
 _REQUIREMENT_OPTIONS = frozenset({"-r", "--requirement", "-c", "--constraint"})
+#: The managers whose ``-r`` names a requirements file (gem's, pnpm's is a flag).
+_REQUIREMENT_MANAGERS = frozenset({"pip", "uv", "pipenv"})
 
 
 @dataclass(frozen=True)
@@ -107,18 +103,21 @@ def _strip_prefix(words: list[str]) -> list[str]:
     return rest
 
 
-def _scan(words: list[str]) -> tuple[list[str], dict[str, str]]:
-    """``(positional words, {option: value})`` of a manager's words after its name."""
+def _scan(manager: str, words: list[str], command: str = "") -> tuple[list[str], dict[str, str]]:
+    """``(positional words, {option: value})`` of *manager*'s words after its name, *command* its verb."""
     positional: list[str] = []
     options: dict[str, str] = {}
     index = 0
     while index < len(words):
         word = words[index]
         name, _, inline = word.partition("=") if word.startswith("--") else (word, "", "")
-        if name in _VALUE_OPTIONS or name in _REQUIREMENT_OPTIONS:
+        if manager in _REQUIREMENT_MANAGERS and re.fullmatch(r"-[A-Za-z]+[rc]", name):
+            name = f"-{name[-1]}"   # run together with flags: ``pip install -qr FILE``
+        requirement = name in _REQUIREMENT_OPTIONS and manager in _REQUIREMENT_MANAGERS
+        if word not in ("-e", "--editable") and (requirement or threat_ids.manager_spellings.takes_value(manager, name, command)):
             value = inline or (words[index + 1] if index + 1 < len(words) and not inline else "")
             options.setdefault(name, value)
-            if name in _REQUIREMENT_OPTIONS:
+            if requirement:
                 options[f"{name}#{index}"] = value   # every -r counts, not only the first
             index += 1 if inline else 2
             continue
@@ -143,7 +142,7 @@ def _folder(manager: str, folder: str, options: dict[str, str]) -> str:
 
 
 _SUBCOMMANDS = {
-    "npm": {"install": "any", "i": "any", "add": "named", "ci": "files", "isntall": "any", "in": "any"},
+    "npm": {"install": "any", "install-test": "any", "ci": "files", "install-ci-test": "files"},   # by their full names
     "pnpm": {"install": "any", "i": "any", "add": "named"},
     "yarn": {"": "files", "install": "files", "add": "named"},
     "bun": {"install": "any", "i": "any", "add": "named"},
@@ -156,9 +155,11 @@ _SUBCOMMANDS = {
 
 
 def _site(words: list[str], folder: str) -> Optional[InstallSite]:
-    manager = "pip" if words[0] == "pip3" else words[0]
-    positional, options = _scan(words[1:])
-    sub = positional[0] if positional else ""
+    manager = threat_ids.manager_spellings.program(words[0])
+    at = threat_ids.manager_spellings.verb_at(manager, words, 1, {"pip", "install", *_SUBCOMMANDS.get(manager, ())})
+    positional, options = _scan(manager, words[at:], words[at] if at < len(words) else "")
+    options = {**_scan(manager, words[1:at])[1], **options}   # a folder option may stand before the verb
+    sub = threat_ids.manager_spellings.verb(manager, positional[0]) if positional else ""
     if manager == "pip":
         return _pip_site("pip", positional[1:], options, folder) if sub == "install" else None
     if manager == "uv" and sub == "pip":
@@ -173,7 +174,7 @@ def _site(words: list[str], folder: str) -> Optional[InstallSite]:
     if kind == "path":   # cargo install --path X builds X with its lock; cargo install NAME is not a project install
         return InstallSite(manager, _within(folder, options["--path"])) if options.get("--path") else None
     if kind == "files" or (kind == "any" and not names):
-        return InstallSite(manager, where, strict=sub == "ci")
+        return InstallSite(manager, where, strict=sub in ("ci", "install-ci-test"))
     return InstallSite(manager, where, names)
 
 
@@ -206,7 +207,7 @@ def install_sites(command: str, folder: str = "") -> list[InstallSite]:
             target = words[1] if len(words) > 1 else "~"
             current = _within(current, target) if target != "-" else current
             continue
-        site = _site(words, current) if words[0] in _SUBCOMMANDS or words[0] in ("pip", "pip3") else None
+        site = _site(words, current) if threat_ids.manager_spellings.program(words[0]) in (*_SUBCOMMANDS, "pip") else None
         if site is not None:
             sites.append(site)
     return sites

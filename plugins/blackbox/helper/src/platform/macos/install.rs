@@ -34,7 +34,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::launchd::{self, Launchd, SystemLaunchd};
+use super::launchd::{self, Launchd, SystemLaunchd, EXIT_TIMEOUT_SECONDS};
 use super::{LABEL, HOME};
 use crate::{command, private_files};
 pub use crate::install_steps::{ensure_key, hand_key_to, stage, write_receipt, InstallArgs, BINARY, RECEIPT};
@@ -91,7 +91,8 @@ pub fn plist() -> String {
     plist_for(Path::new(HOME))
 }
 
-/// The LaunchDaemon for a helper in *home*.
+/// The LaunchDaemon for a helper in *home*. WHY ProcessType Interactive (BB-223): name lookups and the
+/// agents' connections wait on this helper, and without the key launchd runs it below ordinary programs.
 pub fn plist_for(home: &Path) -> String {
     let home = home.display();
     format!(r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -103,7 +104,9 @@ pub fn plist_for(home: &Path) -> String {
   <array><string>{home}/{BINARY}</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>ExitTimeOut</key><integer>{EXIT_TIMEOUT_SECONDS}</integer>
   <key>Umask</key><integer>63</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>{home}/netd.log</string>
   <key>StandardErrorPath</key><string>{home}/netd.log</string>
 </dict>
@@ -512,6 +515,38 @@ mod tests {
         assert_eq!(fs::read_to_string(&layout.receipt).unwrap(), format!("sha256 {}\nversion {}\n", hex::encode(Sha256::digest(b"new helper")), crate::install_steps::VERSION));
         assert_eq!(fs::metadata(&layout.receipt).unwrap().permissions().mode() & 0o777, 0o644, "readable without root");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_upgrade_places_the_new_helper_only_after_a_slow_old_one_is_gone() {
+        // The old helper takes about 12 s to exit (mid plan read): past the old 10 s bound the install
+        // swapped the program and failed its bootstrap while the old one still stopped.
+        let (dir, layout) = installed("slow-exit", b"old helper");
+        let launchd = launchd::fake::FakeLaunchd { linger: 25, ..Default::default() };
+        launchd.state.borrow_mut().loaded = true;
+        install_into(&args_for(&dir, b"new helper"), &layout, &launchd, &no_put_back).unwrap();
+        assert_eq!(fs::read(layout.home.join(BINARY)).unwrap(), b"new helper");
+        assert_eq!(launchd.state.borrow().bootstraps, 1, "loaded once, after the old job was gone");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_upgrade_gives_the_helper_an_ordinary_programs_priority() {
+        let (dir, layout) = installed("priority", b"old helper");
+        let key = "  <key>ProcessType</key><string>Interactive</string>\n";
+        fs::write(&layout.plist, plist_for(&layout.home).replace(key, "")).unwrap();   // as 1.9 wrote it
+        let launchd = launchd::fake::FakeLaunchd::default();
+        install_into(&args_for(&dir, b"new helper"), &layout, &launchd, &no_put_back).unwrap();
+        let read = std::process::Command::new("/usr/bin/plutil").args(["-extract", "ProcessType", "raw"]).arg(&layout.plist).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&read.stdout).trim(), "Interactive");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_launch_daemon_sets_the_exit_timeout_the_stop_outlasts() {
+        let text = plist_for(Path::new("/x"));
+        assert!(text.contains(&format!("<key>ExitTimeOut</key><integer>{EXIT_TIMEOUT_SECONDS}</integer>")), "{text}");
+        assert!(launchd::GONE_TRIES > EXIT_TIMEOUT_SECONDS);
     }
 
     fn no_put_back() -> Vec<String> {

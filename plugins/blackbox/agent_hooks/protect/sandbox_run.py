@@ -99,6 +99,27 @@ def retry_route(kind: str, agent: str, folder: str) -> str:
     return answer if answer in (RETRY_NOW, RETRY_RESTART) else ""
 
 
+#: ``rule_on(path, agent, folder)`` -> the words of the person's folder rule on a path ("kept out", "read only") or "".
+_folder_rule: Optional[Callable[[str, str, str], str]] = None
+
+
+def name_folder_rules_with(rule_on: Callable[[str, str, str], str]) -> None:
+    """Sets how a refused file's note learns that the person's folder rule closed it (wired as :func:`answer_retry_with`)."""
+    global _folder_rule
+    _folder_rule = rule_on
+
+
+def folder_rule(path: str, agent: str, folder: str) -> str:
+    """The words of the folder rule on absolute *path*; "" for none, when nothing is wired or when the question fails."""
+    if _folder_rule is None or not path.startswith("/"):
+        return ""
+    try:
+        return _folder_rule(path, agent, folder)
+    except Exception:   # health: allow BLE001 -- a failing question leaves the note's general words
+        logger.warning("blackbox: the folder-rule question for a sandbox refusal failed", exc_info=True)
+        return ""
+
+
 def tell_listeners(seen: RefusalSeen) -> None:
     """Hands *seen* to every listener; a failing listener is logged, never raised."""
     for listener in _listeners:
@@ -108,5 +129,5 @@ def tell_listeners(seen: RefusalSeen) -> None:
             logger.warning("blackbox: a sandbox refusal listener failed", exc_info=True)
 
 
-__all__ = ["RETRY_NOW", "RETRY_RESTART", "RefusalSeen", "SandboxRun", "answer_hidden_sockets_with", "answer_retry_with", "hides",
-           "on_sandbox_refusal", "retry_route", "tell_listeners"]
+__all__ = ["RETRY_NOW", "RETRY_RESTART", "RefusalSeen", "SandboxRun", "answer_hidden_sockets_with", "answer_retry_with", "folder_rule", "hides",
+           "name_folder_rules_with", "on_sandbox_refusal", "retry_route", "tell_listeners"]

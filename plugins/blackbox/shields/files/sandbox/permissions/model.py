@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Optional
 
+from .....kernel.display_safety import non_ascii_beside
+
 
 class Mode(str, Enum):
     """What happens when an agent uses a permission; :attr:`rank` orders them, most protective first."""
@@ -99,6 +101,8 @@ class Permission:
     hook_findings: tuple[str, ...] = ()
     #: A rule may name ONE target of this permission (:data:`TARGET_KINDS`: "host", "item"); "" = it takes none.
     targets: str = ""
+    #: The question that asks the person to allow it says its ``cost`` too: their yes counts only once told (BB-216).
+    cost_told: bool = False
 
 
 @dataclass(frozen=True)
@@ -180,7 +184,7 @@ def target_words(kind: str, target: str) -> str:
         return target
     action, item_kind, name = target.split("/", 2)
     doing = {"read": "reading", "write": "saving", "delete": "deleting"}.get(action, action)
-    return f"{doing} the {'internet password' if item_kind == 'internet' else 'keychain item'} “{name}”"
+    return f"{doing} the {'internet password' if item_kind == 'internet' else 'keychain item'} “{non_ascii_beside(name)}”"
 
 
 def target_lasts(kind: str, target: str) -> bool:
@@ -360,6 +364,9 @@ class PermissionRequest:
     target: str = ""
     #: When an unanswered request becomes a deny (``requests``: sooner while a command waits on it); 0 = not set.
     expires: float = 0.0
+    #: The agent's OWN words for why it asks (the v1 ask), "" when Blackbox raised the request from what it saw. Shown
+    #: marked as the agent's claim, never as Blackbox's; a request with one is limited per agent (``requests``).
+    claim: str = ""
 
 
 @dataclass(frozen=True)

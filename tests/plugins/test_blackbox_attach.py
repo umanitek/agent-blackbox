@@ -270,7 +270,7 @@ def test_attach_hermes_dry_run_does_not_claim_missing_plugin_is_protected(fake_e
 
 
 def test_detach_hermes_disables_and_optionally_removes(fake_env):
-    home = fake_env["hermes_default"]
+    home = fake_env["profile"]   # not the home this process runs in, whose files the command needs (BB-244)
     attach.attach_hermes(home)
     assert (home / "plugins" / "blackbox").exists()
 
@@ -309,7 +309,7 @@ def test_attach_openclaw_writes_blackbox_block(fake_env):
 
     data = json.loads((ws / "openclaw.json").read_text())
     plugins = data["plugins"]
-    assert "blackbox" in plugins["allow"]
+    assert "allow" not in plugins   # no allow-list of the person's: none is made, every plugin still loads (BB-156)
     entry = plugins["entries"]["blackbox"]
     assert entry["enabled"] is True
     assert entry["hooks"]["allowConversationAccess"] is True
@@ -344,7 +344,7 @@ def test_attach_openclaw_is_idempotent(fake_env):
     assert second["changed"] is False
     assert before == after
     data = json.loads(after)
-    assert data["plugins"]["allow"].count("blackbox") == 1
+    assert list(data["plugins"]["entries"]).count("blackbox") == 1 and "allow" not in data["plugins"]
 
 
 def test_attach_openclaw_dry_run_writes_nothing(fake_env):
@@ -667,7 +667,7 @@ def test_excluded_build_artifacts_do_not_trigger_refresh(installed_copy):
 
 
 def _protected(home):
-    return attach.enabled_list_has(yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8")), "blackbox")
+    return attach.is_attached("hermes", home)   # enabled and not detached: a detach keeps the command (BB-244)
 
 
 def test_a_switched_off_hermes_home_is_skipped_by_the_automatic_sweep(fake_env, monkeypatch, tmp_path):
@@ -925,6 +925,8 @@ def test_a_bare_attach_on_a_terminal_protects_every_agent_only_on_yes(fake_env, 
 
 def test_a_bare_attach_asks_nothing_when_every_agent_is_protected(fake_env, monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("BLACKBOX_HOME", str(tmp_path / "bb"))
+    # A coding agent waiting is a question too (BB-171): the host's own agents on PATH are not this fake home's.
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
     attach.attach_all(explicit=True)
     monkeypatch.setattr(attach_command, "_ask_terminal", lambda prompt: pytest.fail("asked although nothing waits"))
 
@@ -957,11 +959,11 @@ def test_a_profile_named_like_blackbox_without_the_managed_soul_is_listed(fake_e
 
 def test_the_chat_command_dashboard_and_agent_list_share_one_profile_name():
     from plugins.blackbox.chat import command as chat_command
-    from plugins.blackbox.dashboard import server
+    from plugins.blackbox.dashboard import background
     from plugins.blackbox.kernel import constants
 
     assert chat_command._BLACKBOX_CHAT_PROFILE == constants.BLACKBOX_CHAT_PROFILE
-    assert server._BLACKBOX_PROFILE == constants.BLACKBOX_CHAT_PROFILE
+    assert background.runtime._BLACKBOX_PROFILE == constants.BLACKBOX_CHAT_PROFILE
 
 
 # --- KI-492: an automatic sweep honours auto_attach itself (default off) ---
@@ -1010,19 +1012,25 @@ def test_status_lists_attached_agents_with_attach_own_check(monkeypatch, tmp_pat
 
     commented = tmp_path / "workspace"
     commented.mkdir()
-    (commented / "openclaw.json").write_text('{\n  // my agents\n  "plugins": {"allow": ["blackbox",],},\n}\n',
-                                             encoding="utf-8")
+    (commented / "openclaw.json").write_text(
+        '{\n  // my agents\n  "plugins": {"allow": ["other", "blackbox",], entries: {blackbox: {enabled: true}},},\n}\n',
+        encoding="utf-8")
     named_file = tmp_path / "custom-openclaw.json5"
-    named_file.write_text('{"plugins": {"allow": ["blackbox"]}}', encoding="utf-8")
+    named_file.write_text('{"plugins": {"entries": {"blackbox": {"enabled": true}}}}', encoding="utf-8")   # no list
     off = tmp_path / "off"
     off.mkdir()
-    (off / "openclaw.json").write_text('{"plugins": {"allow": ["other"]}}', encoding="utf-8")
+    (off / "openclaw.json").write_text('{"plugins": {"allow": ["other"], "entries": {"blackbox": {"enabled": true}}}}',
+                                       encoding="utf-8")   # a list that leaves Blackbox out: OpenClaw does not load it
     home = tmp_path / "hermes-home"
     home.mkdir()
     (home / "config.yaml").write_text("plugins:\n  enabled:\n    - blackbox\n", encoding="utf-8")
     monkeypatch.setattr(attach, "discover_hermes_homes", lambda: [home])
     monkeypatch.setattr(attach, "discover_openclaw_workspaces", lambda: [commented, named_file, off])
-    cli._print_attached_targets()
+    bridge = Path(__file__).resolve().parents[2] / "integrations" / "openclaw"
+    for folder in (commented, tmp_path):   # where each config's OpenClaw keeps a plugin it installed itself
+        (folder / "extensions").mkdir()
+        (folder / "extensions" / "blackbox").symlink_to(bridge)
+    cli.attach.print_attached_targets()
     out = capsys.readouterr().out
     assert "attached (hermes): 1" in out and str(home) in out
     assert "attached (openclaw): 2" in out and str(commented) in out and str(named_file) in out
@@ -1038,7 +1046,7 @@ def test_detach_exits_non_zero_when_a_target_failed(monkeypatch, capsys):
 
     report = {"hermes": [{"target": "/h", "error": "config.yaml cannot be read"}], "openclaw": []}
     monkeypatch.setattr(attach, "detach_all", lambda **kw: report)
-    args = argparse.Namespace(openclaw_only=False, hermes_only=False, remove_files=False, dry_run=False)
+    args = argparse.Namespace(openclaw_only=False, hermes_only=False, remove_files=False, dry_run=False, yes=True)
     assert command.cmd_detach(args) == 1
     report["hermes"] = [{"target": "/h", "disabled": True}]
     assert command.cmd_detach(args) == 0
@@ -1066,3 +1074,22 @@ def test_one_dispatch_switches_protection_by_agent_kind(fake_env, monkeypatch, t
     assert off["ok"] and not _protected(profile)
     assert attach.set_protection("unknown-kind", str(profile), True) is None
     assert attach.is_protected({"already": True}) and not attach.is_protected({"protected": False, "already": True})
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_detach_says_what_it_would_do_on_a_dry_run_and_what_it_did_otherwise(fake_env, capsys, dry_run):
+    """`blackbox detach --dry-run` ended with "Blackbox detached." (and "files removed") having changed nothing."""
+    import argparse
+
+    from plugins.blackbox.attach import command
+
+    home = fake_env["profile"]
+    attach.attach_hermes(home)
+    capsys.readouterr()
+    args = argparse.Namespace(openclaw_only=False, hermes_only=True, remove_files=True, dry_run=dry_run, yes=True)
+    assert command.cmd_detach(args) == 0
+    out = capsys.readouterr().out
+    assert (home / "plugins" / "blackbox").exists() is dry_run
+    assert ("no longer checks" in out) is not dry_run
+    assert ("files removed" in out) is not dry_run
+    assert ("Nothing was written" in out and "would be removed" in out) is dry_run

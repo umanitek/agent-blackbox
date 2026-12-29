@@ -31,7 +31,7 @@ import pytest
 from plugins.blackbox import audit
 from plugins.blackbox.agent_hooks import hermes_sessions, observe, tracking
 from plugins.blackbox.agent_hooks.instances import store, views
-from plugins.blackbox.guard import hooks
+from plugins.blackbox.guard import hooks, host_process
 from plugins.blackbox.kernel import agent_hosts
 from plugins.blackbox.shields.files import changes, mode as files_mode
 from plugins.blackbox.shields.files.sandbox import HermesCover
@@ -48,6 +48,7 @@ def _fresh(monkeypatch, tmp_path):
     tracking._seen.update(at=0.0, read_at=0.0, table={}, running=[], pids=frozenset(), new_profiles=False)
     monkeypatch.setattr(sys, "argv", ARGV)
     monkeypatch.delenv("TERMINAL_CWD", raising=False)
+    host_process.read_refusals_with(hermes_sessions.refusals_in)   # as the plugin's register() wires it
     project = tmp_path / "camp" / "projects" / "rh-s1"
     project.mkdir(parents=True)
     monkeypatch.chdir(project)

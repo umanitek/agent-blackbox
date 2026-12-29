@@ -46,7 +46,7 @@ import re
 from typing import Any, Optional
 
 from .. import action_parsing, script_files, shell_shapes
-from ..command_line import heredocs
+from ..command_line import heredocs, quoted
 from ..command_line.read_once import read_once
 from ..finding import Finding
 from ...kernel import action_context, addons as guarded_extra, agent_hosts, path_spelling, shell_path, store as node_store, threat_ids
@@ -54,7 +54,7 @@ from ...kernel.bounded_files import read_small_text
 from ...kernel.config import BlackboxConfig, load_blackbox_config
 from ...kernel.linear_search import AnyOf, Chain
 from . import config_sections, firewall, guard_commands, guard_patch, guard_paths, guard_places, guard_secrets, guard_startup, protected, shell_files, shell_words
-from .shell_scripts import _LITERAL
+from .shell_scripts import _LITERAL, without_text_marks
 
 MATCHED = threat_ids.SELF_PROTECTION
 _TITLE = "Change to Blackbox's own settings"
@@ -193,14 +193,14 @@ def _patch_tampers(patch: guard_patch.Patch) -> bool:
 
 def _tampers_read(text: str, left: list[int]) -> bool:
     """True when command text *text* would change Blackbox, switch it off or go round it; asked as ``_text_tampers``, once a text, sharing *left*."""
-    text, patches = guard_patch.split(text)
+    text, patches = guard_patch.split(quoted.whole_shell(text, os.path.expanduser("~")) or text)
     if any(_patch_tampers(patch) for patch in patches):
         return True
     ports = _ports()
     folder = guard_paths.start_folder()
     code_written: list[tuple[str, str]] = []
     for line in _lines(text, code_written):
-        if not line.strip() or (guard_places.scope() == guard_places.OWN and guard_startup.plain_startup_append(line)):
+        if not (line := guard_startup.without_plain_appends(line) if guard_places.scope() == guard_places.OWN else line).strip():
             continue
         if _says_it(line, ports):
             return True
@@ -256,9 +256,9 @@ def _code_tampers(code: str, argv: tuple[str, ...] = ()) -> bool:
             guard_commands.uses_control_api(code, _ports()) and (
             guard_commands._WRITES_OVER_HTTP.search(code) or guard_commands._DESKTOP_ROUTE.search(code)))):
         return True
-    names = any(guard_places.code_names(arg.path, code, argv) for arg in shell_files.code_file_args(code)) or guard_places.names_in_pieces(code)
-    acts = _CODE_WRITES if guard_places.scope() == guard_places.PROGRAMS else _CODE_ACTS
-    return names and bool(acts.search(code))
+    seen = without_text_marks(code)   # url.split('/') names no folder (BB-265)
+    names = any(guard_places.code_names(arg.path, seen, argv) for arg in shell_files.code_file_args(seen)) or guard_places.names_in_pieces(code)
+    return names and bool((_CODE_WRITES if guard_places.scope() == guard_places.PROGRAMS else _CODE_ACTS).search(code))
 
 
 def _edit_reaches_blackbox(config_path: str, edits: list[str]) -> bool:
@@ -359,12 +359,12 @@ def tampering(tool_name: str, args: Any) -> tuple[str, str]:
         real = path_spelling.resolved(path_spelling.absolute(access["path"], action_context.working_folder()) or access["path"])   # through a link
         return access["tool"], "write" if any(_file_tool_tampers({**access, "path": spelling}, args) for spelling in dict.fromkeys((access["path"], real))) else ""
     if tool in protected.CODE_TOOLS and isinstance(args, dict) and isinstance(args.get("code"), str):
-        return tool, "code" if _code_tampers(args["code"]) else ""
+        return tool, "code" if _code_tampers(args["code"]) or guard_commands.imports_root_step(args["code"]) else ""
     if tool in shell_shapes.SHELL_TOOLS:
         # Read WHOLE, not by the first and last part as the other checks read a long command:
         # a change in the middle of a long one must not pass.
         command = shell_shapes.whole_command_from_args(tool_name, args)
-        return tool, "long" if len(command) > MAX_COMMAND_CHARS else "command" if _text_tampers(command) else ""
+        return tool, "long" if len(command) > MAX_COMMAND_CHARS else "command" if _text_tampers(command) or any(guard_commands.imports_root_step(code) for code, _ in shell_files.inline_runs(command)) else ""
     return tool, "page" if _other_tool_tampers(tool, args) else ""
 
 
@@ -373,10 +373,10 @@ def _run_tampers(run: script_files.ScriptRun, call: dict[str, str]) -> str:
     lines, code as code with its arguments. WHY (KI-692, R8): code read as shell once named the home and was refused."""
     if script_files.language_of(run) == "shell":
         return tampering("terminal", call)[1]
-    text = run.text or ""
-    runs_commands = bool(_RUNS_COMMANDS.search(text)) and any(
-        " " in literal.group(2) and _text_tampers(literal.group(2)) for literal in _LITERAL.finditer(text))
-    return "code" if _code_tampers(text, run.argv) or runs_commands else ""
+    text, language = run.text or "", script_files.language_of(run)   # JavaScript's ${…} in a template is code (BB-168)
+    literals = quoted.code_literals(text, len(text) or 1, language) if language in quoted.JS_INTERPRETERS else (m.group(2) for m in _LITERAL.finditer(text))
+    runs_commands = bool(_RUNS_COMMANDS.search(text)) and any(" " in literal and _text_tampers(literal) for literal in literals)
+    return "code" if _code_tampers(text, run.argv) or runs_commands or guard_commands.imports_root_step(text) else ""
 
 
 def _script_tampering(tool: str, args: Any) -> str:
@@ -397,4 +397,4 @@ def detect_guard_tamper(tool_name: str, args: Any, cfg: Optional[BlackboxConfig]
     tool, how = tampering(tool_name, args)
     how = "firewall" if how == "command" and firewall.takes_firewall_down(shell_shapes.whole_command_from_args(tool_name, args)) else how
     evidence = _EVIDENCE[how] if how else _script_tampering(tool, args)
-    return [_finding(tool, evidence)] if evidence else []
+    return [_finding(tool, evidence)] if evidence else guard_commands.root_step_flag(tool, action_parsing.file_access_arg(tool_name, args), _written_text(args))

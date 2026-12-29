@@ -7,12 +7,13 @@ import os
 import plistlib
 import shlex
 import subprocess
+import xml.parsers.expat
 from pathlib import Path
 from typing import Optional
 
 from ...kernel.bounded_files import read_small_text
 from ...kernel.config import BlackboxConfig
-from .model import LAUNCHD_LABEL, NodeService, same_file as _same_file
+from .model import LAUNCHD_LABEL, NodeDefinition, NodeService, absolute_home, same_file as _same_file
 
 # The installer's service launcher (write_service_launcher): its marker line and its program loop.
 _LAUNCHER_MARKER = "started by launchd for Agent Blackbox"
@@ -86,6 +87,20 @@ def registered(cfg: BlackboxConfig, home: Path) -> Optional[NodeService]:
     return _launch_agent(cfg, home)
 
 
+def definitions(home: Path) -> tuple[NodeDefinition, ...]:
+    """What the node's LaunchAgent in *home* says; () when there is none."""
+    path = home / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+    try:
+        said = plistlib.loads(path.read_bytes())
+        program = str(said["ProgramArguments"][0])
+        node = absolute_home(said["EnvironmentVariables"]["DKG_HOME"])
+    except FileNotFoundError:
+        return ()
+    except (OSError, plistlib.InvalidFileException, xml.parsers.expat.ExpatError, ValueError, LookupError, TypeError):
+        return (NodeDefinition(path, None),)
+    return (NodeDefinition(path, node, _launcher_programs(program) or (program,)),)
+
+
 def service_for_unit(_unit: str) -> Optional[NodeService]:
     """No systemd here."""
     return None
@@ -102,4 +117,4 @@ def cgroup_kills(_folder: str) -> Optional[int]:
     return None
 
 
-__all__ = ["cgroup_kills", "memory_kills", "registered", "service_for_unit"]
+__all__ = ["cgroup_kills", "definitions", "memory_kills", "registered", "service_for_unit"]

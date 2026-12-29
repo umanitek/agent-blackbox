@@ -2,7 +2,7 @@
 
 A wiped or emptied store answers every lookup with no rows. Until the next refresh compared it, that
 read as clean, so a listed package passed. A lookup that finds nothing now asks whether the assets
-verified before are still there (``ruleset.live.lookup.missing_from_store``).
+verified before are still there (``ruleset.live.presence.missing_from_store``).
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from plugins.blackbox.ruleset import live
-from plugins.blackbox.ruleset.live import lookup as live_lookup
+from plugins.blackbox.ruleset.live import presence
 from tests.plugins.test_blackbox_live_lookup import GRAPHS, PART_A, PART_B, SCOPE
 from tests.plugins.test_blackbox_live_lookup_store_tamper import WATCHED, _Node, _quiet_and_fresh, _RealStore, _refresh
 
@@ -22,7 +22,7 @@ UNLISTED = ("npm", "left-pad", "1.3.0")
 @pytest.fixture
 def verified(monkeypatch):
     """The scope after two refreshes: both assets read twice and believed."""
-    monkeypatch.setattr(live_lookup, "WITNESS_SECONDS", 0.0)   # each lookup here asks, none rests on the one before
+    monkeypatch.setattr(presence, "WITNESS_SECONDS", 0.0)   # each lookup here asks, none rests on the one before
     node = _Node()
     return _refresh(node, _refresh(node, None, GRAPHS), GRAPHS)
 
@@ -52,8 +52,8 @@ def test_a_machine_that_has_verified_no_asset_yet_answers_as_before():
 
 
 def test_a_yes_is_kept_a_few_seconds_and_a_no_never(verified, monkeypatch):
-    monkeypatch.setattr(live_lookup, "WITNESS_SECONDS", 60.0)
-    monkeypatch.setattr(live_lookup, "_all_there", {})
+    monkeypatch.setattr(presence, "WITNESS_SECONDS", 60.0)
+    monkeypatch.setattr(presence, "_all_there", {})
 
     class _Counting(_RealStore):
         asked = 0
@@ -65,7 +65,7 @@ def test_a_yes_is_kept_a_few_seconds_and_a_no_never(verified, monkeypatch):
     whole, wiped = _Counting(GRAPHS), _Counting({})
 
     def ask(store):
-        return live_lookup.missing_from_store(store, verified.asset_facts, verified.assertion_graphs)[0]
+        return presence.missing_from_store(store, verified.asset_facts, verified.assertion_graphs)[0]
     assert ask(wiped) and ask(wiped) and wiped.asked == 2, "a no is asked again"
     assert ask(whole) == ask(whole) == ask(whole) == "" and whole.asked == 1
 
@@ -130,7 +130,8 @@ def test_a_lost_list_leaves_every_lookup_asking_and_keeping_its_hits(verified, t
 def test_status_the_dashboard_and_health_say_checks_still_run_and_name_the_missing_assets(verified, monkeypatch):
     """BB-095: while the store answers, no surface says verified checks are paused or the graph is down."""
     from plugins.blackbox import cli
-    from plugins.blackbox.dashboard.sync_meter import lookup_alarm, lookup_status
+    from plugins.blackbox.dashboard.sync_meter import lookup_alarm
+    from plugins.blackbox.sync.meter import lookup_status
     from plugins.blackbox.kernel import health as operator
     from plugins.blackbox.ruleset.live import health
     lost = _refreshed(verified, GRAPHS, [PART_A])
@@ -264,7 +265,7 @@ def test_an_asset_the_node_still_lists_under_any_status_is_never_a_proven_drop(v
 
 
 def _probe(verified):
-    """The review probe of 43cb96bfff: X (PART_A) leaves the node's list, B (PART_B) stays listed
+    """A reviewer's probe (review of 43cb96bfff): X (PART_A) leaves the node's list, B (PART_B) stays listed
     unconfirmed, and a newer confirmed asset keeps the list from being empty (BB-096)."""
     from tests.plugins.test_blackbox_live_lookup import VM
     newer = f"{VM}999"
@@ -310,15 +311,15 @@ def test_accept_listing_reports_what_it_accepted_and_what_the_node_still_lists(m
     verified_listing_routes.register(app)
     answer = TestClient(app).post(verified_listing_routes.ROUTE).json()   # no `with`: no start-up loops
     assert answer == {"accepted": 1, "still_listed": 1}
-    monkeypatch.setattr(command, "token", lambda _url: "t")
-    monkeypatch.setattr(command, "send", lambda *args: (200, answer))
+    from _fake_approvals import FakeChange, FakeOwner
+    listed = sdk_records().ListingAccepted(**answer)
     tty = io.StringIO()
-    assert command.accept_listing("http://dashboard", tty) == 0
+    assert command.accept_listing(tty, bb=FakeOwner(FakeChange(True, listed))) == 0
     said = tty.getvalue()
     assert "Accepted: 1 verified asset(s)" in said and "Not accepted: 1 asset the node still lists unconfirmed" in said
-    monkeypatch.setattr(command, "send", lambda *args: (200, {"accepted": 0, "still_listed": 2}))
     nothing = io.StringIO()
-    assert command.accept_listing("http://dashboard", nothing) == 0
+    two = sdk_records().ListingAccepted(accepted=0, still_listed=2)
+    assert command.accept_listing(nothing, bb=FakeOwner(FakeChange(True, two))) == 0
     assert nothing.getvalue().startswith("Not accepted: 2 assets the node still lists unconfirmed"), nothing.getvalue()
     assert "usually re-confirms" in nothing.getvalue()
 
@@ -376,7 +377,7 @@ def test_a_graph_whose_node_never_listed_an_asset_answers_as_before(monkeypatch)
 
 def test_a_hit_in_the_batch_does_not_make_the_rest_clean(monkeypatch):
     """One asset is left: its package is found, the emptied asset's package is not."""
-    monkeypatch.setattr(live_lookup, "WITNESS_SECONDS", 0.0)
+    monkeypatch.setattr(presence, "WITNESS_SECONDS", 0.0)
     scope = _refreshed(_refreshed(None, GRAPHS, ASSETS), GRAPHS, ASSETS)
     batch = [("npm", "suppressed-pkg", "1.0.0"), WATCHED]
     assert len(live.VerifiedLookup(scope, _RealStore(GRAPHS)).dependencies(batch).rules) == 2
@@ -399,16 +400,25 @@ def test_accepting_a_smaller_list_is_held_for_the_persons_approval():
     assert approvals.reasons("/api/verified/accept-listing", {}, weakening.Current()) == [weakening.ACCEPT_LISTING_REASON]
 
 
+def sdk_records():
+    """The bundled engine SDK client's records (what the command reads)."""
+    from plugins.blackbox.kernel import bundled_sdk
+    return bundled_sdk.client().models
+
+
 def test_the_command_sends_again_only_after_the_person_confirms(monkeypatch):
     import io
     from plugins.blackbox.approvals import accept_listing_command as command
-    sent = []
-    answers = iter([(428, {}), (200, {"accepted": 3})])
-    monkeypatch.setattr(command, "token", lambda _url: "t")
-    monkeypatch.setattr(command, "send", lambda *args: sent.append(args) or next(answers))
+    from _fake_approvals import FakeChange, FakeOwner
+    three = sdk_records().ListingAccepted(accepted=3)
     tty = io.StringIO()
-    assert command.accept_listing("http://dashboard", tty, confirm=lambda _url, _tty: 1) == 1 and len(sent) == 1
-    sent.clear()
-    answers = iter([(428, {}), (200, {"accepted": 3})])
-    assert command.accept_listing("http://dashboard", tty, confirm=lambda _url, _tty: 0) == 0 and len(sent) == 2
+    held = FakeChange(False, three)
+    assert command.accept_listing(tty, bb=FakeOwner(held), confirm=lambda _bb, _tty: 1) == 1 and not held.waited
+    held = FakeChange(False, three)
+    def confirmed(bb, _tty):
+        bb.approvals.asked.append(("confirm", "abc123"))   # the person confirmed this held change
+        return 0
+    assert command.accept_listing(tty, bb=FakeOwner(held), confirm=confirmed) == 0 and held.waited
+    said_no = FakeChange(False, three)   # approve() answers 0 for a "no" too: the engine's state decides
+    assert command.accept_listing(tty, bb=FakeOwner(said_no), confirm=lambda _bb, _tty: 0) == 1 and not said_no.waited
     assert "3 verified asset(s)" in tty.getvalue()

@@ -14,12 +14,19 @@ Each place and everything under it is refused to read, write and connect. A serv
 an agent can not start or reach a multiplexer at its default place, though one it starts with a
 socket of its own (``tmux -S <file>``, ``SCREENDIR``) works.
 
+A local database is closed the same way at its socket file in ``/tmp`` (:data:`DATABASE_SOCKETS`): "Services on this Mac"
+closes its port, and the person opens it by listing that port, never through the file. A database an agent starts for its
+own tests needs a socket folder of its own (Postgres' ``-k``) or a port. Not covered: a database set up to keep its
+socket elsewhere.
+
 Usage::
 
     session_server_lines("/Users/me")   # ['(deny file-read* file-write* (regex #"^/private/tmp/tmux-[^/]*(/|$)") …)', '(deny network-outbound …)']
 """
 
 from __future__ import annotations
+
+from typing import Iterable
 
 from .sbpl import glob_body, tagged
 
@@ -44,16 +51,31 @@ SESSION_SERVER_PLACES = (
     "{home}/Library/Application Support/iTerm2/private",
 )
 KIND = "session-server"
+#: The local databases' default socket files on macOS: Postgres' (with its lock file), MySQL's (the X protocol's and one per port
+#: too), MariaDB's (MySQL's name by default, its own where set), MongoDB's. The names only: anything else in ``/tmp`` stays the agent's to use.
+DATABASE_SOCKETS = ("/private/tmp/.s.PGSQL.*", "/private/tmp/mysql*.sock", "/private/tmp/mariadb*.sock",   # no-tmp: ok — servers' own places
+                    "/private/tmp/mongodb-*.sock")   # no-tmp: ok — servers' own places
+DATABASE_KIND = "local-database"
 
 
 def session_server_lines(home: str) -> list[str]:
     """Every :data:`SESSION_SERVER_PLACES` entry for the person at *home*, and everything under it,
     refused to read, write (a FIFO) and connect to (a socket), named ``blackbox:session-server`` in
     the log."""
-    regexes = [_place_regex(place.format(home=home, tmpdir=TMPDIR)) for place in SESSION_SERVER_PLACES]
-    return tagged(["(deny file-read* file-write*\n  " + "\n  ".join(f"(regex {regex})" for regex in regexes) + ")",
+    return _closed([place.format(home=home, tmpdir=TMPDIR) for place in SESSION_SERVER_PLACES], KIND)
+
+
+def database_socket_lines() -> list[str]:
+    """Every :data:`DATABASE_SOCKETS` file refused the same way, named ``blackbox:local-database``. WHY its file too, not only
+    the connect: a socket moved or linked to another name answers there."""
+    return _closed(DATABASE_SOCKETS, DATABASE_KIND)
+
+
+def _closed(places: Iterable[str], kind: str) -> list[str]:
+    regexes = [_place_regex(place) for place in places]
+    return tagged(["(deny file-read* file-write* file-link\n  " + "\n  ".join(f"(regex {regex})" for regex in regexes) + ")",
                    "(deny network-outbound\n  " + "\n  ".join(f"(remote unix-socket (regex {regex}))" for regex in regexes) + ")"],
-                  KIND)
+                  kind)
 
 
 def _place_regex(place: str) -> str:

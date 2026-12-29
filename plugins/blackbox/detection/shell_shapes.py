@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from .paths.shell_words import _words as _command_words   # ONE way of splitting a command line
-from .command_line import unread
+from .command_line import Commands, commands_of, unread
 from .command_line.escalation_shapes import SHAPE_ORDER, shapes_of
 from .hidden_commands import hidden_commands
 from ..kernel.linear_search import Chain
@@ -223,7 +223,8 @@ def with_nested_commands(command: str, depth: int = _NESTING_DEPTH) -> str:
     WHY (2026-11-20): every check reads the command's own words, so wrapping a refused command
     in ``sh -c '…'`` hid it — a protected file was read and a verified-malware package installed
     that way. Appending the inner commands lets each check see them as it sees any command;
-    a newline ends a shell command, so the two never run together. 2026-11-22: a real agent,
+    a newline ends a shell command, so the two never run together; the answer is a
+    :class:`.command_line.Commands`, so each is split into words on its own (BB-174). 2026-11-22: a real agent,
     refused twice, ran the same read through ``python3 -c "subprocess.run('cat …', shell=True)"``
     — the interpreter's code is now read the same way.
 
@@ -259,7 +260,8 @@ def _with_nested(command: str, depth: int) -> str:
     if len(blocks) == 1:
         return command
     # Each line once: a wrapper chain or a decode reached twice adds nothing a second time.
-    return "\n".join(dict.fromkeys(line for block in blocks for line in block.split("\n")))
+    text = "\n".join(dict.fromkeys(line for block in blocks for line in block.split("\n")))
+    return Commands(text, (*commands_of(command), *blocks[1:]))
 
 
 def _read_on(command: str) -> list[str]:

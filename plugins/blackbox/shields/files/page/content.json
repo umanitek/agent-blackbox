@@ -29,5 +29,6 @@
    "an agent started another way (a full path, an editor that starts it itself), a program the agent compiles that drives another app, and sudo (a sandboxed agent can not use it); Linux and Windows are not sandboxed yet"
   ]
  ],
- "coming": []
+ "coming": [],
+ "unknown_agent": "An AI agent"
 }

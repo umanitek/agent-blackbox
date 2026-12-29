@@ -3,15 +3,14 @@
  * shared permission card, permission-card.js), the threat checks, the limits and what is always
  * on — every setting explained where it is edited.
  *
- * Reads GET /api/settings and File Shield's `permissions`; every change goes to POST /api/settings
- * (only the field changed) or File Shield's permission endpoints, so a loosening is held by the
- * approval gate (428): approvals.js asks the person and sends it again once confirmed; still held,
+ * Reads GET /api/settings, and the permissions through the engine's v1 API (/permission-card-v1.js,
+ * DEC-302); every change goes to POST /api/settings (only the field changed) or, for a permission, to
+ * its v1 call, so a loosening is held by the approval gate (428): approvals.js asks the person and sends it again once confirmed; still held,
  * the page says it waits for your approval and shows what is saved. All text is set with textContent.
  */
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const FILE_SHIELD = "/api/shields/file-shield/api/";
   const HELD = 428;
   const SEVERITIES = ["info", "low", "medium", "high", "critical"];
   // What each check catches, and what switching it off means (the settings serve the names).
@@ -187,13 +186,6 @@
     drawList("sec-audit-too", view.always_blocked || [], relaxable);
   }
 
-  const card = BlackboxPermissionCard.mount({
-    api: FILE_SHIELD,
-    getJSON: async (url) => { const view = await getJSON(url); drawAlwaysOn(view); return view; },
-    post: (name, body) => post(FILE_SHIELD + name, body),
-    hosts: { list: "sec-perms", restart: "sec-perm-restart", rules: "sec-perm-rules", never: "sec-never", note: "sec-perm-note",
-             scope: "sec-perm-scope", asks: "sec-asks" },
-  });
 
   $("sec-mode-audit").addEventListener("click", () => save({ mode: "audit" }, "sec-mode-note"));
   $("sec-mode-block").addEventListener("click", () => save({ mode: "block" }, "sec-mode-note"));
@@ -205,7 +197,19 @@
     if (identity.checked === false) { $("sec-identity").textContent = identity.note; $("sec-identity").hidden = false; }
   }).catch(() => {});
   loadSettings();
-  card.read();
-  card.readAsks();
-  setInterval(() => card.readAsks(), 5000);   // an agent's question shows up while the page is open
+  // The permissions card reads and changes through the engine's v1 API (DEC-302), on this page and File Shield's.
+  import("/permission-card-v1.js").then(({ source }) => {
+    const card = BlackboxPermissionCard.mount({
+      api: "",
+      // WHY only the permissions read draws the always-on lists: the card's asks read (every 5 s) has none, and
+      // drawing from it emptied both lists a moment after they were drawn.
+      getJSON: async (url) => { const view = await source.getJSON(url); if (view.always_on) drawAlwaysOn(view); return view; },
+      post: source.post,
+      hosts: { list: "sec-perms", restart: "sec-perm-restart", rules: "sec-perm-rules", never: "sec-never", note: "sec-perm-note",
+               scope: "sec-perm-scope", asks: "sec-asks" },
+    });
+    card.read();
+    card.readAsks();
+    setInterval(() => card.readAsks(), 5000);   // an agent's question shows up while the page is open
+  }).catch(() => { $("sec-perm-note").textContent = "The permissions could not be read."; });
 })();

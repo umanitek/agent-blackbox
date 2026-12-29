@@ -81,7 +81,7 @@ def test_where_shell_startup_is_blocked_or_asked_every_start_file_refuses_the_li
 
 
 def test_a_bashrc_linked_to_an_agents_hook_settings_stays_refused_where_shell_startup_allows(launcher, home):
-    """Security review of eng/everyday-linux-lina-3 (High): a planted ``~/.bashrc -> ~/.claude/settings.json`` must
+    """Security review of the Linux everyday branch (round 3) (High): a planted ``~/.bashrc -> ~/.claude/settings.json`` must
     not open the hook settings. Written through the link and directly, both are refused and the settings keep their
     text; a plain shell file still takes the line."""
     hooks = home / ".claude" / "settings.json"

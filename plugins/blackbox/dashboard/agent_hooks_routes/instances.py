@@ -2,7 +2,10 @@
 companion app's live view and history read. Hashed ids. No GET ever carries a prompt's text: the text a
 person chose to keep (``agent_hooks.prompt_text``, off by default) is served only by the POST
 routes below, which the browser boundary answers only with the session token — so a program that
-merely curls this dashboard cannot read it.
+merely curls this dashboard cannot read it. And a prompt's text is the person's conversation (DEC-290): those
+routes send it only through the old activity reads' gate (``activity_routes.shown``) — to Blackbox's own page, while
+the conversation-text switch allows it, after the read's audit row is written; anyone else gets it emptied, the
+record otherwise whole (the security review).
 
 * ``GET /agent-instances.js``, ``/agent-pages.js``, ``/agent-profiles.js`` — the core dashboard's
   plain views over these routes (``dashboard/static/agent_*.js``): "Running now" under Connected
@@ -23,12 +26,13 @@ merely curls this dashboard cannot read it.
   (``live`` / ``waiting`` / ``ended``), ``waiting`` + ``waiting_for``, and ``last_action``.
 * ``POST /api/agent-instances/detail`` ``{key, offset?, limit?}`` (session token) → the same,
   and each prompt entry also carries ``text`` WHILE prompt-text recording is on (absent
-  otherwise).
+  otherwise), emptied unless the gate above lets it out.
 * ``GET /api/agent-instances/prompt-text`` → ``{recording, days, stored, since, statement}``.
 * ``POST /api/agent-instances/prompt-text/delete`` (session token) → removes every stored
   prompt text now: ``{deleted, prompt_text}``.
 * ``POST /api/agent-instances/export`` (session token) → the whole history as JSON the person
-  can keep: ``{exported_at, prompt_text, instances: [{instance, actions}]}``.
+  can keep: ``{exported_at, prompt_text, instances: [{instance, actions}]}``, each kept text emptied unless the gate
+  above lets it out.
 * ``GET /api/agent-instances/profiles`` → every config home of every agent and what keeps
   Blackbox's hooks from running there.
 * ``GET /api/agent-instances/profile?agent=<id>&home=<a home from the list>[&project=<a folder a
@@ -48,10 +52,11 @@ merely curls this dashboard cannot read it.
 """
 
 # No ``from __future__ import annotations`` here: FastAPI must see the handlers' annotations.
-import math
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
+
+from ...kernel import query_values
 
 NO_CACHE = {"Cache-Control": "no-store"}
 MAX_WAIT_SECONDS = 25.0
@@ -62,17 +67,28 @@ SCRIPTS = {"/agent-instances.js": "agent_instances.js", "/agent-pages.js": "agen
 MAX_PID = 4_194_304
 #: A project folder name longer than this is cut before it is matched.
 MAX_PROJECT_CHARS = 200
+#: Where an answer of these routes carries a prompt's kept text (``instances.Action.text``): what the gate empties.
+PROMPT_TEXT_KEYS = frozenset({"text"})
 
 
 def _number(text: Any, default: float = 0.0) -> float:
-    """*text* as a finite number, else *default*. WHY finite: ``float("nan")`` and ``"inf"`` parse,
-    and a NaN wait never ends (the long-poll's deadline is never reached) — a GET any page can
-    send pinned a thread at full CPU — while ``int(inf)`` raised a 500 (review 2026-11-26)."""
-    try:
-        number = float(text)
-    except (TypeError, ValueError, OverflowError):
+    """*text* as a finite number (``kernel.query_values.finite_number``, the one reader every route uses), else
+    *default*: these routes answer a value that is not one with their default, where v1 refuses it (400)."""
+    if text is None or text == "":
         return default
-    return number if math.isfinite(number) else default
+    try:
+        return query_values.finite_number(str(text), "value")
+    except query_values.BadQueryValue:
+        return default
+
+
+def _cursor(text: str) -> Optional[int]:
+    """The live view's cursor (``kernel.query_values.page_offset``), or None when *text* is none: such a reader waits
+    for nothing and is answered the view."""
+    try:
+        return query_values.page_offset(text) if text else None
+    except query_values.BadQueryValue:
+        return None
 
 
 def register(app: Any) -> None:
@@ -86,9 +102,9 @@ def register(app: Any) -> None:
 
     @app.get("/api/agent-instances/live")
     def agent_instances_live(cursor: str = "", wait: str = "") -> Any:   # sync: a long-poll waits in the thread pool
-        seconds = min(max(_number(wait), 0.0), MAX_WAIT_SECONDS)
-        if cursor.isdigit() and seconds:
-            tracking.wait(int(cursor), seconds)
+        seconds, view = min(max(_number(wait), 0.0), MAX_WAIT_SECONDS), _cursor(cursor)
+        if view is not None and seconds:
+            tracking.wait(view, seconds)
         return JSONResponse(tracking.live(), headers=NO_CACHE)
 
     @app.get("/api/agent-instances/history")
@@ -127,20 +143,30 @@ def _register_process_routes(app: Any) -> None:
 
     from ...agent_hooks import owners, process_facts
 
+    def process_id(pid: str) -> Optional[int]:
+        """*pid* as a process id, or None: ASCII digits only (``"²".isdigit()`` is True and ``int("²")`` raises)."""
+        try:
+            found = query_values.whole_value(pid, "pid")
+        except query_values.BadQueryValue:
+            return None
+        return found if found is not None and 1 < found <= MAX_PID else None
+
     @app.get("/api/agent-instances/by-pid")
     def agent_instances_by_pid(pid: str = "") -> Any:
-        if not pid.isdigit() or not 1 < int(pid) <= MAX_PID:
+        number = process_id(pid)
+        if number is None:
             return JSONResponse({"error": "pid must be a process id"}, status_code=400, headers=NO_CACHE)
-        owner = owners.of_pid(int(pid))
-        return JSONResponse({"pid": int(pid), "found": owner is not None, "agent": owner.agent if owner else "",
+        owner = owners.of_pid(number)
+        return JSONResponse({"pid": number, "found": owner is not None, "agent": owner.agent if owner else "",
                              "instance": owner.instance if owner else "", "sub_agent": owner.sub_agent if owner else "",
                              "folder": owner.folder if owner else "", "agent_pid": owner.pid if owner else 0}, headers=NO_CACHE)
 
     @app.get("/api/agent-instances/process")
     def agent_instances_process(pid: str = "") -> Any:   # sync: codesign runs in the thread pool
-        if not pid.isdigit() or not 1 < int(pid) <= MAX_PID:
+        number = process_id(pid)
+        if number is None:
             return JSONResponse({"error": "pid must be a process id"}, status_code=400, headers=NO_CACHE)
-        return JSONResponse(asdict(process_facts.facts(int(pid))), headers=NO_CACHE)
+        return JSONResponse(asdict(process_facts.facts(number)), headers=NO_CACHE)
 
 
 def _register_scripts(app: Any) -> None:
@@ -156,17 +182,21 @@ def _register_scripts(app: Any) -> None:
 
 def _register_kept_text(app: Any, tracking: Any) -> None:
     """The routes that touch a prompt's kept text or the whole history: POSTs, so the browser
-    boundary answers them only with the session token (see the module doc)."""
+    boundary answers them only with the session token, and the text goes out only through the conversation gate
+    (see the module doc)."""
+    from fastapi import Request
     from fastapi.responses import JSONResponse
 
+    from ..activity_routes import shown
+
     @app.post("/api/agent-instances/detail")
-    def agent_instances_detail_with_text(body: dict[str, Any]) -> Any:   # POST: the boundary required the session token
+    def agent_instances_detail_with_text(request: Request, body: dict[str, Any]) -> Any:   # POST: the boundary required the session token
         key = str(body.get("key") or "")[:200]
         found = tracking.detail(key, with_text=True, offset=max(0, int(_number(body.get("offset")))),
                                 limit=int(_number(body.get("limit"), 200)))
         if found is None:
             return JSONResponse({"error": "no such instance"}, status_code=404, headers=NO_CACHE)
-        return JSONResponse(found, headers=NO_CACHE)
+        return JSONResponse(shown(request, "/api/agent-instances/detail", found, PROMPT_TEXT_KEYS), headers=NO_CACHE)
 
     @app.get("/api/agent-instances/prompt-text")
     def agent_instances_prompt_text() -> Any:
@@ -174,9 +204,9 @@ def _register_kept_text(app: Any, tracking: Any) -> None:
 
     @app.post("/api/agent-instances/prompt-text/delete")
     def agent_instances_prompt_text_delete() -> Any:
-        deleted = tracking.prompt_text.delete_stored()
+        deleted = tracking.prompt_text.delete_stored(by=tracking.prompt_text.BY_DASHBOARD)
         return JSONResponse({"deleted": deleted, "prompt_text": asdict(tracking.prompt_text.status())}, headers=NO_CACHE)
 
     @app.post("/api/agent-instances/export")
-    def agent_instances_export() -> Any:
-        return JSONResponse(tracking.export(), headers=NO_CACHE)
+    def agent_instances_export(request: Request) -> Any:
+        return JSONResponse(shown(request, "/api/agent-instances/export", tracking.export(), PROMPT_TEXT_KEYS), headers=NO_CACHE)

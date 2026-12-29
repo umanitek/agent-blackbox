@@ -103,6 +103,9 @@ class FallbackIndex:
 
     def dependencies(self, candidates: Sequence[tuple[str, str, str]]) -> LookupAnswer:
         keys = [threat_ids.dependency_key(ecosystem, name, version) for ecosystem, name, version in candidates]
+        for package in [key for key in keys if key.endswith("@")]:   # ANY_VERSION: every key "eco:name@…" ("A" follows "@")
+            keys += [row[0] for row in self._db.execute("SELECT DISTINCT key FROM dependency WHERE key >= ? AND key < ?",
+                                                        (package, f"{package[:-1]}A"))]
         return self._answer("dependency", keys)
 
     def iocs(self, identifiers: Sequence[str]) -> LookupAnswer:

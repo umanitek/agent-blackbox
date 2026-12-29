@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 from _clock import utc_today
 
-from _community_rows import GRAPH, NETWORK, Reporter, signed_dispute_row, signed_retraction_row, signed_row
+from _community_rows import GRAPH, NETWORK, signed_dispute_row, signed_retraction_row, signed_row
 from _blackbox_fakes import dkg_client_fake
 
 REPO = Path(__file__).resolve().parents[2]
@@ -164,18 +164,18 @@ def fixture_app(monkeypatch, tmp_path):
             return lambda *a, **k: {}
 
     monkeypatch.setattr(dkg_module, "DkgClient", dkg_client_fake(FakeDkg))       # create_app imports it from here
-    from plugins.blackbox.dashboard import node_probe
+    from plugins.blackbox.kernel import node_probe
     monkeypatch.setattr(node_probe, "GRAPH_SETTLE_SECONDS", 0.0)   # FakeDkg lists the graph ready at once (BB-124)
     monkeypatch.setattr(ruleset_pkg, "peek", lambda cfg: rs)
     monkeypatch.setattr(ruleset_pkg, "get", lambda cfg=None: rs)
     monkeypatch.setattr(community, "read_verified_reports", lambda client, cfg: read)
     # The verified-sync meter mid-sync: 137 of 564 assets downloaded, 124 compiled.
-    from plugins.blackbox.dashboard import sync_meter
+    from plugins.blackbox.sync import meter as the_meter
     from plugins.blackbox.sync.progress import RecoveryBacklog
     monkeypatch.setattr(ruleset_pkg, "verified_download_totals",
                         lambda client, graph, timeout=None: ruleset_pkg.DownloadTotals(assets=137, triples=1_531_200))
     monkeypatch.setattr(ruleset_pkg, "verified_progress", lambda graph: {"assets_compiled": 124})
-    monkeypatch.setattr(sync_meter, "read_recovery_backlog", lambda home, graph: RecoveryBacklog(427, "2026-10-08 06:53:37"))
+    monkeypatch.setattr(the_meter, "read_recovery_backlog", lambda home, graph: RecoveryBacklog(427, "2026-10-08 06:53:37"))
     from plugins.blackbox.dashboard import server
     return server.create_app()
 
@@ -230,7 +230,7 @@ def test_the_dashboard_renders_clean_at_desktop_and_phone_widths(served, tmp_pat
             assert not check["horizontalOverflow"], (width, check)
         sections = view["sections"]
         assert "REVOKED" in sections["health-strip"] and "BACKLOG" in sections["health-strip"], (width, sections["health-strip"])
-        # The Community graph section was removed (Amos, 2026-10-10); the tier tab and tiles remain.
+        # The Community graph section was removed (product decision, 2026-10-10); the tier tab and tiles remain.
         assert sections["community-panel-present"] is False, width
         assert sections["tab-community"] and sections["tab-community"].split()[-1].isdigit()
         # The summary tiles are filled from /api/community-stats (they sat on "—" before).
@@ -290,18 +290,22 @@ READ_ONLY = Path(__file__).with_name("dashboard_read_only_view.mjs")
 
 def test_a_read_only_view_says_changes_are_off_instead_of_network_error(served, tmp_path):
     """2026-10-15: through the demo's read-only view (it refuses /api/session) Save said "Network
-    error. Settings not saved." and Engage could stay stuck on "Engaging…"."""
+    error. Settings not saved." and Engage could stay stuck on "Engaging…". Since security review AS1 the view reads
+    no settings: Settings opens with Save off and the read-only message."""
     chromium = _chromium()
     if chromium is None:
         pytest.skip("no Chromium build in Playwright's cache (npx playwright install chromium)")
     import httpx
-    token = httpx.get(served + "/api/session", timeout=5).json()["token"]   # what the view's server adds to reads
-    result = subprocess.run(["node", str(READ_ONLY), served, str(tmp_path), token], capture_output=True, text=True, timeout=240,
+    from plugins.blackbox.engine import viewer_token
+    token = httpx.get(served + "/api/session", timeout=5).json()["token"]
+    viewer = viewer_token(token)   # what the view's proxy adds to reads: the viewer key, never the token (DEC-332)
+    result = subprocess.run(["node", str(READ_ONLY), served, str(tmp_path), viewer], capture_output=True, text=True, timeout=240,
                             cwd=str(REPO), env={**os.environ, "PW_EXEC": chromium}, check=False)
     assert result.returncode == 0, result.stderr[-2000:]
     summary = json.loads((tmp_path / "read-only-view-summary.json").read_text(encoding="utf-8"))
     assert summary["pageErrors"] == [], summary
     assert "switched off in this view" in summary["saveStatus"] and "Network error" not in summary["saveStatus"]
+    assert summary["saveOff"] is True   # the view reads no settings (security review AS1), so nothing can be saved
     assert summary["engageButton"].startswith("Engage ")   # back to its label, not stuck on "Engaging…"
 
 

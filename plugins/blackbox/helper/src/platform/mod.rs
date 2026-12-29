@@ -1,5 +1,5 @@
 //! The operating-system seam: every part of the helper that changes or reads the system lives
-//! under this folder, one folder per operating system (per-OS structure, Amos 2026-11-21).
+//! under this folder, one folder per operating system (per-OS structure, product decision 2026-11-21).
 //!
 //! This file is the contract. The shared helper (the plan, the signed link, the saved state,
 //! undo, the DNS resolver and the loop in `daemon`) calls the system ONLY through the two traits
@@ -56,6 +56,19 @@ pub use access::{AccessControl, InEffect};
 /// The agent sandbox launcher's entry (`blackbox-sandbox`, Linux only: `linux/sandbox/`).
 #[cfg(target_os = "linux")]
 pub use linux::sandbox::main as sandbox_main;
+
+/// Through the password dialog (Linux's pkexec), the one allowed call — Set up — or a refusal: `Some(exit code)`;
+/// None when this start did not come through it. Asked FIRST, before any other dispatch (review A2).
+#[cfg(target_os = "linux")]
+pub fn elevated(called: &str, args: &[String]) -> Option<i32> {
+    linux::setup_step::main(called, args)
+}
+
+/// Elsewhere there is no pkexec: nothing came through it.
+#[cfg(not(target_os = "linux"))]
+pub fn elevated(_called: &str, _args: &[String]) -> Option<i32> {
+    None
+}
 
 /// `blackbox-inspect`, the read-only collector investigators reach over SSH (`crate::inspect`):
 /// answers the one inspection asked (sshd's `SSH_ORIGINAL_COMMAND`, or the words given by hand)
@@ -123,7 +136,7 @@ pub struct Filter {
     pub ssh_allow: Option<Vec<String>>,
     /// Lock remote access: the remote-access ports closed to everyone but this machine.
     pub remote_lock: bool,
-    /// Addresses refused inbound entirely (blocked by the user or for repeated failed logins).
+    /// Addresses refused entirely (blocked by the user or for repeated failed logins): nothing gets in; on macOS nothing is sent either.
     pub remote_block: Option<Vec<IpAddr>>,
     /// Exact address-and-port pairs refused outbound (the verified graph's endpoints); an OS whose
     /// firewall can not hold them says so in its status, never silently drops them (LES-160).
@@ -194,6 +207,9 @@ pub trait Enforcer: Send + Sync {
     fn point_dns_at_shield(&self, already: &SavedDns) -> Pointed;
     /// Puts each service's DNS back exactly as saved; answers what failed (nothing → empty).
     fn restore_dns(&self, saved: &SavedDns) -> Vec<String>;
+    /// Makes the system forget the answers it cached, so a name just listed is asked of the resolver again. No default:
+    /// an OS that does not do it says so (LES-160).
+    fn forget_dns_answers(&self) -> Result<(), String>;
     /// The DNS servers the system resolves with now (the resolver's upstreams).
     fn current_upstreams(&self) -> Vec<SocketAddr>;
     /// The DNS servers this network handed out (DHCP).
@@ -219,6 +235,11 @@ pub trait Enforcer: Send + Sync {
     /// asked every plan cycle, so it must be cheap. By default not known (nothing is re-applied):
     /// Linux answers it (KI-688, KI-690) and macOS too (KI-695).
     fn filter_intact(&self, _filter: &Filter) -> Option<bool> {
+        None
+    }
+    /// Why DNS Shield can not work beside the system's own DNS settings as they are now, None when it can: asked
+    /// every plan cycle while it is on, so it must be cheap. Linux answers it (encrypted DNS only, for one).
+    fn dns_refusal(&self) -> Option<String> {
         None
     }
     /// Whether the system's DNS really points at Blackbox's resolver now (None when it cannot be

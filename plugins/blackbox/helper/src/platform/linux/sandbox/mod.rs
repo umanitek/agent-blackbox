@@ -62,7 +62,7 @@ pub mod policy;
 pub mod probe;
 pub mod scope;
 mod supervisor;
-mod system;
+pub(crate) mod system;
 mod watches;
 
 use std::ffi::{CString, OsString};

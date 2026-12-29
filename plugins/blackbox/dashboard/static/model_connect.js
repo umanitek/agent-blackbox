@@ -6,7 +6,7 @@
  * offered here: a free Nous account (Hermes' own device sign-in: a link and a code) and an API key
  * (handed to Hermes, stored in the agent's own settings, never kept by Blackbox).
  *
- * Shape (Amos, 2026-11-19: the full-width panel was ugly and took a ton of space):
+ * Shape (product decision, 2026-11-19: the full-width panel was ugly and took a ton of space):
  *  - #model-status, a dot in the top bar: green = connected, amber = the provider refused recently
  *    (Hermes' "exhausted" pause), red = no model, grey = still asking Hermes. Its tooltip says
  *    which; clicking it opens the menu.

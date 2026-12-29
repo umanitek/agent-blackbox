@@ -115,12 +115,12 @@ class NodeStore:
         self.selects.append(sparql)
         if self.fail:
             return StoreAnswer(None, "timeout")
-        if "swmShareComplete" in sparql:   # the sealed-names query: lifecycle records by how they begin
-            starts = re.findall(r'"([^"]*)"', re.search(r"VALUES \?start \{(.*?)\}", sparql).group(1))
+        if "swmShareComplete" in sparql:   # the sealed-names query: lifecycle records by number and beginning
+            wanted = re.findall(r'\("(\d+)"\^\^<[^>]+> "([^"]*)"\)', sparql)
             return StoreAnswer([{"lifecycle": lifecycle, "ka": f'"{number}"^^<http://www.w3.org/2001/XMLSchema#integer>',
                                  "name": json.dumps(name)}
                                 for lifecycle, (number, name) in sorted(self.seals.items())
-                                if any(lifecycle.lower().startswith(start) for start in starts)])
+                                if any(number == ka and lifecycle.lower().startswith(start) for ka, start in wanted)])
         values = re.search(r"VALUES \(\?r \?author\) \{(.*?)\} GRAPH", sparql)
         prefix = re.search(r'STRSTARTS\(STR\(\?g\), "([^"]*)"\)', sparql)
         subjects = set(re.findall(r"<([^>]+)>", values.group(1))) if values else set()

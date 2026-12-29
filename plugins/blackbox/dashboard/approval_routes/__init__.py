@@ -19,7 +19,8 @@ Routes (the POSTs behind the boundary's token):
 ``GET  /api/companion/approvals``           ``{"paired": bool, "confirm_here": bool, "waiting": [held …]}``
 ``POST /api/companion/approvals/pair``      ``{"key": hex, "proof": hex?}`` — the companion app's key; a
                                           FIRST key is held (428, like a weakening change) until the
-                                          person confirms it, then the same POST pairs it
+                                          person confirms it, then the same POST pairs it; so is a
+                                          fresh key while one is paired, unless the pinned app sends it
 ``POST /api/companion/approvals/answer``    ``{"id", "approve": bool, "proof": hex}`` — the app's native dialog
 ``GET  /api/approvals/{id}``              ``{"id", "state": "waiting" | "approved" | "gone"}`` — a page that held
                                           a change sends it again once approved (owner decision 7)
@@ -37,10 +38,11 @@ annotations at runtime, and ``Request`` is imported inside :func:`register`.
 
 import json
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Optional
 
-from ... import approvals, attach, shields
+from ... import approvals, attach, notify, shields
 from ...approvals import Approvals
+from ..request_body import Receive, read_bounded
 
 #: The most of a gated request's body read (the dashboard's settings bodies are small).
 MAX_BODY_BYTES = 256 * 1024
@@ -63,7 +65,6 @@ ASK = "Waiting for your confirmation in your companion app (or confirm it with y
 SCRIPT = Path(__file__).resolve().parents[1] / "static" / "approvals.js"
 
 Scope = dict[str, Any]
-Receive = Callable[[], Awaitable[dict[str, Any]]]
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 
 
@@ -82,7 +83,7 @@ class Gate:
         # more lenient (json.loads(bytes) reads UTF-16/32, and the route reads past MAX_BODY_BYTES),
         # so a UTF-16 or padded body used to reach it unjudged and turn protection down with no
         # approval (FIX-PENDING-429f33, pentest 2026-12-03). Fail closed: unknown takes the protective branch.
-        body, more = await _read(receive)
+        body, more = await read_bounded(receive, MAX_BODY_BYTES)
         if more:
             await _json(send, 413, {"ok": False, "errors": [f"a change to protection is at most {MAX_BODY_BYTES} bytes"]})
             return
@@ -98,33 +99,28 @@ class Gate:
         """Refuse, hold or apply the change *payload* (its exact bytes: *body*)."""
         from starlette.concurrency import run_in_threadpool
         route = scope["path"]
-        verdict = await run_in_threadpool(lambda: approvals.judge(route, payload, self.current()))
-        if verdict.problems:   # checked once, here: the route could read the same body another way later
-            await _json(send, 400, {"ok": False, "errors": list(verdict.problems)})
-            return
-        reasons = list(verdict.reasons)
-        if not approvals.system_prompt.fits(reasons):
+        decision = await run_in_threadpool(lambda: approvals.decide(route, payload, body, self.store, self.current()))
+        if decision.outcome == approvals.decision.REFUSED:
+            await _json(send, 400, {"ok": False, "errors": list(decision.problems)})
+        elif decision.outcome == approvals.decision.TOO_LONG:
             await _json(send, 413, {"ok": False, "errors": [approvals.system_prompt.TOO_LONG]})
-            return
-        if not reasons or self.store.consume(route, body, verdict.meaning):
+        elif decision.outcome == approvals.decision.APPLY:
             await self.app(scope, _replay(body, False), send)
-            return
-        held = self.store.hold(route, body, reasons, verdict.meaning)
-        message = ASK if self.store.paired() else not_paired()
-        await _json(send, HELD_STATUS, {"ok": False, "approval": held.as_json(), "errors": [message, *reasons]})
+        elif decision.outcome == approvals.decision.HELD and decision.held is not None:
+            await _json(send, HELD_STATUS, _held_body(self.store, decision.held))
+        else:   # fail closed: a decision the gate does not know is never applied (owner review of I1)
+            await _json(send, 500, {"ok": False, "errors": ["Blackbox could not decide this change, so it was not made."]})
 
 
-async def _read(receive: Receive) -> tuple[bytes, bool]:
-    chunks, size = [], 0
-    while True:
-        message = await receive()
-        chunk = message.get("body", b"")
-        chunks.append(chunk)
-        size += len(chunk)
-        if size > MAX_BODY_BYTES:
-            return b"".join(chunks), True
-        if not message.get("more_body"):
-            return b"".join(chunks), False
+def _held_body(store: Approvals, held: approvals.Held) -> dict[str, Any]:
+    return {"ok": False, "approval": held.as_json(), "errors": [ASK if store.paired() else not_paired(), *held.reasons]}
+
+
+def held_answer(store: Approvals, request_id: str) -> dict[str, Any]:
+    """The gate's 428 body for the change *request_id*, for a route that holds one through the engine; without the
+    approval when it was answered or ran out in between (the caller sends its change again)."""
+    held = next((each for each in store.waiting() if each.id == request_id), None)
+    return _held_body(store, held) if held else {"ok": False, "errors": ["This change is no longer waiting: send it again."]}
 
 
 def _replay(body: bytes, more: bool, receive: Receive | None = None) -> Receive:
@@ -152,20 +148,18 @@ def register(app: Any, _swr: Any = None, store: Approvals | None = None) -> None
     *store* defaults to ``approvals.STORE`` (the dashboard's one store; tests pass their own)."""
     from fastapi import Request
     from fastapi.responses import FileResponse, JSONResponse
+    from starlette.concurrency import run_in_threadpool
     from starlette.middleware import Middleware
 
     store = store if store is not None else approvals.STORE
+    gate = approvals.Gate(lambda: store)   # the ONE pairing decision and status, v1's too
     # WHY append to user_middleware instead of add_middleware: add_middleware puts a layer
     # OUTSIDE the ones already there, i.e. before the browser boundary's token check — then an
     # unauthenticated request could raise dialogs. Starlette builds the stack from this list,
     # first = outermost, when the app starts.
     app.user_middleware.append(Middleware(Gate, store=store))
 
-    @app.get("/api/companion/approvals")
-    def approvals_waiting() -> Any:
-        return JSONResponse({"paired": store.paired(), "confirm_here": approvals.system_prompt.available(),
-                             "confirm_in_terminal": approvals.terminal.needed(),
-                             "waiting": [held.as_json() for held in store.waiting()]}, headers={"Cache-Control": "no-store"})
+    _register_waiting(app, store, gate)
 
     @app.get("/approvals.js")
     def approvals_script() -> Any:
@@ -174,23 +168,91 @@ def register(app: Any, _swr: Any = None, store: Approvals | None = None) -> None
     for more_routes in (_register_confirm, _register_terminal, _register_state):   # the page's prompt; blackbox approve; a state
         more_routes(app, store)
 
+    store.companion.alarm = _record_other_program   # a refused program is recorded HIGH (DEC-317)
+
     @app.post("/api/companion/approvals/pair")
     async def approvals_pair(request: Request) -> Any:
         body = await _small_json(request)
         key, proof = str(body.get("key") or ""), str(body.get("proof") or "")
-        if store.pair(key, proof):
+        caller = await run_in_threadpool(_caller, request, store)
+        paired, held = gate.pair(key, proof, caller)   # held: a first key, a fresh one, or a re-signed app's
+        if paired:
             return JSONResponse({"ok": True})
-        held = None if proof else store.hold_pair(key)   # a first key waits for the person (M-A7)
         if held is None:
-            return JSONResponse({"ok": False}, status_code=403)
+            return JSONResponse({"ok": False, "error": approvals.UPDATE_THE_APP} if caller.outdated else {"ok": False},
+                                status_code=403)
         return JSONResponse({"ok": False, "approval": held.as_json(), "errors": [not_paired(), *held.reasons]},
                             status_code=HELD_STATUS)
 
     @app.post("/api/companion/approvals/answer")
     async def approvals_answer(request: Request) -> Any:
         body = await _small_json(request)
-        ok = store.answer(str(body.get("id") or ""), body.get("approve") is True, str(body.get("proof") or ""))
-        return JSONResponse({"ok": ok}, status_code=200 if ok else 403)
+        caller = await run_in_threadpool(_caller, request, store)
+        ok = store.answer(str(body.get("id") or ""), body.get("approve") is True, str(body.get("proof") or ""), caller=caller)
+        refused = {"ok": False, "error": approvals.UPDATE_THE_APP} if caller.outdated else {"ok": ok}
+        return JSONResponse({"ok": ok} if ok else refused, status_code=200 if ok else 403)
+
+
+def _register_waiting(app: Any, store: Approvals, gate: approvals.Gate) -> None:
+    """The companion app's waiting list, with the pairing status v1's ``approvals.pairing`` gives (one ``Gate``)."""
+    from fastapi.responses import JSONResponse
+
+    @app.get("/api/companion/approvals")
+    def approvals_waiting() -> Any:
+        status = gate.pairing()
+        return JSONResponse({"paired": status.paired, "confirm_here": status.confirm_here,
+                             "confirm_in_terminal": status.confirm_in_terminal,
+                             "waiting": [held.as_json() for held in store.waiting()]}, headers={"Cache-Control": "no-store"})
+
+
+def _caller(request: Any, store: Approvals) -> approvals.Caller:
+    """The process behind *request*'s connection, checked by :func:`companion_caller`."""
+    from ..session_gate import asker_of
+    return companion_caller(asker_of(request), store)
+
+
+def companion_caller(asker: Any, store: Approvals) -> approvals.Caller:
+    """The ONE check of the process that pairs or answers as the companion app, for the pairing routes and v1's
+    answer alike (the engine owner's review of S4 piece 4): *asker* (``agent_hooks.Asker``, None when no lookup was
+    made) is judged by its running code, by pid, pinned by the start time its lookup read (AO1, AO3). A process an agent started (by any signal: ``Asker.acting_agent``), one
+    whose parents could not be read, that runs automated or in an agent's scope, is never the companion app: it is
+    checked as no program at all, which a pinned system refuses (DEC-314)."""
+    from ... import agent_hooks
+    from ...kernel import code_signing
+    if not _persons_program(asker):
+        return store.companion.caller(None)
+    return store.companion.caller(code_signing.bundle_of(asker.program), asker.pid, asker.started,
+                                  agent_hooks.process_started)
+
+
+def _persons_program(asker: Any) -> bool:
+    """True for a process that is placed (found, every signal about it read), that acts for no agent by any signal
+    (``Asker.acting_agent``: its parents, its responsible process's parents, its sandbox scope) and does not run
+    automated: the companion check and the notification deliverer both ask it."""
+    return asker is not None and asker.placed and not asker.acting_agent and not asker.automated and bool(asker.program)
+
+
+def deliverer(asker: Any) -> Optional[notify.Deliverer]:
+    """The process behind *asker* as the one that would show Blackbox's notices (``engine.notifications``), None when it
+    can not be told apart from others: not the person's own program, or no start time (its pid is used again later)."""
+    if not _persons_program(asker) or asker.started is None:
+        return None
+    return notify.Deliverer(asker.pid, float(asker.started), asker.program)
+
+
+def is_companion(asker: Any, store: Approvals) -> bool:
+    """True when *asker* is the companion app the person paired (it holds the pin): they confirmed it already."""
+    return companion_caller(asker, store).holds is True
+
+
+def _record_other_program(program: str, why: str) -> None:
+    """Record HIGH that a program which is not the pinned companion app tried to pair or answer."""
+    from ... import audit
+    finding = {"identifier": "blackbox-companion-other-program", "category": "escalation", "severity": "high",
+               "title": "A program that is not your companion app tried to approve changes", "tool_name": "blackbox-api",
+               "confirmed": True, "source": "custom"}
+    audit.record(event="approvals.companion_other_program", findings=[finding],
+                 detail={"program": program[:512], "why": why})
 
 
 def _register_confirm(app: Any, store: Approvals) -> None:

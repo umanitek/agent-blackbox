@@ -31,6 +31,8 @@ import sys
 from pathlib import Path
 from typing import Callable, Optional
 
+from .hermes_root import home_deleted
+
 READY = "ready"
 MISSING = "missing"
 UNKNOWN = "unknown"
@@ -64,11 +66,19 @@ __all__ = ["FIX_COMMAND", "MISSING", "NO_MODEL_EXIT", "NO_MODEL_MESSAGE", "READY
            "agent_model_state"]
 
 
+def _own_home() -> Path:
+    from .. import constants   # constants imports this package: read here, not at the top
+
+    return constants.hermes_home()
+
+
 def agent_model_state(hermes_home: Optional[Path] = None, *, run: Runner = subprocess.run) -> str:
     """READY, MISSING or UNKNOWN for the Hermes home *hermes_home* (``None``: this process's own).
 
     *run* is the test seam for :func:`subprocess.run`.
     """
+    if home_deleted(Path(hermes_home) if hermes_home is not None else _own_home()):
+        return UNKNOWN   # no agent there to ask about, and the child would make its home again
     env = dict(os.environ)
     if hermes_home is not None:
         env["HERMES_HOME"] = str(hermes_home)

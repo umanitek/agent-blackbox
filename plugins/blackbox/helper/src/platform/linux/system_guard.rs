@@ -43,9 +43,16 @@ struct Watchers {
     events: Vec<Value>,
 }
 
+/// Whether the tamper guard points DNS at the shield again: it is on, guarded, known not to be in effect
+/// (resolvectl not answering is "could not tell": nothing is done), and can work here. WHY
+/// *refusal* is asked: else each look restarts systemd-resolved for nothing; the daemon puts DNS back and says why.
+fn must_reassert(guard: bool, active: bool, view: &dns::DnsView, refusal: impl FnOnce() -> Option<String>) -> bool {
+    guard && active && dns::in_effect(view) == Some(false) && refusal().is_none()
+}
+
 /// The tamper guard's answer: DNS Shield re-asserted (or why not) when it is on, guarded and drifted.
 pub fn guard_dns(guard: bool, active: bool, view: &dns::DnsView, at: u64) -> Option<Value> {
-    if !guard || !active || !dns::drifted(view) {
+    if !must_reassert(guard, active, view, || dns::refusal(view)) {
         return None;
     }
     let (actions, _saved) = dns::point(view, &crate::platform::SavedDns::new());   // the original servers stay the ones saved at switch-on
@@ -278,5 +285,21 @@ mod tests {
         let view = dns::DnsView::default();
         assert!(guard_dns(false, true, &view, 1).is_none(), "the guard is opt-in");
         assert!(guard_dns(true, false, &view, 1).is_none(), "DNS Shield off: nothing to guard");
+    }
+
+    /// Beside settings DNS Shield can not work with, each look restarted systemd-resolved and reported a restoration.
+    #[test]
+    fn the_dns_guard_leaves_dns_alone_where_dns_shield_can_not_work() {
+        let drifted = dns::DnsView::default();
+        assert!(must_reassert(true, true, &drifted, || None));
+        assert!(!must_reassert(true, true, &drifted, || Some("encrypted DNS only".into())), "the daemon puts DNS back and says why");
+    }
+
+    /// resolvectl not answering is "could not tell": read as drifted, each look restarted systemd-resolved.
+    #[test]
+    fn the_dns_guard_leaves_dns_alone_when_resolvectl_does_not_answer() {
+        let unread = dns::DnsView { resolved_running: true, resolved_drop_in: true, links_unread: true, ..Default::default() };
+        assert!(!must_reassert(true, true, &unread, || None));
+        assert!(must_reassert(true, true, &dns::DnsView { links_unread: false, ..unread }, || None), "read, and Blackbox's server is not in it");
     }
 }

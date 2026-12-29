@@ -186,7 +186,7 @@ fn parse_sshd(message: &str, pid: u32) -> Option<LogEvent> {
         return None;
     }
     if words.first() == Some(&"Accepted") {
-        // Accepted publickey for amos from 192.168.64.1 port 52344 ssh2: ED25519 SHA256:…
+        // Accepted publickey for alex from 192.168.64.1 port 52344 ssh2: ED25519 SHA256:…
         let fingerprint = message.split_whitespace().find(|w| w.starts_with("SHA256:")).map(|w| &w[..w.len().min(80)]).unwrap_or("");
         return Some(event(LogKind::Accepted, method_of(words.get(1)?), after(&words, "for")?, fingerprint));
     }
@@ -199,11 +199,11 @@ fn parse_sshd(message: &str, pid: u32) -> Option<LogEvent> {
         return Some(event(LogKind::Failed, "", after(&words, "user")?, ""));
     }
     if head.contains("authentication error for") {
-        // error: PAM: authentication error for amos from 192.168.64.1
+        // error: PAM: authentication error for alex from 192.168.64.1
         return Some(event(LogKind::Failed, "password", after(&words, "for")?, ""));
     }
     if head.starts_with("Disconnected from user ") {
-        // Disconnected from user amos 192.168.64.1 port 52344 (after a login: the name is a real account)
+        // Disconnected from user alex 192.168.64.1 port 52344 (after a login: the name is a real account)
         let port_at = words.iter().rposition(|word| *word == "port");
         let mut gone = event(LogKind::Disconnected, "", after(&words, "user")?, "");
         gone.remote_ip = port_at.and_then(|at| at.checked_sub(1)).and_then(|at| words.get(at)).copied().and_then(ip);
@@ -213,7 +213,7 @@ fn parse_sshd(message: &str, pid: u32) -> Option<LogEvent> {
     None
 }
 
-/// Screen Sharing's "Authentication: SUCCEEDED :: User Name: amos :: Viewer Address: 1.2.3.4 :: …".
+/// Screen Sharing's "Authentication: SUCCEEDED :: User Name: alex :: Viewer Address: 1.2.3.4 :: …".
 fn parse_screen_sharing(message: &str, pid: u32, how: &'static str) -> Option<LogEvent> {
     let kind = if message.contains("SUCCEEDED") { LogKind::Accepted } else if message.contains("FAILED") { LogKind::Failed } else { return None };
     // A viewer chooses its user name: one that carries its own ":: Viewer Address:" field is a forged
@@ -228,7 +228,7 @@ fn parse_screen_sharing(message: &str, pid: u32, how: &'static str) -> Option<Lo
     })
 }
 
-/// Tailscale SSH's `handling new SSH connection from amos@example.com (100.101.102.103) to ssh-user "admin"`.
+/// Tailscale SSH's `handling new SSH connection from alex@example.com (100.101.102.103) to ssh-user "admin"`.
 fn parse_tailscale(message: &str, pid: u32) -> Option<LogEvent> {
     let rest = message.split("new SSH connection from ").nth(1)?;
     let (_login, rest) = rest.split_once(" (")?;
@@ -416,11 +416,11 @@ mod tests {
         assert!(line("Invalid user y from 203.0.113.9 port 1 ssh2 from 10.0.0.5 port 4000").is_none());
         assert!(line("Invalid user y port 1 ssh2 from 10.0.0.5 port 4000").is_none(), "a name with ' port ' or ' ssh2'");
         // A certificate's ID (after "ssh2:") is the client's too (the review of the Linux watch).
-        assert!(line("Failed publickey for amos from 10.0.0.5 port 4000 ssh2: ED25519-CERT SHA256:x ID evil from 203.0.113.9 port 1 ssh2 (serial 1) CA ED25519 SHA256:y").is_none());
-        assert!(line("Accepted publickey for amos from 10.0.0.5 port 4000 ssh2: ED25519-CERT SHA256:x ID x from 203.0.113.9 port 1 ssh2").is_none());
-        let cert = line("Accepted publickey for amos from 10.0.0.5 port 4000 ssh2: ED25519-CERT SHA256:x ID amos@laptop (serial 1) CA ED25519 SHA256:y").unwrap();
+        assert!(line("Failed publickey for alex from 10.0.0.5 port 4000 ssh2: ED25519-CERT SHA256:x ID evil from 203.0.113.9 port 1 ssh2 (serial 1) CA ED25519 SHA256:y").is_none());
+        assert!(line("Accepted publickey for alex from 10.0.0.5 port 4000 ssh2: ED25519-CERT SHA256:x ID x from 203.0.113.9 port 1 ssh2").is_none());
+        let cert = line("Accepted publickey for alex from 10.0.0.5 port 4000 ssh2: ED25519-CERT SHA256:x ID alex@laptop (serial 1) CA ED25519 SHA256:y").unwrap();
         assert_eq!(cert.remote_ip.unwrap().to_string(), "10.0.0.5");
-        let key = line("Accepted publickey for amos from 10.0.0.5 port 4000 ssh2: ED25519 SHA256:AbC").unwrap();
+        let key = line("Accepted publickey for alex from 10.0.0.5 port 4000 ssh2: ED25519 SHA256:AbC").unwrap();
         assert_eq!((key.remote_ip.unwrap().to_string(), key.remote_port, key.fingerprint.as_str()), ("10.0.0.5".into(), Some(4000), "SHA256:AbC"));
         let plain = line("Failed password for invalid user bob from 10.0.0.5 port 4000 ssh2").unwrap();
         assert_eq!((plain.remote_ip.unwrap().to_string(), plain.remote_port), ("10.0.0.5".into(), Some(4000)));
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!((screen.how, screen.kind, screen.user.as_str()), ("screen-sharing", LogKind::Accepted, "admin"));
         let refused = parse_line(&line("screensharingd", 77, "Authentication: FAILED :: User Name: eve :: Viewer Address: 203.0.113.4 :: Type: DH")).unwrap();
         assert_eq!(refused.kind, LogKind::Failed);
-        let tailnet = parse_line(&line("tailscaled", 50, "ssh-session(sess-1): handling new SSH connection from amos@example.com (100.101.102.103) to ssh-user \"admin\"")).unwrap();
+        let tailnet = parse_line(&line("tailscaled", 50, "ssh-session(sess-1): handling new SSH connection from alex@example.com (100.101.102.103) to ssh-user \"admin\"")).unwrap();
         assert_eq!((tailnet.how, tailnet.user.as_str(), tailnet.remote_ip.unwrap().to_string()), ("tailscale-ssh", "admin", "100.101.102.103".into()));
     }
 

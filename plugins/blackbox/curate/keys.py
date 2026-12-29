@@ -17,17 +17,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..kernel import constants, reporter_key
+from ..kernel import constants, key_files, reporter_key
 from ..kernel.signing import Authority
 
-CURATOR_KEY_FILE = "curator_key.pem"
-ROOT_KEY_FILE = "root_key.pem"
-COMMUNITY_ROOT_KEY_FILE = "community_root_key.pem"
+CURATOR_KEY_FILE = key_files.CURATOR
+ROOT_KEY_FILE = key_files.ROOT
+COMMUNITY_ROOT_KEY_FILE = key_files.COMMUNITY_ROOT
 
 
 def curate_home() -> Path:
     """``$BLACKBOX_HOME/curate`` — proposals, consent ledger, intake memory, keys."""
-    return constants.blackbox_home() / "curate"
+    return constants.blackbox_home() / key_files.CURATE_FOLDER
 
 
 def curator_key_store() -> reporter_key.ReporterKeyStore:

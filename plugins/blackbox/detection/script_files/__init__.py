@@ -58,6 +58,7 @@ from typing import Any, Callable, Iterable, NamedTuple, Optional, TypeVar
 
 from ...kernel import action_context, path_spelling
 from ...kernel.bounded_files import read_small_text
+from ..command_line import quoted
 from ..shell_shapes import command_from_args
 from .fed import fed_scripts
 from .judged import Judged
@@ -76,8 +77,9 @@ SCRIPT_ENDINGS = (".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".mts", ".rb", ".
 _RUNNERS = frozenset({"python", "python3", "python2", "py", "pypy", "pypy3", "node", "nodejs", "bun", "deno", "tsx", "ts-node",
                       "ruby", "perl", "php", "sh", "bash", "zsh", "dash", "ksh", "fish", "osascript", "lua", "Rscript",
                       "swift", "source", "."})
-_FILE_TOOLS = frozenset({"write_file", "write", "create_file", "patch", "edit", "edit_file", "str_replace", "multiedit",
-                         "notebookedit", "apply_patch", "replace", "write_to_file", "replace_in_file"})
+#: The tools that write a file and run nothing (lower case).
+FILE_TOOLS = frozenset({"write_file", "write", "create_file", "patch", "edit", "edit_file", "str_replace", "multiedit",
+                        "notebookedit", "apply_patch", "replace", "write_to_file", "replace_in_file"})
 _PATH_KEYS = ("path", "file_path", "filePath", "filename", "target_file", "notebook_path")
 _CONTENT_KEYS = ("content", "new_string", "newString", "new_str", "text", "patch", "diff", "code", "file_text")
 
@@ -100,7 +102,7 @@ def _expanded(path: str) -> str:
 
 
 def _tool_write(tool_name: str, args: Any) -> list[tuple[str, str]]:
-    if not isinstance(args, dict) or (tool_name or "").strip().lower() not in _FILE_TOOLS:
+    if not isinstance(args, dict) or (tool_name or "").strip().lower() not in FILE_TOOLS:
         return []
     path = next((str(args[key]) for key in _PATH_KEYS if isinstance(args.get(key), str) and args[key].strip()), "")
     content = next((str(args[key]) for key in _CONTENT_KEYS if isinstance(args.get(key), str)), "")
@@ -335,7 +337,9 @@ def as_call(path: str, content: str, argv: tuple[str, ...] = (), runner: str = "
                                            if int(found.group(1)) <= len(argv) else found.group(0), text)}
     # node's own argv starts with the script: process.argv[2] is the first argument, as when run from its file.
     args = ((path,) if language == "node" else ()) + tuple(argv)
-    return {"command": " ".join([language, _INLINE[language], shlex.quote(text), *map(shlex.quote, args)])}
+    # One word on one line (BB-168): every check reads line by line, and code holds newlines.
+    return {"command": " ".join([language, _INLINE[language], quoted.one_line_word(text), *map(shlex.quote, args)])}
+
 
 
 def language_of(run: ScriptRun) -> str:

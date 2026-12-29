@@ -4,7 +4,7 @@ sandbox, part 5; DEC-257; the go-betweens ``brokered.keychain_items`` and ``brok
 Contracts:
 * ``platform.run_security(argv) -> (code, out, err)``: runs ``/usr/bin/security`` with exactly *argv*, a clean
   environment, stdin closed, bounded in words, time and output; a malformed *argv* runs nothing.
-* ``platform.run_as_admin(argv, prompt) -> (code, output)``: the system's own administrator dialog through
+* ``kernel.admin_prompt.run_as_admin(argv, prompt) -> (code, output)``: the system's own administrator dialog through
   AppleScript ``do shell script … with administrator privileges``. The command and the prompt reach AppleScript
   as ARGUMENTS, never inside the script text, so no quote in them can become AppleScript. Refused before anything
   runs: sudo's own options, a second sudo/su/doas/login, a control or hidden character the dialog would not show,
@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+from plugins.blackbox.kernel import admin_prompt
 from plugins.blackbox.shields.files import mode as files_mode, sandbox
 from plugins.blackbox.shields.files.sandbox import platform
 
@@ -66,8 +67,8 @@ def keychain_tool(home, monkeypatch):
     return keychain_tool
 
 
-def test_the_platform_facade_offers_both_runs():
-    assert callable(getattr(platform, "run_security", None)) and callable(getattr(platform, "run_as_admin", None))
+def test_both_outside_runs_are_offered_here():
+    assert callable(getattr(platform, "run_security", None)) and callable(admin_prompt.run_as_admin)
 
 
 def test_security_runs_exactly_the_words_given_with_a_clean_environment_and_stdin_closed(keychain_tool):
@@ -92,7 +93,7 @@ def test_security_output_and_time_are_bounded(keychain_tool, monkeypatch):
 
 @pytest.fixture
 def ran(monkeypatch):
-    from plugins.blackbox.shields.files.sandbox.platform.macos import applescript
+    from plugins.blackbox.kernel.admin_prompt.platform import macos as applescript
     calls: list[list[str]] = []
 
     def fake_run(command, **kwargs):
@@ -149,7 +150,7 @@ def test_the_stand_ins_hand_the_words_unchanged_to_blackbox(synced, program, act
 @LIVE
 def test_live_applescript_reads_a_quoted_command_as_one_argument(home):
     """The same script text, without administrator rights: the command comes back as given, nothing in it ran."""
-    from plugins.blackbox.shields.files.sandbox.platform.macos import applescript
+    from plugins.blackbox.kernel.admin_prompt.platform import macos as applescript
     marker = home / "owned"
     line = shlex.join(["/bin/echo", f'x" & (do shell script "touch {marker}") & "'])
     done = subprocess.run([*applescript.admin_command_lines(admin=False), line, "a prompt"], capture_output=True, text=True,
@@ -163,7 +164,7 @@ def _actions(text: str) -> list[str]:
 
 
 def test_every_stand_ins_action_has_a_live_endpoint(synced):
-    """Sara's A1: a stand-in whose endpoint is missing would refuse every call (Claude Code's sign-in included)."""
+    """Security review A1: a stand-in whose endpoint is missing would refuse every call (Claude Code's sign-in included)."""
     from plugins.blackbox.shields.files.sandbox import brokered
     written = {entry.name: entry.read_bytes().decode("utf-8", "ignore") for entry in synced.iterdir() if entry.is_file()}   # ps is a binary
     actions = [action for text in written.values() for action in _actions(text)]
@@ -288,7 +289,7 @@ def test_a_file_named_inside_an_option_follows_the_same_rule(ran, project, argv)
 
 def test_a_root_owned_file_an_acl_lets_others_write_is_not_held_by_root(monkeypatch):
     """C4 re-review (Low): ownership and mode bits are not the whole answer; an ACL can allow writes."""
-    from plugins.blackbox.shields.files.sandbox.platform.macos import applescript
+    from plugins.blackbox.kernel.admin_prompt.platform import macos as applescript
     assert applescript._held_by_root("/usr/bin/true")
     monkeypatch.setattr(applescript, "_acl_allows", lambda path: path == "/usr/bin/true")
     assert not applescript._held_by_root("/usr/bin/true")
@@ -298,12 +299,12 @@ def test_a_root_owned_file_an_acl_lets_others_write_is_not_held_by_root(monkeypa
 
 def test_a_deny_only_acl_like_a_home_folders_is_not_an_allow(tmp_path):
     """A home folder carries `everyone deny delete`; that grants nothing."""
-    from plugins.blackbox.shields.files.sandbox.platform.macos import applescript
+    from plugins.blackbox.kernel.admin_prompt.platform import macos as applescript
     assert not applescript._acl_allows(str(tmp_path)) and not applescript._acl_allows(os.path.expanduser("~"))
 
 
 def test_a_real_allow_write_acl_is_seen(tmp_path):
-    from plugins.blackbox.shields.files.sandbox.platform.macos import applescript
+    from plugins.blackbox.kernel.admin_prompt.platform import macos as applescript
     target = tmp_path / "shared"
     target.write_text("x", encoding="utf-8")
     assert not applescript._acl_allows(str(target))
@@ -335,14 +336,15 @@ RAN_AND_FAILED_OUTPUT = "7:45: execution error: x (-128) (1)\n"
     (1, RAN_AND_FAILED_OUTPUT, False),                          # the command ran: osascript ends with ITS exit code
     (1, "0:62: execution error: boom (3)", False),
     (126, f"blackbox: refused {CANCELLED_OUTPUT}", False),      # NOT_RUN: Blackbox refused, no dialog was shown
-    (124, "blackbox: nobody answered the password dialog; nothing ran", False),
+    (124, "blackbox: nobody answered the password dialog within 300 seconds and it was closed; the command may not "
+           "have run, or may have started just before: check what it was to do", False),
     (0, "", False),
     (1, "x" * (64 * 1024 - len("(-128)")) + "(-128)", False),   # cut at the output cap: its end is not osascript's
 ], ids=["cancelled", "cancelled-other-language", "ran-printed-128", "ran-failed", "refused", "timed-out", "ran-ok", "cut-at-cap"])
 def test_only_osascripts_own_cancel_counts_as_the_person_cancelling(code, output, cancelled):
     """``brokered.admin``'s one-hour cool-down starts only when the PERSON cancelled the dialog (AppleScript -128),
     never when the command ran and failed, was refused, or nobody answered."""
-    assert platform.admin_dialog_cancelled(code, output) is cancelled
+    assert admin_prompt.admin_dialog_cancelled(code, output) is cancelled
 
 
 def test_the_admin_go_between_reads_the_macos_cancel():
@@ -360,8 +362,8 @@ def test_live_osascripts_cancel_and_a_failed_command_are_told_apart():
         done = subprocess.run(["/usr/bin/osascript", "-l", "AppleScript", *lines, *argv], capture_output=True, text=True,
                               timeout=30, check=False)
         return done.returncode, done.stdout + done.stderr
-    assert platform.admin_dialog_cancelled(*run("error number -128")) is True
-    assert platform.admin_dialog_cancelled(*run("do shell script (item 1 of argv)", argv=('echo "(-128)" >&2; exit 1',))) is False
+    assert admin_prompt.admin_dialog_cancelled(*run("error number -128")) is True
+    assert admin_prompt.admin_dialog_cancelled(*run("do shell script (item 1 of argv)", argv=('echo "(-128)" >&2; exit 1',))) is False
 
 
 def test_every_program_the_kernels_one_list_refuses_is_refused_on_macos(ran):

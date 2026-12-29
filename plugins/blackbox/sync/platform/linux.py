@@ -3,13 +3,14 @@ registration and reached through ``systemctl``."""
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Optional
 
 from ...kernel.bounded_files import read_small_text
 from ...kernel.config import BlackboxConfig
-from .model import SYSTEM_UNIT_DIR, SYSTEMD_UNIT, NodeService, same_file as _same_file
+from .model import SYSTEM_UNIT_DIR, SYSTEMD_UNIT, NodeDefinition, NodeService, absolute_home, same_file as _same_file
 
 
 def _systemd_unit(cfg: BlackboxConfig, home: Path) -> Optional[NodeService]:
@@ -32,6 +33,25 @@ def _systemd_unit(cfg: BlackboxConfig, home: Path) -> Optional[NodeService]:
             return NodeService(f"{SYSTEMD_UNIT}.service", (*systemctl, "show", "-p", "MainPID", "--value", SYSTEMD_UNIT),
                                (*systemctl, "restart", SYSTEMD_UNIT), (*systemctl, "stop", SYSTEMD_UNIT))
     return None
+
+
+def definitions(home: Path) -> tuple[NodeDefinition, ...]:
+    """What the node's units say, the system one first, then the one of the user whose folder *home* is."""
+    found = []
+    for folder in (SYSTEM_UNIT_DIR, home / ".config" / "systemd" / "user"):
+        path = folder / f"{SYSTEMD_UNIT}.service"
+        try:
+            said = [line.split("=", 1) for line in path.read_text(encoding="utf-8-sig").splitlines() if "=" in line]
+            settings = dict(word.split("=", 1) for key, value in said if key == "Environment"
+                            for word in shlex.split(value) if "=" in word)   # a later line wins, as in systemd
+            programs = tuple(shlex.split(value)[0] for key, value in said if key == "ExecStart" and value.strip())
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):   # not readable, not text, or a quote left open
+            found.append(NodeDefinition(path, None))
+            continue
+        found.append(NodeDefinition(path, absolute_home(settings.get("DKG_HOME")), programs))
+    return tuple(found)
 
 
 def service_for_unit(unit: str) -> NodeService:
@@ -83,4 +103,4 @@ def memory_kills(pid: int) -> Optional[tuple[str, int]]:
     return (str(folder), count) if count is not None else None
 
 
-__all__ = ["cgroup_kills", "memory_kills", "registered", "service_for_unit", "systemd_unit"]
+__all__ = ["cgroup_kills", "definitions", "memory_kills", "registered", "service_for_unit", "systemd_unit"]

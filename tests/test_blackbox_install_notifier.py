@@ -1,4 +1,4 @@
-"""The installer's native-notifier step (Amos 2026-11-22: Blackbox itself connects to the
+"""The installer's native-notifier step (product decision, 2026-11-22: Blackbox itself connects to the
 system's notifications when installed).
 
 Runs the real shell function from scripts/blackbox-install.sh with a fake ``hermes`` that only

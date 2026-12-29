@@ -25,7 +25,8 @@ import os
 from ......kernel import protected_defaults
 from ...permissions import Allowances
 from ...places import Places
-from . import closing, placeholders, sysfs_identity
+from ..codex_start import own_sandbox_lines
+from . import agent_placeholders, closing, placeholders, sysfs_identity
 
 #: The launcher, installed root-owned beside the system protection helper (no agent can replace it).
 SANDBOX = "/usr/local/libexec/blackbox/blackbox-sandbox"
@@ -332,11 +333,10 @@ def render(places: Places, digest_line: str = "", allowances: Allowances = Allow
     home, runtime = home or os.path.realpath(os.path.expanduser("~")), runtime or runtime_dir()
     places = closing.shell_startup_open(places, allowances.lifted, home)   # DEC-261: open when let through
     lines = [HEADER, f"# Blackbox agent sandbox — generated, do not edit. {digest_line}".rstrip()]
-    lines += permission_lines(allowances, home, runtime)
-    lines.append(NEVER_MARK)
+    lines += permission_lines(allowances, home, runtime) + own_sandbox_lines(allowances, "#") + [NEVER_MARK]
     whole = closing.read_only_folders(home)
     lines += closing.apart(_never(places, home, runtime), whole, places.startup_folders)
-    lines += [_line(directive, path) for directive, path in closing.whole(home)]
+    lines += [_line(directive, path) for directive, path in (*closing.whole(home), *closing.local_databases())]
     from .probe import probe   # lazy: probe reads this module's SANDBOX
     if probe().get("placeholders") is True:   # an older launcher refuses a line it does not know
         lines += placeholder_lines(places, home)
@@ -354,8 +354,9 @@ def placeholder_lines(places: Places, home: str) -> list[str]:
     agent, and ran at their next login)."""
     folders, files = placeholders.every(places, home)
     lines = [_line("placeholder-dir", folder) for folder in folders]
+    known = agent_placeholders.forms(home)   # once for every file: reading it per file took half of a render (BB-324)
     for path in files:
-        text, mode = placeholders.form(path, home)
+        text, mode = placeholders.form(path, home, known)
         contents = text.encode("utf-8")
         # The launcher refuses the WHOLE policy past its bound: a form that long is left to the sync.
         if len(contents) <= MAX_PLACEHOLDER_BYTES:

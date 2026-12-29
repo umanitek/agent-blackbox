@@ -85,6 +85,7 @@ def _register_stop(app: Any) -> None:
     """The person's Stop and Start (``GET`` / ``POST /api/protection/stop``)."""
     from fastapi.responses import JSONResponse
 
+    from ... import audit
     from ...kernel import protection_stop
 
     @app.get("/api/protection/stop")
@@ -98,7 +99,7 @@ def _register_stop(app: Any) -> None:
             return JSONResponse({"ok": False, "errors": ["stopped must be true or false"]}, status_code=400, headers=NO_CACHE)
         # A true here has passed the approval gate: the person confirmed it.
         if wanted:
-            protection_stop.stop()
+            audit.protection_log.stop_protection()
         else:
-            protection_stop.start()
+            audit.protection_log.start_protection("dashboard")
         return JSONResponse({"ok": True, "stopped": protection_stop.stopped()}, headers=NO_CACHE)

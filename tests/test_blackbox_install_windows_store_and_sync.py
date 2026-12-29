@@ -36,7 +36,9 @@ pytestmark = pytest.mark.skipif(PWSH is None, reason="PowerShell (pwsh) is not i
 def _function(name: str) -> str:
     """The function's text; one holding a here-string (an embedded Python writer, whose own lines
     may start with "}") ends at the first closing brace after the here-string."""
-    start = TEXT.index(f"\nfunction {name} ") + 1
+    found = re.search(rf"^function {re.escape(name)}(?![\w-])", TEXT, re.MULTILINE)
+    assert found is not None, name
+    start = found.start()
     one_line = re.match(rf"function {re.escape(name)}\b[^\n]*\}}\n", TEXT[start:])
     if one_line:
         return one_line.group(0)
@@ -142,6 +144,7 @@ def _write_config(tmp_path: Path, dkg_home: Path, busy: list[int], store_url: st
         f"$script:Busy = @({', '.join(map(str, busy))})",
         "function Test-PortInUse { param([int]$Port) return $script:Busy -contains $Port }",
         _setting("OxigraphFirstPort"), _setting("OxigraphLastPort"), _function("Select-BlackboxOxigraphPort"),
+        _function("Stop-UnreadableSettings"), _function("Invoke-SettingsPython"),
         _function("Ensure-BlackboxDkgConfig"), "Ensure-BlackboxDkgConfig"])
 
 
@@ -150,7 +153,7 @@ def test_a_fresh_node_config_names_the_chosen_port_and_the_other_settings_stay_i
     done = _write_config(tmp_path, dkg_home, busy=[7879])
     assert done.returncode == 0, done.stdout + done.stderr
     config = json.loads((dkg_home / "config.json").read_text(encoding="utf-8"))
-    assert config["store"] == {"backend": "oxigraph-server", "options": {"port": 7880}}
+    assert config["store"] == {"backend": "oxigraph-server", "options": {"port": 7880, "walRestartThresholdBytes": 2147483648}}
     # Every argument after the empty store URL reached its own place (Windows PowerShell 5.1
     # drops an empty argument to a native program, which would shift them).
     assert config["syncGlobalMaxInflight"] == 4 and config["syncGlobalQueueLimit"] == 8
@@ -164,7 +167,8 @@ def test_a_port_the_config_already_names_is_kept(tmp_path):
                                           encoding="utf-8")
     done = _write_config(tmp_path, dkg_home, busy=[])
     assert done.returncode == 0, done.stdout + done.stderr
-    assert json.loads((dkg_home / "config.json").read_text(encoding="utf-8"))["store"]["options"] == {"port": 7900}
+    assert json.loads((dkg_home / "config.json").read_text(encoding="utf-8"))["store"]["options"] == {
+        "port": 7900, "walRestartThresholdBytes": 2147483648}
 
 
 # (c) The first threat-graph sync runs in the background.

@@ -14,7 +14,8 @@ target. Callers use this surface:
 * :func:`discovered_target` — the discovered agent folder a caller-named target is, or None (a
   route acts only on agents this machine has).
 * :func:`automatic_targets` — which targets an automatic sweep may attach (``auto_attach`` off by
-  default: none new); :func:`is_attached` — whether a target has Blackbox switched on now.
+  default: none new); :func:`is_attached` — whether a target has Blackbox switched on now;
+  :func:`is_loaded` — whether it also has a plugin to load (what a person is told).
 * :func:`attach_named` — attach exactly the targets the operator named (``blackbox attach <home>``).
 * :func:`protect_automatically` — the sweep's attach step (remembers what it protected by itself);
   :func:`coverage` — the switch, the unprotected agents and those recent protections;
@@ -42,8 +43,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from .coverage import agent_label, coverage, protect_automatically
-from .command import add_attach_parsers, cmd_attach, cmd_detach, print_hermes_attach_row, print_openclaw_attach_row
+from .coverage import agent_label, coverage, is_loaded, protect_all, protect_automatically
+from .command import CodingAgents, add_attach_parsers, cmd_attach, cmd_detach, print_attached_targets, print_hermes_attach_row, print_openclaw_attach_row
 from .hermes_homes import (
     attach_hermes,
     detach_hermes,
@@ -59,8 +60,11 @@ from .plugin_copy import copy_plugin_tree, repo_root
 from .declined import is_declined
 from .report import AttachReport
 from .serial import ATTACH_LOCK
+from .agent_list import agents   # the module named apart from the function, so it is never shadowed
+from . import entry_watch
+from .rescan import AgentRescan
 from .sweep import (apply_switches, attach_all, attach_named, automatic_targets, detach_all, discovered_target, found_agent,
-                    is_attached, one_discovery, set_protection, switches)
+                    is_attached, one_discovery, set_protection, still_there, switches)
 
 def is_protected(row: Mapping[str, Any]) -> bool:
     """Whether an attach row says Blackbox loads there: ``protected``, or for rows that do not
@@ -70,9 +74,12 @@ def is_protected(row: Mapping[str, Any]) -> bool:
 
 __all__ = [
     "ATTACH_LOCK",
+    "AgentRescan",
     "AttachReport",
+    "CodingAgents",
     "add_attach_parsers",
     "agent_label",
+    "agents",
     "apply_switches",
     "attach_all",
     "attach_hermes",
@@ -90,18 +97,23 @@ __all__ = [
     "discover_openclaw_workspaces",
     "discovered_target",
     "enabled_list_has",
+    "entry_watch",
     "forget_update_record",
     "found_agent",
     "is_attached",
     "is_declined",
+    "is_loaded",
     "is_managed_blackbox_chat_profile",
     "is_protected",
     "one_discovery",
+    "print_attached_targets",
     "print_hermes_attach_row",
     "print_openclaw_attach_row",
+    "protect_all",
     "protect_automatically",
     "refresh_hermes",
     "repo_root",
     "set_protection",
+    "still_there",
     "switches",
 ]

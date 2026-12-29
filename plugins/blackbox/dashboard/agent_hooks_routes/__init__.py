@@ -5,7 +5,9 @@
 * ``POST /api/agent-hooks/event`` — one event from the hook runner: a ``pre_tool`` answered with
   the guard's verdict ``{"decision": "allow" | "block", "message"}`` first, on its own threads
   (:data:`HOOK_THREADS`), and recorded right after on the recorder thread (KI-552). 400 for a
-  malformed event; 503 when it could not be judged (the runner then lets the agent continue).
+  malformed event; 503 when it could not be judged here. The runner then judges the event itself
+  (``agent_hooks.protect.judge_here``): a tool call, a prompt or a tool's output is judged locally,
+  a tool call not judged in time is refused, and any other event goes on unjudged.
 * ``POST /api/agent-hooks/protection`` ``{"kind": <agent id>, "enabled": bool}`` — install or
   remove an agent's hooks (Protect / Stop protecting, on the dashboard or in a companion app).
 
@@ -33,6 +35,7 @@ from dataclasses import asdict
 from typing import Any, Callable, Mapping
 
 from ...kernel.config import hook_payload_limit_mb
+from ..request_body import read_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -86,12 +89,26 @@ class _Sweeper:
     def __init__(self) -> None:
         self.seen: frozenset[str] | None = None
         self.last = float("-inf")
+        self.runner_installed = False
 
     def step(self) -> bool:
         """One look; True when it swept."""
         import time
 
         from ... import agent_hooks
+        if not self.runner_installed:
+            # WHY here, once per engine (engine SDK U4): the runner's lookup and judge-here.json are what OpenClaw's
+            # listener proof asks, and a machine with only OpenClaw has no hooked install to write them. The engine
+            # composes attach and agent_hooks (attach may not import agent_hooks), so it calls the hooked install's
+            # own writer: one writer of the runner's folder, whichever agent is protected.
+            try:
+                agent_hooks.install_runner()
+                self.runner_installed = True
+            # WHY every exception (security review AX1): any failure here — a full disk, a damaged judge-here.json
+            # that does not decode — must never end the round before the hook watch below, or the tamper watch,
+            # present() and the alarms would stop for as long as the engine runs; it is tried again next look.
+            except Exception:   # health: allow BLE001 -- the hook watch below must run whatever went wrong here
+                logger.warning("blackbox dashboard: the hook runner's files could not be written", exc_info=True)
         agent_hooks.tracking.observe_now()
         present = agent_hooks.present()
         # A config home learned since the last look (a hook event or a running agent named it)
@@ -99,6 +116,7 @@ class _Sweeper:
         swept = False
         if agent_hooks.tracking.new_profiles() or should_sweep(present, self.seen, time.monotonic() - self.last):
             agent_hooks.sweep()
+            _sandbox_what_is_new()
             self.seen, self.last = present, time.monotonic()
             swept = True
         # Every look, whatever "Protect new agents automatically" says: a hook of Blackbox's that was
@@ -109,6 +127,14 @@ class _Sweeper:
         from .. import sync_meter
         sync_meter.lookup_alarm.check()
         return swept
+
+
+def _sandbox_what_is_new() -> None:
+    """An agent installed since is sandboxed from its next start (BB-363): the sweep has just hooked it. One already running
+    stays as it started."""
+    from ... import shields
+    if added := shields.sandbox_new_agents():
+        logger.info("blackbox dashboard: %s will start inside the agent sandbox", ", ".join(added))
 
 
 def _sweep_forever() -> None:
@@ -171,6 +197,26 @@ def dashboard_identity() -> dict[str, Any]:
     return {"checked": checked, "note": "" if checked else IDENTITY_NOT_CHECKED, "judged_here": agent_hooks.unverified.dashboard_counts()}
 
 
+def _also_v1_hooks_event(app: Any, route: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """*route*'s decorator, which also makes the handler answer the v1 contract's ``hooks.event``
+    (``/api/v1/hooks/event``, ``v1_routes.DELEGATED``): the hook runner sends there first, and to
+    ``/api/agent-hooks/event`` only on an engine older than v1. One handler, so both judge and record alike."""
+    def decorate(handler: Any) -> Any:
+        app.state.v1_delegates = {**getattr(app.state, "v1_delegates", {}), "hooks.event": handler}
+        return route(handler)
+    return decorate
+
+
+async def _body(request: Any, limit: int = MAX_BODY_BYTES) -> Any:
+    """*request*'s JSON body, read no further than *limit* bytes (ValueError past it, or when it is not JSON).
+    WHY read_bounded, not ``request.body()``: that holds the whole body before its size is known, and the v1 hook
+    event is open to every caller (DASH3)."""
+    raw, more = await read_bounded(request.receive, limit)
+    if more:
+        raise ValueError("request too large")
+    return json.loads(raw.decode("utf-8-sig") or "{}")
+
+
 def register(app: Any, swr: Cache) -> None:
     """Add the agent-hooks routes to *app* and start the sweep (once per process)."""
     from fastapi import Request
@@ -184,13 +230,7 @@ def register(app: Any, swr: Cache) -> None:
         return JSONResponse({"agents": _agent_rows(), "kinds": list(agent_hooks.KINDS),
                              "dashboard_identity": dashboard_identity()}, headers=NO_CACHE)
 
-    async def _body(request: Request, limit: int = MAX_BODY_BYTES) -> Any:
-        raw = await request.body()
-        if len(raw) > limit:
-            raise ValueError("request too large")
-        return json.loads(raw.decode("utf-8-sig") or "{}")
-
-    @app.post("/api/agent-hooks/event")
+    @_also_v1_hooks_event(app, app.post("/api/agent-hooks/event"))
     async def agent_hooks_event(request: Request) -> Any:
         body: Any = None
         try:
@@ -201,7 +241,7 @@ def register(app: Any, swr: Cache) -> None:
             return JSONResponse(answer, headers=NO_CACHE)
         except (ValueError, RecursionError) as exc:
             return JSONResponse({"error": str(exc)[:200]}, status_code=400, headers=NO_CACHE)
-        except Exception:   # health: allow BLE001 -- "could not judge": 503, the runner lets the agent continue
+        except Exception:   # health: allow BLE001 -- "could not judge": 503, the runner judges it locally
             agent = body.get("agent") if isinstance(body, dict) else ""
             if agent in agent_hooks.KINDS:
                 agent_hooks.note_error(agent)

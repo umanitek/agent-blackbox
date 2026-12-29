@@ -107,7 +107,7 @@ def _key(path: str) -> Optional[tuple[str, float, int]]:
     return path, status.st_mtime, status.st_size
 
 
-def verified(path: str, found: Signature, run: signing.Runner = signing._run) -> Signature:
+def verified(path: str, found: Signature, run: signing.Runner = signing.run_tool) -> Signature:
     """*found* (what ``codesign -dv`` displayed) held to what it claims: unchanged when it
     verifies (notarisation from Gatekeeper for Developer ID), ``invalid`` when it does not,
     ``unknown`` when it could not be checked."""

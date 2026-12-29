@@ -31,7 +31,7 @@ import os
 from .. import constants, memory_kills, node_pause, protection_stop
 # Imported under these names to match inputs.py, where HealthInputs has fields called community_authority
 # and manifest_watch.
-from . import admission, community_authority as community_alarms, config_read, graph_sync, manifest_watch as manifest_watcher, store_open as open_store
+from . import admission, community_authority as community_alarms, config_read, graph_sync, manifest_watch as manifest_watcher, store_open as open_store, unguarded_sessions
 from ..config_values import saved_entry
 from .manifest_watch import key_fingerprint
 from .days import days_between, today_utc, utc_day, utc_day_or
@@ -87,7 +87,7 @@ def operator_health(inputs: HealthInputs) -> list[HealthItem]:
     """The operator's alarms for *inputs*, ACTION and SECURITY first."""
     items: list[HealthItem] = []
     items += _node_and_ruleset(inputs)
-    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem)) + _wrap(graph_sync.alarms(inputs.graph_sync_problem, first_sync=inputs.first_sync)) + _wrap(protection_stop.alarms(inputs.protection_stopped)) + _wrap(node_pause.alarms(inputs.node_paused)) + _wrap(memory_kills.alarms(inputs.node_memory_killed)) + _wrap(open_store.alarms(inputs.store_open))
+    items += _wrap(manifest_watcher.alarms(inputs.manifest_watch)) + _wrap(config_read.alarms(inputs.config_problem)) + _wrap(graph_sync.alarms(inputs.graph_sync_problem, first_sync=inputs.first_sync, first_download=inputs.first_download and inputs.rule_count > 0)) + _wrap(protection_stop.alarms(inputs.protection_stopped)) + _wrap(node_pause.alarms(inputs.node_paused)) + _wrap(memory_kills.alarms(inputs.node_memory_killed)) + _wrap(open_store.alarms(inputs.store_open)) + _wrap(unguarded_sessions.alarms(inputs.hermes_unguarded, inputs.hermes_may_be_unguarded))
     if inputs.community_configured:
         items += _community(inputs)
         items += _trust(inputs)
@@ -102,7 +102,6 @@ def _wrap(alarms: list[community_alarms.Alarm]) -> list[HealthItem]:
 
 def _version_tuple(text: str) -> tuple:
     return tuple(int(part) for part in text.split(".") if part.isdigit())
-
 
 
 def _trust(inputs: HealthInputs) -> list[HealthItem]:
@@ -156,9 +155,9 @@ def _node_and_ruleset(inputs: HealthInputs) -> list[HealthItem]:
     if inputs.store_damage and not inputs.node_reachable:   # it never starts by itself: not "starting", not Stop/Start
         items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"the threat graph's local store is damaged and will not open "
                                 f"({inputs.store_damage}): package checks against the graph are off", STORE_DAMAGED_HINT, key="store-damaged"))
-    elif inputs.node_starting and not inputs.node_reachable and not stale:   # LES-011: starting is not stale
+    elif inputs.node_starting and not inputs.node_reachable and not stale and not inputs.node_paused:   # LES-011: starting is not stale
         items.append(HealthItem(_OPERATOR, HealthClass.INFO, "the DKG node is starting", NODE_STARTING_HINT, key="node-starting"))
-    elif not inputs.node_reachable or stale:
+    elif (not inputs.node_reachable or stale) and not inputs.node_paused:   # BB-312: a pause has its own item, and refuses a sync
         why = "the DKG node is unreachable" if not inputs.node_reachable else "the local ruleset is old"
         items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"my node is stale: {why}", "run `blackbox sync --wait`; check the DKG node is running"))
     if inputs.rule_count == 0:
@@ -167,7 +166,8 @@ def _node_and_ruleset(inputs: HealthInputs) -> list[HealthItem]:
         partial = inputs.verified_lookup_store_answers   # BB-120: what then keeps assets missing is the last sync's failure
         items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"DEGRADED: verified {'checks can not clear packages' if partial else 'rules cannot be looked up'} — {inputs.verified_lookup_problem}" + (f"; last try failed: {inputs.graph_sync_problem}" if partial and inputs.graph_sync_problem else ""),
                                 "verified checks still run and flag what they match; the reason says what ends it" if partial else
-                                "actions pass unchecked by the verified graph; check the DKG node and its store, then run `blackbox sync --wait`"))
+                                f"actions are not checked against the verified graph, and Block mode refuses package installs, unless you allowed unchecked ones; {node_pause.HINT}" if inputs.node_paused else
+                                "actions are not checked against the verified graph, and Block mode refuses package installs, unless you allowed unchecked ones; check the DKG node and its store, then run `blackbox sync --wait`"))
     if inputs.legacy_list_refused:
         items.append(HealthItem(_OPERATOR, HealthClass.SECURITY, f"legacy asset list refused: {inputs.legacy_list_refused}",
                                 "nothing to do — the last-good asset tiers stay in force; reinstall Blackbox from the "
@@ -329,8 +329,8 @@ def node_installed(cfg: Any, node_reachable: bool) -> bool:
 
 def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked_by_identifier: Mapping[str, int],
            now: float, *, pending_shares: int = 0, shares_given_up: int = 0, sharing_consent_problem: str = "",
-           verified_lookup_problem: str = "", verified_lookup_store_answers: bool = False, first_sync: str = "", admission: str = "", node_starting: bool = False, sharing_since: Optional[float] = None, graph_sync_problem: str = "",
-           store_damage: str = "", store_open: Optional[tuple[str, str]] = None, watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
+           verified_lookup_problem: str = "", verified_lookup_store_answers: bool = False, first_sync: str = "", admission: str = "", node_starting: bool = False, sharing_since: Optional[float] = None, graph_sync_problem: str = "", first_download: bool = False,
+           store_damage: str = "", store_open: Optional[tuple[str, str]] = None, hermes_unguarded: tuple[int, ...] = (), hermes_may_be_unguarded: bool = False, watch: Optional[manifest_watcher.ManifestWatchInputs] = None) -> HealthInputs:
     """Build :class:`HealthInputs` from a config, a compiled ruleset, node reachability, the last community
     read (or None), how many actions each threat blocked here (``audit.blocked_counts_by_identifier()``), the
     share-retry counts (``community.share_retry_stats()``), this node's ``admission`` and ``sharing_since`` (``consent.in_force_since()``);
@@ -356,7 +356,7 @@ def gather(cfg: Any, rs: Any, node_reachable: bool, read: Optional[Any], blocked
         pending_shares=int(pending_shares),
         sharing_consent_problem=sharing_consent_problem if getattr(cfg, "community_enabled", False) else "",
         verified_lookup_problem=verified_lookup_problem, verified_lookup_store_answers=verified_lookup_store_answers,
-        first_sync=first_sync, node_starting=node_starting, store_damage=store_damage, store_open=store_open, config_problem=saved_entry.problem(), graph_sync_problem=graph_sync_problem, protection_stopped=protection_stop.stopped(), node_paused=node_pause.reason(), node_memory_killed=memory_kills.reason(),
+        first_sync=first_sync, first_download=first_download, node_starting=node_starting, store_damage=store_damage, store_open=store_open, hermes_unguarded=hermes_unguarded, hermes_may_be_unguarded=hermes_may_be_unguarded, config_problem=saved_entry.problem(), graph_sync_problem=graph_sync_problem, protection_stopped=protection_stop.stopped(), node_paused=node_pause.reason(), node_memory_killed=memory_kills.reason(),
         admission=admission, sharing_enabled=bool(getattr(cfg, "community_enabled", False)), sharing_age_s=None if sharing_since is None else now - sharing_since,
         shares_given_up=int(shares_given_up),
         curators_last_day=(view.last_statement_day if view is not None else ""),

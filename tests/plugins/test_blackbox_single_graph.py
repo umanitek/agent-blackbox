@@ -164,7 +164,7 @@ def _member_cfg(**extra):
 
 
 def test_a_member_asks_to_join_the_curated_graph_at_once_even_with_sharing_off():
-    """No wait (Amos, 2026-10-21): the first ensure() — seconds after install — sends the
+    """No wait (product decision, 2026-10-21): the first ensure() — seconds after install — sends the
     join request; later calls never read the listing for it again."""
     clock, node = _Clock(), _MemberNode()
     member = CommunityMembership(clock=clock)

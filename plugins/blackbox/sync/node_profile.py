@@ -116,7 +116,7 @@ def node_sync_settings(cfg: BlackboxConfig) -> dict[str, str]:
     if cfg.snapshot_sync is not None or getattr(cfg, "snapshot_sync_error", ""):
         # The VM reconciler stays ON beside the snapshot download: its pass line
         # (``pending=N`` in daemon.log) is the only place the node states the graph's
-        # size mid-sync, and the dashboard's progress bar reads it (Amos, 2026-10-28:
+        # size mid-sync, and the dashboard's progress bar reads it (product decision, 2026-10-28:
         # keep the percentage). Its cost to the snapshot's speed is measured on a bench.
         settings = {**_DKG_NATIVE_SYNC_SETTINGS,
                     "DKG_SYNC_ON_CONNECT_ENABLED": "0",

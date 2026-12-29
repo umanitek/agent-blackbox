@@ -186,9 +186,16 @@
     }
 
     // Requests an agent is waiting on (DEC-257): each answer in the engine's own words, posted through the same gate.
+    // WHY a failed read is said (BB-LINUX-PENDING-4527cf): an empty card reads as "no agent is waiting" while one may
+    // be; the page reads again on its poll (security.js).
     function readAsks() {
       if (!$("asks")) return Promise.resolve(null);
-      return options.getJSON(options.api + "permission-requests").then(drawAsks).catch(function () {});
+      return options.getJSON(options.api + "permission-requests").then(drawAsks).catch(function () {
+        var host = $("asks");
+        host.className = "muted";
+        host.textContent = "Blackbox could not read the agents' questions just now; it tries again in a few seconds.";
+        return null;
+      });
     }
     // A notification's Allow… / Deny… opens "#ask=<id>&answer=<choice>": that request and that answer are marked.
     // Nothing is posted from the link: the person's click here answers, through the gate.

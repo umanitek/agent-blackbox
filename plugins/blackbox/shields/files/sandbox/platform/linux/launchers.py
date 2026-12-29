@@ -14,8 +14,13 @@ Usage::
 
 from __future__ import annotations
 
+import sys
+
+from ......kernel import engine_link
 from .. import posix_scripts
+from ..codex_start import AGENT as CODEX
 from ..posix_scripts import ONCE_MINUTES, PROJECT_INDEX, RUN_INFIX, quote_shell
+from .launch import codex_step
 from .profile import PROFILE_SUFFIX, SANDBOX
 from .tools import tools_dir
 
@@ -23,13 +28,16 @@ ONCE_SUFFIX = ".once" + PROFILE_SUFFIX
 SUFFIXES = posix_scripts.Suffixes(PROFILE_SUFFIX, ONCE_SUFFIX)
 #: How a launcher starts a program inside the policy.
 RUNNER = f'{quote_shell(SANDBOX)} run --policy "$profile" --'
+#: The engine's own Python, by a path that outlives an update (LES-179).
+ENGINE_PYTHON = engine_link.stable(sys.executable)
 #: The launcher is there (else: hooks only).
 READY = f"[ -x {quote_shell(SANDBOX)} ]"
 
 
 def launcher_script(command: str, here: str, profile: str, canary: str) -> str:
     """The launcher first on PATH for *command*, with ``<here>/sandbox-tools`` first on the sandboxed PATH."""
-    return posix_scripts.launcher_script(command, here, profile, RUNNER, tools_dir(here), SUFFIXES, canary, READY, refuse=True)
+    return posix_scripts.launcher_script(command, here, profile, RUNNER, tools_dir(here), SUFFIXES, canary, READY, refuse=True,
+                                         inside_step=codex_step(ENGINE_PYTHON) if command == CODEX else ("", ""))
 
 
 def shell_shim(shell: str, here: str, profile: str, canary: str, launchers: str = "") -> str:

@@ -14,6 +14,7 @@ imports a feature (enforced by tests/plugins/test_blackbox_architecture.py).
 * :mod:`.redaction` — THE secret-value patterns and redactor (G1).
 * :mod:`.signing` — THE signed-statement envelope (Ed25519, domain-separated).
 * :mod:`.reporter_key` — this node's reporter signing key (0600, created on first use).
+* :mod:`.key_files` — THE names of the key files Blackbox keeps in its home (writers and self-protection read them).
 * :mod:`.identity` — this node's reporting identity (agent address; fails closed).
 * :mod:`.threat_ids` — deterministic threat identifiers and URIs.
 * :mod:`.rdf_terms` — N-Triples terms, ``Quad``, literal size caps.

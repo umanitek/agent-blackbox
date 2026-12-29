@@ -37,6 +37,7 @@ log gives a calm answer, never an exception into the hook or the Hermes Desktop 
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
 from typing import Any, Optional, TypedDict
@@ -95,8 +96,16 @@ def _alert(findings: Sequence[Mapping[str, Any]], detail: Mapping[str, Any], whe
     )
 
 
+#: Hermes's window server: the process that holds the Hermes Desktop windows' connections has it loaded.
+_WINDOW_SERVER = "tui_gateway.server"
+
+
 def _broadcast() -> Any:
-    """Hermes's ``broadcast_plugin_event``, or None on a Hermes that has no plugin events."""
+    """Hermes's ``broadcast_plugin_event``, or None where no window can be connected: a process without the window
+    server, or a Hermes that has no plugin events. WHY never load it here (BB-177): the broadcast imports it, and it
+    makes ``sys.stdout`` the error stream for the whole process, so ``hermes chat -Q`` lost its answer."""
+    if _WINDOW_SERVER not in sys.modules:
+        return None
     try:
         from hermes_cli.plugin_events import broadcast_plugin_event
     except ImportError:
@@ -230,7 +239,8 @@ def set_mode(mode: str) -> dict[str, Any]:
     if wanted not in MODES:
         return {"ok": False, "mode": load_blackbox_config().mode, "errors": [f"mode must be one of {', '.join(MODES)}"]}
     if wanted == STRONGEST_MODE:
-        result = settings.write_settings({"mode": wanted})
+        with audit.protection_log.mode_switch("hermes-desktop"):
+            result = settings.write_settings({"mode": wanted})
         return {"ok": bool(result.get("ok")), "mode": load_blackbox_config().mode, "errors": list(result.get("errors") or [])}
     answer = dashboard_link().forward("POST", "api/settings", "", {"mode": wanted})
     body = answer.body if isinstance(answer.body, dict) else {}

@@ -38,7 +38,7 @@ from __future__ import annotations
 from typing import Optional
 
 from .events import recent as recent_events
-from .freezing import freeze, freeze_state, unfreeze
+from .freezing import freeze, freeze_parts, freeze_state, unfreeze
 from .guard import FROZEN_ID
 from .guard import findings as guard_findings
 from .keys import fingerprint_of_blob, key_without_comment, parse_public_key
@@ -72,6 +72,7 @@ __all__ = [
     "effective",
     "fingerprint_of_blob",
     "freeze",
+    "freeze_parts",
     "freeze_state",
     "frozen",
     "guard_findings",

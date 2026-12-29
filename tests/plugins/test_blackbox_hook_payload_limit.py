@@ -65,7 +65,7 @@ def test_neither_direction_is_a_weakening(home, value):
 
 def test_the_plugin_hands_the_limit_to_the_installed_runner(home):
     home["hook_payload_limit_mb"] = 64
-    folder = agent_hooks._runner().parent
+    folder = agent_hooks.install_runner().parent
     assert json.loads((folder / judge_here.JUDGE_HERE_FILE).read_text(encoding="utf-8"))[judge_here.LIMIT_KEY] == 64
     home["hook_payload_limit_mb"] = 4
     agent_hooks.keep_hooks()   # the hook watch's look carries a changed limit to the runner

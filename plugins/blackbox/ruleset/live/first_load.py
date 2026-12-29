@@ -23,10 +23,13 @@ in Blackbox's home, :data:`NOTE_NAME`:
   never seen to finish is not done), for at most :data:`UNKNOWN_HOLD_SECONDS` from the first
   mark; on any other record it writes nothing — unknown never changes what is known.
 
-``still_loading`` is True only on a ``loading`` note for this graph written within
-:data:`FRESH_SECONDS`. WHY no note is not "loading": a machine that loaded before these notes
-existed, or that nobody watches, would then hold every package install for good. A note expires
-when its writers stop watching, so an unwatched machine is released; health reports that apart.
+``still_loading`` is True on a ``loading`` note for this graph, however old: only a recorded completion ends a
+first load (LES-159: "done" is positive) — the watcher's pass with nothing left (``loaded``) or the sync's own
+finished, complete record (:func:`mark_completed`, which ``sync.state`` calls on such a write and the sync meter on
+its beat for a sync that finished before completions were recorded). WHY no expiry any more (review of
+BB-PENDING-702925): a note that stopped counting an hour after its writer stopped let a watcher that died
+mid-download turn every lookup's "could not tell" into "not listed". WHY no note is not "loading": a machine that
+loaded before these notes existed would then hold every package install for good.
 
 ``completed_since`` says whether the node finished a full sync that STARTED after a time: proof that
 an asset left the node's list because the graph no longer has it (``asset_listing``). A watcher's
@@ -67,8 +70,8 @@ NOTE_NAME = "verified-first-load.json"
 #: after it (module doc); kept under :data:`PASSES_KEY`.
 PASSES_TO_PROVE = 3
 PASSES_KEY = "complete_passes"
-#: How long a ``loading`` note stands without being written again (the meter writes about every
-#: :data:`REWRITE_SECONDS` while a dashboard watches the node).
+#: The age past which a ``loading`` note was last written by a watcher that is no longer watching (the meter writes
+#: about every :data:`REWRITE_SECONDS`). It still holds (module doc): only a recorded completion ends a first load.
 FRESH_SECONDS = 3600.0
 #: A ``loading`` note is rewritten at most this often when nothing else changed.
 REWRITE_SECONDS = 60.0
@@ -85,15 +88,29 @@ LOW_READINGS_KEY = "low_readings"
 #: When the last low reading counted was read from the node (the reading's own ``read_at``).
 LOW_READ_AT_KEY = "low_read_at"
 LOADING, LOADED = "loading", "loaded"
+#: Who recorded ``loaded`` when it was a sync (:func:`mark_completed`), kept under this key.
+COMPLETED_BY_KEY = "completed_by"
+PROVEN_SYNC = "proven-sync"
+#: What 1.10.0's test builds wrote there, also for a sync that had fetched nothing (BB-190): proves no download.
+UNPROVEN_SYNC = "sync"
 #: What the lookup says when it found no row while the first download is unfinished.
 STILL_LOADING = "the verified threat graph is still downloading for the first time"
 #: What a status surface says instead of "live" meanwhile (LES-166: never protection it is not).
-STATUS_TEXT = "first download not complete — a package it has no record for yet is not checked (Block mode holds it)"
+STATUS_TEXT = ("first download not complete — a package it has no record for yet is not checked (Block mode holds it); "
+               "after a restart it can take up to an hour to go on: `blackbox sync` starts it sooner")
 
 
 def _read(context_graph_id: str) -> dict:
+    """The note on *context_graph_id*, or {}. A ``loaded`` an :data:`UNPROVEN_SYNC` wrote reads as ``loading``, so a
+    machine that carries one asks its node again after the upgrade. WHY whatever count it holds: the meter filled in
+    what the node held then, 881 of 2,815 on one machine. ``since`` 0: any proven completion ends it, the sync's own
+    record from before the upgrade too."""
     record = read_json_object(constants.blackbox_home() / NOTE_NAME) or {}
-    return record if record.get("graph") == str(context_graph_id or "") else {}
+    if record.get("graph") != str(context_graph_id or ""):
+        return {}
+    if record.get("state") == LOADED and record.get(COMPLETED_BY_KEY) == UNPROVEN_SYNC:
+        return {"graph": record["graph"], "state": LOADING, "since": 0.0, "at": _number(record.get("at")) or 0.0}
+    return record
 
 
 def mark_fresh(context_graph_id: str, *, node: str = "", now: Optional[float] = None) -> str:
@@ -104,6 +121,14 @@ def mark_fresh(context_graph_id: str, *, node: str = "", now: Optional[float] = 
         return str(record.get("state") or "")
     now = time.time() if now is None else now
     return _write(record, {"graph": context_graph_id, "state": LOADING, "since": now, "at": now})
+
+
+def mark_begun(context_graph_id: str) -> None:
+    """A sync found a node that holds none of *context_graph_id*: its first load starts now, unless a note says
+    where it stands. For a machine whose installer could not write the mark (:func:`mark_fresh`): without one, a
+    lookup read an empty graph as "nothing listed" (BB-200)."""
+    if context_graph_id and not _read(context_graph_id):
+        mark_fresh(context_graph_id)
 
 
 def note(context_graph_id: str, *, pending: Optional[int], held: int, node: str = "",
@@ -211,14 +236,25 @@ def _write(record: dict, new: dict) -> str:
 
 
 def still_loading(context_graph_id: str, now: Optional[float] = None) -> bool:
-    """True when the installer or a watcher said, within :data:`FRESH_SECONDS`, that
-    *context_graph_id*'s first download is not finished."""
+    """True when *context_graph_id*'s first download is on record as not finished (a ``loading`` note with a time):
+    until a completion is recorded, however long ago it was written (module doc). *now* is kept for callers."""
     record = _read(context_graph_id)
-    if record.get("state") != LOADING:
-        return False
-    at = _number(record.get("at"))
+    return record.get("state") == LOADING and _number(record.get("at")) is not None
+
+
+def mark_completed(context_graph_id: str, *, finished_at: float, held: int = 0, node: str = "",
+                   now: Optional[float] = None) -> str:
+    """The sync itself finished a complete download of *context_graph_id* at *finished_at* (``sync.state``): a
+    ``loading`` note begun before then is ``loaded``. A note begun after it (a reinstall, a wiped store) stays
+    loading; no note and ``loaded`` are left as they are. Returns the state now on record."""
+    record = _read(context_graph_id)
+    since = _number(record.get("since"))
+    since = _number(record.get("at")) if since is None else since
+    if record.get("state") != LOADING or since is None or finished_at < since:
+        return str(record.get("state") or "")
     now = time.time() if now is None else now
-    return at is not None and 0 <= now - at < FRESH_SECONDS
+    return _write(record, {"graph": context_graph_id, "state": LOADED, "at": now, "held": int(held), COMPLETED_BY_KEY: PROVEN_SYNC,
+                           **({"node": node} if node else {})})
 
 
 def completed_since(context_graph_id: str, since: float) -> bool:

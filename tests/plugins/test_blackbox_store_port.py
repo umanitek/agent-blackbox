@@ -465,6 +465,7 @@ def test_a_lookup_follows_the_store_to_its_new_port_before_the_next_refresh(tmp_
     assert store.current_store_url("") == ""
     store.write_read_front_record(7980)
     assert store.current_store_url("http://127.0.0.1:7980/query") == "http://127.0.0.1:7980/query", "the front stays the front"
+    assert store.current_store_url("http://127.0.0.1:7879/query") == "http://127.0.0.1:7980/query", "saved before there was a front"
     record = tmp_path / store.READ_FRONT_RECORD
     record.chmod(0o666)                      # not believed: the front is still expected
     assert store.current_store_url("http://127.0.0.1:7980/query") == "http://127.0.0.1:7980/query", "never round the front"

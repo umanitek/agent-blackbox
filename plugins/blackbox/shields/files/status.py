@@ -10,9 +10,9 @@ folders) is the system protection helper's: without it the card says so plainly.
 from __future__ import annotations
 
 from ...kernel.config import load_blackbox_config
-from ...kernel import system_helper
+from ...kernel import agent_hosts, system_helper
 from ..contract import ShieldMode, ShieldStatus, StatusRow, StatusSection
-from . import changes, events, mode as mode_module, refusals
+from . import changes, events, mode as mode_module, refusals, sandbox
 from .protect import is_folder
 
 #: Items listed on the card before "and N more".
@@ -33,8 +33,7 @@ def _items_section(mode: ShieldMode) -> StatusSection:
     if not items:   # BBD-018: never "nothing protected" while the defaults are enforced
         rows = (StatusRow(icon="file", state="off", text="Nothing added yet" if defaults else "Nothing protected yet",
                           sub="Add a file or folder no AI agent may touch."),)
-    return StatusSection("Protected from every AI agent",
-                         "Refused in Audit and Block mode, by any route an agent's tools take.", rows)
+    return StatusSection("Protected from every AI agent", f"{OWN_ENFORCED}.", rows)
 
 
 #: How a path protected by default is enforced — the words every page shows beside one. WHY not
@@ -42,6 +41,12 @@ def _items_section(mode: ShieldMode) -> StatusSection:
 #: ``protected_paths`` (``user-protected``), which Audit mode flags and lets through; only File
 #: Shield's own list is refused in every mode. A page never says more than is enforced.
 DEFAULTS_ENFORCED = "Refused in Block mode, flagged in Audit mode"
+#: How a path on File Shield's own list (the person's) is enforced: refused in every mode.
+OWN_ENFORCED = "Refused in Audit and Block mode, by any route an agent's tools take"
+#: What the person's own items read while File Shield is OFF. WHY: their refusal runs inside Blackbox's guard, which
+#: the switch turns off, so with the shield off nothing refuses them — the list must say so, never read "enforced"
+#: back from the saved list (BB-410, LES-166). The built-in items are enforced from install whatever the switch says.
+OWN_OFF = "Not protected while File Shield is off"
 
 
 def _defaults_section() -> StatusSection:
@@ -70,8 +75,32 @@ def _watch_section(mode: ShieldMode) -> StatusSection:
     return StatusSection("Real-time watch", "Changes inside protected items and new files in watched folders.", rows)
 
 
+#: What the person does about an agent running without its internet limit (a running sandbox can not be tightened).
+RESTART_IT = ("It can reach the internet directly until it ends. Quit it and start it again.")
+
+
+def _internet_limit_section() -> tuple[StatusSection, ...]:
+    """Each running agent that started without its internet limit, by name (``blackbox status`` prints these warnings
+    too); no section when there is none."""
+    limits = sandbox.internet_limits()
+    if limits is None:
+        return ()
+    rows = tuple(StatusRow(icon="!", state="warn", sub=RESTART_IT,
+                           text=f"{_agent_name(each.agent)} (process {each.pid}) is running without its internet limit")
+                 for each in limits.without)
+    if limits.could_not_tell:
+        rows += (StatusRow(icon="!", state="warn", text="Blackbox could not check the internet limit of every running agent",
+                           sub="Quit your running agents and start them again."),)
+    return (StatusSection("Internet limit", "Agents that started without the limit they should have.", rows),) if rows else ()
+
+
+def _agent_name(agent: str) -> str:
+    host = agent_hosts.BY_ID.get(agent)
+    return host.name if host is not None else agent_hosts.HERMES_NAME if agent == agent_hosts.HERMES_ID else agent
+
+
 def build(mode: ShieldMode) -> ShieldStatus:
     """The card for *mode*."""
     return ShieldStatus(shield_id=mode_module.SHIELD_ID, mode=mode, blocking=load_blackbox_config().mode == "block",
-                        sections=(_items_section(mode), *((_defaults_section(),) if load_blackbox_config().protected_paths else ()),
+                        sections=(*_internet_limit_section(), _items_section(mode), *((_defaults_section(),) if load_blackbox_config().protected_paths else ()),
                                   _watch_section(mode)) if mode.enabled else ())

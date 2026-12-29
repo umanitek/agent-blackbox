@@ -9,6 +9,11 @@ from _blackbox_fakes import dkg_client_fake
 
 
 server = load_blackbox("dashboard.server")
+graph_status = load_blackbox("dashboard.graph_status")
+graph_health = load_blackbox("sync.meter.graph_health")   # the graph sync's judgements (moved from graph_status)
+sync_activity = load_blackbox("sync.meter.activity")
+runtime = load_blackbox("dashboard.background.runtime")
+agent_profiles = load_blackbox("dashboard.agents_routes.profiles")   # the Agents screen's helpers (moved out of server, I3)   # the backend's supervisor (moved out of server, I3)   # the status card's helpers (moved out of server, I3)
 sync_state = load_blackbox("sync.state")
 detection = load_blackbox("detection")
 
@@ -73,27 +78,8 @@ def test_connected_agent_summary_does_not_mention_inactive_profiles():
     assert "additional protected profile" not in html
 
 
-def test_connected_agent_cards_render_before_protected_profiles():
-    html = (Path(server.__file__).with_name("static") / "index.html").read_text(
-        encoding="utf-8"
-    )
-
-    assert "Number(!!y.agent.is_active) - Number(!!x.agent.is_active)" in html
-    assert "Number(!!y.agent.dashboard_managed) - Number(!!x.agent.dashboard_managed)" in html
-    assert html.index("Connected agents lead the strip") < html.index(
-        "var cards = list.map"
-    )
-
-
-def test_blackbox_host_hermes_has_a_distinct_agent_name():
-    html = (Path(server.__file__).with_name("static") / "index.html").read_text(
-        encoding="utf-8"
-    )
-
-    assert 'isBlackboxHermes ? "Blackbox Hermes Agent" : fwLabel(a.framework)' in html
-    assert "(a.blackbox_host || a.dashboard_managed)" in html
-    assert 'a.dashboard_managed\n        ? "blackbox"' in html
-    assert 'isBlackboxHermes ? "Hermes agent hosting Agent Blackbox"' in html
+# The strip's card order and the Blackbox host's own name are drawn from v1's cards in
+# test_blackbox_dashboard_v1_connected_agents (the page's own code, run in Node).
 
 
 def test_graph_tooltip_clears_force_graph_outer_chrome():
@@ -110,7 +96,7 @@ def test_graph_tooltip_clears_force_graph_outer_chrome():
 def test_blackbox_runtime_is_profile_isolated_and_does_not_use_global_stop(monkeypatch):
     monkeypatch.setattr(sys, "executable", "/venv/bin/python")
 
-    argv = server._blackbox_runtime_argv()
+    argv = runtime._blackbox_runtime_argv()
 
     assert argv == [
         "/venv/bin/python",
@@ -200,21 +186,21 @@ def test_profile_activity_does_not_repeat_legacy_framework_state():
         {"framework": "openclaw"},
     ]
 
-    states = server._profile_activity_state(attached, audit_rows, finding_rows)
+    states = agent_profiles._profile_activity_state(attached, audit_rows, finding_rows)
 
-    assert states[("hermes", server._workspace_key("/home/u/.hermes"))] == {
+    assert states[("hermes", agent_profiles._workspace_key("/home/u/.hermes"))] == {
         "is_active": True,
         "findings": 2,
     }
-    assert states[("openclaw", server._workspace_key("/home/u/.openclaw"))] == {
+    assert states[("openclaw", agent_profiles._workspace_key("/home/u/.openclaw"))] == {
         "is_active": True,
         "findings": 1,
     }
-    assert states[("hermes", server._workspace_key("/home/u/.hermes/profiles/guardian"))] == {
+    assert states[("hermes", agent_profiles._workspace_key("/home/u/.hermes/profiles/guardian"))] == {
         "is_active": False,
         "findings": 0,
     }
-    assert states[("openclaw", server._workspace_key("/home/u/.openclaw-dev"))] == {
+    assert states[("openclaw", agent_profiles._workspace_key("/home/u/.openclaw-dev"))] == {
         "is_active": False,
         "findings": 0,
     }
@@ -227,14 +213,14 @@ def test_profile_activity_tracks_explicit_workspace_independently():
     ]
     guardian = "/home/u/.hermes/profiles/guardian"
 
-    states = server._profile_activity_state(
+    states = agent_profiles._profile_activity_state(
         attached,
         [{"framework": "hermes", "workspace": guardian}],
         [{"framework": "hermes", "workspace": guardian}],
     )
 
-    assert states[("hermes", server._workspace_key("/home/u/.hermes"))]["is_active"] is False
-    assert states[("hermes", server._workspace_key(guardian))] == {
+    assert states[("hermes", agent_profiles._workspace_key("/home/u/.hermes"))]["is_active"] is False
+    assert states[("hermes", agent_profiles._workspace_key(guardian))] == {
         "is_active": True,
         "findings": 1,
     }
@@ -268,15 +254,15 @@ def test_sync_state_is_scoped_to_configured_context_graph(tmp_path, monkeypatch)
 
 
 def test_graph_sync_state_treats_authoritatively_settled_zero_as_ready():
-    assert server._graph_sync_state(0, True, "running", settled=True) == "ready"
+    assert graph_health._graph_sync_state(0, True, "running", settled=True) == "ready"
 
 
 def test_graph_sync_state_does_not_label_partial_failed_vm_as_ready():
-    assert server._graph_sync_state(3_000, True, "failed") == "incomplete"
+    assert graph_health._graph_sync_state(3_000, True, "failed") == "incomplete"
 
 
 def test_sync_activity_reports_exact_public_reconciliation_progress():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=10_000,
         community=11_000,
         node_reachable=True,
@@ -313,7 +299,7 @@ def test_dkg_durable_progress_reports_latest_monotonic_snapshot_offset(tmp_path)
         encoding="utf-8",
     )
 
-    assert server._dkg_durable_progress(str(tmp_path), graph) == {
+    assert graph_health._dkg_durable_progress(str(tmp_path), graph) == {
         "current_triples": 720,
         "safe_current_triples": 700,
         "expected_triples": 1000,
@@ -335,7 +321,7 @@ def test_dkg_durable_progress_discards_completed_previous_sync_window(tmp_path):
         encoding="utf-8",
     )
 
-    assert server._dkg_durable_progress(str(tmp_path), graph) == {
+    assert graph_health._dkg_durable_progress(str(tmp_path), graph) == {
         "current_triples": 350,
         "safe_current_triples": 300,
         "expected_triples": 1200,
@@ -356,7 +342,7 @@ def test_dkg_durable_progress_resets_on_positive_new_window(tmp_path):
         encoding="utf-8",
     )
 
-    assert server._dkg_durable_progress(str(tmp_path), graph) == {
+    assert graph_health._dkg_durable_progress(str(tmp_path), graph) == {
         "current_triples": 220,
         "safe_current_triples": 200,
         "expected_triples": 1000,
@@ -373,13 +359,13 @@ def test_dkg_durable_progress_marks_safe_manifest_complete(tmp_path):
         encoding="utf-8",
     )
 
-    assert server._dkg_durable_progress(str(tmp_path), graph)[
+    assert graph_health._dkg_durable_progress(str(tmp_path), graph)[
         "snapshot_complete"
     ] is True
 
 
 def test_sync_activity_reports_durable_download_percentage():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=66_000,
         community=0,
         node_reachable=True,
@@ -403,7 +389,7 @@ def test_sync_activity_reports_durable_download_percentage():
 
 
 def test_sync_activity_marks_download_complete_during_ruleset_refresh():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=460_000,
         community=0,
         node_reachable=True,
@@ -426,7 +412,7 @@ def test_sync_activity_marks_download_complete_during_ruleset_refresh():
 
 
 def test_sync_activity_does_not_show_ready_percentage_during_final_verification():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=460_000,
         community=0,
         node_reachable=True,
@@ -457,14 +443,14 @@ def test_dashboard_sync_copy_and_last_sync_guard_match_runtime_contract():
 
 
 def test_blackbox_health_uses_live_snapshot_progress_without_remote_count():
-    below = server._blackbox_sync_health(
+    below = graph_health._blackbox_sync_health(
         public=338_000,
         sync_interval=3_600,
         activity={"status": "running", "percent": 79.9},
         transfer={"status": "running"},
         now=10_000,
     )
-    ready = server._blackbox_sync_health(
+    ready = graph_health._blackbox_sync_health(
         public=338_000,
         sync_interval=3_600,
         activity={"status": "running", "percent": 80.0},
@@ -478,14 +464,14 @@ def test_blackbox_health_uses_live_snapshot_progress_without_remote_count():
 
 
 def test_blackbox_health_tracks_overdue_sync_without_alerting_when_protected():
-    fresh = server._blackbox_sync_health(
+    fresh = graph_health._blackbox_sync_health(
         public=338_000,
         sync_interval=3_600,
         activity={"status": "ready", "percent": 100.0},
         transfer={"status": "done", "updated_at": 10_000},
         now=17_200,
     )
-    overdue = server._blackbox_sync_health(
+    overdue = graph_health._blackbox_sync_health(
         public=338_000,
         sync_interval=3_600,
         activity={"status": "ready", "percent": 100.0},
@@ -500,14 +486,14 @@ def test_blackbox_health_tracks_overdue_sync_without_alerting_when_protected():
 
 
 def test_blackbox_health_surfaces_failed_and_first_sync_states():
-    failed = server._blackbox_sync_health(
+    failed = graph_health._blackbox_sync_health(
         public=338_000,
         sync_interval=3_600,
         activity={"status": "failed", "percent": None},
         transfer={"status": "failed"},
         now=10_000,
     )
-    empty = server._blackbox_sync_health(
+    empty = graph_health._blackbox_sync_health(
         public=0,
         sync_interval=3_600,
         activity={"status": "idle", "percent": None},
@@ -523,7 +509,7 @@ def test_blackbox_health_surfaces_failed_and_first_sync_states():
 
 
 def test_blackbox_health_surfaces_local_node_outage_and_stalled_sync():
-    offline = server._blackbox_sync_health(
+    offline = graph_health._blackbox_sync_health(
         public=338_000,
         sync_interval=3_600,
         activity={"status": "ready", "percent": 100.0},
@@ -531,7 +517,7 @@ def test_blackbox_health_surfaces_local_node_outage_and_stalled_sync():
         node_reachable=False,
         now=10_100,
     )
-    stalled = server._blackbox_sync_health(
+    stalled = graph_health._blackbox_sync_health(
         public=338_000,
         sync_interval=3_600,
         activity={"status": "running", "percent": 90.0, "updated_at": 10_000},
@@ -539,7 +525,7 @@ def test_blackbox_health_surfaces_local_node_outage_and_stalled_sync():
         node_reachable=True,
         now=10_601,
     )
-    stalled_before_ready = server._blackbox_sync_health(
+    stalled_before_ready = graph_health._blackbox_sync_health(
         public=338_000,
         sync_interval=3_600,
         activity={"status": "running", "percent": 79.9, "updated_at": 10_000},
@@ -569,7 +555,7 @@ def test_dashboard_omits_obsolete_blackbox_sync_warning():
 
 
 def test_sync_activity_keeps_atomic_catchup_indeterminate():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=2_000,
         community=11_000,
         node_reachable=True,
@@ -586,7 +572,7 @@ def test_sync_activity_keeps_atomic_catchup_indeterminate():
 
 
 def test_sync_activity_surfaces_private_graph_wait_state():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=0,
         community=0,
         node_reachable=True,
@@ -601,7 +587,7 @@ def test_sync_activity_surfaces_private_graph_wait_state():
 
 
 def test_sync_activity_does_not_hide_failure_behind_stale_syncing_state():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=2_000,
         community=0,
         node_reachable=True,
@@ -615,7 +601,7 @@ def test_sync_activity_does_not_hide_failure_behind_stale_syncing_state():
 
 
 def test_sync_activity_hides_known_swm_failure_when_verified_vm_is_ready():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=52_000,
         community=0,
         node_reachable=True,
@@ -640,7 +626,7 @@ def test_sync_activity_treats_retryable_durable_503_as_resumable_wait():
         '{"ok":false,"errorCode":"DURABLE_CATCHUP_ALL_PEERS_FAILED",'
         '"retryable":true,"error":"Durable catchup failed for every selected peer"}'
     )
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=52_000,
         community=0,
         node_reachable=True,
@@ -666,7 +652,7 @@ def test_sync_activity_treats_retryable_durable_503_as_resumable_wait():
 
 
 def test_sync_activity_keeps_unrelated_catchup_failures_visible():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=52_000,
         community=0,
         node_reachable=True,
@@ -679,7 +665,7 @@ def test_sync_activity_keeps_unrelated_catchup_failures_visible():
     assert activity["label"] == "Graph sync needs attention"
     assert activity["detail"] == "publisher VM checksum mismatch"
 
-    swm_permission_error = server._sync_activity(
+    swm_permission_error = sync_activity._sync_activity(
         public=52_000,
         community=0,
         node_reachable=True,
@@ -694,7 +680,7 @@ def test_sync_activity_keeps_unrelated_catchup_failures_visible():
 
 
 def test_sync_activity_prefers_completed_authoritative_transfer_over_stale_connection():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=25_000,
         community=0,
         node_reachable=True,
@@ -726,7 +712,7 @@ def test_sync_activity_prefers_completed_authoritative_transfer_over_stale_conne
 
 
 def test_sync_activity_prefers_completed_authoritative_transfer_over_stale_catchup_failure():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=64_000,
         community=0,
         node_reachable=True,
@@ -748,7 +734,7 @@ def test_sync_activity_prefers_completed_authoritative_transfer_over_stale_catch
 
 
 def test_sync_activity_keeps_new_catchup_visible_after_authoritative_transfer():
-    activity = server._sync_activity(
+    activity = sync_activity._sync_activity(
         public=25_000,
         community=0,
         node_reachable=True,
@@ -763,7 +749,7 @@ def test_sync_activity_keeps_new_catchup_visible_after_authoritative_transfer():
 
 def test_the_worker_refreshes_soon_when_nothing_was_ever_compiled():
     """KI-205: a never-compiled home does not wait a full sync interval for its first refresh."""
-    from plugins.blackbox.dashboard import sync_timing
+    from plugins.blackbox.sync.meter import sync_timing
     from plugins.blackbox.kernel.config import BlackboxConfig
     from plugins.blackbox.ruleset import compiler
     cfg = BlackboxConfig(sync_interval=3600)
@@ -778,7 +764,7 @@ def test_the_worker_refreshes_soon_when_setup_compiled_an_empty_ruleset():
     """Judge-path test, bb-judge-2 (2026-11-07): setup compiles once before the node holds any graph,
     so a fresh home has a timestamp and no rules; the dashboard took that for "compiled" and put the
     first sync an hour away — the Hermes Desktop page sat on "Finding the graph" with nothing asking for it."""
-    from plugins.blackbox.dashboard import sync_timing
+    from plugins.blackbox.sync.meter import sync_timing
     from plugins.blackbox.kernel.config import BlackboxConfig
     from plugins.blackbox.ruleset import compiler
     empty = compiler.Ruleset()
@@ -790,7 +776,7 @@ def test_the_first_refresh_follows_the_rulesets_own_schedule(monkeypatch):
     """KI-303: a dashboard started after the installer compiled the first asset
     waited a full sync_interval although the ruleset asked for 2 minutes (the
     graph still arriving) — 1,000 rules for an hour on a fresh node."""
-    from plugins.blackbox.dashboard import sync_timing
+    from plugins.blackbox.sync.meter import sync_timing
     from plugins.blackbox.kernel.config import BlackboxConfig
     from plugins.blackbox.ruleset import compiler
     monkeypatch.setattr(sync_timing.time, "time", lambda: 1_000_000.0)
@@ -804,7 +790,7 @@ def test_the_first_refresh_follows_the_rulesets_own_schedule(monkeypatch):
 def test_the_worker_follows_the_rulesets_own_schedule_while_the_graph_is_arriving(monkeypatch):
     """KI-288, bench native-b 2026-10-06: the worker slept a full hour after the first
     compile (6 assets) while the node kept downloading; the ruleset had asked for 2 minutes."""
-    from plugins.blackbox.dashboard import sync_timing
+    from plugins.blackbox.sync.meter import sync_timing
     from plugins.blackbox.kernel.config import BlackboxConfig
     from plugins.blackbox.ruleset import compiler
     monkeypatch.setattr(sync_timing.time, "time", lambda: 1_000_000.0)
@@ -816,7 +802,7 @@ def test_the_worker_follows_the_rulesets_own_schedule_while_the_graph_is_arrivin
 
 
 def test_the_worker_keeps_its_period_when_the_ruleset_asks_for_nothing_sooner(monkeypatch):
-    from plugins.blackbox.dashboard import sync_timing
+    from plugins.blackbox.sync.meter import sync_timing
     from plugins.blackbox.kernel.config import BlackboxConfig
     from plugins.blackbox.ruleset import compiler
     monkeypatch.setattr(sync_timing.time, "time", lambda: 1_000_000.0)
@@ -834,7 +820,7 @@ def test_the_worker_keeps_its_period_when_the_ruleset_asks_for_nothing_sooner(mo
 
 
 def test_not_subscribed_activity_has_no_clock_and_names_the_fix():
-    from plugins.blackbox.dashboard.sync_labels import not_subscribed_activity
+    from plugins.blackbox.sync.meter.sync_labels import not_subscribed_activity
 
     activity = not_subscribed_activity()
     assert activity["status"] == "not-subscribed"
@@ -850,7 +836,7 @@ def test_node_sync_probe_reports_subscription_from_the_listing(monkeypatch):
             return {"status": "running"}
         def context_graphs(self):
             return [{"id": "0xowner/other", "subscribed": True}]
-    from plugins.blackbox.dashboard import node_probe
+    from plugins.blackbox.kernel import node_probe
 
     monkeypatch.setattr(node_probe, "DkgClient", dkg_client_fake(_Client))
     cfg = SimpleNamespace(dkg_url="http://127.0.0.1:9200", dkg_home="/tmp/x", context_graph_id="0xowner/vm")
@@ -866,7 +852,7 @@ def test_node_sync_probe_treats_an_unreadable_listing_as_unknown(monkeypatch):
             return {}
         def context_graphs(self):
             raise RuntimeError("listing unavailable")
-    from plugins.blackbox.dashboard import node_probe
+    from plugins.blackbox.kernel import node_probe
 
     monkeypatch.setattr(node_probe, "DkgClient", dkg_client_fake(_Client))
     cfg = SimpleNamespace(dkg_url="http://127.0.0.1:9200", dkg_home="/tmp/x", context_graph_id="0xowner/vm")
@@ -874,7 +860,7 @@ def test_node_sync_probe_treats_an_unreadable_listing_as_unknown(monkeypatch):
 
 
 def test_node_sync_probe_is_none_for_an_unreachable_node():
-    from plugins.blackbox.dashboard import node_probe
+    from plugins.blackbox.kernel import node_probe
 
     cfg = SimpleNamespace(dkg_url="http://127.0.0.1:9200", dkg_home="/tmp/x", context_graph_id="0xowner/vm")
     assert node_probe.node_sync_probe(cfg, reachable=False) is None

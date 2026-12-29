@@ -13,7 +13,7 @@ and flags or blocks it before anything happens.
 |---|---|
 | **Protects** | Hermes (this plugin), Claude Code, Codex, Gemini CLI, Cline, OpenCode, Cursor, Copilot CLI, Windsurf and OpenClaw (see [Supported agents](#supported-agents)) |
 | **Runs on** | macOS and Linux with full protection; Windows with the hooks only (see [Platforms](#platforms)) |
-| **Catches** | prompt injection, dangerous commands, sensitive-file access, secret exposure, malicious packages, unsafe skills, known-bad domains and wallets, attempts on crypto wallets and keys, attempts to switch Blackbox off |
+| **Catches** | prompt injection, dangerous commands, sensitive-file access, secret exposure, malicious packages, unsafe skills, known-bad domains and wallets, attempts on your keys (and on crypto wallets, with Trader Shield on), attempts to switch Blackbox off |
 | **Learns from** | Umanitek's verified threat graph (may block) and the community's reports (flags only), both on the OriginTrail Decentralized Knowledge Graph (DKG) |
 | **Shows** | every finding in a local dashboard, an audit trail and your system's notifications |
 | **Shares** | privacy-safe, signed threat reports with the community — opt-in: off until you turn it on |
@@ -60,12 +60,26 @@ installed, run `codex`, type `/hooks` and trust Blackbox's hooks. Until you do, 
 hooks are untrusted is a HIGH finding. Blackbox never approves them for you. A Blackbox update
 that adds a hook event can ask for one more `/hooks` review.
 
-**What every agent gets.** It cannot read the files you protect (`~/.ssh`, `.env`, keys, wallets),
-install a package the verified graph lists as malicious (in Block mode), switch off its own hooks,
-leave something that starts by itself later, or stop or change Blackbox. In **Audit** mode threats
-are flagged; in **Block** mode a verified threat is refused. Self-protection, your protected files
-and the startup places are enforced in both modes. **Docker** and **stopping one of your own
-programs** ask you first.
+**What every agent gets.** It cannot install a package the verified graph lists as malicious (in
+Block mode), switch off its own hooks, leave something that starts by itself later, or stop or change
+Blackbox. In **Audit** mode threats are flagged; in **Block** mode a verified threat is refused.
+Self-protection, the items you add to File Shield and the startup places (launchd jobs, login items,
+systemd units, cron, `at`, SSH login files) are enforced in both modes. Your shell startup files
+(`~/.zshrc`, `~/.bashrc` …) are open by default, because installers write them: an agent's edit the
+hooks see is recorded and flagged in both modes, not refused. You can set that permission to ask or
+block. **Docker** and **stopping one of your own programs** ask you first.
+
+**What the hooks and the sandbox each keep closed.** Files and folders you add to File Shield are
+refused in every mode, also when a script file the agent runs names them. Blackbox's built-in list
+(SSH keys, AWS credentials, `.env` files, key files) is checked in what the tool call itself says:
+refused in Block mode, flagged in Audit mode. The sandbox closes your SSH keys and AWS credentials to
+the agent and everything it starts. A project's own `.env` and key files stay readable to the
+programs an agent runs, so add the ones that matter to File Shield. An agent outside the sandbox
+(started another way, as below; OpenClaw; or any agent while File Shield is off) has the hooks only.
+
+**Crypto wallet files are not protected until you choose it.** Switch on Trader Shield: agents are then
+refused your wallets' key stores in Block mode, and flagged in Audit mode. Or add a wallet's folder
+to File Shield, which refuses agents in both modes.
 
 **When an agent is inside the sandbox.** Blackbox puts a launcher for each agent first on your
 PATH, so typing `claude`, `codex`, `gemini`, `cline`, `opencode`, `copilot` or `cursor-agent`
@@ -75,9 +89,10 @@ or "hooks only", and which ways of starting an agent are covered:
 | How the agent is started | Inside the sandbox? |
 |---|---|
 | a terminal window (interactive zsh or bash) | yes |
-| zsh without a terminal (`zsh -c`, a zsh script, an SSH command, cron with zsh) | yes |
+| zsh without a terminal (`zsh -c`, a zsh script, an SSH command) | yes |
 | a program started from one of those (an IDE's terminal, a script run from a terminal) | yes |
 | `/bin/sh` or bash scripts started outside a terminal, launchd jobs, apps that start an agent with their own PATH, a full path to the agent's program | no: hooks only |
+| cron with zsh | do not rely on it: on Linux the agent starts in the sandbox but has no network, so it can not reach its model. Start it from a login session |
 
 Cursor and Windsurf can be opened inside the sandbox from File Shield's page ("Open protected"; quit
 the editor first).
@@ -127,8 +142,10 @@ not been through the real-agent test rounds.
 - **OpenClaw** is parity-tested against the Python side; a live OpenClaw round is still to come.
 - **Codex needs your `/hooks` approval** once before Blackbox protects it.
 - **The first sync is heavy.** The first download of the verified graph takes about half an hour,
-  longer on a slow machine or network, at a lower priority than your own work. The built-in rules
-  protect meanwhile.
+  longer on a slow machine or network, at a lower priority than your own work. On a Linux machine with
+  4 GB of memory it takes hours: the graph's store reaches its memory limit from time to time and
+  restarts, and the download goes on by itself. The built-in rules protect meanwhile. If the computer
+  restarts part-way, the download can take up to an hour to go on; `blackbox sync` starts it sooner.
 
 How each protection is enforced and tested: [the threat model](docs/THREAT_MODEL.md).
 
@@ -222,9 +239,11 @@ hermes blackbox setup
 
 The one-line install does these two steps for you when it finds a Hermes it did not install
 (Hermes Desktop, or Hermes's own installer): Blackbox goes into that Hermes, and no second Hermes is
-installed. `BLACKBOX_USE_EXISTING_HERMES=0` keeps the standalone install. Until setup has run, the
-built-in rules (protected paths, secrets, Trader Shield) already protect, and `blackbox status`
-says setup is still needed.
+installed. `BLACKBOX_USE_EXISTING_HERMES=0` keeps the standalone install. **A catalog install does not
+include the OpenClaw plugin:** OpenClaw is not protected there, and `blackbox status` says so. Until
+setup has run, the built-in rules (protected paths, secrets) already protect, and `blackbox status`
+says setup is still needed. Crypto wallets are protected only once you switch on Trader Shield or add
+their folders to File Shield.
 
 **What the installer sets up**
 
@@ -233,7 +252,7 @@ says setup is still needed.
 | Hermes and this plugin | the agent runtime; `blackbox` becomes a shortcut for `hermes blackbox` |
 | Blackbox's own DKG node | `@origintrail-official/dkg` **10.1.2**, checked against its published sha512 before it is installed, on DKG mainnet (`mainnet-base`), listening on `127.0.0.1:9320` in its own home. It never touches another DKG installation, and reading needs no funds |
 | The node's store | Blazegraph in Docker when Docker works; otherwise the DKG-managed **Oxigraph** store, which needs no Docker (at a terminal you are asked first, yes by default; `--store oxigraph` picks it directly). Either store runs on port 10080, or the next free one of 6566, 3659, 4045, 1720 and 1719 (on Windows: Blazegraph on 9999, Oxigraph on a free port from 7879). These are ports web browsers refuse to reach, so no web page can talk to the store; a store running elsewhere is reported |
-| The verified threat graph | Umanitek's curated graph, synced to your node. The first sync starts with the dashboard and runs in the background (about half an hour) |
+| The verified threat graph | Umanitek's curated graph, synced to your node. The first sync starts with the dashboard and runs in the background (about half an hour; hours on a Linux machine with 4 GB of memory) |
 | The community | your node asks to join the graph's shared reports once; the graph owner admits it. Sharing stays off |
 | Protection for your agents | the Hermes home it set up, and — at one prompt — every agent, now and later (below) |
 | The agent sandbox | every agent Blackbox finds starts inside it by default (macOS; Linux with the helper) |
@@ -255,7 +274,10 @@ verified graph confirms. Switch any time on the dashboard's Security page (`/sec
 
 **Protect every agent.** The same choice later: `blackbox attach --all --auto` (or `--no-auto`),
 `blackbox setup --protect-new-agents` / `--no-protect-new-agents`, or Settings → Agents. An agent
-you switch off stays off.
+you switch off stays off. If Blackbox disappears from the settings of a Hermes or OpenClaw it
+protects in any other way, it puts itself back within seconds while its dashboard runs, whatever this
+choice says, and tells you to restart the sessions started in between. Settings it can't read are
+reported and never written.
 
 ### The system protection helper
 
@@ -354,6 +376,15 @@ Read this before installing. Blackbox sends **no telemetry or usage data**.
 - **Network calls.**
   - Blackbox's own DKG node keeps a copy of the public verified threat graph
     current by syncing with DKG network peers.
+  - Installing and running that node also contacts two kinds of outside services, sharing on or off.
+    Neither is sent your prompts, commands, files or findings:
+    - **npm's registry** (`registry.npmjs.org`), when Blackbox is installed or updated, to download the
+      node's software. The node itself contacts it only if you turned the node's updates on: Blackbox
+      switches them off. npm sees your IP address.
+    - **Three public services for the Base blockchain** (`mainnet.base.org`, `base-rpc.publicnode.com`,
+      `base.drpc.org`), to check the threat graph against its record on chain. They see your IP address, which
+      public records the node asks about, and the node's own blockchain address. That address was made for the
+      node and holds no name, but it is also the reporter address on your reports if you turn sharing on.
   - **Community sharing is opt-in: off until you turn it on.** Turned on with
     `blackbox report --enable-sharing` or the dashboard toggle (either records
     your agreement to the reporter terms; nothing else does), Blackbox shares
@@ -363,8 +394,9 @@ Read this before installing. Blackbox sends **no telemetry or usage data**.
     reports either way; they only ever flag and never block. Turn sharing off
     again with `blackbox report --disable-sharing`, the dashboard toggle, or
     `report: false` (`BLACKBOX_REPORT=0`).
-  - Package installs are looked up on OSV.dev (`api.osv.dev`): the package name
-    and version are sent, never your code. Turn this off with `osv_lookup: false`.
+  - Package installs by Hermes and OpenClaw are looked up on OSV.dev (`api.osv.dev`): the package name
+    and version are sent, never your code. Turn this off with `osv_lookup: false` for
+    Hermes, and `osvLookup: false` in OpenClaw's plugin settings.
   - The optional AI reviewer is off until you set it up. Once on, it sends the
     text your agent reads to the provider you chose (OpenAI or Anthropic).
   - With DNS Shield on, this machine's DNS lookups go to the helper's local
@@ -376,8 +408,9 @@ Read this before installing. Blackbox sends **no telemetry or usage data**.
   - The system protection helper runs as root. On macOS it is part of every install; on Linux, once you
     installed it.
 - **Files outside its own folder.** To protect wallets and keys, Blackbox
-  matches the paths an agent touches against protected locations: browser
-  wallet-extension folders, wallet apps, `~/.ssh`, `~/.aws`, `.env` files. To
+  matches the paths an agent touches against protected locations: `~/.ssh`,
+  `~/.aws/credentials`, `.env` files and, with Trader Shield on, browser
+  wallet-extension folders and wallet apps. To
   find wallets it reads two small settings files: a Firefox profile's `prefs.js`
   (which add-on lives in which folder) and the Solana CLI's `config.yml` (where
   its keypair is). It never reads wallet contents or keys. `blackbox attach`
@@ -436,11 +469,14 @@ own rules, locally and offline, so stopping the dashboard does not switch protec
 **What the sandbox closes.** Inside the sandbox, nothing the agent starts — a script, a program it
 compiled, Python, a shell — can open, copy, list, change, move or delete:
 
-- your protected files and folders (File Shield's list), keys and wallets;
+- your protected files and folders (File Shield's list), your SSH private keys and your AWS credentials
+  file. A crypto wallet is closed here only when its folder is on File Shield's list: Trader Shield
+  checks an agent's calls and does not add wallets to the sandbox;
 - Blackbox's own files, settings and keys, and Hermes's `config.yaml` and `.env` in every profile;
 - the places something starts from by itself: launchd jobs and login items (macOS), systemd units
   and autostart entries (Linux), cron and `at`, `~/.ssh` login files, Homebrew's folders;
-- your shell startup files (`~/.zshrc`, `~/.zshenv`, `~/.bashrc`, `~/.profile` …);
+- your shell startup files (`~/.zshrc`, `~/.zshenv`, `~/.bashrc`, `~/.profile` …), for changes, once you
+  set their permission to ask or block. They are open by default;
 - your own program folders on PATH (`~/.local/bin`, `~/.cargo/bin`, `~/go/bin`, `~/bin` …), so a
   program left there cannot run outside the sandbox later;
 - every agent's hook settings, and every folder above them up to your home (so they cannot be
@@ -454,6 +490,11 @@ show them, but a program the agent runs can still read them, until each agent ru
 user (being decided). A refusal is shown to the agent ("Blackbox's sandbox refused this (…)")
 and counted on its session. A running agent keeps the protection it started with: restart it after
 you change the protected list or a permission.
+
+A protected single file can be read for a moment while a program saves it by replacing it: on a Mac under the
+save's temporary name, on Linux under either name. This includes the single files Blackbox protects by default.
+Where you can, protect the folder instead: that closes the gap for programs that keep the temporary file in the
+same folder, as most do.
 
 On Linux there is one moment to know about. When you or another program saves a closed file while an
 agent runs, most programs replace the file, and Blackbox has to close the new one. It does so at once,
@@ -480,24 +521,29 @@ across upgrades.
 What an agent inside the sandbox may do beyond your files is a list you control, on File Shield's
 page: **block**, **ask** each time, or **allow** — for every agent, one agent, one project folder, or
 one agent in one project (the most specific rule wins). On "ask" you answer **Allow once**, **Always
-for this agent here** or **Keep blocked**. Turning a permission up asks you first; turning one down
+for this agent here** or **Keep blocked**. The Hermes agent has no **Allow once** for what its sandbox profile
+holds, such as your tool folders: allow it for the Hermes agent, and block it again later. Turning a permission up asks you first; turning one down
 applies at once.
 
 | Permission | Default | What it lets the agent do | The cost when allowed |
 |---|---|---|---|
 | Homebrew installs | allow | `brew install`, `upgrade`, `reinstall`, `uninstall` — done by Blackbox for the agent, official taps only, threat-checked | Homebrew's install scripts run outside the sandbox with your rights |
 | Global installs | allow | `npm i -g`, `pipx install`, `pip install --user`, `cargo install`, `gem install`, `uv tool install` — done by Blackbox, names only, each checked against the threat rules | the package's install scripts run outside the sandbox |
-| Writing to your tool folders | block | direct writes to `~/.local/bin`, `~/.cargo/bin`, `~/go/bin`, `~/bin` and your other PATH folders | a program left there runs outside the sandbox next time you type its name |
+| Writing to your tool folders | ask | direct writes to `~/.local/bin`, `~/.cargo/bin`, `~/go/bin`, `~/bin` and your other PATH folders | a program left there runs outside the sandbox next time you type its name |
 | Opening web links | allow | `open https://…` in your browser (sign-ins such as `gh auth login --web`) | the page loads outside the sandbox |
 | Opening files in apps | ask | `open -a App file` | the app works on the file outside the sandbox |
 | AppleScript | block (block or ask only) | one `osascript` script at a time, shown to you in full first | the script drives other apps outside the sandbox |
 | Stopping your programs | ask | stop a stray dev server or a program holding a port | a wrong process id stops a program you use |
+| Editing your shell startup files | allow | edit `~/.zshrc`, `~/.bashrc`, `~/.profile` and the like; every edit the hooks see is recorded, Blackbox's own lines in them stay protected | what it adds runs in your next terminal, outside the sandbox |
 | Docker | ask | `docker` and `colima`: the engine's socket | a container can mount any folder, protected ones too |
-| Services on this computer | allow | connect to databases and dev servers listening locally | the agent can talk to anything listening here |
+| Services on this computer | allow | connect to databases and dev servers listening locally | on a Mac, while the agent's internet is limited (the default), only the ports you list and the usual ports of dev servers (3000 to 3010, 4200, 4321, 5173 to 5199 and 8000) that no other program holds when the agent starts; otherwise anything listening here. A program that starts later on one of those ports can be reached, and a proxy there would get around the internet limit. Listing a port lets agents reach whatever runs there: a database can run programs and open files outside the sandbox |
 | Clipboard | allow | `pbpaste`, reading what you last copied | what you copied may be a password |
 
-What no permission unlocks: Blackbox's own files, Hermes's `config.yaml` and `.env`, hook settings
-and shell startup files, startup places, your protected items, `ssh` into this machine, signals to
+**An agent running without its internet limit (macOS).** `blackbox status` and File Shield's page name
+any running agent that is without its internet limit. Quit that agent and start it again.
+
+What no permission unlocks: Blackbox's own files, Hermes's `config.yaml` and `.env`, hook settings,
+startup places, your protected items, `ssh` into this machine, signals to
 programs outside, `sudo` and setuid programs. The keychain is not controllable yet (on Linux the
 keyring is blocked inside the sandbox for now). Detail:
 [`docs/file-shield.md`](docs/file-shield.md#sandbox-permissions).
@@ -513,8 +559,8 @@ An agent cannot switch Blackbox off — in **every mode**, Audit included:
 - it cannot press Blackbox's switches (its settings APIs, its control page) or start an agent with
   Blackbox's own variables changed;
 - it cannot leave something that starts by itself later: an `authorized_keys` line, a launchd job,
-  a systemd unit, a cron or `at` job, a shell startup line, a program in Homebrew's folders.
-  Reading those places stays allowed. A program an agent writes into your own PATH folders raises
+  a systemd unit, a cron or `at` job, a program in Homebrew's folders. A line in your shell startup
+  files is recorded and flagged by default, and refused once you set that permission to block, or to ask (until you allow it). Reading those places stays allowed. A program an agent writes into your own PATH folders raises
   a critical alert naming the agent.
 
 Blackbox also watches itself:
@@ -528,7 +574,9 @@ Blackbox also watches itself:
   call made while Blackbox is still loading waits for it and is refused ("not checked yet, try
   again"), never passed.
 - **A session running without Blackbox** — any agent whose hooks are missing, switched off or
-  untrusted — is a HIGH finding on the Agents views.
+  untrusted — is a HIGH finding on the Agents views. **OpenCode has a limit here:** it reports to Blackbox only when it
+  acts. If Blackbox's plugin is in place but OpenCode fails to load it, no alarm is raised and its actions are not
+  checked. After installing, ask OpenCode to run one command: `blackbox status` then shows it as **connected**.
 - **A refusal is never lost.** While the dashboard is stopped, a sandboxed agent's refused actions
   wait in a small private folder (`~/.cache/blackbox/hook-spool`) and are recorded as soon as it
   runs again.
@@ -561,9 +609,9 @@ Read the prompt before you confirm it: it names the change.
 | Dangerous command | `escalation:{tool}:{argument shape}` | `escalation:terminal:remote-script-pipe` | verified rules block |
 | Sensitive file access | `fileaccess:{tool}:{category}` | `fileaccess:read_file:ssh-private-key` | verified rules block |
 | Suspicious skill | `skill:{name}@{version}`, or `skill:artifact:{sha256}:{shape}` for a local one | `skill:sneaky-skill@1.0.0` | verified rules block |
-| Known-bad indicator | `ioc:{type}:{value}` — domain, url, ip, hash, wallet, contract | `ioc:domain:evil.example` | flags only in tool calls; DNS Shield refuses listed domains for programs that use this machine's DNS settings, and the Threat Firewall refuses listed addresses machine-wide |
+| Known-bad indicator | `ioc:{type}:{value}` — domain, url, ip, hash, wallet, contract | `ioc:domain:evil.example` | only flags in tool calls, in Block mode too. Once you switch them on, DNS Shield refuses listed domains for programs that use this machine's DNS settings, and the Threat Firewall refuses listed IP addresses machine-wide. URLs, hashes, wallets and contracts are only flagged, except approving a listed wallet, which Block mode refuses |
 | Secret exposure | `secret:{type}` — the type only, never the value | `secret:aws-access-key` | blocks at `block_severity`; a secret sent off the machine is rated critical |
-| Your protected paths | a local rule | `~/.ssh/*`, `**/.env` | blocks, in every mode |
+| Your protected paths | a local rule | `~/.ssh/*`, `**/.env` | blocks in Block mode, flags in Audit mode; an item you add to File Shield is refused in every mode |
 | Root | `agent:elevation-request`, `agent:running-as-root` | `sudo …` | not refused: flagged, shown on the agent and notified |
 
 **When does Blackbox block?** Three things must all be true: `mode: block`, a
@@ -585,7 +633,11 @@ tiers: verified-listed blocks (in block mode), community-listed flags.
 - **Named installs** — the packages written in the command: `npm install
   express`, `pip install requests==2.32.3`, `uv add`, `cargo add`, `gem
   install`, and the runners `npx`, `pnpm dlx`, `bunx`, `yarn dlx`, `pipx run`,
-  also inside `sh -c`. Checked before it runs.
+  also inside `sh -c`. Checked before it runs. When only certain versions of a
+  package are listed and the command names none (`npm install name`,
+  `name@latest`, `pip install 'name>=0.9'`), Blackbox can't tell which one would
+  be installed: it flags the install and names the listed versions, and **Block
+  mode does not stop it**. Name an exact version to have that one checked.
 - **Lockfiles and manifests** — an install that names no package
   (`npm install`, `npm ci`, `pnpm install`, `yarn`, `bun install`, `pip install
   -r`, `pip install .`, `uv sync`, `uv pip sync`, `poetry install`, `pipenv
@@ -610,9 +662,19 @@ tiers: verified-listed blocks (in block mode), community-listed flags.
 <details>
 <summary><b>Limits of the package checks</b></summary>
 
+**Block mode does not stop an install that names no version** (`npm install name`, `name@latest`, `pip install name`)
+when only certain versions of the package are listed: it is flagged. After an npm, pnpm, yarn or bun install Blackbox
+reads the project's lockfile and alerts you if a listed version landed. pip, `uvx`, `npx` and global installs
+(`npm install -g`) leave no lockfile, so nothing checks them afterwards.
+Name exact versions, or install from a lockfile, to have each version checked before it is installed.
+
+Some ways to install are not read, so a listed package is not stopped there: `bundle add`, `brew reinstall|upgrade`,
+`pipx inject|upgrade`, `uv tool upgrade`, `poetry self add`, `pip download|wheel`, `cargo binstall`, `corepack pnpm@9 add`,
+`npx npm i`, `deno run npm:…`, `go run name@version`, `bun c`, `pnpm link`.
+
 It recognises **known-bad** packages only, not new malware. The verified graph's package data is a
 July 2026 snapshot until Umanitek's feed resumes. The OSV.dev lookup runs in the background for
-named, pinned installs and never blocks. Files over 25 MB, symlinks, unparsable files, bun's binary
+named, pinned installs by Hermes and OpenClaw only, and never blocks; for other agents only the versions the threat graph lists are checked. Files over 25 MB, symlinks, unparsable files, bun's binary
 `bun.lockb`, git/URL/path sources and an unknown working folder are not checked: the install goes
 ahead (fail-open) with a `dependency_check` note on the session ("dependencies not checked: …").
 Under the per-call graph backend (`detection_backend: dkg`) lockfiles are not checked against the
@@ -629,9 +691,11 @@ starting or stuck:
 - `blackbox status` says `DEGRADED: verified rules cannot be looked up` and "packages are not being
   checked against the threat graph";
 - one HIGH finding (and notification), **"Threat graph unavailable — packages are not being checked
-  against it"**, is recorded per outage — also for an outage that ended before the dashboard looked;
-- what Blackbox lets through meanwhile is unchanged: actions the graph would have judged pass
-  (Blackbox never breaks your agent). Your protected files, secrets, self-protection, the startup
+  against it"**, says so, at most every 30 minutes — also for an outage that ended before the dashboard looked;
+- an outage that ends by itself within three minutes is only recorded; a second one within 45 minutes is told as
+  **"The threat graph keeps stopping"**;
+- meanwhile actions are not checked against the graph, and Block mode refuses package installs, unless you
+  allowed unchecked ones. Your protected files, secrets, self-protection, the startup
   places and the sandbox keep working, because they need no graph.
 
 ## Shields
@@ -645,7 +709,7 @@ with why and a Remove button; removing an entry that protects something asks you
 |---|---|---|
 | **File Shield** | your chosen files and folders, from every agent, by every route | real-time watching |
 | **Network Shield** | where agents may connect, and this machine's network | DNS Shield, the Threat Firewall, cutting connections, SSH lockdown |
-| **Trader Shield** | crypto wallets, seed phrases, private keys, exchange API keys, token approvals | — |
+| **Trader Shield** | off until you switch it on: crypto wallets, seed phrases, private keys, exchange API keys, token approvals | — |
 
 ### File Shield
 
@@ -660,12 +724,12 @@ sandbox, its permissions and its launch coverage live. How far each layer reache
 
 ### Network Shield
 
-Switch it on in Settings → Shields.
+It is off until you switch it on in Settings → Shields.
 
 | Part | What it does | Needs |
 |---|---|---|
-| Agent network lockdown | keeps AI agents to the hosts you allow; this machine and the local network are always allowed | Blackbox alone |
-| Your block list | keeps every agent's tool calls away from hosts you block | Blackbox alone |
+| Agent network lockdown | in Block mode, refuses an agent's tool call that names a host you haven't allowed; this machine and the local network are always allowed. It checks what the call names. It does not stop a script or program that builds the address itself, or reads the site's name from somewhere else, such as a file | Blackbox alone |
+| Your block list | in Block mode, refuses an agent's tool call that names a host you block, with the same limit. While DNS Shield is on it also refuses the names on the list for every program that uses this machine's DNS settings, and while the Threat Firewall is on it refuses the addresses on it machine-wide | Blackbox alone |
 | System status | CPU per core, memory, disks, each network interface, live | Blackbox alone |
 | What talks to the internet | download and upload, the apps online and their connections, each checked against the verified graph | Blackbox alone |
 | **DNS Shield** | refuses the verified graph's malicious domains, and the public block lists you choose, for every program that looks names up through this machine's own DNS settings, as most do. Not covered: a program that looks names up its own way, such as a browser with secure DNS (DNS over HTTPS) switched on, some VPNs, or a tool that asks another DNS server directly | the helper |
@@ -674,10 +738,13 @@ Switch it on in Settings → Shields.
 | SSH lockdown, Lock remote access | only the sources you allow may SSH in; remote access locked in one switch; password guessing blocked | the helper |
 
 **Self-repair.** DNS Shield and the Threat Firewall are checked every few seconds. If they were
-switched off, flushed or lost at a restart, they come back within seconds with a HIGH alert. The
-page shows what is really in effect, not what was saved. Network Shield's card shows the helper's
-health: paired or not, an older helper, the packet filter off, DNS Shield's resolver not answering,
-and the last problem it reported.
+switched off or flushed, they come back within seconds with a HIGH alert. Network Shield's card shows
+the helper's health: paired or not, an older helper, the packet filter off, DNS Shield's resolver not
+answering, and the last problem it reported.
+
+**After a restart of the computer.** The threat graph's lists for DNS Shield and the Threat Firewall
+come back shortly after the start, not at once; while the first threat download is still running it can
+take considerably longer. Let the first download finish before you rely on them.
 
 ### Trader Shield
 
@@ -876,7 +943,7 @@ Every command is also `hermes blackbox …`.
 | `blackbox sync --wait` | pull the latest verified threat graph now |
 | `blackbox dashboard` | the live dashboard at http://127.0.0.1:9700 |
 | `blackbox attach <home>` / `--all` / `--auto` / `--no-auto` | protect the agents you name, every one found, every one added later / stop doing that |
-| `blackbox detach` | remove Blackbox from every local agent (`--dry-run` first) |
+| `blackbox detach` | switch Blackbox off in every Hermes home and OpenClaw workspace, after asking (`--dry-run`, `--yes`); coding agents keep their hooks, and `blackbox attach` undoes it |
 | `blackbox approve` | confirm a held change from your own terminal (sudo asks for your password) |
 | `blackbox notifications status` / `test` / `setup` | what shows Blackbox's notifications, send a test, install its own notifier |
 | `blackbox uninstall` | remove Blackbox (`--dry-run`, `--purge`, `--keep-logs`, `--remove-host`, `--yes`) |
@@ -1035,7 +1102,9 @@ plugins:
 prompt injection from a model you choose (OpenAI or Anthropic), reusing a key
 Hermes already has for that provider when you agree, or one you paste. It is
 off by default, only flags, and its verdicts never leave the machine.
-`blackbox setup-llm --disable` turns it off.
+A key you paste is kept in its own file in Blackbox's home, which agents may not
+read (`llm_reviewer_key.txt`; delete the file to remove the key).
+`blackbox setup-llm --disable` turns it off and keeps the key.
 
 ## Files it keeps
 
@@ -1103,8 +1172,9 @@ blackbox sync --wait
 <summary><b>"DEGRADED: verified rules cannot be looked up", or the first sync is slow</b></summary>
 
 Right after an install the node's store is still starting and the first sync is still running
-(about half an hour, longer on a slow machine). Meanwhile the built-in rules protect and verified
-lookups wait. Follow the progress on the dashboard's Threat graph panel. If it does not finish, run
+(about half an hour, longer on a slow machine, hours on a Linux machine with 4 GB of memory). Meanwhile the built-in rules protect and verified
+lookups wait. Follow the progress on the dashboard's Threat graph panel. After a restart part-way the
+download can take up to an hour to go on; `blackbox sync` starts it sooner. If it does not finish, run
 `blackbox sync --wait --timeout 180` and include the peer ID and the DKG log it shows when you
 report the problem. A store that stays down raises the "Threat graph unavailable" finding (see
 [When the threat graph cannot answer](#when-the-threat-graph-cannot-answer)).
@@ -1185,7 +1255,7 @@ puts back what is missing. For a catalog install, run `hermes blackbox setup`.
 
 ## Versions
 
-- **Current:** 1.9.2 (2026-12-22). The version is the same in `plugin.yaml`,
+- **Current:** 1.10.0 (2026-12-29). The version is the same in `plugin.yaml`,
   `kernel/constants.py` and [CHANGELOG.md](CHANGELOG.md).
 - **How versions work** ([Semantic Versioning](https://semver.org/)): a **patch** (1.6.**2**) is
   fixes only; a **minor** (1.**6**) adds behaviour that works with everything before; a **major**

@@ -18,6 +18,8 @@ from typing import Iterable, Mapping, Optional
 # IOC identifiers (network + crypto indicators) live in :mod:`.ioc`; re-exported here so
 # ``threat_ids.ioc_identifier`` and the other names keep working for every caller.
 from ..whole_numbers import plain_digits
+from . import manager_spellings  # how a command may spell a package manager, its options and its verb (BB-330)
+from . import package_rules  # which rules cover a package, and which one judges it
 from . import versions  # version ranges: versions.is_range / versions.admits (FIX-0568)
 from .address_spellings import bracketed_url_hosts, written_address  # an address written another way (E12)
 from .private_hosts import PRIVATE_NAME_SUFFIXES, is_private_name, names_private_host  # never shared (N9)
@@ -42,6 +44,8 @@ __all__ = [
     "HEX64_PATTERN",
     "IOC_TYPES",
     "MAX_IOC_VALUE_CHARS",
+    "NOTHING_CHECKED",
+    "PACKAGE_ECOSYSTEMS",
     "PRIVATE_NAME_SUFFIXES",
     "SELF_PROTECTION",
     "bracketed_url_hosts",
@@ -62,8 +66,11 @@ __all__ = [
     "is_private_name",
     "is_rule_value",
     "is_self_protection",
+    "keys_in_ranges",
+    "manager_spellings",
     "names_private_host",
     "normalize_ioc_value",
+    "package_rules",
     "parse_dependency_identifier",
     "parse_ioc_identifier",
     "report_uri",
@@ -182,6 +189,14 @@ def canonical_package_name(ecosystem: str, name: str) -> str:
     return canon
 
 
+#: The package ecosystems Blackbox names a dependency in (``detection.parse_dependency_installs`` names them so, a
+#: person's package watch rule names one, a graph lookup reads ``ecosystem:name@version`` only for one of these): the ONE
+#: vocabulary (LES-137).
+PACKAGE_ECOSYSTEMS = ("npm", "pypi", "cargo", "rubygems", "homebrew", "go", "nuget", "maven", "composer")
+#: Why a looked-up value could not be told when no check covers it; the lookup command says it too.
+NOTHING_CHECKED = "nothing was checked: this is no domain, address, URL, hash or wallet, and no package written ecosystem:name@version"
+
+
 def dependency_key(ecosystem: str, name: str, version: str) -> str:
     """The ruleset lookup key ``{ecosystem}:{canonical-name}@{version}``.
 
@@ -202,12 +217,14 @@ def version_spellings(ecosystem: str, version: str) -> list[str]:
     PyPI (PEP 440) ignores a leading ``v``, leading zeros and trailing ``.0`` segments, so
     ``1``, ``1.0`` and ``v1.0.0`` are one release; a rule written with one spelling must
     match an install written with another. Identifiers keep their own spelling (they are
-    signed and shared); only the lookup tries the equivalents. Other ecosystems: as given.
+    signed and shared); only the lookup tries the equivalents. RubyGems the same
+    (``Gem::Version#==``: ``1.0`` is ``1.0.0``, ``1.0.pre`` is ``1.0.0.pre``). npm: the release it installs
+    too (``versions.canonical``: no build metadata, ``=`` or ``v``). Other ecosystems: as given.
     """
     given = version.strip()
-    match = _PYPI_RELEASE.fullmatch(given.lower()) if ecosystem.strip().lower() == "pypi" else None
+    match = _PYPI_RELEASE.fullmatch(given.lower()) if ecosystem.strip().lower() in ("pypi", "rubygems") else None
     if not given or match is None:
-        return [given]
+        return list(dict.fromkeys([given, versions.canonical(ecosystem, given)]))
     parts = [plain_digits(part) or "0" for part in match.group(1).split(".")]   # text, never int(): any length
     while len(parts) > 1 and parts[-1] == "0":
         parts.pop()
@@ -216,13 +233,18 @@ def version_spellings(ecosystem: str, version: str) -> list[str]:
     return list(dict.fromkeys(spellings))
 
 
+#: The version of a lookup candidate that asks for every version listed of its package.
+ANY_VERSION = ""
+
+
 def version_ranges(candidates: Iterable[tuple[str, str, str]]) -> dict[str, list[str]]:
     """``{"<ecosystem>:<canonical name>": [range, …]}`` for the ``(ecosystem, name, version)`` lookup
     candidates whose version is a range (``versions.is_range``): a lookup keeps every key
-    :func:`in_version_range` admits — the listed versions the range could install (FIX-0568)."""
+    :func:`in_version_range` admits — the listed versions the range could install (FIX-0568); :data:`ANY_VERSION` is a
+    range that admits every one (BB-315)."""
     out: dict[str, list[str]] = {}
     for ecosystem, name, version in candidates:
-        if versions.is_range(ecosystem, version):
+        if version == ANY_VERSION or versions.is_range(ecosystem, version):
             out.setdefault(dependency_key(ecosystem, name, "").rstrip("@"), []).append(version)
     return out
 
@@ -230,7 +252,13 @@ def version_ranges(candidates: Iterable[tuple[str, str, str]]) -> dict[str, list
 def in_version_range(key: str, ranges: Mapping[str, list[str]]) -> bool:
     """Whether dependency lookup *key* (``eco:name@version``) names a version one of *ranges* admits."""
     package, _, version = key.rpartition("@")
-    return any(versions.admits(package.split(":", 1)[0], spec, version) for spec in ranges.get(package, ()))
+    return any(spec == ANY_VERSION or versions.admits(package.split(":", 1)[0], spec, version) for spec in ranges.get(package, ()))
+
+
+def keys_in_ranges(keys: Iterable[str], ranges: Mapping[str, list[str]]) -> list[str]:
+    """The ones of *keys* that :func:`in_version_range` admits, read once: a ruleset may hold hundreds of thousands, and
+    a key of another package costs one look, however many are asked for."""
+    return [key for key in keys if key.rpartition("@")[0] in ranges and in_version_range(key, ranges)] if ranges else []
 
 
 def dependency_identifier(ecosystem: str, name: str, version: str) -> str:

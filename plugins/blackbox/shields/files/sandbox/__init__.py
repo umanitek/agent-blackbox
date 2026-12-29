@@ -9,7 +9,7 @@ launcher starts the real program inside the profile. GUI editors (Cursor, Windsu
 inside it on request (:func:`open_app`, decision D10). An agent started any other way keeps
 Layer 1 only (the hooks) — and the dashboard shows which sessions are sandboxed (:func:`proven`).
 
-Choice per agent (decision D7, Amos 2026-11-21: agents keep ``sudo``): a sandbox can not run
+Choice per agent (decision D7, 2026-11-21: agents keep ``sudo``): a sandbox can not run
 setuid programs, so sandboxing is OFF until the person picks agents (``shields.file-shield.
 sandboxed``). Adding an agent applies at once; removing one turns protection down and waits for
 the person (it is a protecting list).
@@ -37,6 +37,7 @@ import errno
 import logging
 import os
 import stat
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -61,7 +62,7 @@ def guard_path_block() -> None:
 from .hermes import HERMES_CODE_LAUNCHER, HERMES_LAUNCHER_ENV, HERMES_SHELLS, HermesCover, enter_hermes_process, sync_shells
 from .layout import CLI_AGENTS, agent_profile, canary_path, chosen, hermes_shell_dir, home, launcher_dir, profile_path, started_dir, write_if_changed
 from .places import Places, build, canonical
-from .status import HOOKS_ONLY, NOT_INSTALLED_NOTE, SANDBOXED, SHELLS_ONLY, offer, protection, status
+from .status import HOOKS_ONLY, NOT_INSTALLED_NOTE, SANDBOXED, SHELLS_ONLY, internet_limits, offer, protection, status
 
 __all__ = [
     "CLI_AGENTS",
@@ -85,6 +86,7 @@ __all__ = [
     "guard_path_block",
     "hermes_shell_dir",
     "home",
+    "internet_limits",
     "launcher_dir",
     "lines_added",
     "network_rules",
@@ -116,6 +118,8 @@ def unavailable() -> Optional[str]:
 CANARY_TEXT = "Blackbox agent sandbox canary — a sandboxed agent can not read this file.\n"
 _PLUGIN = Path(__file__).resolve().parents[3]
 logger = logging.getLogger(__name__)
+#: One sync at a time: a save, a permission and the dashboard's agent sweep each run one, on threads of their own.
+_SYNC_LOCK = threading.RLock()
 
 
 def policy(mode: ShieldMode) -> Places:
@@ -128,7 +132,7 @@ def policy(mode: ShieldMode) -> Places:
     # 2026-11-24, Linux round L4: with only ~/Documents/Cline/Hooks pinned, ``mv ~/Documents/Cline``
     # walked Blackbox's Cline hooks away and a planted TaskStart took their place; ``mv
     # ~/.config/opencode`` did the same to the OpenCode plugin). The ONE list every layer reads (LES-137).
-    holders = own_places.holders([*hooks, *own, *settings])
+    holders = own_places.holders([*hooks, *own, *settings]) + persistence_places.ssh_files.holders(str(Path.home()))
     secrets = [os.path.expanduser(place) for place in protected_defaults.sandbox_closed_secrets()]   # in every profile (D-3)
     globbed = [place for place in secrets if any(mark in place for mark in "*?[")]
     items = [*mode_module.protected(mode), *(place for place in secrets if place not in globbed)]
@@ -178,13 +182,17 @@ def remove_placeholders() -> list[str]:
 
 def sync(mode: Optional[ShieldMode] = None) -> dict[str, Any]:
     """Makes the profile, the canary and the launchers match *mode* (the current setting when
-    None); writes only what changed. Answers :func:`status`. Fail-open: nothing here may stop an
-    agent or the dashboard."""
-    mode = mode or mode_module.current()
+    None, read once it is this sync's turn); writes only what changed. Answers :func:`status`. Fail-open: nothing here may
+    stop an agent or the dashboard."""
+    with _SYNC_LOCK:
+        return _sync(mode or mode_module.current())
+
+
+def _sync(mode: ShieldMode) -> dict[str, Any]:
     if platform.unavailable() is None and mode.enabled:
         rules = policy(mode)
         settings = permissions.current()
-        write_if_changed(profile_path(), profiles.render_signed(rules, permissions.allowances(settings)), 0o644)
+        profiles.write(profile_path(), profiles.render_signed(rules, permissions.allowances(settings)))
         permissions.egress_ports.release(chosen(mode))   # ports of agents no longer sandboxed (BB-048)
         profiles.sync(rules, chosen(mode), settings)   # each agent's own permissions on top (sandbox permissions)
         write_if_changed(canary_path(), CANARY_TEXT, 0o644)
@@ -223,7 +231,7 @@ def network_rules() -> list[dict[str, Any]]:
 def egress_rules(mode: ShieldMode) -> list[dict[str, Any]]:
     """Each sandboxed agent's internet rules for the helper's proxy on its own port (DEC-142,
     DEC-157), for the watch plan's ``egress``: ``{"digest": <agent>, "port": N, "allow": []}`` (an
-    empty allow-list: every host but known-bad ones). Every sandboxed agent is listed while the
+    empty allow-list: every host but those on DNS Shield's lists while it is on). Every sandboxed agent is listed while the
     ``internet`` permission can be enforced here, whatever its setting: a project rule may block it
     where the agent's own rule allows it, and the port must then answer with this agent's rules.
     [] where the permission is not controllable (another system limits the network its own way)."""

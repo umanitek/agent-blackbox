@@ -92,6 +92,23 @@ class NodeService:
                               text=True, timeout=_COMMAND_TIMEOUT_SECONDS, check=False)
 
 
+@dataclass(frozen=True)
+class NodeDefinition:
+    """What one service definition of the node says, read from its file whether or not the service runs.
+
+    ``path``: the definition. ``home``: the node's folder it sets (``DKG_HOME``), None when that can not be told
+    (an unreadable file, none set, a relative one). ``programs``: the DKG programs it may start."""
+
+    path: Path
+    home: Optional[Path]
+    programs: tuple[str, ...] = ()
+
+
+def absolute_home(value: object) -> Optional[Path]:
+    """A definition's ``DKG_HOME`` as a folder; None for anything but an absolute path."""
+    return Path(value) if isinstance(value, str) and Path(value).is_absolute() else None
+
+
 #: How many parents up the service's process may be from the node daemon (launcher, CLI, daemon).
 _OWNERSHIP_LEVELS = 6
 
@@ -122,6 +139,8 @@ __all__ = [
     "SYSTEMD_UNITS",
     "SYSTEM_UNIT_DIR",
     "WINDOWS_TASKS",
+    "NodeDefinition",
     "NodeService",
+    "absolute_home",
     "same_file",
 ]

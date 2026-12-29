@@ -19,6 +19,8 @@ Not here either, by the manager's decision: the browsers' profiles, whose readin
 to close one, the launcher starts nothing, unless the person accepted that place. Every other place is
 said on screen and recorded, and the agent starts.
 
+:func:`local_databases` names where a local database listens besides its port: closed in every sandbox.
+
 Usage::
 
     read_only_folders("/home/me")    # ("/home/me/.config/git", …)
@@ -45,6 +47,13 @@ HIDDEN: tuple[str, ...] = (".local/share/atuin", ".local/share/mcfly", ".local/s
 #: Hidden while the history is all it holds: zsh's history places, where plugins and caches live too.
 #: The name is a beginning: zsh saves through ``history.new`` and locks with ``history.LOCK`` beside it.
 HIDDEN_WHILE_ALONE: dict[str, str] = {".local/share/zsh": "history", ".local/state/zsh": "history"}
+#: The folders that hold nothing but a local database's sockets, locks and process numbers: Postgres', MySQL's and
+#: MariaDB's (openSUSE's name last). WHY whole: a restarted server makes a new socket file, and a folder's cover stays.
+DATABASE_FOLDERS: tuple[str, ...] = ("/run/postgresql", "/var/run/postgresql", "/run/mysqld", "/var/run/mysqld", "/run/mysql", "/var/run/mysql")
+#: The databases' default socket files in a folder with other things in it: MySQL's and MariaDB's on Fedora and RHEL (the X
+#: protocol's too), and each server's own default in ``/tmp``. A database set up to keep its socket elsewhere is not covered.
+DATABASE_SOCKETS: tuple[str, ...] = ("/var/lib/mysql/mysql*.sock", "/tmp/.s.PGSQL.*", "/tmp/mysql*.sock",   # no-tmp: ok — servers' own places
+                                     "/tmp/mariadb*.sock", "/tmp/mongodb-*.sock")   # no-tmp: ok — servers' own places
 
 
 def _plain(home: str, names: tuple[str, ...]) -> tuple[str, ...]:
@@ -74,6 +83,12 @@ def whole(home: str) -> list[tuple[str, str]]:
     read_only, hidden = read_only_folders(home), hidden_folders(home)
     above = [parent for folder in (*read_only, *hidden) for parent in _above(folder, home)]
     return [*(("ro", path) for path in read_only), *(("hide-dir", path) for path in hidden), *(("pin", path) for path in dict.fromkeys(above))]
+
+
+def local_databases() -> list[tuple[str, str]]:
+    """``(directive, path)`` closing every local database's default socket. WHY no permission opens them: a database works
+    with its own rights, not the agent's, so the person decides by its port ("Services on this computer"), never by its file."""
+    return [*(("hide-dir", path) for path in DATABASE_FOLDERS), *(("hide-socket-glob", glob) for glob in DATABASE_SOCKETS)]
 
 
 def _above(folder: str, home: str) -> list[str]:
@@ -132,4 +147,4 @@ def shell_startup_open(places: Places, lifted: frozenset[str], home: str) -> Pla
                                           for name in ("startup_files", "no_write_files")})
 
 
-__all__ = ["HIDDEN", "HIDDEN_WHILE_ALONE", "READ_ONLY", "SHELL_STARTUP_PERMISSION", "apart", "hidden_folders", "must_close", "read_only_folders", "shell_startup_open", "whole"]
+__all__ = ["DATABASE_FOLDERS", "DATABASE_SOCKETS", "HIDDEN", "HIDDEN_WHILE_ALONE", "READ_ONLY", "SHELL_STARTUP_PERMISSION", "apart", "hidden_folders", "local_databases", "must_close", "read_only_folders", "shell_startup_open", "whole"]

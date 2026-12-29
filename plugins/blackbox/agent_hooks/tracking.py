@@ -20,18 +20,22 @@ import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 from ..kernel.agent_hosts import BY_ID, HERMES_ID, HOSTS
 from . import hermes_load, hermes_sessions, observe, profiles, prompt_text, root_watch, state_secrets, unguarded
 from .instances import kernel_refusals, links, record, store, sub_key, views
-from .instances.model import Profile, Running
+from .instances.views import WAITING_FOR
+from .instances.model import OWN_END_REASONS, Instance, Profile, Running
 from .protect import config_edit, own_files, spool
 from .protect.events import session_key as key_of_session
+from .unguarded import unseen_runs
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["HISTORY_OUTCOMES", "Captured", "capture", "detail", "export", "history", "live", "new_profiles", "observe_now", "process_table", "profile", "profile_rows", "prompt_text", "track", "wait"]
+__all__ = ["EXPORT_ACTIONS", "HISTORY_OUTCOMES", "OWN_END_REASONS", "WAITING_FOR", "Captured", "attribute_kernel_refusals",
+           "capture", "detail", "export", "export_keys", "hermes_may_be_unguarded", "hermes_unguarded", "history", "kept_prompt", "kept_prompts", "known", "live",
+           "new_profiles", "observe_now", "process_table", "profile", "profile_rows", "prompt_text", "track", "unseen_runs", "wait"]
 
 #: How long one reading of the process list is reused.
 TABLE_SECONDS = 1.5
@@ -253,10 +257,22 @@ def live() -> dict[str, Any]:
     attribute_kernel_refusals()
     views.close_stale(table.keys() if table else None, read_at=_seen["read_at"])
     prompt_text.expire()
+    running = [proc for proc in running if not unguarded.awaits_first_action(proc, Path.home())]   # BB-358
     tree = views.live(running, [asdict(row) for row in profile_rows()])
-    unguarded.report(tree["unprotected"])   # each agent run with no Blackbox session: one HIGH finding (R8)
+    unguarded.report(unseen_runs(tree))   # each agent run with no Blackbox session: one HIGH finding (R8)
+    tree["unprotected"] += hermes_load.still_running()   # after the report: their finding is hermes_load's own
     tree["prompt_text"] = asdict(prompt_text.status())
     return tree
+
+
+def hermes_unguarded() -> tuple[int, ...]:
+    """The pids of the Hermes sessions known to run without Blackbox now (health names them)."""
+    return tuple(row["pid"] for row in hermes_load.still_running())
+
+
+def hermes_may_be_unguarded() -> bool:
+    """Whether a Hermes from the last upgrade that could not be named may still run without Blackbox (health says so)."""
+    return hermes_load.may_still_run()
 
 
 def wait(cursor: int, seconds: float) -> int:
@@ -286,13 +302,54 @@ def detail(key: str, *, with_text: bool = False, **page: Any) -> Optional[dict[s
     return views.detail(key, with_text=with_text and prompt_text.recording(), **page)
 
 
+def kept_prompt(key: str, entry: str) -> Optional[tuple[float, str]]:
+    """``(when, text)`` of the prompt kept as *entry* of instance *key* (``instances.entry_id``), while prompt-text
+    recording is on; None otherwise — recording off, no such entry, an entry with no kept text, or one older than the
+    history's retention (DEC-290: the switch never serves what the person stopped keeping; the engine owner's review: the hourly
+    expiry may not have run yet). The timeline is read once, whole: an unreadable line can not end the search."""
+    found = kept_prompts(key, (entry,))
+    return found.get(entry) if found else None
+
+
+def kept_prompts(key: str, entries: Iterable[str]) -> Optional[dict[str, tuple[float, str]]]:
+    """``{entry: (when, text)}`` for each of *entries* of instance *key* that holds kept text, under the rules of
+    :func:`kept_prompt` (an entry with none, or no such entry, is left out); None while recording is off. One read of
+    the timeline, whole, for all of them."""
+    from .instances import entry_id
+    if not prompt_text.recording():
+        return None
+    wanted, cutoff, found = set(entries), prompt_text.retention_cutoff(), {}
+    for action in store.timeline(key):
+        if action.text and action.ts >= cutoff:
+            entry = entry_id(key, action)
+            if entry in wanted:
+                found.setdefault(entry, (action.ts, action.text))
+    return found
+
+
+#: The most of one instance's timeline an export holds (its oldest entries).
+EXPORT_ACTIONS = 500
+
+
+def _export_order() -> list[Instance]:
+    return sorted(store.all_instances(), key=lambda item: item.started)
+
+
 def export() -> dict[str, Any]:
     """Everything the agent history holds, as JSON the person can keep (their own data): every
     instance with its timeline, stored prompt text included."""
     rows = []
-    for item in sorted(store.all_instances(), key=lambda item: item.started):
-        rows.append({"instance": asdict(item), "actions": [asdict(action) for action in store.actions(item.key, limit=500)]})
+    for item in _export_order():
+        rows.append({"instance": asdict(item),
+                     "actions": [asdict(action) for action in store.actions(item.key, limit=EXPORT_ACTIONS)]})
     return {"exported_at": time.time(), "prompt_text": asdict(prompt_text.status()), "instances": rows}
+
+
+def export_keys(offset: int = 0, limit: int = 10) -> tuple[list[str], int]:
+    """The keys of the instances :func:`export` holds, in its order (oldest start first), from *offset*, at most
+    *limit*; and how many there are in all — the one order the engine's v1 export pages through."""
+    items = _export_order()
+    return [item.key for item in items[max(0, offset):max(0, offset) + max(1, limit)]], len(items)
 
 
 def profile(agent: str, home: str, project: str = "") -> Optional[dict[str, Any]]:

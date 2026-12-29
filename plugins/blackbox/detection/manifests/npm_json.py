@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Iterator
 
+from ...kernel import threat_ids
 from ...kernel.whole_numbers import load_json
 from .model import DependencyGraph, Package, table
 
@@ -140,8 +141,9 @@ def _manifest_package(name: str, spec: str) -> tuple[Package | None, bool]:
         name, spec = _alias_target(spec)
     if spec.startswith(_NOT_REGISTRY) or "/" in spec:   # "user/repo" is GitHub shorthand
         return None, False
-    bare = spec.lstrip("=v")
-    exact = bool(bare) and bare[0].isdigit() and not any(ch in bare for ch in " <>^~*xX|")
+    bare = threat_ids.versions.canonical(ECOSYSTEM, spec).lstrip("=v")
+    exact = threat_ids.versions.parse(bare) is not None or (   # a pre-release may hold an x: 1.2.3-next.1
+        bool(bare) and bare[0].isdigit() and not any(ch in bare for ch in " <>^~*xX|"))
     return Package(ECOSYSTEM, name, bare if exact else spec, exact=exact), True
 
 

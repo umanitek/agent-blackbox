@@ -17,6 +17,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::waiting::{self, Stream};
+
 /// Where the resolver listens.
 pub const LISTEN: &str = "127.0.0.1:53";
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(3);
@@ -45,7 +47,7 @@ pub type Names = HashSet<Box<str>>;
 /// The names to refuse, with the user's allow list on top — exactly as the plan states them.
 /// *verified* (the graph's: a complete one is over a million names) is shared, never copied: the
 /// helper's kept lists ([`crate::plan::Kept`]) point at the same set.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Blocklists {
     pub verified: std::sync::Arc<Names>,
     pub lists: Names,
@@ -115,6 +117,8 @@ pub struct Resolver {
     /// here only while this is true AND a [`self_test`] answers (security finding: DNS used to be
     /// switched even when binding :53 had failed, taking the Mac offline).
     pub alive: std::sync::atomic::AtomicBool,
+    /// True once serving ended, or never began because its port is held: `alive` alone also reads false while it starts.
+    pub stopped: std::sync::atomic::AtomicBool,
 }
 
 /// A name the resolver answers itself (NXDOMAIN, never forwarded): `.invalid` can never resolve
@@ -137,6 +141,7 @@ impl Resolver {
             pending: Mutex::new(PendingBlocks::new()),
             resolved: Mutex::new(PendingResolved::new()),
             alive: Default::default(),
+            stopped: Default::default(),
         })
     }
 
@@ -216,19 +221,22 @@ pub fn serve(resolver: Arc<Resolver>) -> std::io::Result<()> {
 pub fn serve_on(resolver: Arc<Resolver>, address: &str) -> std::io::Result<()> {
     let result = serve_bound(resolver.clone(), address);
     resolver.alive.store(false, std::sync::atomic::Ordering::SeqCst);
+    resolver.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
     result
 }
 
 fn serve_bound(resolver: Arc<Resolver>, address: &str) -> std::io::Result<()> {
-    let udp = UdpSocket::bind(address)?;
+    let udp = Arc::new(UdpSocket::bind(address)?);
     let tcp = TcpListener::bind(address)?;
+    udp.set_nonblocking(true)?;
+    tcp.set_nonblocking(true)?;
     resolver.alive.store(true, std::sync::atomic::Ordering::SeqCst);
     let tcp_resolver = resolver.clone();
     thread::Builder::new().name("blackbox-netd-dns-tcp".into()).spawn(move || {
         let mut pace = ErrorPace::default();
-        for stream in tcp.incoming() {
-            match stream {
-                Ok(stream) => {
+        loop {
+            match waiting::accept(&tcp) {
+                Ok((stream, _)) => {
                     pace.ok();
                     let resolver = tcp_resolver.clone();
                     let _ = thread::Builder::new().name("blackbox-netd-dns-conn".into()).spawn(move || serve_tcp(stream, &resolver));
@@ -240,25 +248,20 @@ fn serve_bound(resolver: Arc<Resolver>, address: &str) -> std::io::Result<()> {
     let mut buffer = [0u8; MAX_PACKET];
     let mut pace = ErrorPace::default();
     loop {
-        let (size, client) = match udp.recv_from(&mut buffer) {
+        let (size, client) = match waiting::recv_from(&udp, &mut buffer, None) {
             Ok(received) => received,
             Err(error) => {
                 pace.wait_after(&error);
                 continue;
             }
         };
-        let Ok(socket) = udp.try_clone() else {
-            // Out of descriptors: this query is dropped (its client retries) and the loop slows
-            // down; the resolver itself keeps serving — it used to stop here.
-            pace.wait_after(&std::io::Error::other("no descriptor for an answer"));
-            continue;
-        };
+        let socket = udp.clone();   // the one descriptor: a duplicate for each query could run out, and closing it marked the socket (BB-389)
         pace.ok();
         let query = buffer[..size].to_vec();
         let resolver = resolver.clone();
         let _ = thread::Builder::new().name("blackbox-netd-dns-query".into()).spawn(move || {
             if let Some(answer) = resolver.answer(&query, false) {
-                let _ = socket.send_to(&answer, client);
+                let _ = waiting::send_to(&socket, &answer, client, Some(UPSTREAM_TIMEOUT));
             }
         });
     }
@@ -308,8 +311,9 @@ impl ErrorPace {
     }
 }
 
-fn serve_tcp(mut stream: TcpStream, resolver: &Resolver) {
-    let _ = stream.set_read_timeout(Some(UPSTREAM_TIMEOUT));
+fn serve_tcp(stream: TcpStream, resolver: &Resolver) {
+    let Ok(mut stream) = Stream::new(stream) else { return };
+    stream.read_wait(Some(UPSTREAM_TIMEOUT));
     while let Some(query) = read_tcp_message(&mut stream) {
         let Some(answer) = resolver.answer(&query, true) else { return };
         let length = (answer.len() as u16).to_be_bytes();
@@ -319,7 +323,7 @@ fn serve_tcp(mut stream: TcpStream, resolver: &Resolver) {
     }
 }
 
-fn read_tcp_message(stream: &mut TcpStream) -> Option<Vec<u8>> {
+fn read_tcp_message(stream: &mut Stream) -> Option<Vec<u8>> {
     let mut length = [0u8; 2];
     stream.read_exact(&mut length).ok()?;
     let mut message = vec![0u8; u16::from_be_bytes(length) as usize];
@@ -337,11 +341,11 @@ fn forward_udp(query: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
         (false, false) => "0.0.0.0:0",
     };
     let socket = UdpSocket::bind(local).ok()?;
-    socket.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
-    socket.send_to(query, upstream).ok()?;
+    socket.set_nonblocking(true).ok()?;
+    waiting::send_to(&socket, query, upstream, Some(UPSTREAM_TIMEOUT)).ok()?;
     let mut buffer = [0u8; MAX_PACKET];
     loop {
-        let (size, from) = socket.recv_from(&mut buffer).ok()?;
+        let (size, from) = waiting::recv_from(&socket, &mut buffer, Some(UPSTREAM_TIMEOUT)).ok()?;
         // Only the upstream's answer to this query id counts.
         if from == upstream && size >= 2 && buffer[..2] == query[..2] {
             return Some(buffer[..size].to_vec());
@@ -350,8 +354,8 @@ fn forward_udp(query: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
 }
 
 fn forward_tcp(query: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
-    let mut stream = TcpStream::connect_timeout(&upstream, UPSTREAM_TIMEOUT).ok()?;
-    stream.set_read_timeout(Some(UPSTREAM_TIMEOUT)).ok()?;
+    let mut stream = Stream::new(TcpStream::connect_timeout(&upstream, UPSTREAM_TIMEOUT).ok()?).ok()?;
+    stream.read_wait(Some(UPSTREAM_TIMEOUT));
     stream.write_all(&(query.len() as u16).to_be_bytes()).ok()?;
     stream.write_all(query).ok()?;
     read_tcp_message(&mut stream)
@@ -408,11 +412,11 @@ pub fn self_test(address: &str, timeout: Duration) -> bool {
         return false;
     }
     let Ok(socket) = UdpSocket::bind("127.0.0.1:0") else { return false };
-    if socket.set_read_timeout(Some(timeout)).is_err() || socket.send_to(&query_packet(id, SELF_TEST_NAME), address).is_err() {
+    if socket.send_to(&query_packet(id, SELF_TEST_NAME), address).is_err() || socket.set_nonblocking(true).is_err() {
         return false;
     }
     let mut buffer = [0u8; MAX_PACKET];
-    matches!(socket.recv_from(&mut buffer), Ok((size, _)) if size >= 12 && buffer[..2] == id && buffer[2] & 0x80 != 0)
+    matches!(waiting::recv_from(&socket, &mut buffer, Some(timeout)), Ok((size, _)) if size >= 12 && buffer[..2] == id && buffer[2] & 0x80 != 0)
 }
 
 /// Whether a resolver on *address* relays a real query to its upstreams and gets their answer
@@ -429,11 +433,11 @@ pub fn forwards(address: &str, timeout: Duration) -> bool {
     let Ok(socket) = UdpSocket::bind("127.0.0.1:0") else { return false };
     let mut query = vec![id[0], id[1], 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
     query.extend_from_slice(&[0, 0, TYPE_NS, 0, 1]);   // the root name, NS, IN
-    if socket.set_read_timeout(Some(timeout)).is_err() || socket.send_to(&query, address).is_err() {
+    if socket.send_to(&query, address).is_err() || socket.set_nonblocking(true).is_err() {
         return false;
     }
     let mut buffer = [0u8; MAX_PACKET];
-    matches!(socket.recv_from(&mut buffer),
+    matches!(waiting::recv_from(&socket, &mut buffer, Some(timeout)),
              Ok((size, _)) if size >= HEADER && buffer[..2] == id && buffer[2] & 0x80 != 0 && buffer[3] & 0x0f != RCODE_SERVFAIL)
 }
 

@@ -27,6 +27,7 @@ use crate::ssh_access::organisation::{self, Anchor};
 use crate::ssh_access::plan::{AccessPlan, AutoFreeze, FreezePlan, OrganisationPart, MAXIMUM, STRICT};
 use crate::State;
 
+use super::logins::{self, Logins};
 use super::freezing::{freeze_requests, fresh_id, keep_freeze, remember, start_freeze};
 
 /// Why control reads not in effect once giving it again did not help, when sshd could not say why.
@@ -105,6 +106,8 @@ pub struct Access {
     /// apart from `control_error`: writing sshd's files clears that, and a refusal that still stands
     /// was said again on every rewrite (review finding).
     pub refusal_said: Option<String>,
+    /// What was read of sshd's login log ([`super::logins`]).
+    pub logins: Logins,
 }
 
 /// One event, with only the fields given that hold text.
@@ -185,6 +188,7 @@ impl Access {
             None => json!({"frozen": false, "freeze_id": state.freeze_last, "supported": enforcer.freeze_supported(), "applied": false,
                            "in_effect": false, "error": self.freeze_error}),
         };
+        self.logins.offer();
         let answered: Vec<String> = self.answered.drain(..self.answered.len().min(MAX_ANSWERED)).collect();
         // `inspections`: sshd holds the organisation's read-only inspection rule (and its account) now.
         let inspections = applied && self.control.as_ref().is_some_and(|control| control.inspect);
@@ -214,8 +218,14 @@ impl Access {
         sent
     }
 
+    /// The report was delivered. True when *state* changed (the logins it told are saved as told).
+    pub fn delivered(&mut self, state: &mut State) -> bool {
+        self.logins.delivered(state)
+    }
+
     /// Puts back what a report could not deliver.
     pub fn put_back(&mut self, part: &Value) {
+        self.logins.not_delivered();
         let mut events: Vec<Value> = part["events"].as_array().cloned().unwrap_or_default();
         events.append(&mut self.events);
         self.events = events;
@@ -309,15 +319,23 @@ fn control(enforcer: &impl AccessControl, access: &mut Access, state: &mut State
     changed
 }
 
+/// What a removal's event says. The dashboard tells a failed one by its first words
+/// (`ssh_access/events.py` REMOVAL_FAILED, NO_LINE_FOUND): change both together. No line found is a failure:
+/// nothing was taken out, and the key may be in a file Blackbox does not read.
+fn removal_said(result: Result<usize, String>) -> String {
+    match result {
+        Ok(0) => "could not be removed: no line holding it was found in the account's own keys files".into(),
+        Ok(count) => format!("removed {count} line(s) at the person's request"),
+        Err(error) => format!("could not be removed: {error}"),
+    }
+}
+
 /// The keys the person asked removed (each request once).
 fn removals(enforcer: &impl AccessControl, access: &mut Access, now: u64) {
     let asked: Vec<_> = access.plan.remove.iter().filter(|request| !access.handled.contains(&request.request_id)).cloned().collect();
     for request in asked {
         access.answer(&request.request_id);
-        let what = match enforcer.ssh_remove_key(&request.user, &request.fingerprint) {
-            Ok(count) => format!("removed {count} line(s) at the person's request"),
-            Err(error) => format!("could not be removed: {error}"),
-        };
+        let what = removal_said(enforcer.ssh_remove_key(&request.user, &request.fingerprint));
         access.note(event("ssh_config_changed", now, &[("user", &request.user), ("fingerprint", &request.fingerprint), ("what", &what)]));
     }
 }
@@ -351,6 +369,7 @@ fn sessions(enforcer: &impl AccessControl, access: &mut Access, state: &State, n
     let Some(live) = enforcer.ssh_sessions() else { return vec![] };
     let frozen = state.freeze.is_some();
     let end = access.plan.controlled() || frozen;
+    access.logins.compare(&live, now);
     let mut methods = vec![];
     let judged: Vec<_> = live.iter().map(|session| (session, judge::session_approved(&access.plan, session, now))).collect();
     let unapproved = judged.iter().filter(|(_, verdict)| *verdict == Some(false) || (frozen && verdict.is_none()));
@@ -359,9 +378,10 @@ fn sessions(enforcer: &impl AccessControl, access: &mut Access, state: &State, n
             let key = if session.fingerprint.is_empty() { String::new() } else { format!(", key {}", session.fingerprint) };
             methods.push((session.method.clone(), format!("{} from {} by {}{key}", session.user, session.remote_ip, session.method)));
         }
-        let fields = [("user", session.user.as_str()), ("remote_ip", session.remote_ip.as_str()), ("method", session.method.as_str()),
-                      ("fingerprint", session.fingerprint.as_str())];
-        if access.sessions_flagged.insert(session.id.clone()) {
+        let fields = session.fields();
+        // Once per login: also when sshd's log told it already, or a helper before this one did. A session that could
+        // not be told is not remembered, so its log line is still judged.
+        if access.sessions_flagged.insert(session.id.clone()) && (verdict.is_none() || access.logins.first(session, state, now)) {
             access.note(event("ssh_unapproved_session", now, &fields));
         }
         if end && enforcer.ssh_end(session).is_ok() {
@@ -382,6 +402,7 @@ pub fn cycle(enforcer: &impl AccessControl, access: &mut Access, state: &mut Sta
         return;
     }
     access.settle(state, now);
+    logins::read(enforcer, access, state, now);
     freeze_requests(enforcer, access, state, now);
     // WHY the mark (live round 3): on the pace alone a planted key was judged 10 s late, and a
     // maximum machine left an unapproved login up to ACCESS_EVERY before it froze.

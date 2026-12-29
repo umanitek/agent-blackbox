@@ -7,6 +7,7 @@ refusal still refuses, and answering stays fail-open — but nothing of it is ke
 activity: no state, session, sandboxed mark, audit row, instance or remembered answer, so such an
 event does not make an agent read connected, sandboxed or done (LES-142). The limit of the proof
 (a process the real agent started can still run the installed runner) is in ``observe/sender.py``.
+One kind is recorded all the same, never as the proven agent: a copy of the agent Blackbox can not place (:mod:`.unplaced`).
 It is counted per agent in
 :data:`FILE`, and logged, so a program posting in an agent's name is seen (LES-226).
 
@@ -34,6 +35,7 @@ from typing import Any, Mapping
 from ....kernel import constants
 from ....kernel.bounded_files import read_json_object, write_json_object
 from .. import recorder
+from . import unplaced as unplaced   # agent_hooks.rows reads it through this package
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +47,7 @@ _lock = threading.Lock()
 def answer(agent: str, verdict: Mapping[str, Any], reason: str = "") -> dict[str, Any]:
     """The answer to an event no runner was proven to send, as any event's answer but never
     ``recorded``; counted after it, on the recorder thread, with *reason* — which condition of the proof
-    failed (``observe.why_not_sent_by_runner``, BB-074)."""
+    failed (``observe.origin_of``, BB-074)."""
     recorder.submit(lambda: _count(agent, reason))
     return {**told(verdict), "recorded": False}
 

@@ -22,10 +22,16 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-from typing import Iterator
+import os
+from typing import Any, Iterator
+
+from .. import path_spelling
 
 #: The longest folder kept (the hooks bound theirs the same).
 MAX_FOLDER_CHARS = 500
+
+#: Tool-call arguments that name the folder a command runs in.
+FOLDER_KEYS = ("workdir", "cwd", "working_directory", "dir")
 
 #: The longest agent id kept (catalogue ids are short words).
 MAX_AGENT_CHARS = 80
@@ -36,6 +42,12 @@ _AGENT: contextvars.ContextVar[str] = contextvars.ContextVar("blackbox_acting_ag
 #: runs inside Blackbox's sandbox (the canary test); "" otherwise (FIX-0626).
 _SANDBOX: contextvars.ContextVar[str] = contextvars.ContextVar("blackbox_sandbox_profile", default="")
 MAX_PROFILE_CHARS = 600
+#: Whether the action is judged in the agent's hook runner itself (the engine's verdict could not be had), where no
+#: question reaches the person: a refusal there never says the person was asked.
+_HERE: contextvars.ContextVar[bool] = contextvars.ContextVar("blackbox_judged_here", default=False)
+
+#: The mode an action was DECIDED in, while it is judged again later (the hook spool's replay); "" otherwise.
+_DECIDED_MODE: contextvars.ContextVar[str] = contextvars.ContextVar("blackbox_decided_mode", default="")
 
 
 @contextlib.contextmanager
@@ -63,6 +75,38 @@ def sandboxed_in(profile_ref: str) -> Iterator[None]:
         _SANDBOX.reset(token)
 
 
+@contextlib.contextmanager
+def judging_here() -> Iterator[None]:
+    """The checks inside this block run in the agent's hook runner, not in the engine (``agent_hooks.protect``'s
+    ``judge_here``): nobody can be asked from here."""
+    token = _HERE.set(True)
+    try:
+        yield
+    finally:
+        _HERE.reset(token)
+
+
+def judged_here() -> bool:
+    """Whether the action is judged in the agent's hook runner (:func:`judging_here`)."""
+    return _HERE.get()
+
+
+@contextlib.contextmanager
+def decided_in(mode: str) -> Iterator[None]:
+    """The checks inside this block judge an action decided earlier, in *mode* (``audit`` or ``block``; "" = not known):
+    the settings read there say that mode, not the one saved now (``kernel.config.load_blackbox_config``; BB-289, BB-356)."""
+    token = _DECIDED_MODE.set(mode)
+    try:
+        yield
+    finally:
+        _DECIDED_MODE.reset(token)
+
+
+def decided_mode() -> str:
+    """The mode the action being judged was decided in (:func:`decided_in`); "" when the saved one counts."""
+    return _DECIDED_MODE.get()
+
+
 def sandbox_profile() -> str:
     """The proven sandbox profile of the action being judged; "" when not proven."""
     return _SANDBOX.get()
@@ -78,4 +122,18 @@ def acting_agent() -> str:
     return _AGENT.get()
 
 
-__all__ = ["acting_agent", "sandbox_profile", "sandboxed_in", "working_folder", "working_in"]
+def call_folder(args: Any) -> str:
+    """The folder a call runs in: its own working-folder argument (absolute, or relative to the
+    caller's folder), else the caller's (:func:`working_folder`); "" when nobody says."""
+    ambient = working_folder()
+    for key in FOLDER_KEYS:
+        value = args.get(key) if isinstance(args, dict) else None
+        if isinstance(value, str) and value.strip():
+            given = path_spelling.home_expanded(value.strip())
+            if os.path.isabs(given):
+                return os.path.normpath(given)
+            return os.path.normpath(os.path.join(ambient, given)) if ambient else ""
+    return ambient
+
+
+__all__ = ["acting_agent", "call_folder", "decided_in", "decided_mode", "judged_here", "judging_here", "sandbox_profile", "sandboxed_in", "working_folder", "working_in"]

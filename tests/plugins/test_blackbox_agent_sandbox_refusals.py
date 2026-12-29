@@ -108,6 +108,51 @@ def test_a_file_refusal_is_explained_and_left_for_the_deny_log_to_count():
     assert instance.refused == 0
 
 
+#: What each language printed in a real macOS sandbox (Node 24, Ruby, Perl) or on Linux (Node, Perl), 2026-12-25; PHP's
+#: and Ruby's Linux words are their documented forms. ``{why}`` is the system's own word for the refusal.
+SCRIPT_REFUSALS = {
+    "node": "Error: {code}: {why}, open '{path}'\n    at Object.readFileSync (node:fs:440:20)\n  code: '{code}',",
+    "node message": "{code}: {why}, scandir '{path}'", "node rename": "Error: {code}: {why}, rename '{path}' -> '/tmp/x'",
+    "ruby": "a.rb:1:in `read': {why} @ rb_sysopen - {path} (Errno::{code})", "ruby message": "{why} @ dir_initialize - {path}",
+    "ruby rename": "a.rb:1:in `rename': {why} @ rb_file_s_rename - ({path}, /tmp/x) (Errno::{code})",
+    "perl": "Can't open '{path}': {why} at a.pl line 1.", "perl autodie": "Can't open '{path}' for reading: '{why}' at b.pl line 1",
+    "php": "PHP Warning:  file_get_contents({path}): Failed to open stream: {why} in /w/a.php on line 1",
+    "php unlink": "Warning: unlink({path}): {why} in /w/a.php on line 1"}
+
+
+@pytest.mark.parametrize("language", SCRIPT_REFUSALS)
+@pytest.mark.parametrize("name", [".ssh/id_ed25519", "My Papers/a.txt"])
+def test_a_refusal_a_script_language_words_is_counted_on_the_session(tmp_path, language, name):
+    """BB-183: a sandboxed Claude Code ran ``node read_key.js``; the kernel refused it and the session said "refused 0"."""
+    output = SCRIPT_REFUSALS[language].format(code="EPERM", path=tmp_path / name,
+                                              why="operation not permitted" if language.startswith("node") else "Operation not permitted")
+    assert [each.name for each in sandbox_errors.refusals(output)] == [str(tmp_path / name)]
+    _call(output)
+    [instance] = [item for item in store.all_instances() if item.agent == "claude-code"]
+    assert instance.refused == 1
+
+
+@pytest.mark.parametrize("language", SCRIPT_REFUSALS)
+@pytest.mark.parametrize("code, why", [("EACCES", "Permission denied"), ("EROFS", "Read-only file system")])
+def test_on_linux_the_script_languages_refusals_are_read_too(tmp_path, monkeypatch, language, code, why):
+    monkeypatch.setattr(sandbox_errors, "LINUX", True)
+    said = why.lower() if language.startswith("node") else why
+    output = SCRIPT_REFUSALS[language].format(code=code, why=said, path=tmp_path / ".ssh/id_ed25519")
+    assert [each.name for each in sandbox_errors.refusals(output)] == [str(tmp_path / ".ssh/id_ed25519")]
+
+
+@pytest.mark.parametrize("output", [
+    "Error: ENOENT: no such file or directory, open '/Users/me/x'", "Error: connect EPERM /tmp/x.sock", "Can't open '/Users/me/x': No such file or directory at a.pl line 1.",
+    "a.rb:1:in `read': No such file or directory @ rb_sysopen - /Users/me/x (Errno::ENOENT)"])
+def test_another_error_of_a_script_language_is_no_refusal(output):
+    assert sandbox_errors.refusals(output) == []
+
+
+def test_on_linux_an_ordinary_permission_error_outside_the_home_is_no_refusal(monkeypatch):
+    monkeypatch.setattr(sandbox_errors, "LINUX", True)
+    assert sandbox_errors.refusals("Error: EACCES: permission denied, open '/etc/shadow'") == []
+
+
 def test_a_session_not_proven_sandboxed_is_never_told_the_sandbox_refused_it():
     answer = _call(SUDO, sandboxed=False)
     assert "note" not in answer

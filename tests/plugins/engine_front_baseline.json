@@ -1,0 +1,22 @@
+{
+  "_about": "Outside callers that still build engine pieces themselves or call the engine's port by hand (tests/plugins/test_blackbox_engine_front.py, engine SDK design section 12, I5). Counts may only go down: lower one in the commit that moves its file onto the Engine or the SDK client.",
+  "offences": {
+    "cli.py::config": 1,
+    "cli.py::dkg_client": 1,
+    "cli.py::ruleset": 1,
+    "community/report_cli/report_command.py::config": 1,
+    "community/report_cli/report_command.py::dkg_client": 2,
+    "community/report_cli/report_rights.py::config": 1,
+    "community/report_cli/report_tracking.py::dkg_client": 1,
+    "desktop/__init__.py::config": 7,
+    "desktop/__init__.py::ruleset": 1,
+    "desktop/dashboard_link.py::key_file": 1,
+    "desktop/readiness.py::config": 1,
+    "desktop/readiness.py::dkg_client": 1,
+    "semantic/command.py::config": 2,
+    "semantic/command.py::dkg_client": 1,
+    "semantic/command.py::engine_port": 1,
+    "sync/command.py::config": 2,
+    "sync/command.py::dkg_client": 1
+  }
+}
