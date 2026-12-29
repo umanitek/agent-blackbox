@@ -13,6 +13,11 @@ Rate limit: one finding per degraded episode (keyed on the episode's start, kept
 :data:`STATE_NAME` so a dashboard restart does not say it again), and never more than one per
 :data:`MIN_INTERVAL_SECONDS` whatever the store does (a flapping store is one finding).
 
+A gap that ends by itself within :data:`SHORT_GAP_SECONDS` (the store reopening to clear its log) is recorded under
+:data:`SHORT_GAP_ID`, which the notifier does not tell, and never holds back the finding of a real outage. The next
+one within :data:`KEEPS_STOPPING_SECONDS` is a store that keeps stopping, and is told (:data:`KEEPS_STOPPING_ID`). An
+outage still on is said once it is that old.
+
 Usage (the dashboard's background look, every few seconds)::
 
     lookup_alarm.check()    # True when it recorded the finding now
@@ -35,6 +40,17 @@ UNAVAILABLE_EVENT = "threat_graph_unavailable"
 TITLE = "Threat graph unavailable — packages are not being checked against it"
 #: BB-095: the store answers, but some verified assets are not believed — checks run, clear nothing.
 PARTIAL_TITLE = "Threat graph incomplete — verified checks can not clear packages"
+#: A gap that ended by itself this soon: on record, never a notification (``notify.wording.GRAPH_SHORT_GAP``, its kind).
+SHORT_GAP_ID = "blackbox:threat-graph-short-gap"
+SHORT_GAP_TITLE = "Threat graph did not answer for a moment — it answers again"
+#: WHY three minutes: a store reopening with a 2.3 GB log took 46 s on a fast server, the checks up to 21 s more, and the
+#: end is noticed 20 to 30 s late; a slower disk needs the rest, or every reopening would be a false notification.
+SHORT_GAP_SECONDS = 180.0
+#: WHY 45 minutes: the store reopens to clear its log at most once an hour, so a short gap that begins sooner after the
+#: last one ended is no reopening: the store crashes, or something keeps stopping it.
+KEEPS_STOPPING_SECONDS = 45 * 60
+KEEPS_STOPPING_ID = "blackbox:threat-graph-keeps-stopping"
+KEEPS_STOPPING_TITLE = "The threat graph keeps stopping — packages are not checked against it each time"
 #: At most one finding this often, however often the store goes away.
 MIN_INTERVAL_SECONDS = 30 * 60
 #: The record of what was last said (the episode's start and when), in Blackbox's home.
@@ -77,6 +93,16 @@ def _episode(state: Any) -> Optional[tuple[float, float, str, int, bool]]:
     return None
 
 
+def _short_gap(reason: str, since: float, until: float, keeps_stopping: bool) -> dict[str, Any]:
+    """The finding for a gap that ended by itself: nothing for the person to do, unless the graph *keeps_stopping*."""
+    if keeps_stopping:
+        return {**finding(reason, since, until), "identifier": KEEPS_STOPPING_ID, "title": KEEPS_STOPPING_TITLE,
+                "matched": "threat-graph-keeps-stopping"}
+    return {**finding(reason, since, until), "identifier": SHORT_GAP_ID, "title": SHORT_GAP_TITLE,
+            "matched": "threat-graph-short-gap", "advice": "Nothing to do. Packages and addresses used in that time were not "
+            "checked against the threat graph."}
+
+
 def check(health: Optional[Any] = None, now: Optional[float] = None) -> bool:
     """Record the finding for a degraded episode — on now, or over — that was not said yet (and the
     last one said is :data:`MIN_INTERVAL_SECONDS` old). Fail-open: False on any error."""
@@ -88,15 +114,24 @@ def check(health: Optional[Any] = None, now: Optional[float] = None) -> bool:
         since, until, reason, failures, store_answers = episode
         now = time.time() if now is None else now
         said = read_json_object(_state_path()) or {}
-        if said.get("since") == since or now - float(said.get("at") or 0.0) < MIN_INTERVAL_SECONDS:
+        short = not store_answers and 0 <= (until or now) - since < SHORT_GAP_SECONDS
+        if (short and not until) or said.get("since") == since:
             return False
-        audit.record(event=UNAVAILABLE_EVENT, findings=[finding(reason, since, until, store_answers)],
-                     detail={"decision": "flag", "failures": failures})
-        write_json_object(_state_path(), {"since": since, "at": now}, what="the threat-graph alarm's record")
-        return True
+        keeps_stopping = short and since - float(said.get("short_at") or 0.0) < KEEPS_STOPPING_SECONDS
+        told = keeps_stopping or not short
+        held_back = told and now - float(said.get("at") or 0.0) < MIN_INTERVAL_SECONDS
+        if not held_back:
+            found = _short_gap(reason, since, until, keeps_stopping) if short else finding(reason, since, until, store_answers)
+            audit.record(event=UNAVAILABLE_EVENT, findings=[found], detail={"decision": "flag", "failures": failures})
+        # One held back stays open, to be said once the limit is over; its end is kept, so the next short gap counts from it.
+        kept = said | ({"short_at": until} if until and not store_answers else {}) \
+            | ({} if held_back else {"since": since, **({"at": now} if told else {})})
+        if kept != said:
+            write_json_object(_state_path(), kept, what="the threat-graph alarm's record")
+        return not held_back
     except Exception:   # health: allow BLE001 -- fail open: the look goes on; status and the panel still say it
         logger.debug("blackbox: the threat-graph alarm was not recorded", exc_info=True)
         return False
 
 
-__all__ = ["MIN_INTERVAL_SECONDS", "PARTIAL_TITLE", "TITLE", "UNAVAILABLE_ID", "check", "finding"]
+__all__ = ["KEEPS_STOPPING_ID", "KEEPS_STOPPING_SECONDS", "MIN_INTERVAL_SECONDS", "PARTIAL_TITLE", "SHORT_GAP_ID", "SHORT_GAP_SECONDS", "TITLE", "UNAVAILABLE_ID", "check", "finding"]

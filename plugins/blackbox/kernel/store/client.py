@@ -17,6 +17,7 @@ which must not leave the machine.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import urllib.error
@@ -100,7 +101,8 @@ class StoreClient:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             return StoreAnswer(None, f"http {exc.code}")
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException) as exc:
+            # HTTPException: the store stopped in the middle of its answer; it is no OSError
             return StoreAnswer(None, "timeout" if "timed out" in str(exc) else f"transport: {exc}")
         return _parse_results(raw)
 

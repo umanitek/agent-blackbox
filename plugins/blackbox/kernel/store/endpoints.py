@@ -233,13 +233,20 @@ def _held_by_node_user(port: int, node_uid: Optional[int]) -> str:
 
 
 def current_store_url(url: str) -> str:
-    """*url*, as a rule generation recorded it, on the port the node's store is on now: the store may
-    have moved since (``sync.store_port``). Unchanged while a read front is expected: readers then
-    ask only the front, and a front whose record is missing or not believed must stay "no reader",
-    never become the store's own port (DEC-140)."""
-    ports = configured_ports()
+    """*url*, as a rule generation recorded it, at the address readers ask now: the read front while one is
+    in service, whatever port was recorded (rules an older version saved name the store's own port of
+    then, BB-485); else the port the node's store is on, which may have moved since (``sync.store_port``).
+    WHY the front needs no new proof here: its record is written only once it proved it serves this node.
+    Unchanged while a front is expected and its record is missing or not believed: that must stay "no
+    reader", never become the store's own port (DEC-140)."""
     parts = urllib.parse.urlsplit(url)
-    if front_expected() or len(ports) != 1 or parts.port in (None, ports[0]) or parts.port == read_front_port():
+    if parts.port is None:
+        return url
+    front = read_front_port()
+    if front is not None:
+        return url if parts.port == front else front_url(front)
+    ports = configured_ports()
+    if front_expected() or len(ports) != 1 or parts.port == ports[0]:
         return url
     return urllib.parse.urlunsplit(parts._replace(netloc=f"{parts.hostname}:{ports[0]}"))
 

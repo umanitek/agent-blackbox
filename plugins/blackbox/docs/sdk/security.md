@@ -130,7 +130,8 @@ an agent's own code could not present even after reading the file, is planned fo
 - **Show held changes honestly.** When a change comes back held, tell your user it is waiting for
   their yes. Never word a request to make the person approve something they did not mean to.
 - **Choose your fail mode on purpose.** Fail-open (the default) keeps work going when Blackbox is
-  down. A program that must never act unchecked passes `on_unavailable="block"`.
+  down. A program that must never act without Blackbox's verdict passes `on_unavailable="block"`. This does
+  not cover a threat graph that does not answer: see [Concepts](concepts.md#when-blackbox-cannot-judge).
 
 ## Reporting a security problem
 

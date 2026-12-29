@@ -24,6 +24,7 @@ def test_lookup_status_names_each_state():
     paused = the_meter.lookup_status(ready, _health(True))
     assert paused["label"] == "Checks paused · graph down"
     assert paused["state"] == "paused" and "PAUSED" in paused["text"] and "timeout" in paused["text"] and "UTC" in paused["text"]
+    assert "pass unchecked" not in paused["text"] and "Block mode refuses package installs, unless you allowed" in paused["text"]
     indexed = live.VerifiedScope(**{**ready.__dict__, "fallback": "index"})
     fallback = the_meter.lookup_status(indexed, _health(True, "http 503"))
     assert fallback["label"] == "Local index · graph down"

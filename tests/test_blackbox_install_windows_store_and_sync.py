@@ -153,7 +153,7 @@ def test_a_fresh_node_config_names_the_chosen_port_and_the_other_settings_stay_i
     done = _write_config(tmp_path, dkg_home, busy=[7879])
     assert done.returncode == 0, done.stdout + done.stderr
     config = json.loads((dkg_home / "config.json").read_text(encoding="utf-8"))
-    assert config["store"] == {"backend": "oxigraph-server", "options": {"port": 7880}}
+    assert config["store"] == {"backend": "oxigraph-server", "options": {"port": 7880, "walRestartThresholdBytes": 2147483648}}
     # Every argument after the empty store URL reached its own place (Windows PowerShell 5.1
     # drops an empty argument to a native program, which would shift them).
     assert config["syncGlobalMaxInflight"] == 4 and config["syncGlobalQueueLimit"] == 8
@@ -167,7 +167,8 @@ def test_a_port_the_config_already_names_is_kept(tmp_path):
                                           encoding="utf-8")
     done = _write_config(tmp_path, dkg_home, busy=[])
     assert done.returncode == 0, done.stdout + done.stderr
-    assert json.loads((dkg_home / "config.json").read_text(encoding="utf-8"))["store"]["options"] == {"port": 7900}
+    assert json.loads((dkg_home / "config.json").read_text(encoding="utf-8"))["store"]["options"] == {
+        "port": 7900, "walRestartThresholdBytes": 2147483648}
 
 
 # (c) The first threat-graph sync runs in the background.

@@ -102,6 +102,9 @@ export declare class AgentClient implements ns.Requester {
      * and `reason` says why: nothing listening, an ordinary site instead of an engine, or an engine still starting, gives `onUnavailable` (the client's,
      * "allow" by default); an engine that was reached and gave anything but a verdict, connecting or checking (late,
      * an error, a half-formed answer, a connection cut without one) is a block.
+     *
+     * `checked` true means Blackbox judged the call, not that the threat graph was asked: do not read it as clean
+     * (`Verdict` says what can pass while the graph does not answer, and how to tell).
      */
     check(tool: string, args?: Record<string, unknown>, options?: CheckOptions): Promise<m.Verdict>;
     /** One v1 request with this client's credential, connecting first when needed. A 428 is returned, every

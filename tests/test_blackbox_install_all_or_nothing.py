@@ -424,7 +424,7 @@ ensure_blackbox_dkg_config
 def test_a_new_node_gets_a_free_oxigraph_port_beside_another_dkg_node(tmp_path: Path) -> None:
     store = _oxigraph_config(tmp_path, busy={7878}, running=False, existing=None)
 
-    assert store == {"backend": "oxigraph-server", "options": {"port": 7879}}
+    assert store == {"backend": "oxigraph-server", "options": {"port": 7879, "walRestartThresholdBytes": 2147483648}}
 
 
 def test_a_new_node_never_takes_the_dkg_default_store_port(tmp_path: Path) -> None:
@@ -448,7 +448,7 @@ def test_a_running_blackbox_node_keeps_its_store_port(tmp_path: Path) -> None:
 
     store = _oxigraph_config(tmp_path, busy={7878}, running=True, existing=existing)
 
-    assert store == {"backend": "oxigraph-server"}
+    assert store == {"backend": "oxigraph-server", "options": {"walRestartThresholdBytes": 2147483648}}, "no port is written"
 
 
 def _prompt(answer: bytes | None, seconds: int = 5) -> tuple[int, str]:

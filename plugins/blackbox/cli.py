@@ -19,6 +19,7 @@ from .approvals import add_terminal_parsers, stop_new_agents
 from .kernel import agent_hosts, health, node_pause, system_helper
 from .kernel.config import load_blackbox_config, reads_graph_directly
 from .kernel.dkg_client import DkgClient, DkgError
+from .kernel.store import current_store_url
 from .attach import add_attach_parsers
 from .chat import add_blackbox_chat_args, add_lookup_parser, cmd_chat, rules_from_engine
 from .community import add_report_parser, print_community_status
@@ -289,11 +290,12 @@ def _verified_lookups_text(rs: Any) -> str:
         return f"PAUSED to protect the disk ({paused}): packages are not being checked against the threat graph"
     if scope is None or not scope.ready:
         return "not live yet (no verified scope — compiled rules only)"
-    state, where = ruleset.live.HEALTH.read(), f"live against {scope.store_url} ({len(scope.assertion_graphs)} verified assets)"
+    state, asked = ruleset.live.HEALTH.read(), current_store_url(scope.store_url)
+    where = f"live against {asked} ({len(scope.assertion_graphs)} verified assets)"
     if not state.degraded and ruleset.live.first_load.still_loading(getattr(rs, "context_graph_id", "")):
         return f"NOT live yet — {ruleset.live.first_load.STATUS_TEXT}"   # BB-020
     if not state.degraded:   # that is the last lookup; whether the store answers NOW is asked (BB-249)
-        return where if ruleset.live.graph_reachable(scope) is not False else f"NOT answering now ({scope.store_url}): packages are not being checked against the threat graph"
+        return where if ruleset.live.graph_reachable(scope) is not False else f"NOT answering now ({asked}): packages are not being checked against the threat graph"
     if state.store_answers:   # BB-095: the store answers; only some assets are not believed
         answering = "verified checks still run and flag what they match, but clear no package until this ends"
     elif scope.fallback == "index":

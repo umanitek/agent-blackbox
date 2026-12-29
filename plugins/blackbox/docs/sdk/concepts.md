@@ -44,6 +44,23 @@ The last two rows are on purpose. When Blackbox was asked and did not answer pro
 choice is to refuse. A dropped connection is not the same as "not running": Blackbox may have
 been part way through judging the action.
 
+**`checked: true` does not mean "clean".** It means Blackbox judged the call, not that the threat graph
+was asked. The graph can stop answering for a short time, for example while its store restarts. Until it
+answers again:
+
+- a listed address, file hash or wallet can pass without a finding;
+- a package gets a finding that says it was not checked.
+
+How your app can tell:
+
+- **The person's own program** (owner) reads `bb.threats.status()` after the check. Its `lookups.state` is `live`
+  when the last lookup was answered; any other word means a check may have run without the full graph. The
+  reading can be up to 10 seconds old. The `state` beside it is about the last sync and does not tell you this.
+- **Code an agent runs** gets no `lookups`. It can ask for one value with `bb.threats.lookup(value)`, which
+  raises [`graph_unavailable`](errors/graph_unavailable.md) when the graph cannot tell.
+
+A later version will make the meaning of `checked` stricter, so do not build on `true` meaning "clean".
+
 This is what a dropped connection looks like (the test engine drops it on purpose):
 
 <!-- sample: python/basics/connection_lost.py -->
@@ -72,7 +89,7 @@ decision: block
 checked: no - engine_connection_lost
 ```
 
-If you want **fail-closed** (nothing runs unchecked), pass `on_unavailable="block"`
+If you want **fail-closed** (nothing runs without Blackbox's verdict), pass `on_unavailable="block"`
 (`onUnavailable: "block"` in TypeScript). Pass it to `connect()` to set it for every check, or to
 one `check()` to set it for that call only.
 

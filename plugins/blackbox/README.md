@@ -691,9 +691,11 @@ starting or stuck:
 - `blackbox status` says `DEGRADED: verified rules cannot be looked up` and "packages are not being
   checked against the threat graph";
 - one HIGH finding (and notification), **"Threat graph unavailable — packages are not being checked
-  against it"**, is recorded per outage — also for an outage that ended before the dashboard looked;
-- what Blackbox lets through meanwhile is unchanged: actions the graph would have judged pass
-  (Blackbox never breaks your agent). Your protected files, secrets, self-protection, the startup
+  against it"**, says so, at most every 30 minutes — also for an outage that ended before the dashboard looked;
+- an outage that ends by itself within three minutes is only recorded; a second one within 45 minutes is told as
+  **"The threat graph keeps stopping"**;
+- meanwhile actions are not checked against the graph, and Block mode refuses package installs, unless you
+  allowed unchecked ones. Your protected files, secrets, self-protection, the startup
   places and the sandbox keep working, because they need no graph.
 
 ## Shields
@@ -736,10 +738,13 @@ It is off until you switch it on in Settings → Shields.
 | SSH lockdown, Lock remote access | only the sources you allow may SSH in; remote access locked in one switch; password guessing blocked | the helper |
 
 **Self-repair.** DNS Shield and the Threat Firewall are checked every few seconds. If they were
-switched off, flushed or lost at a restart, they come back within seconds with a HIGH alert. The
-page shows what is really in effect, not what was saved. Network Shield's card shows the helper's
-health: paired or not, an older helper, the packet filter off, DNS Shield's resolver not answering,
-and the last problem it reported.
+switched off or flushed, they come back within seconds with a HIGH alert. Network Shield's card shows
+the helper's health: paired or not, an older helper, the packet filter off, DNS Shield's resolver not
+answering, and the last problem it reported.
+
+**After a restart of the computer.** The threat graph's lists for DNS Shield and the Threat Firewall
+come back shortly after the start, not at once; while the first threat download is still running it can
+take considerably longer. Let the first download finish before you rely on them.
 
 ### Trader Shield
 
@@ -1250,7 +1255,7 @@ puts back what is missing. For a catalog install, run `hermes blackbox setup`.
 
 ## Versions
 
-- **Current:** 1.10.0 (2026-12-28). The version is the same in `plugin.yaml`,
+- **Current:** 1.10.0 (2026-12-29). The version is the same in `plugin.yaml`,
   `kernel/constants.py` and [CHANGELOG.md](CHANGELOG.md).
 - **How versions work** ([Semantic Versioning](https://semver.org/)): a **patch** (1.6.**2**) is
   fixes only; a **minor** (1.**6**) adds behaviour that works with everything before; a **major**

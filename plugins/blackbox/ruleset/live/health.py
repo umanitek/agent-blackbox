@@ -139,7 +139,7 @@ class LookupHealth:
                 logger.warning("blackbox: verified lookups degraded — %s; checks still run and flag what they "
                                "match, but clear no package until it ends", reason)
             else:
-                logger.warning("blackbox: verified lookups degraded — %s; actions pass unchecked by the "
+                logger.warning("blackbox: verified lookups degraded — %s; actions are not checked against the "
                                "verified graph until the store answers again", reason or "store did not answer")
 
     def reload(self) -> LookupState:

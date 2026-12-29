@@ -198,7 +198,7 @@ class VerifiedLookup:
         if answered and distrusted:
             self.health.record(False, distrusted, store_answers=True)
         else:
-            self.health.record(answered, answer.reason if answer.known else explain_failure(self.scope.store_url, answer.reason))
+            self.health.record(answered, answer.reason if answer.known else explain_failure(current_store_url(self.scope.store_url), answer.reason))
 
     def _while_degraded(self) -> Optional[LookupAnswer]:
         """The could-not-tell answer to give without asking, while the store does not answer and
@@ -365,7 +365,7 @@ def remeasure(scope: Any, *, store: Optional[Any] = None, health: LookupHealth =
     answer = (store or StoreClient(current_store_url(store_url))).select(present_sparql(asked),
                                                                           timeout=REMEASURE_TIMEOUT_SECONDS)
     if not answer.known:
-        recorded = health.record_measured(state, False, explain_failure(store_url, answer.reason))
+        recorded = health.record_measured(state, False, explain_failure(current_store_url(store_url), answer.reason))
         return False if recorded else None
     gone = gone_from(asked, answer.rows)
     recorded = (health.record_measured(state, False, gone_reason(gone, asked), store_answers=True) if gone

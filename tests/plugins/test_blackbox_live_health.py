@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from plugins.blackbox.kernel import health as kernel_health
 from plugins.blackbox.kernel.config import BlackboxConfig
 from plugins.blackbox.kernel.store import StoreAnswer, StoreClient
@@ -73,6 +75,15 @@ def test_the_health_alarm_names_the_problem_as_an_action():
     assert "timeout (3 lookup(s) over 2 min)" in alarm[0].message and kernel_health.red(alarm[0])
     assert not any(item.message.startswith("DEGRADED") for item in kernel_health.operator_health(
         kernel_health.gather(BlackboxConfig(), compiler.Ruleset(synced_at=1.0), True, None, {}, 2.0)))
+
+
+@pytest.mark.parametrize("paused", ["", "the disk is almost full"], ids=["store down", "node paused"])
+def test_the_health_alarm_never_says_an_install_block_mode_refuses_passes(paused):
+    """It said "actions pass unchecked by the verified graph", while Block mode refuses a package install as not checked."""
+    inputs = kernel_health.HealthInputs(node_reachable=True, ruleset_age_s=1.0, sync_interval_s=60.0, rule_count=1,
+                                        verified_lookup_problem="timeout", node_paused=paused)
+    [alarm] = [item for item in kernel_health.operator_health(inputs) if item.message.startswith("DEGRADED")]
+    assert "pass unchecked" not in alarm.what_to_do and "Block mode refuses package installs, unless you allowed unchecked ones" in alarm.what_to_do
 
 
 def test_a_degraded_lookup_whose_store_answers_never_advises_a_sync_that_can_not_end_it():

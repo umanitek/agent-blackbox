@@ -39,7 +39,7 @@ export interface Finding {
     host_agent?: string;
     tool_call_id?: string;
 }
-/** Blackbox's judgement of one action. ``checked`` is False when the engine could not judge it (the client then applies its fail-open policy); ``ask_id`` names the question put to the person. */
+/** Blackbox's judgement of one action. ``checked`` is False when the engine could not judge it (the client then applies its fail-open policy). True means Blackbox judged the call, not that the threat graph was asked, so do not read it as clean: while the graph does not answer, a listed address, file hash or wallet can pass without a finding, and a package gets a finding that says it was not checked. The owner's ``threats.status`` tells (``lookups.state`` is ``live`` when the last lookup was answered). A later version will make this meaning stricter. ``ask_id`` names the question put to the person. */
 export interface Verdict {
     decision: "allow" | "flag" | "ask" | "block" | (string & {});
     checked?: boolean;

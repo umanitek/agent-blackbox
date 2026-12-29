@@ -25,7 +25,7 @@ community threat intelligence, and flags or blocks it before damage is done.
 | **Shows** | every finding in a local dashboard, an audit trail and your system's notifications |
 | **Shares** | signed, privacy-safe threat statements with the community — opt-in: off until you turn it on (`blackbox report --enable-sharing`) |
 
-_This README documents Agent Blackbox 1.10.0 (2026-12-28) · [CHANGELOG](plugins/blackbox/CHANGELOG.md) ·
+_This README documents Agent Blackbox 1.10.0 (2026-12-29) · [CHANGELOG](plugins/blackbox/CHANGELOG.md) ·
 the full user guide is the [plugin README](plugins/blackbox/README.md). The file inventory below is
 generated from the code (`scripts/blackbox-readme-inventory.py`)._
 
@@ -410,9 +410,10 @@ Prompt injection is checked on prompts and on tool output. Detail and limits:
 
 **When the threat graph cannot answer** (its store stopped, starting or stuck), `blackbox status`
 says `DEGRADED: verified rules cannot be looked up`, and one HIGH finding per outage says
-"Threat graph unavailable — packages are not being checked against it". Meanwhile what the graph
-would have judged passes (Blackbox never breaks the agent); protected files, secrets,
-self-protection, the startup places and the sandbox keep working.
+"Threat graph unavailable — packages are not being checked against it". An outage that ends by itself
+within three minutes is only recorded; a second one within 45 minutes is a HIGH finding too. Meanwhile actions
+are not checked against the graph, and Block mode refuses package installs, unless you allowed unchecked ones.
+Protected files, secrets, self-protection, the startup places and the sandbox keep working.
 
 ---
 
@@ -766,7 +767,7 @@ Start with `blackbox status`: every alarm names what to do.
 
 | | |
 |---|---|
-| Current | **1.10.0** (2026-12-28), the same in `plugins/blackbox/plugin.yaml`, `kernel/constants.py` and the [CHANGELOG](plugins/blackbox/CHANGELOG.md) |
+| Current | **1.10.0** (2026-12-29), the same in `plugins/blackbox/plugin.yaml`, `kernel/constants.py` and the [CHANGELOG](plugins/blackbox/CHANGELOG.md) |
 | How versions work | [Semantic Versioning](https://semver.org/): a **patch** is fixes only, a **minor** adds behaviour that works with everything before, a **major** needs a change from you or another Blackbox node |
 | Tags | `blackbox-vX.Y.Z` (clear of Hermes's own `vX.Y.Z` tags in this repository) |
 | DKG node | new installs use `@origintrail-official/dkg` 10.1.2, checked against its published sha512 |
@@ -988,20 +989,20 @@ plugins/blackbox/
 
 ### Inside the plugin: module sizes
 
-1,173 Python files, 176,447 lines, counted from the code on 2026-12-28 (`scripts/blackbox-readme-inventory.py`).
+1,173 Python files, 176,500 lines, counted from the code on 2026-12-29 (`scripts/blackbox-readme-inventory.py`).
 
 | Module | Files | Lines | Share of the code |
 |---|---:|---:|---|
 | `shields/` | 221 | 32,016 | `████████████████████` |
-| `kernel/` | 160 | 21,713 | `██████████████` |
+| `kernel/` | 160 | 21,722 | `██████████████` |
 | `detection/` | 97 | 16,478 | `██████████` |
 | `curate/` | 88 | 14,848 | `█████████` |
 | `agent_hooks/` | 76 | 14,462 | `█████████` |
 | `community/` | 73 | 11,032 | `███████` |
-| `engine/` | 66 | 9,836 | `██████` |
+| `engine/` | 66 | 9,840 | `██████` |
 | `ruleset/` | 49 | 9,330 | `██████` |
-| `dashboard/` | 71 | 8,800 | `█████` |
-| `sdk/` | 70 | 8,561 | `█████` |
+| `dashboard/` | 71 | 8,835 | `██████` |
+| `sdk/` | 70 | 8,564 | `█████` |
 | `sync/` | 43 | 7,533 | `█████` |
 | `attach/` | 18 | 3,334 | `██` |
 | `setup/` | 23 | 3,332 | `██` |
@@ -1599,7 +1600,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>dashboard/</code></b> · 71 files · 8,800 lines · The loopback web UI and its API.</summary>
+<summary><b><code>dashboard/</code></b> · 71 files · 8,835 lines · The loopback web UI and its API.</summary>
 
 | File | What it does |
 |---|---|
@@ -1835,7 +1836,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>kernel/</code></b> · 160 files · 21,713 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
+<summary><b><code>kernel/</code></b> · 160 files · 21,722 lines · Shared infrastructure owned by no feature. Depends on nothing.</summary>
 
 | File | What it does |
 |---|---|
@@ -2161,7 +2162,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>engine/</code></b> · 66 files · 9,836 lines</summary>
+<summary><b><code>engine/</code></b> · 66 files · 9,840 lines</summary>
 
 | File | What it does |
 |---|---|
@@ -2280,7 +2281,7 @@ Click a module to open its file list.
 </details>
 
 <details>
-<summary><b><code>sdk/</code></b> · 70 files · 8,561 lines</summary>
+<summary><b><code>sdk/</code></b> · 70 files · 8,564 lines</summary>
 
 | File | What it does |
 |---|---|

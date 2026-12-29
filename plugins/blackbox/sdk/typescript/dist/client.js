@@ -298,6 +298,9 @@ export class AgentClient {
      * and `reason` says why: nothing listening, an ordinary site instead of an engine, or an engine still starting, gives `onUnavailable` (the client's,
      * "allow" by default); an engine that was reached and gave anything but a verdict, connecting or checking (late,
      * an error, a half-formed answer, a connection cut without one) is a block.
+     *
+     * `checked` true means Blackbox judged the call, not that the threat graph was asked: do not read it as clean
+     * (`Verdict` says what can pass while the graph does not answer, and how to tell).
      */
     async check(tool, args = {}, options = {}) {
         const onUnavailable = options.onUnavailable ?? this.options.onUnavailable;

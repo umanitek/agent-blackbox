@@ -888,7 +888,8 @@ def test_dkg_config_writer_supports_oxigraph_fallback_without_losing_blazegraph_
     assert completed.stdout.strip() == "switched"
     assert json.loads((home / "config.json.pre-oxigraph-server").read_text()) == previous
     assert (home / ".blackbox-store-reset-pending").read_text() == "oxigraph-server\n"
-    assert json.loads(config.read_text())["store"] == {"backend": "oxigraph-server"}
+    assert json.loads(config.read_text())["store"] == {
+        "backend": "oxigraph-server", "options": {"walRestartThresholdBytes": 2147483648}}
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash is unavailable")

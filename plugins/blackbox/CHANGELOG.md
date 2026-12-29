@@ -38,7 +38,7 @@ that the two version fields agree.
 
 ## [Unreleased]
 
-## [1.10.0] - 2026-12-28
+## [1.10.0] - 2026-12-29
 
 A feature release. Blackbox becomes an engine other programs can build on: a versioned local API
 (`/api/v1`) with official Python and TypeScript clients, and the dashboard's own screens now run on
@@ -253,6 +253,12 @@ confirmed with your system password instead.
   used to get default settings.
 - A setting you save while the installer runs is kept. The installer wrote back what it had read, so a Block saved meanwhile
   could go back to Audit. It now looks again right before it writes, and stops when the file keeps changing.
+- **The threat graph's store no longer fills the disk with its own log.** The log grew until the DKG node was restarted, by up to
+  2.3 GB an hour on our test machines. The installer now has the node clear it at 2 GB, at most once an hour. The threat graph
+  can not be asked while that runs; a gap that ends within three minutes is recorded, without a notification, unless the next one comes within 45 minutes. A limit you set yourself (`store.options.walRestartThresholdBytes` in the node's
+  `config.json`) stays. This is for the Oxigraph store; an existing install gets it with its next upgrade.
+- For a package: when the threat graph's store stops in the middle of an answer, Blackbox now says that it could not check, as
+  it does when the store does not answer at all.
 - An install that was killed no longer blocks the next one when another program has since been given its process number.
 - An install that fails no longer takes back a setting you saved while it ran, such as switching Block on: your file stays, and the one from before is kept and named.
 - Installing or upgrading when Hermes's `config.yaml` was deleted, or made anew without Blackbox, puts your Blackbox settings back first; before, the defaults took their place.
@@ -495,6 +501,9 @@ confirmed with your system password instead.
   restarting kept no address to ask it at, so listed packages, domains, addresses and wallets were not looked
   up, for up to an hour or longer. The dashboard now compiles them again within about two minutes of the store
   answering, also for rules an earlier version saved.
+- **Lookups work right after an upgrade from 1.8.0 or older.** Those versions saved the threat rules with the address the
+  graph store had then, and the upgrade moves the store. Until the rules were next compiled, up to an hour later, packages,
+  domains, addresses and wallets were not checked against the threat graph. They are now looked up at the store's present address.
 - **A refused SDK program is told why.** When Blackbox can not read which program started yours (for
   example one started directly over SSH), it still refuses the owner key and records a high finding.
   The error, the finding and the notification now say that, and how to start the program instead.

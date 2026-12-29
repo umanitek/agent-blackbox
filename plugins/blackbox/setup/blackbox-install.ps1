@@ -1260,6 +1260,10 @@ data["chain"] = {
 }
 auth = data.get("auth") if isinstance(data.get("auth"), dict) else {}
 data["auth"] = {**auth, "enabled": True}
+# WHY: the Oxigraph store clears its write-ahead log only when it is reopened, and DKG 10.1.2 reopens it for the
+# size of that log only when a size is named: left alone the log grew by up to 2.3 GB an hour (measured) and can
+# fill the disk. Not smaller: during each reopen, a minute or two, the store answers no lookup.
+STORE_LOG_LIMIT_BYTES = 2 * 1024**3
 store = data.get("store") if isinstance(data.get("store"), dict) else {}
 previous_backend = store.get("backend")
 switched = bool(previous_backend and previous_backend != store_backend)
@@ -1278,9 +1282,8 @@ elif store_backend == "oxigraph-server":
     options = dict(previous_options) if isinstance(previous_options, dict) else {}
     if oxigraph_port and "port" not in options:
         options["port"] = oxigraph_port
-    data["store"] = {"backend": "oxigraph-server"}
-    if options:
-        data["store"]["options"] = options
+    options.setdefault("walRestartThresholdBytes", STORE_LOG_LIMIT_BYTES)   # any value already there was set by the person
+    data["store"] = {"backend": "oxigraph-server", "options": options}
 else:
     raise SystemExit(f"unsupported store backend: {store_backend}")
 rendered = json.dumps(data, indent=2) + "\n"

@@ -181,6 +181,9 @@ class AgentClient:
           ``options.on_unavailable``, "allow" — fail-open: Blackbox broken never stops the work);
         * the engine was reached and gave anything but a verdict, connecting or checking (late, an error, a
           half-formed answer, a connection that ended without one, an engine that can not prove itself): ``block``.
+
+        ``checked`` True means Blackbox judged the call, not that the threat graph was asked: do not read it as clean
+        (:class:`Verdict` says what can pass while the graph does not answer, and how to tell).
         """
         fallback = on_unavailable or self.options.on_unavailable
         if fallback not in (ALLOW, BLOCK):

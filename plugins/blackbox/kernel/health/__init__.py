@@ -166,8 +166,8 @@ def _node_and_ruleset(inputs: HealthInputs) -> list[HealthItem]:
         partial = inputs.verified_lookup_store_answers   # BB-120: what then keeps assets missing is the last sync's failure
         items.append(HealthItem(_OPERATOR, HealthClass.ACTION, f"DEGRADED: verified {'checks can not clear packages' if partial else 'rules cannot be looked up'} — {inputs.verified_lookup_problem}" + (f"; last try failed: {inputs.graph_sync_problem}" if partial and inputs.graph_sync_problem else ""),
                                 "verified checks still run and flag what they match; the reason says what ends it" if partial else
-                                f"actions pass unchecked by the verified graph; {node_pause.HINT}" if inputs.node_paused else
-                                "actions pass unchecked by the verified graph; check the DKG node and its store, then run `blackbox sync --wait`"))
+                                f"actions are not checked against the verified graph, and Block mode refuses package installs, unless you allowed unchecked ones; {node_pause.HINT}" if inputs.node_paused else
+                                "actions are not checked against the verified graph, and Block mode refuses package installs, unless you allowed unchecked ones; check the DKG node and its store, then run `blackbox sync --wait`"))
     if inputs.legacy_list_refused:
         items.append(HealthItem(_OPERATOR, HealthClass.SECURITY, f"legacy asset list refused: {inputs.legacy_list_refused}",
                                 "nothing to do — the last-good asset tiers stay in force; reinstall Blackbox from the "

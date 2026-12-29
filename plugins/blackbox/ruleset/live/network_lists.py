@@ -43,7 +43,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from ...kernel import threat_ids
 from ...kernel.dkg_client import extract_binding
-from ...kernel.store import StoreClient
+from ...kernel.store import StoreClient, current_store_url
 from .scope import VerifiedScope
 
 logger = logging.getLogger(__name__)
@@ -256,7 +256,7 @@ def _build(scope: VerifiedScope, store_factory: Callable[[str], Any]) -> None:
         with _lock:
             known = dict(_state["assets"])
         empty = {graph: EMPTY_ROWS for graph in _without_indicators(scope) if graph not in known}
-        assets = read_assets(store_factory(scope.store_url), scope.assertion_graphs, {**known, **empty})
+        assets = read_assets(store_factory(current_store_url(scope.store_url)), scope.assertion_graphs, {**known, **empty})
         found = indicators_from(assets, scope)
         with _lock:
             _state["assets"] = assets
@@ -327,7 +327,7 @@ def graph_reachable(scope: Optional[VerifiedScope], store_factory: Optional[Call
         if _reachable["url"] == scope.store_url and moment - _reachable["at"] < REACHABLE_CACHE_SECONDS:
             return _reachable["value"]
     factory = store_factory or (lambda url: StoreClient(url, timeout=REACHABLE_TIMEOUT_SECONDS))
-    value = factory(scope.store_url).select(PROBE_QUERY).known
+    value = factory(current_store_url(scope.store_url)).select(PROBE_QUERY).known
     with _lock:
         _reachable.update(url=scope.store_url, at=moment, value=value)
     return value

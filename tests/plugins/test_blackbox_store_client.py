@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
+import threading
 import urllib.error
 
 import pytest
@@ -118,3 +120,21 @@ def test_an_empty_endpoint_is_could_not_tell_without_a_network_call(urlopen):
 ])
 def test_only_a_loopback_store_endpoint_is_accepted(status, expected):
     assert store.loopback_store_url(status) == expected
+
+
+@pytest.mark.parametrize("cut", [b"Content-Length: 500\r\n\r\n" + b'{"results": {"bindings": [',
+                                 b"Transfer-Encoding: chunked\r\n\r\n" + b'1f4\r\n{"results": {"bindings": ['])
+def test_an_answer_the_store_cut_short_is_could_not_tell(cut):
+    """BB-PENDING-8c21f5: a store that stopped (or was reopened) in the middle of an answer raised out of ``select``."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def serve() -> None:
+            connection, _ = server.accept()
+            with connection, connection.makefile("rb") as request:
+                request.readline()   # the whole request is read: closing over unread bytes would be a reset, not a cut
+                request.read(int(http.client.parse_headers(request)["Content-Length"]))
+                connection.sendall(b"HTTP/1.1 200 OK\r\n" + cut)
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        answer = store.StoreClient(f"http://127.0.0.1:{server.getsockname()[1]}/query").select("SELECT ?t WHERE {}")
+        thread.join(timeout=10)
+    assert not answer.known and answer.reason.startswith("transport")

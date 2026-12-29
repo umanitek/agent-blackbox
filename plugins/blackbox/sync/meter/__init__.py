@@ -196,7 +196,7 @@ def lookup_status(scope: Any, health: Any, now: Optional[float] = None, *, loadi
     *scope* — the generation's VerifiedScope (or None); *health* — ``live.HEALTH.read()``.
     live: the store answers. fallback: the store is down and the opt-in local index answers
     (hits only until it covers every asset). paused: the store is down and nothing answers —
-    actions pass unchecked by the verified graph. partial: the store answers, but some verified
+    actions are not checked against the verified graph. partial: the store answers, but some verified
     assets are not believed (BB-095): checks run and flag what they match, and clear no package.
     not-live: no scope yet (compiled rules only).
     loading: the store answers, but its first download is not complete (*loading*, from
@@ -221,8 +221,8 @@ def lookup_status(scope: Any, health: Any, now: Optional[float] = None, *, loadi
                 "text": f"Graph store down since {since} ({reason}); verified checks are answered "
                         "from the local index until it is back."}
     return {"state": "paused", "label": "Checks paused · graph down",
-            "text": f"Graph store down since {since} ({reason}); verified checks are PAUSED — "
-                    "actions pass unchecked by the verified graph until it answers again."}
+            "text": f"Graph store down since {since} ({reason}); verified checks are PAUSED until it "
+                    "answers again. Block mode refuses package installs, unless you allowed unchecked ones."}
 
 
 def verified_graph_still_arriving(cfg: Any) -> bool:
